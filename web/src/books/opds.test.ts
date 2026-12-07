@@ -35,6 +35,21 @@ describe('OPDS catalogs', () => {
     })
   })
 
+  it('reads named, active OPDS filters from the feed and resolves their relative URLs', () => {
+    const withFacets = source.replace('<title>My Books</title>', `
+      <title>My Books</title>
+      <link rel="http://opds-spec.org/facet" xmlns:f="http://opds-spec.org/2010/catalog"
+        xml:base="/works/" title="Italian" href="?lang=it" f:facetGroup="Language" f:activeFacet="true"/>
+      <link rel="http://opds-spec.org/facet" xmlns:f="http://opds-spec.org/2010/catalog"
+        title="French" href="?lang=fr" f:facetGroup="Language"/>
+      <link rel="http://opds-spec.org/facet" title="Invalid" href="javascript:ignored"/>
+    `)
+    expect(parseOpdsFeed(withFacets, base).facets).toEqual([
+      { title: 'Italian', href: 'https://catalog.example/works/?lang=it', group: 'Language', active: true },
+      { title: 'French', href: base + '?lang=fr', group: 'Language', active: false },
+    ])
+  })
+
   it('finds the newest-books feed by OPDS relation or Calibre-Web path', () => {
     const entry = (rel: string, href: string) =>
       `<entry><title>${href}</title><link ${rel} type="application/atom+xml;profile=opds-catalog" href="${href}"/></entry>`

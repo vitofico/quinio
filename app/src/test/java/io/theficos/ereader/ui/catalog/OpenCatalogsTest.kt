@@ -43,6 +43,21 @@ class OpenCatalogsTest {
         assertThat(catalogs.orderedFor("xx")).isEqualTo(catalogs)
     }
 
+    @Test fun `Gutenberg language filters preserve search terms when changing or clearing the language`() {
+        val home = catalogs.first { it.id == "gutenberg" }.url
+        val filter = checkNotNull(catalogs.languageFilter(home, home))
+        assertThat(filter.languages).contains("it")
+        val results = filter.destination("it", "Dante & poesia")
+        val onResults = checkNotNull(catalogs.languageFilter(home, "$results&start_index=26"))
+        assertThat(onResults.selected).isEqualTo("it")
+        assertThat(onResults.terms).isEqualTo("Dante & poesia")
+        assertThat(onResults.destination("fr")).isEqualTo(results.replace("l.it", "l.fr"))
+        assertThat(onResults.destination(null)).isEqualTo(results.replace("l.it+", ""))
+        assertThat(filter.destination("it")).endsWith("?query=l.it")
+        assertThat(filter.destination(null)).isEqualTo(home)
+        assertThat(catalogs.languageFilter("https://gutenberg.example/", results)).isNull()
+    }
+
     @Test fun `a description falls back to English`() {
         val catalog = catalogs.first()
         assertThat(catalog.description("it")).isEqualTo(catalog.descriptions["it"])

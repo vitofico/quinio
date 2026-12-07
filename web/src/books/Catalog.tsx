@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { InsightPanel } from '../discovery/Insights'
 import { catalogInsightIdentity } from '../discovery/api'
 import './catalog.css'
-import { makeCatalogClient, type OpdsFeed, type OpdsPublication, type OpdsSearch } from './opds'
+import { catalogLanguageFilter } from './catalogFilters'
+import { makeCatalogClient, type OpdsFacet, type OpdsFeed, type OpdsPublication, type OpdsSearch } from './opds'
 
 type Client = ReturnType<typeof makeCatalogClient>
 type Request = (url: string, init?: RequestInit) => Promise<Response>
@@ -15,6 +16,7 @@ export interface CatalogProps {
   onAcquire: (blob: Blob, publication: OpdsPublication, cover?: Blob) => Promise<string | void>
   onImport?: () => void
   t?: (key: string) => string
+  locale?: string
   apiRequest?: Request
   aiAvailable?: boolean
   catalogAuthenticated?: boolean
@@ -55,7 +57,7 @@ function Cover({ client, publication }: { client: Client; publication: OpdsPubli
 }
 
 export function Catalog({
-  url, authorization, request, onAcquire, onImport, t = key => key, apiRequest, aiAvailable,
+  url, authorization, request, onAcquire, onImport, t = key => key, locale = 'en', apiRequest, aiAvailable,
   catalogAuthenticated, signInCatalog: signIn, signOutCatalog, signInOnError, children, focusHeading,
 }: CatalogProps) {
   const heading = useRef<HTMLHeadingElement>(null)
@@ -72,6 +74,7 @@ export function Catalog({
   const [searchLink, setSearchLink] = useState<OpdsSearch>()
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState('catalog')
+  const languageFilter = feed && catalogLanguageFilter(url, feed.url)
   const [selected, setSelected] = useState<OpdsPublication>()
   const [acquired, setAcquired] = useState<{ href: string; key?: string }>()
   const [error, setError] = useState('')
@@ -95,6 +98,8 @@ export function Catalog({
         : await active.search(destination.search, destination.query, operation.signal)
       if (operation.signal.aborted) return
       setFeed(result)
+      const language = catalogLanguageFilter(url, result.url)
+      if (language) setQuery(language.terms)
       setTrail(history)
       // A catalog home that only lists categories still shows its newest books.
       if (!history.length && !result.publications.length && result.latest) {
@@ -146,13 +151,18 @@ export function Catalog({
     if (!prior) return
     setSelected(undefined)
     setFeed(prior)
+    const language = catalogLanguageFilter(url, prior.url)
+    if (language) setQuery(language.terms)
     setTrail(trail.slice(0, -1))
     setError('')
   }
 
   function search(event: FormEvent) {
     event.preventDefault()
-    if (client && feed && searchLink && query.trim()) {
+    if (!client || !feed || !query.trim()) return
+    if (languageFilter) {
+      navigate(languageFilter.destination(languageFilter.code, query))
+    } else if (searchLink) {
       void load(client, { search: searchLink, query: query.trim() }, [...trail, feed])
     }
   }
@@ -212,6 +222,14 @@ export function Catalog({
   if (sort === 'author') publications.sort((a, b) =>
     (a.authors[0] ?? '').localeCompare(b.authors[0] ?? '') || a.title.localeCompare(b.title))
 
+  const facetGroups = new Map<string | null, OpdsFacet[]>()
+  for (const facet of feed?.facets ?? []) {
+    const group = facetGroups.get(facet.group)
+    if (group) group.push(facet)
+    else facetGroups.set(facet.group, [facet])
+  }
+  const filtersDisabled = loading || downloading
+
   return <section className="catalog">
     <header className="catalog-header">
       <h1 ref={heading} tabIndex={-1}>{feed?.title || t('Catalog')}</h1>
@@ -237,11 +255,17 @@ export function Catalog({
     {loading && <p role="status">{t('Loading catalog…')}</p>}
     {!loading && error && !needsSignIn && !feed && client &&
       <button type="button" onClick={() => void load(client, { href: url }, [])}>{t('Retry')}</button>}
-    {searchLink && <form className="catalog-actions catalog-search" onSubmit={search}>
+    {(searchLink || languageFilter) && <form className="catalog-actions catalog-search" onSubmit={search}>
       <input type="search" aria-label={t('Search catalog')} placeholder={t('Search catalog')} value={query}
         onChange={event => setQuery(event.target.value)} />
       <button type="submit" disabled={loading || downloading || !query.trim()}>{t('Search')}</button>
     </form>}
+    {!selected && (languageFilter || facetGroups.size > 0) && <div className="catalog-actions">
+      {languageFilter && <FacetSelect label={t('Language')} options={languageFilter.options(locale, t('All languages'))}
+        placeholder={t('Choose a filter')} disabled={filtersDisabled} onSelect={navigate} />}
+      {[...facetGroups].map(([group, options]) => <FacetSelect key={group ?? ''} label={group ?? t('Filters')}
+        placeholder={t('Choose a filter')} options={options} disabled={filtersDisabled} onSelect={navigate} />)}
+    </div>}
     {client && selected && <article className="catalog-details" aria-label={selected.title}>
       <Cover client={client} publication={selected} />
       <div className="catalog-summary">
@@ -295,6 +319,21 @@ export function Catalog({
       </nav>}
     </>}
   </section>
+}
+
+function FacetSelect({ label, options, placeholder, disabled, onSelect }: {
+  label: string
+  options: OpdsFacet[]
+  placeholder: string
+  disabled: boolean
+  onSelect: (href: string) => void
+}) {
+  const active = options.findIndex(option => option.active)
+  return <label>{label} <select value={active === -1 ? '' : String(active)} disabled={disabled}
+    onChange={event => onSelect(options[Number(event.target.value)].href)}>
+    {active === -1 && <option value="" disabled>{placeholder}</option>}
+    {options.map((option, index) => <option key={option.href + option.title} value={index}>{option.title}</option>)}
+  </select></label>
 }
 
 export default Catalog

@@ -340,6 +340,9 @@ const labels: Record<string, [string, string, string, string]> = {
   ],
   Appearance: ['Aspecto', 'Aspetto', 'Apparence', 'Darstellung'],
   Language: ['Idioma', 'Lingua', 'Langue', 'Sprache'],
+  'All languages': ['Todos los idiomas', 'Tutte le lingue', 'Toutes les langues', 'Alle Sprachen'],
+  'Choose a filter': ['Elige un filtro', 'Scegli un filtro', 'Choisir un filtre', 'Filter auswählen'],
+  Filters: ['Filtros', 'Filtri', 'Filtres', 'Filter'],
   System: ['Sistema', 'Sistema', 'Système', 'System'],
   Artwork: ['Ilustración', 'Illustrazione', 'Illustration', 'Illustration'],
   'Catalog URL': [

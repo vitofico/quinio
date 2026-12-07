@@ -25,6 +25,7 @@ data class OpenCatalog(
     val home: String,
     /** One line per app language; English is always there. */
     val descriptions: Map<String, String>,
+    val languageFilters: List<String> = emptyList(),
 ) {
     fun description(language: String): String = descriptions[language] ?: descriptions.getValue("en")
 }
@@ -44,6 +45,7 @@ object OpenCatalogs {
                 name = text("name"),
                 url = text("url"),
                 search = item["search"]?.jsonPrimitive?.content,
+                languageFilters = item["language_filters"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content },
                 languages = item.getValue("languages").jsonArray.map { it.jsonPrimitive.content },
                 offers = text("offers"),
                 home = text("home"),

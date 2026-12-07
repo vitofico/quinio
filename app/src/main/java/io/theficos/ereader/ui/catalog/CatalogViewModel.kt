@@ -61,6 +61,7 @@ class CatalogViewModel(
     private val pullCatalogs: suspend () -> Unit = {},
     /** Found and tidied details by library book id; only their covers show here. */
     private val shownDetails: Flow<Map<Long, BookDetails>> = flowOf(emptyMap()),
+    private val openCatalogs: List<OpenCatalog> = emptyList(),
 ) : ViewModel() {
 
     /** Every saved catalog, for the switcher. */
@@ -186,9 +187,18 @@ class CatalogViewModel(
         _state.value = CatalogUiState.Error(describeFailure(t, fallback), url, backStack.isNotEmpty())
     }
 
+    internal fun languageFilter(feedUrl: String): CatalogLanguageFilter? =
+        credentialStore.catalogAccount()?.baseUrl?.let { openCatalogs.languageFilter(it, feedUrl) }
+
     fun search(query: String) {
         val current = _state.value as? CatalogUiState.Loaded ?: return
-        search(current, query, retainParent = true)
+        if (query.isBlank()) return
+        val filter = languageFilter(current.url)
+        if (filter != null) {
+            load(filter.destination(filter.selected, query))
+        } else {
+            search(current, query, retainParent = true)
+        }
     }
 
     private fun search(current: CatalogUiState.Loaded, query: String, retainParent: Boolean) {

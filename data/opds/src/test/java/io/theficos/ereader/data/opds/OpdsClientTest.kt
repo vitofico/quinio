@@ -89,6 +89,29 @@ class OpdsClientTest {
         assertThat(feed.navigation[0].href).endsWith("/opds/new")
     }
 
+    @Test fun `feed level facets and page links resolve with the feed base`() = runTest {
+        val root = resource("/opds/catalog-feed.xml")
+            .replaceFirst("<feed ", """<feed xml:base="/books/" """)
+            .replaceFirst("<entry>", """
+                <link rel="http://opds-spec.org/facet" title="Italian" href="list?lang=it"
+                      opds:facetGroup="Language" opds:activeFacet="true"/>
+                <link rel="http://opds-spec.org/facet" title="French" href="list?lang=fr" opds:facetGroup="Language"/>
+                <link rel="next" xml:base="list" href="?lang=it&amp;page=2"/>
+                <entry>
+                    <link rel="http://opds-spec.org/facet" title="Ignore entry facet" href="elsewhere"/>
+            """.trimIndent())
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(req: RecordedRequest): MockResponse =
+                MockResponse().setHeader("Content-Type", "application/atom+xml").setBody(root)
+        }
+        val feed = client.fetch(server.url("/opds/new").toString())
+        assertThat(feed.facets).containsExactly(
+            OpdsFacet("Italian", server.url("/books/list?lang=it").toString(), "Language", true),
+            OpdsFacet("French", server.url("/books/list?lang=fr").toString(), "Language", false),
+        ).inOrder()
+        assertThat(feed.nextHref).isEqualTo(server.url("/books/list?lang=it&page=2").toString())
+    }
+
     @Test fun `fetch acquisition feed returns publications with epub links`() = runTest {
         val feed = client.fetch(server.url("/opds/new").toString())
         assertThat(feed.publications).hasSize(1)

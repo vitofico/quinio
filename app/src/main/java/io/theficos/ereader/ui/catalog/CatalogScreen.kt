@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sort
@@ -62,6 +63,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -69,6 +71,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.theficos.ereader.auth.SavedCatalog
 import io.theficos.ereader.data.ai.BookDetails
+import io.theficos.ereader.data.opds.OpdsFacet
 import io.theficos.ereader.data.opds.OpdsPublication
 import io.theficos.ereader.ui.bookdetail.coverNote
 import io.theficos.ereader.ui.bookdetail.withNote
@@ -80,6 +83,8 @@ import io.theficos.ereader.ui.components.QuireCard
 import io.theficos.ereader.ui.settings.CatalogsViewModel
 import io.theficos.ereader.ui.components.QuireLoading
 import io.theficos.quire.R
+import java.text.Collator
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -137,6 +142,7 @@ fun CatalogScreen(
                             downloadedUrls = downloadedUrls,
                             storedCovers = storedCovers,
                             sort = sort,
+                            languageFilter = viewModel.languageFilter(s.url),
                             onSort = viewModel::setSort,
                             onNavigate = viewModel::load,
                             onBack = viewModel::back,
@@ -237,6 +243,7 @@ private fun Loaded(
     downloadedUrls: Set<String>,
     storedCovers: Map<String, BookDetails>,
     sort: CatalogSort,
+    languageFilter: CatalogLanguageFilter?,
     onSort: (CatalogSort) -> Unit,
     onNavigate: (String) -> Unit,
     onBack: () -> Unit,
@@ -262,9 +269,14 @@ private fun Loaded(
                 onBack = onBack,
             )
         }
-        if (state.feed.searchLink != null) {
+        if (state.feed.searchLink != null || languageFilter != null) {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                SearchField(onSearch = onSearch)
+                SearchField(onSearch = onSearch, initialQuery = languageFilter?.terms.orEmpty())
+            }
+        }
+        if (state.feed.facets.isNotEmpty() || languageFilter != null) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                CatalogFilters(state.feed.facets, languageFilter, onNavigate)
             }
         }
         if (state.error != null) {
@@ -372,8 +384,86 @@ private fun Loaded(
                 }
             }
         }
+        if (publications.isEmpty() && state.feed.navigation.isEmpty() &&
+            (languageFilter?.selected != null || state.feed.facets.any { it.active })
+        ) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Text(stringResource(R.string.catalog_no_matching_books))
+            }
+        }
+        if (state.feed.previousHref != null || state.feed.nextHref != null) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Row(modifier = Modifier.padding(bottom = 64.dp)) {
+                    state.feed.previousHref?.let { href ->
+                        TextButton(onClick = { onNavigate(href) }) { Text(stringResource(R.string.catalog_previous_page)) }
+                    }
+                    state.feed.nextHref?.let { href ->
+                        TextButton(onClick = { onNavigate(href) }) { Text(stringResource(R.string.catalog_next_page)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CatalogFilters(
+    facets: List<OpdsFacet>,
+    languageFilter: CatalogLanguageFilter?,
+    onNavigate: (String) -> Unit,
+) {
+    val groups = facets.groupBy { it.group }
+    val locale = LocalConfiguration.current.locales[0]
+    val languageLabel = stringResource(R.string.common_language)
+    val allLanguages = stringResource(R.string.catalog_all_languages)
+    val languages = languageFilter?.let { filter ->
+        val collator = Collator.getInstance(locale)
+        filter.languages.map { code ->
+            OpdsFacet(
+                title = Locale.forLanguageTag(code).getDisplayLanguage(locale).replaceFirstChar { it.titlecase(locale) },
+                href = filter.destination(code),
+                group = null,
+                active = code == filter.selected,
+            )
+        }.sortedWith { first, second -> collator.compare(first.title, second.title) }
+            .let { listOf(OpdsFacet(allLanguages, filter.destination(null), null, filter.selected == null)) + it }
     }
 
+    Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        languages?.let { CatalogFilterMenu(languageLabel, it, onNavigate) }
+        groups.forEach { (group, options) ->
+            CatalogFilterMenu(group ?: stringResource(R.string.catalog_filters), options, onNavigate)
+        }
+    }
+}
+
+@Composable
+private fun CatalogFilterMenu(label: String, options: List<OpdsFacet>, onNavigate: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val selected = options.firstOrNull { it.active }
+    Box {
+        FilterChip(
+            selected = selected != null,
+            onClick = { expanded = true },
+            label = { Text(selected?.title ?: label) },
+            leadingIcon = { Icon(Icons.Filled.FilterList, contentDescription = label, modifier = Modifier.size(FilterChipDefaults.IconSize)) },
+        )
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(option.title) },
+                    leadingIcon = if (option.active) { { Icon(Icons.Filled.Check, contentDescription = null) } } else null,
+                    onClick = {
+                        expanded = false
+                        if (!option.active) onNavigate(option.href)
+                    },
+                )
+            }
+        }
+    }
 }
 
 private val catalogSortLabels: List<Pair<CatalogSort, Int>> = listOf(
@@ -451,8 +541,8 @@ private fun Header(
 }
 
 @Composable
-private fun SearchField(onSearch: (String) -> Unit) {
-    var query by rememberSaveable { mutableStateOf("") }
+private fun SearchField(onSearch: (String) -> Unit, initialQuery: String) {
+    var query by rememberSaveable(initialQuery) { mutableStateOf(initialQuery) }
     OutlinedTextField(
         value = query,
         onValueChange = { query = it },

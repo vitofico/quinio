@@ -5,6 +5,7 @@
       "name": "Project Gutenberg",
       "url": "https://www.gutenberg.org/ebooks.opds/",
       "search": "https://www.gutenberg.org/ebooks/search.opds/?query={searchTerms}",
+      "language_filters": ["ca", "zh", "da", "nl", "en", "eo", "fi", "fr", "de", "el", "hu", "it", "la", "pl", "pt", "es", "sv", "tl"],
       "languages": ["en"],
       "offers": "public_domain_us",
       "home": "https://www.gutenberg.org/",
