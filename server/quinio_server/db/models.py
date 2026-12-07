@@ -30,6 +30,17 @@ class Base(DeclarativeBase):
     pass
 
 
+class CoverSelection(Base):
+    __tablename__ = "cover_selections"
+
+    user_id: Mapped[str] = mapped_column(String, primary_key=True)
+    content_hash: Mapped[str] = mapped_column(String(256), primary_key=True)
+    cover_url: Mapped[str | None] = mapped_column(String(512))
+    follow_painting: Mapped[bool]
+    changed_at: Mapped[int] = mapped_column(BigInteger)
+    mutation_id: Mapped[UUID] = mapped_column(Uuid)
+
+
 class ReadingActivity(Base):
     __tablename__ = "reading_activity"
 

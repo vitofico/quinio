@@ -450,6 +450,8 @@ describe('stored details', () => {
     expect(await (await replica.getFoundCover('bare'))?.text()).toBe('png')
     expect(withDetails(bare)).toMatchObject({ title: 'Dune', authors: ['Frank Herbert'], description: 'A desert planet.', cover: undefined })
     expect(foundCover(bare)).toBe(record.cover_url)
+    expect(foundCover({ ...bare, sharedCover: null })).toBeUndefined()
+    expect(foundCover({ ...own, sharedCover: record.cover_url })).toBe(record.cover_url)
     expect(foundCover(own)).toBeUndefined()
     expect(foundCover({ ...bare, details: { ...record, original: true } })).toBeUndefined()
     expect(withDetails({ ...bare, details: { ...record, original: true } })).toMatchObject({ title: 'dune_(retail)' })
@@ -500,6 +502,7 @@ describe('improving details on request', () => {
 
   it('a chosen cover replaces the book\'s own until the reader picks the original, and later lookups ask for it again', async () => {
     const store = memoryStore()
+    const save = vi.spyOn(store, 'setDetails')
     const bodies: { path: string; body: Record<string, unknown> }[] = []
     const request = vi.fn(async (path: string, init?: RequestInit) => {
       if (init?.body) bodies.push({ path, body: JSON.parse(String(init.body)) })
@@ -514,6 +517,7 @@ describe('improving details on request', () => {
     const details = (await proposal.apply(['title'], 'draw', drawn))!
     expect(details).toMatchObject({ cover_choice: 'draw', cover_url: drawnUrl, answer: { cover: { source: 'generated' }, origins: { cover: 'ai' } } })
     expect(await store.covers.get('hash-2')?.text()).toBe('png')
+    expect(save).toHaveBeenLastCalledWith('hash-2', details, drawn.image, { url: drawnUrl, followPainting: false })
     const book = { ...complete, details }
     expect(foundCover(book)).toBe(drawnUrl)
     expect(foundCover({ ...book, details: { ...details, original: true } })).toBeUndefined()

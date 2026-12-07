@@ -16,27 +16,38 @@ export function findProgress(book: ShelfBook, rows: Progress[]) {
 const tint = (title: string) =>
   `hsl(${[...title].reduce((sum, char) => sum + char.charCodeAt(0), 0) * 47 % 360} 24% 33%)`
 /** Reads the found or drawn cover kept for a book. */
-export type LoadCover = (key: string) => Promise<Blob | undefined>
+export type LoadCover = (key: string, shared?: string) => Promise<Blob | undefined>
 export function Cover({ book, load }: { book: ShelfBook; load?: LoadCover }) {
   const [url, setUrl] = useState('')
   const found = load && foundCover(book)
   useEffect(() => {
-    let source = '', live = true
+    let source = '', live = true, loaded = false
     const show = (blob?: Blob) => {
       if (!live || !blob) return
+      if (source) URL.revokeObjectURL(source)
       source = URL.createObjectURL(blob)
       setUrl(source)
     }
     setUrl('')
     const own = book.cover instanceof Blob ? book.cover : undefined
     // A cover the reader chose replaces the book's own; without its image the own one shows.
-    if (found) load(book.key).then((blob) => show(blob ?? own), () => show(own))
-    else show(own)
+    const refresh = () => {
+      if (!found || loaded) return
+      load(book.key, book.sharedCover ?? undefined).then((blob) => {
+        loaded = !!blob
+        show(blob ?? own)
+      }, () => show(own))
+    }
+    if (found) {
+      refresh()
+      window.addEventListener('online', refresh)
+    } else show(own)
     return () => {
       live = false
+      window.removeEventListener('online', refresh)
       if (source) URL.revokeObjectURL(source)
     }
-  }, [book.cover, book.key, found, load])
+  }, [book.cover, book.key, book.sharedCover, found, load])
   return (
     <span
       className={'cover' + (url ? ' with-image' : '')}
@@ -49,7 +60,7 @@ export function Cover({ book, load }: { book: ShelfBook; load?: LoadCover }) {
 /** A quiet sign that the shelf shows a drawn cover or a title that is not the book's own. */
 function Marks({ book, t }: { book: ShelfBook; t: (s: string) => string }) {
   const label = [
-    foundCover(book) && book.details?.answer?.cover.generated && t('Generated cover'),
+    foundCover(book) && (book.sharedCover !== undefined ? book.sharedCover?.startsWith('/') : book.details?.answer?.cover.generated) && t('Generated cover'),
     originLabel(book, 'title', t),
   ].filter(Boolean).join(', ')
   return label && (

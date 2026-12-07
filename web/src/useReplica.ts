@@ -97,9 +97,15 @@ export function useReplica(
     }
     window.addEventListener('online', run)
     document.addEventListener('visibilitychange', visible)
+    const coverRefresh = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && navigator.onLine) {
+        void replica.syncCovers().catch(() => undefined)
+      }
+    }, 60_000)
     return () => {
       window.removeEventListener('online', run)
       document.removeEventListener('visibilitychange', visible)
+      window.clearInterval(coverRefresh)
     }
   }, [sync, request, replica, report])
   useEffect(() => {

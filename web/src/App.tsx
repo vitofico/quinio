@@ -48,7 +48,7 @@ import { translator, languages } from './language'
 import { catalogInsightIdentity, promotePreview } from './discovery/api'
 import { missingProvider, useAiState } from './discovery/aiState'
 import { useReadingActivitySync } from './discovery/useReadingActivitySync'
-import { bookIdentity, fillDetails } from './details'
+import { bookIdentity, fetchCover, fillDetails } from './details'
 import { TidyDetails } from './TidyDetails'
 import { ConversionList, useConversions } from './Conversions'
 import { isPdf } from './convert'
@@ -442,8 +442,10 @@ function Workspace({
     }
   }, [replica, detailsRequest, snapshot.books, route.view, route.id, catalogChecked])
   const loadCover = useCallback(
-    async (key: string) => replica?.getFoundCover(key),
-    [replica],
+    async (key: string, shared?: string) => shared && active.request
+      ? replica?.getSharedCover(key, shared, (url, signal) => fetchCover(active.request!, url, signal))
+      : shared ? undefined : replica?.getFoundCover(key),
+    [replica, active.request],
   )
   const passages = snapshot.highlights.filter((h) => !h.deleted_at)
   useEffect(() => {

@@ -527,6 +527,7 @@ def create_app() -> FastAPI:
         # is on. The `library_items` migration lives on the `progress` alembic
         # branch, so the gate must match for the table to exist.
         from quinio_server.api.agent_highlights import router as agent_highlights_router
+        from quinio_server.api.cover_selections import router as cover_selections_router
         from quinio_server.api.highlights import router as highlights_router
         from quinio_server.api.library import router as library_router
         from quinio_server.api.progress import router as progress_router
@@ -537,6 +538,7 @@ def create_app() -> FastAPI:
         app.include_router(highlights_router, prefix="/sync/v1")
         app.include_router(library_router, prefix="/library/v1")
         app.include_router(reading_activity_router, prefix="/library/v1")
+        app.include_router(cover_selections_router, prefix="/library/v1")
         app.include_router(agent_highlights_router)
         mount_highlight_mcp(app, settings, session_factory)
 

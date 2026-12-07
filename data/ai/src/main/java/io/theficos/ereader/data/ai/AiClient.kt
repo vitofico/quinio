@@ -175,6 +175,15 @@ class AiClient(
     suspend fun tidyDetails(body: DetailsLookupBody): DetailsResponse =
         post("/details/v1/tidy", body, client = longCallHttp(generationTimeoutS))
 
+    internal suspend fun getCoverSelections(after: String?): CoverSelectionPage {
+        val url = ("${resolveBaseUrl()}/library/v1/covers").toHttpUrl().newBuilder()
+            .apply { after?.let { addQueryParameter("after", it) } }.build()
+        return execute(Request.Builder().url(url).get())
+    }
+
+    internal suspend fun setCoverSelection(edit: CoverSelection) =
+        postUnit("/library/v1/covers", CoverSelectionUpload(listOf(edit)))
+
     /**
      * The image behind a generated cover's [path], the server path a details answer gives
      * (`/details/v1/covers/{key}?v={etag}`). Refuses any other path, so the account's login

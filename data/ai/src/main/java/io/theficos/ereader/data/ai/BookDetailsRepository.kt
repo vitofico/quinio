@@ -30,6 +30,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -49,7 +51,11 @@ data class BookDetails(
     /** Local copy of the found or generated cover; null when the book shows its own, or none was fetched. */
     val coverPath: String?,
     val useOriginal: Boolean,
-)
+    /** A shared selection or reset takes precedence over this device's cover. */
+    val hasSharedCover: Boolean = false,
+) {
+    val hasSelectedCover: Boolean get() = hasSharedCover && response.cover.url != null
+}
 
 /**
  * A tidy waiting for the reader to accept or reject what it proposes, ended by
@@ -104,6 +110,7 @@ class BookDetailsRepository(
     private val json: Json = Json { ignoreUnknownKeys = true; encodeDefaults = true },
     private val clock: () -> Long = System::currentTimeMillis,
     private val sleep: suspend (Long) -> Unit = { delay(it) },
+    private val coverSync: BookCoverSync? = null,
 ) {
     /** Redirects are followed by hand, so every hop is checked against the cover hosts. */
     private val coverHttp = openLibraryHttp.newBuilder().followRedirects(false).followSslRedirects(false).build()
@@ -139,14 +146,63 @@ class BookDetailsRepository(
      * The stored answers, while the setting is on and the reader has not opted out of AI. An
      * opt-in not known yet (offline, say) keeps them showing.
      */
-    private val showable: Flow<Map<Long, BookDetails>> =
+    private val localDetails: Flow<Map<Long, BookDetails>> =
         combine(stored, showTidied, ai.preferences) { all, on, preferences ->
             if (on && preferences?.aiEnabled != false) all else emptyMap()
         }
 
+    private val shared = combine(
+        owner, coverSync?.selections ?: flowOf(null), documents.observeLibrary().distinctUntilChanged(), ai.preferences,
+    ) { who, snapshot, docs, preferences ->
+        val selections = snapshot?.takeIf { it.owner == who && preferences?.aiEnabled != false }?.items.orEmpty()
+        docs.mapNotNull { doc -> selections[doc.identity.contentHash]?.let { doc to it } }.toMap() to snapshot?.refresh
+    }.stateIn(scope, SharingStarted.Eagerly, emptyMap<Document, CoverSelection>() to null)
+    private val sharedFiles = MutableStateFlow<Map<Long, Pair<String, String>>>(emptyMap())
+
+    private val showable = combine(localDetails, shared, sharedFiles) { local, (selections, _), files ->
+        local + selections.map { (doc, selection) ->
+            val saved = local[doc.id]
+            val previous = saved?.response ?: DetailsResponse(
+                key = "", book = DetailsBook(title = doc.title), tidy = "not_needed", accepted = emptyList(),
+            )
+            val cover = selection.asDetailsCover()
+            val path = selection.url?.let { url ->
+                files[doc.id]?.takeIf { it.first == url }?.second
+                    ?: saved?.coverPath?.takeIf { previous.cover.url == url }
+            }
+            doc.id to BookDetails(previous.copy(cover = cover), path, saved?.useOriginal ?: false, hasSharedCover = true)
+        }
+    }
+
+    /** Downloads just the selected images. A reset is visible immediately, even while other books are loading. */
+    suspend fun followSharedCovers() {
+        shared.collectLatest { (selections, _) ->
+            sharedFiles.value = sharedFiles.value.filter { (id, file) ->
+                selections.any { (doc, selection) -> doc.id == id && selection.url == file.first }
+            }
+            for ((doc, selection) in selections) {
+                val url = selection.url ?: continue
+                try {
+                    val path = coverImage(doc, selection.asDetailsCover(), chosen = true) ?: continue
+                    sharedFiles.value = sharedFiles.value + (doc.id to (url to path))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.d(TAG, "Selected cover will be fetched again", e)
+                }
+            }
+        }
+    }
+
+    private fun CoverSelection.asDetailsCover(): DetailsCover {
+        val link = url ?: return DetailsCover()
+        val generated = link.startsWith("/details/v1/covers/")
+        return DetailsCover(source = if (generated) "generated" else ORIGIN_OPEN_LIBRARY, url = link, generated = generated)
+    }
+
     /** The answers the shelves show, by book id: [showable], less those whose reader chose the original. */
     val shown: StateFlow<Map<Long, BookDetails>> = showable
-        .map { all -> all.filterValues { !it.useOriginal } }
+        .map { all -> all.filterValues { !it.useOriginal || it.hasSelectedCover } }
         .flowOn(Dispatchers.Default)
         .stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
@@ -157,8 +213,18 @@ class BookDetailsRepository(
     fun observe(documentId: Long): Flow<BookDetails?> = showable.map { it[documentId] }.distinctUntilChanged()
 
     /** Ordered against the other writes, which copy the row whole, so none of them puts back the old choice. */
-    suspend fun setUseOriginal(documentId: Long, useOriginal: Boolean) =
-        storeMutex.withLock { dao.setUseOriginal(documentId, useOriginal) }
+    suspend fun setUseOriginal(documentId: Long, useOriginal: Boolean) {
+        scope.async {
+            val who = owner.first()
+            val book = if (useOriginal && coverSync != null && who != null) {
+                documents.findById(documentId)?.identity?.contentHash
+            } else null
+            storeMutex.withLock {
+                dao.setUseOriginal(documentId, useOriginal)
+                if (who != null && book != null && owner.first() == who) coverSync?.select(who, book, null)
+            }
+        }.await()
+    }
 
     /**
      * "Improve details": always tidies, at the cost of one generation unless the shared record
@@ -224,6 +290,7 @@ class BookDetailsRepository(
         val id = proposal.document.id
         if (!proposal.open.get() || tidiesOf(id) != proposal.turn) return null.also { endPreview(proposal) }
         val originalBefore = dao.find(id)?.useOriginal == true
+        val who = if (coverSync != null) owner.first() else null
         val doc = proposal.document
         val previous = proposal.previous
         var chosen = cover ?: previous?.let { CoverPreview(it.response, it.coverPath) }
@@ -268,6 +335,18 @@ class BookDetailsRepository(
             // Applying shows the found details, unless the reader chose the original while Apply ran: that came later.
             val useOriginal = current?.useOriginal == true && !originalBefore
             save(BookDetailsEntity(id, encode(response), coverPath, useOriginal, retryAt))
+            val url = response.cover.url
+            val book = doc.identity.contentHash
+            // With no original image, the preview's default option is "Find a cover".
+            val foundForUncoveredBook = doc.coverPath == null && shared.value.first.none { (book, selection) ->
+                book.id == id && selection.url != null
+            }
+            if (who != null && book != null && url != null && cover != null &&
+                (coverChoice != null || foundForUncoveredBook) && !useOriginal && owner.first() == who
+            ) {
+                val painted = coverChoice == COVER_PAINT && (response.cover.painting || response.cover.painted)
+                coverSync?.select(who, book, url, followPainting = painted)
+            }
             // A replaced cover is left for the sweep, so a shelf still holding its path can draw it meanwhile.
             current?.coverPath?.takeIf { it != coverPath }?.let { File(it).setLastModified(clock()) }
             useOriginal
@@ -381,7 +460,9 @@ class BookDetailsRepository(
         if (!mayRunAutomatically()) return null
         if (clock() < pausedUntil) return pausedUntil
         val rows = dao.all().associateBy { it.documentId }
-        sweepCovers(rows.values.mapNotNullTo(HashSet()) { it.coverPath })
+        val live = rows.values.mapNotNullTo(HashSet()) { it.coverPath }
+        sharedFiles.value.values.mapTo(live) { it.second }
+        sweepCovers(live)
         var due: Long? = null
         val painting = rows.values.filter { it.awaitsPainting() }.mapTo(HashSet()) { it.documentId }
         val library = documents.observeLibrary().first().sortedByDescending { it.id in painting }
@@ -569,16 +650,20 @@ class BookDetailsRepository(
      * unchanged address reuses the file. Throws when the image cannot be fetched or kept.
      */
     private suspend fun coverImage(doc: Document, response: DetailsResponse, chosen: Boolean): String? {
-        val url = response.cover.url
+        return coverImage(doc, response.cover, chosen)
+    }
+
+    private suspend fun coverImage(doc: Document, cover: DetailsCover, chosen: Boolean): String? {
+        val url = cover.url
         if ((doc.coverPath != null && !chosen) || url == null) return null
-        if (!response.cover.generated && response.cover.source != ORIGIN_OPEN_LIBRARY) return null
+        if (!cover.generated && cover.source != ORIGIN_OPEN_LIBRARY) return null
         val target = File(coversDir, "$COVER_PREFIX${doc.id}-${sha256(url).take(16)}.cover")
         if (target.isFile) return target.absolutePath
-        val bytes = if (response.cover.generated) client.detailsCover(url) else openLibraryCover(url)
+        val bytes = if (cover.generated) client.detailsCover(url) else openLibraryCover(url)
         return withContext(Dispatchers.IO) {
-            val part = File(coversDir, "${target.name}.part")
+            coversDir.mkdirs()
+            val part = File.createTempFile(target.name, ".part", coversDir)
             try {
-                coversDir.mkdirs()
                 part.writeBytes(bytes)
                 if (!part.renameTo(target)) throw IOException("couldn't keep the cover")
                 target.absolutePath
@@ -713,7 +798,9 @@ internal fun looksLikeFileName(title: String): Boolean {
  * the found cover when it has none of its own or the reader chose it.
  */
 fun Document.shownWith(details: BookDetails?): Document {
-    val book = details?.response?.book ?: return this
+    if (details == null) return this
+    if (details.useOriginal) return copy(coverPath = if (details.showsCover(this)) details.coverPath else coverPath)
+    val book = details.response.book
     val series = details.shows(FIELD_SERIES, this) && book.seriesName != null
     return copy(
         title = if (details.shows(FIELD_TITLE, this)) book.title else title,
@@ -743,7 +830,7 @@ fun BookDetails.shows(group: String, doc: Document): Boolean {
 
 /** Whether the found or drawn cover shows for [doc]: it has none of its own, or the reader chose another. */
 fun BookDetails.showsCover(doc: Document): Boolean =
-    coverPath != null && (doc.coverPath == null || response.coverChoice != null)
+    coverPath != null && (hasSelectedCover || (!useOriginal && (doc.coverPath == null || response.coverChoice != null)))
 
 private fun sha256(value: String): String =
     MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }

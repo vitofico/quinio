@@ -76,7 +76,7 @@ data class DetailsUiState(
     val outcome: List<UiText> = emptyList(),
 ) {
     /** The found details in use, or null when the book shows its own. */
-    val shown: BookDetails? get() = stored?.takeUnless { it.useOriginal }
+    val shown: BookDetails? get() = stored?.takeUnless { it.useOriginal && !it.hasSelectedCover }
 }
 
 /** One field a tidy would change, as the book shows it now and as proposed. */
@@ -249,7 +249,7 @@ class BookDetailViewModel(
                 listOfNotNull(COVER_KEEP, COVER_FIND.takeIf { own }, COVER_DRAW, COVER_PAINT.takeIf { config?.coverPaintingSupported == true })
             }
             // The reader's last choice, while this server still offers it; without a cover of its own, "keep" already finds one.
-            val last = stored?.response?.coverChoice?.takeIf { choices } ?: COVER_KEEP
+            val last = stored?.response?.coverChoice?.takeIf { choices && !stored.hasSharedCover } ?: COVER_KEEP
             val choice = when {
                 last == COVER_PAINT && COVER_PAINT !in options -> COVER_DRAW
                 last == COVER_FIND && !own -> COVER_KEEP
@@ -412,7 +412,7 @@ private fun String.collapse() = trim().replace(Regex("\\s+"), " ")
 
 /** The cover [doc] shows now with [stored]: the found one's address, "own" or "none". */
 private fun shownCover(doc: Document, stored: BookDetails?): String =
-    stored?.takeUnless { it.useOriginal }?.takeIf { it.showsCover(doc) }?.response?.cover?.url
+    stored?.takeIf { it.showsCover(doc) }?.response?.cover?.url
         ?: if (doc.coverPath != null) "own" else "none"
 
 /** The cover a tidy's answer would show, said as [shownCover] says it. */
@@ -421,7 +421,7 @@ private fun proposedCover(doc: Document, cover: DetailsCover): String =
 
 /** The cover [doc] shows with [details]: the found one's local copy, else the book's own, else none. */
 private fun coverNow(doc: Document, details: BookDetails?): String? =
-    details?.takeUnless { it.useOriginal }?.takeIf { it.showsCover(doc) }?.coverPath ?: doc.coverPath
+    details?.takeIf { it.showsCover(doc) }?.coverPath ?: doc.coverPath
 
 /** The changed fields, as a sentence lists them: "title and series". */
 private fun fieldList(fields: List<String>): UiText {

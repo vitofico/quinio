@@ -126,12 +126,24 @@ export type CoverChoice = 'keep' | 'find' | 'draw' | 'paint'
 /** The improvements a reader accepts or rejects one by one. */
 export type TidiedField = 'title' | 'authors' | 'series' | 'description'
 
+export type CoverSelection = {
+  content_hash: string
+  cover_url: string | null
+  follow_painting: boolean
+  changed_at: number
+  mutation_id: string
+}
+
+export type CoverEdit = { url: string | null; followPainting?: boolean }
+
 export interface ShelfBook extends LocalBook {
   hasDownload: boolean
   synced: boolean
   localOnly: boolean
   editionConflict?: boolean
   details?: BookDetails
+  /** Undefined before any shared choice, null after choosing Original. */
+  sharedCover?: string | null
 }
 
 export interface ReplicaSnapshot {
