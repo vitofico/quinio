@@ -35,6 +35,7 @@ import io.theficos.ereader.data.local.db.ProgressDao
 import io.theficos.ereader.data.opds.BookDownloader
 import io.theficos.ereader.data.opds.CatalogSyncClient
 import io.theficos.ereader.data.opds.CatalogSyncRepository
+import io.theficos.ereader.data.opds.GutenbergFallback
 import io.theficos.ereader.data.opds.OpdsClient
 import io.theficos.ereader.data.opds.OpdsHttpClient
 import io.theficos.ereader.data.opds.OpenLibraryClient
@@ -157,9 +158,11 @@ class AppContainer internal constructor(context: Context, private val db: EReade
     val credentialStore: CalibreCredentialStore = CalibreCredentialStore(appContext)
 
     val opdsHttp = OpdsHttpClient(credentialStore)
+    val gutenbergFallback = GutenbergFallback(File(appContext.cacheDir, "gutenberg/pg_catalog.csv"))
     val opdsClient: OpdsClient = OpdsClient(
         opdsHttp.okHttp,
         searchFallbacks = { openCatalogs.mapNotNull { it.search } },
+        gutenbergFallback = gutenbergFallback,
     )
     val booksDir: File = File(appContext.filesDir, "books")
     val bookDownloader: BookDownloader = BookDownloader(

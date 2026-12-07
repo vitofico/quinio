@@ -2,6 +2,7 @@ package io.theficos.ereader.ui.onboarding
 
 import io.theficos.ereader.auth.AccountCredentials
 import io.theficos.ereader.data.opds.CatalogFailure
+import io.theficos.ereader.data.opds.GutenbergFallback
 import io.theficos.ereader.data.opds.ProbeError
 import io.theficos.ereader.data.opds.ServerProbe
 import io.theficos.ereader.data.opds.ServerProbeResult
@@ -18,6 +19,7 @@ import java.net.ConnectException
 import java.net.UnknownHostException
 import java.util.Base64
 import javax.net.ssl.SSLException
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -32,6 +34,7 @@ import okhttp3.Request
 class CatalogCheck(
     private val probe: ServerProbe = ServerProbe(),
     private val client: OkHttpClient = ConnectServerViewModel.defaultOnboardingClient(),
+    private val gutenbergFallback: GutenbergFallback? = null,
 ) {
     sealed interface Result {
         data class Found(val catalog: AccountCredentials.OpdsOnly) : Result
@@ -40,7 +43,16 @@ class CatalogCheck(
 
     /** Probe [address] and test the catalog it leads to with the optional login. */
     suspend fun check(address: String, username: String?, password: String?): Result =
-        verify(probe.probe(address), username, password)
+        verify(detect(address), username, password)
+
+    /** Gutenberg's known public OPDS URLs can be checked even while discovery is returning 504. */
+    suspend fun detect(address: String): ServerProbeResult {
+        val url = address.trim().toHttpUrlOrNull()
+        if (url != null && gutenbergFallback?.recognises(url) == true) {
+            return ServerProbeResult.GenericOpds(url.toString(), requiresAuth = false)
+        }
+        return probe.probe(address)
+    }
 
     /** Test the catalog a probe found. A Quire server alone is not a catalog. */
     fun verify(found: ServerProbeResult, username: String?, password: String?): Result {
@@ -69,9 +81,12 @@ class CatalogCheck(
             .header("User-Agent", ServerProbe.USER_AGENT)
             .get()
         basic(catalog.username, catalog.password)?.let { builder.header("Authorization", it) }
-        return request(builder.build()) { code, body ->
+        val request = builder.build()
+        return request(request) { code, body ->
             when (code) {
                 200 -> if (isUsableOpdsFeed(body())) null else uiText(R.string.onboarding_that_url_answered_but_it_isn_t)
+                504 -> if (catalog.username == null && gutenbergFallback?.canBrowse(request.url) == true) null
+                else uiText(R.string.onboarding_server_error_try_again_later, code)
                 401 -> if (catalog.username == null) uiText(R.string.onboarding_this_catalog_asked_for_a_username_and)
                 else uiText(R.string.onboarding_the_catalog_rejected_those_credentials)
                 in 500..599 -> uiText(R.string.onboarding_server_error_try_again_later, code)

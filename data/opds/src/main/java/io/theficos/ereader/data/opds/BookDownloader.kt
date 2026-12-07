@@ -4,7 +4,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.File
+import java.io.IOException
 
 class BookDownloader(
     private val okHttp: OkHttpClient,
@@ -17,7 +19,7 @@ class BookDownloader(
         destFileName: String,
         onProgress: (bytesSent: Long, total: Long) -> Unit,
     ): File = withContext(Dispatchers.IO) {
-        val response = okHttp.newCall(Request.Builder().url(url).get().build()).execute()
+        val response = openDownload(url)
         response.use {
             check(it.isSuccessful) { "Download failed ${it.code} for ${redactUrl(url)}" }
             val total = it.body!!.contentLength()
@@ -45,6 +47,22 @@ class BookDownloader(
                 throw t
             }
         }
+    }
+
+    private fun openDownload(url: String): Response {
+        val alternatives = gutenbergMirrorAlternatives(url)
+        if (alternatives.isEmpty()) return okHttp.newCall(Request.Builder().url(url).build()).execute()
+        var lastFailure: IOException? = null
+        for (candidate in listOf(url) + alternatives) {
+            try {
+                val response = okHttp.newCall(Request.Builder().url(candidate).build()).execute()
+                if (response.isSuccessful || candidate == alternatives.last()) return response
+                response.close()
+            } catch (error: IOException) {
+                lastFailure = error
+            }
+        }
+        throw lastFailure ?: IOException("Gutenberg EPUB mirrors unavailable")
     }
 
     /**

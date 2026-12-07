@@ -21,6 +21,7 @@ import re
 import warnings
 from contextlib import AsyncExitStack
 from datetime import timedelta
+from pathlib import Path
 
 import httpx
 from fastapi import Depends, FastAPI
@@ -398,11 +399,13 @@ def create_app() -> FastAPI:
         app.include_router(lifecycle_router)
         from quinio_server.api.catalogs import router as catalogs_router
         from quinio_server.core.catalog_proxy import FetchSlots, LoginBackoff, RateWindow
+        from quinio_server.core.gutenberg import Catalog as GutenbergCatalog
 
         app.include_router(catalogs_router, prefix="/catalogs/v1")
         app.state.catalog_proxy_limit = RateWindow(settings.catalog_proxy_rate_per_min)
         app.state.catalog_proxy_slots = FetchSlots(4, settings.catalog_proxy_max_concurrent)
         app.state.catalog_proxy_backoff = LoginBackoff()
+        app.state.gutenberg_catalog = GutenbergCatalog(Path(settings.gutenberg_cache_file))
         if settings.auth_backend == "transition" and settings.self_migration_enabled:
             from quinio_server.api.calibre_migration import router as migration_router
 

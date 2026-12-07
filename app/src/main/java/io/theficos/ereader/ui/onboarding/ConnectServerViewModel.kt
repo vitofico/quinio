@@ -107,7 +107,7 @@ class ConnectServerViewModel(
         probeJob?.cancel()
         _state.value = UiState.Probing(rawUrl)
         probeJob = viewModelScope.launch {
-            val outcome = withContext(ioDispatcher) { probe.probe(rawUrl) }
+            val outcome = withContext(ioDispatcher) { catalogCheck.detect(rawUrl) }
             _state.value = UiState.Result(outcome)
         }
     }
