@@ -2207,6 +2207,12 @@ characters, and cannot be `default`. Set `key_env` to the name of a separate
 server environment variable holding that provider's key. Never put keys in the
 JSON, the app, or source control. At most 15 additional connections are allowed.
 
+For a router such as Svincolo, use a stable label and set
+`show_upstream_model: true` on the connection to append the alias's current
+target to the picker label. Quinio reads `upstream_model` from the matching
+entry in the router's `/models` catalog. If the catalog is unavailable, the
+picker shows the configured label. Requests continue to use the configured alias.
+
 For example, with a separately supplied `OPENAI_API_KEY`:
 
 ```json
