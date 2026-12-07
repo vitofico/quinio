@@ -2212,6 +2212,8 @@ For a router such as Svincolo, use a stable label and set
 target to the picker label. Quinio reads `upstream_model` from the matching
 entry in the router's `/models` catalog. If the catalog is unavailable, the
 picker shows the configured label. Requests continue to use the configured alias.
+Set `QUINIO_SERVER_AI_DEFAULT_SHOW_UPSTREAM_MODEL=true` to do the same for
+the server default.
 
 For example, with a separately supplied `OPENAI_API_KEY`:
 
