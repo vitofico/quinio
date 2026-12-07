@@ -42,13 +42,13 @@ class AppContainerRestoreTest {
         val container = AppContainer(context, db)
         try {
             MockWebServer().use { server ->
-                // Answered by path: the AI features also ask the server for their config at start.
+                // Keep the restore trace separate from background account startup requests.
                 val answers = java.util.concurrent.ConcurrentHashMap<String, () -> MockResponse>()
                 val asked = java.util.concurrent.CopyOnWriteArrayList<String>()
                 server.dispatcher = object : Dispatcher() {
                     override fun dispatch(request: RecordedRequest): MockResponse {
                         val path = request.requestUrl?.encodedPath.orEmpty()
-                        if (!path.startsWith("/ai/")) asked += path
+                        if (!path.startsWith("/ai/") && path != "/library/v1/covers") asked += path
                         return answers[path]?.invoke() ?: MockResponse().setResponseCode(404)
                     }
                 }
