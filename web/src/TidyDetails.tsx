@@ -51,7 +51,7 @@ export const acceptedOf = (changes: TidiedField[], ticked: Set<TidiedField>) =>
 
 /** The cover choice the preview starts on: the reader's last one, when this server still offers it. */
 export function initialChoice(book: ShelfBook, coverChoice?: boolean, painting?: boolean): CoverChoice {
-  const last = (coverChoice && book.details?.cover_choice) || 'keep'
+  const last = (book.sharedCover === undefined && coverChoice && book.details?.cover_choice) || 'keep'
   if (last === 'paint' && !painting) return 'draw'
   // Without a cover of its own, "keep" already finds one.
   return last === 'find' && !(book.cover instanceof Blob) ? 'keep' : last
@@ -61,6 +61,7 @@ const shownFields = ['title', 'authors', 'series_name', 'series_index', 'descrip
 
 /** Whether the reader sees anything other than the book's own details and cover, so "Use original" would change it. */
 export function differsFromOriginal(book: ShelfBook): boolean {
+  if (book.sharedCover) return true
   if (!book.details?.answer) return false
   const improved = { ...book, details: { ...book.details, original: false } }
   const shown = withDetails(improved)
@@ -91,6 +92,7 @@ export function TidyDetails({ book, store, request, loadCover, coverChoice, pain
   }, [returning])
   const record = book.details
   const changed = differsFromOriginal(book)
+  const showOriginal = !book.sharedCover && record?.original === true
   if (!store || (!request && !changed)) return null
   const improve = () => {
     setSaid(undefined)
@@ -118,12 +120,17 @@ export function TidyDetails({ book, store, request, loadCover, coverChoice, pain
             {t('Improve details')}
           </button>
         )}
-        {record && changed && (
+        {(record || book.sharedCover) && changed && (
           <button
             disabled={busy}
-            onClick={() => void store.setDetails(book.key, { ...record, original: !record.original }).catch(() => undefined)}
+            onClick={() => {
+              const original = !showOriginal
+              void store.setDetails(book.key, { attempted_at: Date.now(), ...record, original },
+                undefined, original && !book.localOnly ? { url: null } : undefined)
+                .catch((cause) => setSaid(translateRequestMessage(t, requestMessage(cause))))
+            }}
           >
-            {t(record.original ? 'Use improved details' : 'Use original')}
+            {t(showOriginal ? 'Use improved details' : 'Use original')}
           </button>
         )}
       </div>
@@ -196,7 +203,7 @@ function Preview({ book, proposal, loadCover, coverChoice, painting, t, done }: 
     const accepted = acceptedOf(changes, ticked)
     // A cover that failed to download leaves the cover as it is; the text changes still apply.
     const chosen = coverChoice ? loaded?.preview : keepCover ? covers.keep?.preview : undefined
-    const now = coverChoice ? book.details?.cover_choice ?? 'keep' : 'keep'
+    const now = initialChoice(book, coverChoice, painting)
     try {
       const details = await proposal.apply(accepted, chosen ? (coverChoice ? choice : 'keep') : now, chosen ?? null)
       if (!details) return done()

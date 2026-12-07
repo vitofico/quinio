@@ -615,6 +615,25 @@ Idempotent: DELETE on an already-deleted row is a no-op (both timestamps
 preserved — refreshing `updated_at` here would re-deliver the tombstone on
 every subsequent `GET ?since=<old_cursor>`).
 
+### `GET /library/v1/covers` and `POST /library/v1/covers`
+
+Cover selections are private to the signed-in account and keyed by the
+book's `content_hash`. Clients can record a selection before its library
+item has synced. Book metadata and cover selection sync independently.
+
+POST accepts an `items` array with one selection. Its fields are
+`content_hash`, `cover_url`, `changed_at` (Unix milliseconds),
+`mutation_id` (UUID), and optional `follow_painting` (default false).
+`cover_url` is a Quinio generated-cover reference, an Open Library cover
+URL, or `null` for an explicit reset to Original. The server orders edits
+by `(changed_at, mutation_id)`, including resets. Retrying an edit with
+the same timestamp and ID is safe.
+
+GET returns `{"items": [...], "next": null}`. If `next` contains a book
+hash, use it as the `after` query parameter for the next page. Generated
+references can advance when a cover is redrawn or a selected painting
+finishes. A book with no selection row uses the device's usual cover.
+
 ### `GET /library/v1/stats`
 
 Per-user library roll-up. Joins `library_items` with `progress` for

@@ -13,6 +13,7 @@ import io.theficos.ereader.core.model.Document
 import io.theficos.ereader.core.model.DocumentIdentity
 import io.theficos.ereader.data.ai.AiClient
 import io.theficos.ereader.data.ai.AiRepository
+import io.theficos.ereader.data.ai.BookCoverSync
 import io.theficos.ereader.data.ai.BookDetailsRepository
 import io.theficos.ereader.data.ai.CatalogInsightStash
 import io.theficos.ereader.data.ai.DiscussLimits
@@ -436,6 +437,8 @@ class AppContainer internal constructor(context: Context, private val db: EReade
             aiEnabledFlow = aiEnabledFlow,
         )
 
+    private val bookCoverSync = BookCoverSync(appContext.getSharedPreferences("book_cover_sync", Context.MODE_PRIVATE))
+
     /** Found and tidied book details and covers, kept beside each library book. */
     val bookDetailsRepository: BookDetailsRepository = BookDetailsRepository(
         client = aiClient,
@@ -457,6 +460,7 @@ class AppContainer internal constructor(context: Context, private val db: EReade
             .stateIn(libraryUploaderScope, SharingStarted.Eagerly, false),
         prefs = appContext.getSharedPreferences("book_details", Context.MODE_PRIVATE),
         scope = libraryUploaderScope,
+        coverSync = bookCoverSync,
     )
 
     val bookDetailViewModelFactory: BookDetailViewModelFactory = BookDetailViewModelFactory(
@@ -610,7 +614,12 @@ class AppContainer internal constructor(context: Context, private val db: EReade
 
     init {
         appScope.launch {
-            network.collect { if (it != null) readingActivitySync.refresh() }
+            network.collect {
+                if (it != null) {
+                    readingActivitySync.refresh()
+                    bookCoverSync.refresh()
+                }
+            }
         }
         SyncDependencies.holder = SyncDependencies.Holder(syncOrchestrator)
         // Phase-0 / A-3: clean up any `*.epub.part` files leaked by an
@@ -699,6 +708,14 @@ class AppContainer internal constructor(context: Context, private val db: EReade
         }
         // Quietly fill in missing book details and covers, once per book, while AI is on and on Wi-Fi.
         libraryUploaderScope.launch { bookDetailsRepository.followLibrary() }
+        libraryUploaderScope.launch { bookDetailsRepository.followSharedCovers() }
+        libraryUploaderScope.launch {
+            credentialStore.accountFlow.collectLatest { account ->
+                val owner = account?.detailsOwner() ?: return@collectLatest
+                val client = AiClient({ account.quireServerUrlOrNull() }, opdsHttp.quireHttpFor(account), language = appLanguage)
+                bookCoverSync.follow(owner, client)
+            }
+        }
         // Discard queued promotions when either connection changes ownership.
         libraryUploaderScope.launch {
             var seen = catalogInsightScope()

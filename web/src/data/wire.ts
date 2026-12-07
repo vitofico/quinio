@@ -1,4 +1,4 @@
-import { SyncError, type DocumentIdentity, type Highlight, type LocalBook, type Progress, type SyncTransport } from './types'
+import { SyncError, type CoverSelection, type DocumentIdentity, type Highlight, type LocalBook, type Progress, type SyncTransport } from './types'
 
 export interface LibraryRow extends Omit<LocalBook, 'key'> {
   content_hash: string
@@ -14,6 +14,7 @@ export type Mutation =
   | { kind: 'library'; value: LibraryWrite }
   | { kind: 'progress'; value: Progress }
   | { kind: 'highlight'; value: Highlight }
+  | { kind: 'cover'; value: CoverSelection }
 
 export type Queued = Mutation & { id: string; key: string; timestamp: string }
 
