@@ -394,6 +394,16 @@ budget. Very small models sometimes cannot produce the card's structure
 (`provider_invalid_output`); the server's own hint names
 `gpt-oss:120b-cloud` on Ollama as a model known to work.
 
+#### `QUINIO_SERVER_AI_DEFAULT_SHOW_UPSTREAM_MODEL`
+
+- Type: boolean
+- Default: `false`
+
+Set this to `true` when the default model is an alias on a router such as
+Svincolo. Quinio reads the alias's current `upstream_model` from the router's
+`/models` catalog and shows it beside **Server default**. Requests use the
+alias configured in `QUINIO_SERVER_AI_MODEL`.
+
 #### `QUINIO_SERVER_AI_TEMPERATURE`
 
 - Type: number, decimals allowed, or empty / `none` (case-insensitive)
@@ -2212,8 +2222,7 @@ For a router such as Svincolo, use a stable label and set
 target to the picker label. Quinio reads `upstream_model` from the matching
 entry in the router's `/models` catalog. If the catalog is unavailable, the
 picker shows the configured label. Requests continue to use the configured alias.
-Set `QUINIO_SERVER_AI_DEFAULT_SHOW_UPSTREAM_MODEL=true` to do the same for
-the server default.
+The [server default](#quinio_server_ai_default_show_upstream_model) has its own setting.
 
 For example, with a separately supplied `OPENAI_API_KEY`:
 
