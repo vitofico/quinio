@@ -336,6 +336,9 @@ class Settings(BaseSettings):
     # Quinio Web opens a saved catalog through `/catalogs/v1/catalogs/{id}/fetch`,
     # the server fetching on the browser's behalf. Off leaves sync for phones.
     catalog_proxy_enabled: bool = True
+    # Last successful public Gutenberg metadata snapshot. A persistent mount
+    # here retains the snapshot across container replacements.
+    gutenberg_cache_file: str = "/tmp/quinio-gutenberg/pg_catalog.csv"
     # Let that fetch reach RFC 1918, CGNAT and IPv6 ULA addresses (a catalog
     # on the home network). Loopback and link-local stay refused.
     catalog_proxy_allow_private: bool = False

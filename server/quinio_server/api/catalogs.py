@@ -40,7 +40,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from quinio_server.api.no_store import NoStoreRoute
 from quinio_server.config import Settings, get_settings
-from quinio_server.core import catalog_proxy
+from quinio_server.core import catalog_proxy, gutenberg
 from quinio_server.core.auth import current_auth_user
 from quinio_server.core.auth_backend import AuthUser
 from quinio_server.core.catalog_secrets import CatalogSecretError, CatalogSecrets
@@ -560,20 +560,40 @@ async def fetch(
     slots = state.catalog_proxy_slots
     if not slots.take(account):
         raise HTTPException(429, "too_many_fetches", headers={"Retry-After": "1"})
+    public_gutenberg = origin == gutenberg.ORIGIN and authorization is None
+    mirrors = gutenberg.mirror_downloads(target) if public_gutenberg else ()
+    if public_gutenberg and urlsplit(target).path == gutenberg.SNAPSHOT:
+        try:
+            if search := gutenberg.parse_request(target):
+                return await _gutenberg_snapshot(state.gutenberg_catalog, search, target)
+            raise HTTPException(422, "invalid_gutenberg_search")
+        finally:
+            slots.give(account)
     try:
-        upstream = await catalog_proxy.open_upstream(
-            target,
-            same_origin=same_origin,
-            headers=headers,
-            authorization=authorization,
-            allow_private=settings.catalog_proxy_allow_private,
-        )
+        if mirrors:
+            upstream = await _open_gutenberg_epub(mirrors, headers)
+        else:
+            upstream = await catalog_proxy.open_upstream(
+                target,
+                same_origin=same_origin,
+                headers=headers,
+                authorization=authorization,
+                allow_private=settings.catalog_proxy_allow_private,
+            )
     except BaseException as exc:
         slots.give(account)
         if isinstance(exc, catalog_proxy.UpstreamError):
             logger.info("event=catalogs.fetch_refused id=%s reason=%s", catalog_id, exc.reason)
             raise HTTPException(exc.status, exc.detail) from None
         raise
+    if public_gutenberg and upstream.response.status_code == 504:
+        if search := gutenberg.parse_request(target):
+            try:
+                await upstream.aclose()
+                return await _gutenberg_snapshot(state.gutenberg_catalog, search, target)
+            finally:
+                slots.give(account)
+
     state.catalog_proxy_backoff.answered(
         (account, catalog_id), revision, login_rejected=upstream.response.status_code in (401, 403)
     )
@@ -585,6 +605,45 @@ async def fetch(
             slots.give(account)
 
     return await _relay(catalog_id, upstream, done)
+
+
+async def _gutenberg_snapshot(
+    catalog: gutenberg.Catalog, search: gutenberg.Search, target: str
+) -> Response:
+    try:
+        body = await catalog.feed(search)
+    except OSError:
+        return JSONResponse({"detail": "catalog_error", "status": 504}, status_code=502)
+    return Response(
+        body,
+        media_type="application/atom+xml",
+        headers={**_UNTRUSTED_BODY, "Content-Location": target},
+    )
+
+
+async def _open_gutenberg_epub(
+    mirrors: tuple[str, ...], headers: dict[str, str]
+) -> catalog_proxy.Upstream:
+    try:
+        async with asyncio.timeout(25):
+            for url in mirrors:
+                origin = _parsed_origin(url)
+                try:
+                    upstream = await catalog_proxy.open_upstream(
+                        url,
+                        same_origin=lambda target, home=origin: _parsed_origin(target) == home,
+                        headers=headers,
+                        authorization=None,
+                        allow_private=False,
+                    )
+                except catalog_proxy.UpstreamError:
+                    continue
+                if upstream.response.status_code in (200, 206, 304):
+                    return upstream
+                await upstream.aclose()
+    except TimeoutError:
+        pass
+    raise catalog_proxy.UpstreamError(502, "catalog_unreachable")
 
 
 async def _relay(

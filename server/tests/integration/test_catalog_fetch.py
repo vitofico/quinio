@@ -13,6 +13,7 @@ import base64
 import gzip
 import ipaddress
 import logging
+import xml.etree.ElementTree as ET
 from uuid import uuid4
 
 import httpx
@@ -20,7 +21,7 @@ import pytest
 from sqlalchemy import update
 
 from quinio_server.api import catalogs as catalogs_api
-from quinio_server.core import catalog_proxy
+from quinio_server.core import catalog_proxy, gutenberg
 from quinio_server.db import session as db_session
 from quinio_server.db.models import AccountCatalog
 
@@ -659,3 +660,66 @@ async def test_a_browser_session_reads_no_login_and_names_its_account(
         other = browser | {"X-Quire-Account": b"native:999".hex()}
         assert (await client.get(fetch, headers=other)).status_code == 409
         assert len(upstream.requests) == 1
+
+
+async def test_gutenberg_504_uses_snapshot_and_pinned_public_mirror(
+    client_factory, app, session, monkeypatch, tmp_path
+):
+    source = tmp_path / "gutenberg.csv"
+    source.write_text(
+        "Text#,Type,Issued,Title,Language,Authors\n"
+        "42,Text,2024-01-01,Italian book,it,Dante\n"
+        "43,Text,2024-01-01,English book,en,Dante\n"
+        + "".join(f"{n},Text,2023-01-01,Italian page book {n},it,Dante\n" for n in range(44, 71))
+    )
+    calls = []
+
+    async def upstream(url, *, same_origin, headers, authorization, allow_private):
+        calls.append((url, authorization, allow_private))
+        assert same_origin(url)
+        assert not same_origin("https://different-origin.example/")
+        if url.startswith(gutenberg.MIRROR):
+            code, body, media = 404, b"missing", "text/plain"
+        elif url.startswith(gutenberg.SECONDARY):
+            code, body, media = 200, b"EPUB content", "application/epub+zip"
+        else:
+            code, body, media = 504, b"timeout", "text/plain"
+
+        async def handler(request):
+            return httpx.Response(
+                code, stream=httpx.ByteStream(body), headers={"content-type": media}
+            )
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        response = await client.send(client.build_request("GET", url), stream=True)
+        return catalog_proxy.Upstream(response, url, client)
+
+    monkeypatch.setattr(catalog_proxy, "open_upstream", upstream)
+    async with proxied(client_factory, gutenberg_cache_file=str(source)) as client:
+        auth = await bearer(app)
+        home = gutenberg.ORIGIN + "/ebooks.opds/"
+        fetch = await saved(client, auth, home, login=False)
+        target = gutenberg.ORIGIN + gutenberg.SEARCH + "?query=l.it+Dante"
+        answer = await client.get(fetch, params={"url": target}, headers=auth)
+        assert answer.status_code == 200 and answer.headers["content-location"] == target
+        assert "Italian book" in answer.text and "English book" not in answer.text
+
+        atom = "{http://www.w3.org/2005/Atom}"
+        next_url = ET.fromstring(answer.content).find(f'{atom}link[@rel="next"]').get("href")
+        page_two = await client.get(fetch, params={"url": next_url}, headers=auth)
+        assert page_two.status_code == 200 and "Italian page book 44" in page_two.text
+        assert len(calls) == 1
+
+        book = gutenberg.ORIGIN + "/quinio-gutenberg/epub/42"
+        download = await client.get(fetch, params={"url": book}, headers=auth)
+        assert download.status_code == 200 and download.content == b"EPUB content"
+        assert calls[-2:] == [
+            (gutenberg.MIRROR + "42/pg42-images-3.epub", None, False),
+            (gutenberg.SECONDARY + "42/pg42-images-3.epub", None, False),
+        ]
+
+        private = await saved(client, auth, home, login=True)
+        other = await saved(client, auth, "https://unrelated.example/ebooks.opds/", login=False)
+        for endpoint in (private, other):
+            failure = await client.get(endpoint, headers=auth)
+            assert failure.status_code == 502 and failure.json()["status"] == 504

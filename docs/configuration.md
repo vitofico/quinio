@@ -932,6 +932,21 @@ public service where anyone can sign up, weigh keeping it off.
 When to change it: on a server that should not carry readers' downloads from
 other sites, or one open to accounts you do not know.
 
+### `QUINIO_SERVER_GUTENBERG_CACHE_FILE`
+
+- Type: writable file path
+- Default: `/tmp/quinio-gutenberg/pg_catalog.csv`
+
+If the public Project Gutenberg OPDS service returns HTTP 504, Quinio can search
+a local copy of Gutenberg’s catalog metadata and fetch EPUBs from its published
+mirrors. Language, text search, and pagination still work. The snapshot is
+refreshed daily during use. Quinio keeps the previous copy and retries later if
+refresh fails. The snapshot has no download counts or cover images.
+
+Place the file on a persistent volume to keep the last valid snapshot across
+container replacements. The server downloads the CSV on first fallback use if
+no snapshot exists.
+
 ### `QUINIO_SERVER_CATALOG_PROXY_ALLOW_PRIVATE`
 
 - Type: `true` or `false`

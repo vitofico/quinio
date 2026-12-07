@@ -65,6 +65,7 @@ import io.theficos.ereader.ui.onboarding.CloudComingSoonScreen
 import io.theficos.ereader.auth.AccountCredentials
 import io.theficos.ereader.ui.onboarding.ConnectServerScreen
 import io.theficos.ereader.ui.onboarding.QuireSignInScreen
+import io.theficos.ereader.ui.onboarding.CatalogCheck
 import io.theficos.ereader.ui.onboarding.ConnectServerViewModel
 import io.theficos.ereader.ui.onboarding.WelcomeScreen
 import io.theficos.ereader.ui.onboarding.pickStartDestination
@@ -145,7 +146,12 @@ fun AppNavGraph(
         key = "catalogs",
         factory = viewModelFactory {
             initializer {
-                CatalogsViewModel(container.credentialStore, container.catalogSyncRepository, openCatalogs = container.openCatalogs)
+                CatalogsViewModel(
+                    container.credentialStore,
+                    container.catalogSyncRepository,
+                    check = CatalogCheck(gutenbergFallback = container.gutenbergFallback),
+                    openCatalogs = container.openCatalogs,
+                )
             }
         },
     )
@@ -619,6 +625,7 @@ private fun connectServerViewModel(container: AppContainer) = ConnectServerViewM
     credentialStore = container.credentialStore,
     catalogs = container.catalogSyncRepository,
     legacyHighlightScopeFor = container::legacyHighlightScopeFor,
+    catalogCheck = CatalogCheck(gutenbergFallback = container.gutenbergFallback),
 )
 
 /** A book-details view model owned by the current back-stack entry, so it is cleared with it. */
