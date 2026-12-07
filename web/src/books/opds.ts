@@ -1,6 +1,7 @@
 import openCatalogList from '../../../catalogs/open-catalogs.json'
 
 const ATOM = 'http://www.w3.org/2005/Atom'
+const OPDS = 'http://opds-spec.org/2010/catalog'
 const DC = 'http://purl.org/dc/elements/1.1/'
 const DC_TERMS = 'http://purl.org/dc/terms/'
 const ACQUISITION = 'http://opds-spec.org/acquisition'
@@ -31,11 +32,17 @@ export interface OpdsSearch {
   base: string
 }
 
+export interface OpdsFacet extends OpdsLink {
+  group: string | null
+  active: boolean
+}
+
 export interface OpdsFeed {
   url: string
   title: string
   navigation: OpdsLink[]
   publications: OpdsPublication[]
+  facets: OpdsFacet[]
   next: string | null
   previous: string | null
   search: OpdsSearch | null
@@ -132,6 +139,17 @@ export function parseOpdsFeed(source: string, url: string, relayed?: string): Op
     title: field(root, 'title') ?? '',
     navigation: [],
     publications: [],
+    facets: links.flatMap(link => {
+      if (rel(link) !== 'http://opds-spec.org/facet') return []
+      const title = link.getAttribute('title')?.trim()
+      const href = hrefOf(link, url, relayed)
+      if (!title || !href) return []
+      return [{
+        title, href,
+        group: link.getAttributeNS(OPDS, 'facetGroup')?.trim() || null,
+        active: link.getAttributeNS(OPDS, 'activeFacet') === 'true',
+      }]
+    }),
     next: hrefOf(links.find(link => rel(link) === 'next'), url, relayed),
     previous: hrefOf(links.find(link => ['previous', 'prev'].includes(rel(link))), url, relayed),
     search,

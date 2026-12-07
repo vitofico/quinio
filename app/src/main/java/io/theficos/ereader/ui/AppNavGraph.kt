@@ -266,6 +266,7 @@ fun AppNavGraph(
                             subjectProvider = container::catalogInsightScope,
                             pullCatalogs = { container.catalogSyncRepository.pull() },
                             shownDetails = container.bookDetailsRepository.shown,
+                            openCatalogs = container.openCatalogs,
                         )
                     }
                 },

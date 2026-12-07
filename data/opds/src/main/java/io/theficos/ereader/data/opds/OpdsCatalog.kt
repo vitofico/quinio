@@ -13,6 +13,16 @@ data class OpdsFeed(
      * Latest). Null when there is none.
      */
     val latestHref: String? = null,
+    val facets: List<OpdsFacet> = emptyList(),
+    val nextHref: String? = null,
+    val previousHref: String? = null,
+)
+
+data class OpdsFacet(
+    val title: String,
+    val href: String,
+    val group: String?,
+    val active: Boolean,
 )
 
 data class OpdsNavigationLink(

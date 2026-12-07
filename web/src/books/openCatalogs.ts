@@ -11,6 +11,7 @@ export interface OpenCatalog {
   url: string
   /** A `{searchTerms}` template to search with when the catalog's own OpenSearch description cannot be read. */
   search?: string
+  language_filters?: string[]
   /** BCP 47 codes of the books it offers. */
   languages: string[]
   offers: 'public_domain' | 'public_domain_us' | 'open_licence'

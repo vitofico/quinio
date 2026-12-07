@@ -3,6 +3,7 @@ package io.theficos.ereader.data.opds
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -11,6 +12,7 @@ import org.readium.r2.opds.OPDS1Parser
 import org.readium.r2.shared.util.AbsoluteUrl
 import java.net.URLEncoder
 import org.w3c.dom.Document
+import org.w3c.dom.Element
 
 /** A catalog answered with a non-success HTTP status. */
 class OpdsHttpException(val code: Int, message: String) : IllegalArgumentException(message)
@@ -37,6 +39,7 @@ class OpdsClient(
             // so we always look for rel="search" ourselves from the raw XML.
             val supplemental = parseXmlOrNull(bytes)
             val searchLink = parseSearchLink(supplemental, absoluteUrl)
+            val feedLinks = parseFeedLinks(supplemental, it.request.url)
             // Readium also drops opds:image/thumbnail links unless a sibling opds:image link
             // is present, so we pull cover hrefs from the raw XML and join by acquisition href.
             val coversByEpubHref = parseCoverHrefs(supplemental, absoluteUrl)
@@ -82,6 +85,18 @@ class OpdsClient(
                 ),
                 searchLink = searchLink,
                 latestHref = parseLatestHref(supplemental, absoluteUrl),
+                facets = feedLinks.mapNotNull { (link, href) ->
+                    if (link.getAttribute("rel") != "http://opds-spec.org/facet") return@mapNotNull null
+                    val title = link.getAttribute("title").trim().ifEmpty { return@mapNotNull null }
+                    OpdsFacet(
+                        title = title,
+                        href = href,
+                        group = link.getAttributeNS(OPDS_NAMESPACE, "facetGroup").trim().ifEmpty { null },
+                        active = link.getAttributeNS(OPDS_NAMESPACE, "activeFacet") == "true",
+                    )
+                },
+                nextHref = feedLinks.firstOrNull { (link, _) -> link.getAttribute("rel") == "next" }?.second,
+                previousHref = feedLinks.firstOrNull { (link, _) -> link.getAttribute("rel") in setOf("previous", "prev") }?.second,
             )
         }
     }
@@ -294,6 +309,23 @@ class OpdsClient(
         return null
     }
 
+    private fun parseFeedLinks(doc: Document?, feedUrl: HttpUrl): List<Pair<Element, String>> {
+        val root = doc?.documentElement?.takeIf { it.localName == "feed" } ?: return emptyList()
+        val rootBase = feedUrl.resolve(root.getAttributeNS(XML_NAMESPACE, "base")) ?: return emptyList()
+        return buildList {
+            val children = root.childNodes
+            for (i in 0 until children.length) {
+                val link = children.item(i) as? Element ?: continue
+                if (link.localName != "link" || link.namespaceURI != root.namespaceURI) continue
+                val href = link.getAttribute("href").trim().takeIf { it.isNotEmpty() } ?: continue
+                val linkBase = rootBase.resolve(link.getAttributeNS(XML_NAMESPACE, "base")) ?: continue
+                val target = linkBase.resolve(href) ?: continue
+                if (target.username.isNotEmpty() || target.password.isNotEmpty()) continue
+                add(link to target.toString())
+            }
+        }
+    }
+
     /** See [OpdsFeed.latestHref]. */
     private fun parseLatestHref(doc: Document?, feedUrl: String): String? {
         if (doc == null) return null
@@ -381,6 +413,8 @@ class OpdsClient(
     }
 
     private companion object {
+        private const val OPDS_NAMESPACE = "http://opds-spec.org/2010/catalog"
+        private const val XML_NAMESPACE = "http://www.w3.org/XML/1998/namespace"
         private val OPTIONAL_PARAM = Regex("""\{[^{}]+\?\}""")
         private val HTML_TAG = Regex("""<[^>]+>""")
         private val WHITESPACE_RUN = Regex("""\s+""")

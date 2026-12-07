@@ -1090,6 +1090,7 @@ function Workspace({
             key={'saved:' + activeSaved.id + ':' + activeSaved.updated_at}
             focusHeading={focusCatalog === activeSaved.id}
             url={savedCatalogHome(activeSaved)}
+            locale={lang}
             request={savedRequest}
             apiRequest={active.request}
             aiAvailable={aiAvailable}
@@ -1113,6 +1114,7 @@ function Workspace({
           key={catalogUrl + ':' + (active.catalogRevision ?? 0)}
           url={catalogUrl}
           request={catalogRequest}
+          locale={lang}
           apiRequest={active.request}
           aiAvailable={aiAvailable}
           t={t}
