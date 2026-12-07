@@ -50,6 +50,7 @@ class AIProviderSettings(BaseModel):
     model: str = Field(min_length=1, max_length=200)
     key_env: str = Field(pattern=r"^[A-Z][A-Z0-9_]{0,100}$")
     temperature: float | None = None
+    show_upstream_model: bool = False
 
     @field_validator("base_url")
     @classmethod
