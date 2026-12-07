@@ -129,13 +129,21 @@ def _provider_views() -> list[AIProviderView]:
 
 
 async def _show_upstream_models(request: Request, providers: list[AIProviderView]) -> None:
-    enabled = {p.id for p in get_settings().ai_providers if p.show_upstream_model}
+    settings = get_settings()
     orchestrators = getattr(request.app.state, "ai_provider_orchestrators", {})
-    available = enabled.intersection(orchestrators)
-    lookups = [(p, orchestrators[p.id].ai) for p in providers if p.id in available]
+    clients = {
+        p.id: orchestrators[p.id].ai
+        for p in settings.ai_providers
+        if p.show_upstream_model and p.id in orchestrators
+    }
+    default_client = getattr(request.app.state, "ai_client", None)
+    if settings.ai_default_show_upstream_model and default_client is not None:
+        clients["default"] = default_client
+    lookups = [(p, clients[p.id]) for p in providers if p.id in clients]
     targets = await asyncio.gather(*(client.resolve_upstream_model() for _, client in lookups))
     for (provider, _), target in zip(lookups, targets, strict=True):
         if target:
+            provider.upstream_model = target
             provider.label = f"{provider.label} · {target}"
 
 

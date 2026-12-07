@@ -99,7 +99,9 @@ async def test_provider_picker_follows_router_alias_without_changing_provider_id
     context = client_factory(
         ai_enabled=True,
         ai_base_url="http://router/v1",
+        ai_api_key=router_key,
         ai_model="low",
+        ai_default_show_upstream_model=True,
         ai_providers=json.dumps(
             [
                 {
@@ -113,29 +115,32 @@ async def test_provider_picker_follows_router_alias_without_changing_provider_id
             ]
         ),
     )
-    target: str | None
+    default_target: str | None
+    medium_target: str | None
 
     def catalog(request):
         assert request.method == "GET"
         assert request.url.path == "/v1/models"
         assert request.headers["authorization"] == f"Bearer {router_key}"
-        if target is None:
+        if default_target is None:
             return httpx.Response(503)
         return httpx.Response(
             200,
             json={
                 "data": [
-                    {"id": "low", "upstream_model": "other-model"},
-                    {"id": "medium", "upstream_model": target},
+                    {"id": "low", "upstream_model": default_target},
+                    {"id": "medium", "upstream_model": medium_target},
                 ]
             },
         )
 
+    transport = httpx.MockTransport(catalog)
+    monkeypatch.setattr(app.state.ai_client, "_transport", transport)
     app.state.ai_provider_orchestrators["svincolo-middle"].ai = AIClient(
         base_url="http://router/v1",
         api_key=router_key,
         model="medium",
-        transport=httpx.MockTransport(catalog),
+        transport=transport,
     )
     headers = auth("router-alice")
     async with context as client:
@@ -143,17 +148,22 @@ async def test_provider_picker_follows_router_alias_without_changing_provider_id
             "/ai/v1/preferences", headers=headers, json={"provider_id": "svincolo-middle"}
         )
         assert saved.status_code == 200
-        for current_target, label in [
-            ("terra-v1", "Svincolo medium · terra-v1"),
-            ("sol-v2", "Svincolo medium · sol-v2"),
-            (None, "Svincolo medium"),
+        for targets, medium_label in [
+            (("haiku-v1", "terra-v1"), "Svincolo medium · terra-v1"),
+            (("sonnet-v2", "sol-v2"), "Svincolo medium · sol-v2"),
+            ((None, None), "Svincolo medium"),
         ]:
-            target = current_target
+            default_target, medium_target = targets
             response = await client.get("/ai/v1/config", headers=headers)
             assert response.status_code == 200, response.text
             config = response.json()
-            provider = config["providers"][1]
-            assert provider["label"] == label
+            default, provider = config["providers"]
+            assert default["id"] == "default"
+            assert default["model_id"] == "low"
+            assert default["upstream_model"] == targets[0]
+            assert default["label"] == (f"low · {targets[0]}" if targets[0] else "low")
+            assert provider["upstream_model"] == targets[1]
+            assert provider["label"] == medium_label
             assert config["provider_id"] == provider["id"] == "svincolo-middle"
             assert config["model_id"] == provider["model_id"] == "svincolo-middle:medium"
             assert router_key not in response.text

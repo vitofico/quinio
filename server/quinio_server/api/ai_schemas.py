@@ -582,6 +582,7 @@ class AIProviderView(BaseModel):
     label: str
     base_url_host: str
     model_id: str
+    upstream_model: str | None = None
 
 
 class DiscussLimits(BaseModel):

@@ -151,6 +151,7 @@ class Settings(BaseSettings):
     ai_base_url: str | None = None
     ai_api_key: str | None = None
     ai_model: str | None = None
+    ai_default_show_upstream_model: bool = False
     ai_providers: list[AIProviderSettings] = Field(default_factory=list, max_length=15)
 
     @field_validator("ai_providers")
