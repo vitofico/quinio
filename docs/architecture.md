@@ -20,7 +20,10 @@ lives there. (A planned read-only Calibre plugin will pull progress from
 
 Phase 0 pins the data-flow shape that the future Quinio Cloud product will
 reuse. **The Android client is the only thing that touches local EPUB files
-and the user's calibre-web instance.** Everything the server knows about a
+and the user's calibre-web instance.** By default the server stores no book
+files. When an operator turns on hosted books (`/books/v1`), it stores each
+account's uploaded EPUBs as opaque files it never opens, so the account's
+other devices can download them. Everything the server knows about a
 book or a user's library, it knows because the client pushed it. The server
 makes no outbound calls into the user's environment on the sync/library
 surfaces — the one acknowledged exception is the optional

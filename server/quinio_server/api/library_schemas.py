@@ -106,6 +106,8 @@ class LibraryItemResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     deleted_at: datetime | None
+    # The account's ready hosted EPUB for this book (`/books/v1`), else null.
+    hosted_book_id: str | None
 
     # All datetimes serialize as ISO-8601 with explicit `+00:00`. The `progress`
     # router uses the same trick; clients parse with `Instant.parse(...)`.

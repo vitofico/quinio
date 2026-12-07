@@ -162,6 +162,12 @@ the operator migrates. Plan cutover within the two-minor-release window.
 | `GET` | `/convert/v1/jobs/{id}/epub` | yes | Download the converted EPUB |
 | `POST` | `/convert/v1/jobs/{id}/cancel` | yes | Stop a conversion that has not finished |
 | `POST` | `/convert/v1/jobs/{id}/acknowledge` | yes | Done with a finished conversion: the server deletes the PDF and the EPUB |
+| `GET` | `/books/v1/capabilities` | yes | Hosted books: largest file, the account's allowance and what it uses |
+| `POST` | `/books/v1/books` | yes | Start keeping one EPUB on the server: content hash, SHA-256 and size |
+| `PUT` | `/books/v1/books/{id}/content` | yes | Upload the EPUB as the raw request body |
+| `GET` | `/books/v1/books` | yes | The account's hosted books |
+| `GET` | `/books/v1/books/{id}/content` | yes | Download a hosted EPUB |
+| `DELETE` | `/books/v1/books/{id}` | yes | Delete a hosted EPUB |
 | `GET` | `/ai/v1/health` | none | AI provider + retrieval reachability snapshot (mode-gated on `QUINIO_SERVER_AI_ENABLED`) |
 | `GET` | `/ai/v1/config` | yes | User-visible AI configuration |
 | `GET`/`PUT` | `/ai/v1/preferences` | yes | Per-user opt-in + tone/language |
@@ -579,6 +585,11 @@ also not a change, so a replay from such a client is still skipped.
 
 Response: the persisted row, including server-assigned `created_at`,
 `updated_at`, and `deleted_at` (null on a live row).
+
+Every item the server returns (from `PUT`, `GET` and `DELETE`) also carries
+`hosted_book_id`: the id of this account's `ready` hosted EPUB with the same
+`content_hash` (see [Hosted books](#hosted-books-books-v1)), or `null` when
+there is none. Another account's upload of the same book never shows here.
 
 ### `GET /library/v1/items`
 
@@ -2502,3 +2513,95 @@ its checksums, sizes, states and summary (no PDF or EPUB). Purging an account
 deletes its jobs. While conversion is on, the server clears their files on
 its next pass; while it is off, they stay until it is on again or the
 folder is deleted (see `QUINIO_SERVER_CONVERT_ENABLED`).
+
+## Hosted books (`/books/v1`)
+
+A signed-in account uploads its own EPUB so the same book opens on its other
+devices. Each file is private to the account that uploaded it. The server
+stores it under a random id as an opaque file: it checks the size and SHA-256
+and never opens the book.
+
+The routes exist only when the operator sets `QUINIO_SERVER_BOOKS_DIR` and
+progress sync is on; otherwise every one of them is
+`404 {"detail": "Not Found"}`. Clients find out from `book_hosting` in the
+`capabilities` of `GET /auth/v1/me`, or by calling
+`GET /books/v1/capabilities`.
+
+Rules for every route:
+
+- Books belong to the account. Another account's id answers
+  `404 {"detail": "book_not_found"}`, exactly like one that does not exist.
+- One book per account and `content_hash`: the hash is the same one
+  `/library/v1` items use, so a library item points at its file through
+  `hosted_book_id`.
+- Creating an upload is a hosted write: on a hosted server whose subscription
+  has lapsed it answers `403 {"detail": "hosting_subscription_required"}`.
+  Downloading and deleting stay open, so a reader can always take their books
+  back or remove them.
+
+A book record carries its `id`, `content_hash`, `identity_hash_version`,
+`bytes`, `sha256`, `state` (`pending` until the file has arrived, then
+`ready`), `created_at` and `updated_at`.
+
+### `GET /books/v1/capabilities`
+
+```json
+{"max_file_bytes": 104857600, "allowance_bytes": 1073741824, "used_bytes": 52428800}
+```
+
+`max_file_bytes` is the largest EPUB the server takes. `allowance_bytes` is
+how much the account may keep in all and `used_bytes` how much it keeps now.
+
+### `POST /books/v1/books`
+
+```json
+{"content_hash": "8e3a...", "identity_hash_version": 1, "sha256": "<64 hex>", "bytes": 1843200}
+```
+
+| Status | When |
+|---|---|
+| 201 | A new book, state `pending`: upload its content next. If the account had a `pending` book with this `content_hash` but another `sha256` or `bytes`, that record is replaced by the new one (with a new `id`). |
+| 200 | The account already has this `content_hash` with the same `sha256` and `bytes`: the existing record, in whatever state it is. |
+| 403 | `{"detail": "storage_allowance_exceeded"}`: the book would take the account past `allowance_bytes`. `{"detail": "hosting_subscription_required"}`: see above. |
+| 409 | `{"detail": "content_conflict"}`: the account has this `content_hash` as a `ready` book with a different `sha256` or `bytes`. Delete that book first to replace it. |
+| 413 | `{"detail": "book_too_large"}`: `bytes` is over `max_file_bytes`. |
+
+### `PUT /books/v1/books/{id}/content`
+
+The EPUB as the raw body (not multipart), with any `Content-Type`. The server
+checks that its size and SHA-256 are the ones the book was created with; only
+then does the book become `ready`, and the reply is the record with `200`. A
+`Content-Length` header is optional. The server drops a body that sends
+nothing for 60 seconds.
+
+| Status | When |
+|---|---|
+| 200 | The file arrived and checked out: the record, state `ready`. |
+| 404 | `{"detail": "book_not_found"}`. |
+| 408 | `{"detail": "upload_timed_out"}`: the body went quiet for 60 seconds. |
+| 409 | `{"detail": "already_uploaded"}`: the book is already `ready`. `{"detail": "upload_in_progress"}`: another upload of the same book is still arriving. |
+| 413 | The body is larger than `max_file_bytes`. |
+| 422 | `{"detail": "size_mismatch"}`: the body, or its `Content-Length`, is not `bytes` long. `{"detail": "checksum_mismatch"}`: its SHA-256 is not `sha256`. |
+
+After a refusal the book stays `pending`, so the app can simply upload again.
+
+### `GET /books/v1/books`
+
+`{"books": [<book>, ...]}` with every book of the account, newest first.
+
+### `GET /books/v1/books/{id}/content`
+
+The EPUB, streamed, with `Content-Type: application/epub+zip`,
+`Content-Length`, `ETag: "<sha256>"` and `X-Content-Type-Options: nosniff`.
+A book still `pending` answers `409 {"detail": "not_ready"}`.
+
+### `DELETE /books/v1/books/{id}`
+
+Deletes the record and its file: `204`. Deleting it again answers `404`.
+
+### In account export and deletion
+
+`GET /auth/v1/account/export` includes `hosted_books`, one entry per book with
+its hashes, size and state (not the file). `epub_files` is `"hosted"` when the
+account has at least one `ready` hosted book and `"not_stored"` otherwise.
+Purging an account deletes its records and then its files.

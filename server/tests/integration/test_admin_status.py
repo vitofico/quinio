@@ -135,6 +135,7 @@ async def test_status_reports_what_the_server_runs_with(admin_client, alice):
     assert body["migrations"]["applied"] == [
         "ai_014",
         "auth_005",
+        "books_001",
         "catalogs_001",
         "convert_001",
         "progress_008",

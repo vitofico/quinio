@@ -72,8 +72,16 @@ async def test_default_state_upgrades_backbone_then_ai_branch(postgres_url: str)
     #     `auth` branch, materialized regardless of mode flags)
     #   * catalogs_001 — synced catalogs (always-on, like `auth`)
     #   * convert_001: PDF conversions (always-on, like `auth`)
+    #   * books_001: hosted books (always-on, like `auth`)
     #   * progress_003 — F-1 added the column to `documents` + `library_items`
-    assert versions == {"ai_014", "auth_005", "catalogs_001", "convert_001", "progress_008"}
+    assert versions == {
+        "ai_014",
+        "auth_005",
+        "books_001",
+        "catalogs_001",
+        "convert_001",
+        "progress_008",
+    }
 
 
 async def test_idempotent_second_run(postgres_url: str):
@@ -86,7 +94,14 @@ async def test_idempotent_second_run(postgres_url: str):
     eng = create_async_engine(postgres_url, future=True)
     versions = await _alembic_versions(eng)
     await eng.dispose()
-    assert versions == {"ai_014", "auth_005", "catalogs_001", "convert_001", "progress_008"}
+    assert versions == {
+        "ai_014",
+        "auth_005",
+        "books_001",
+        "catalogs_001",
+        "convert_001",
+        "progress_008",
+    }
 
 
 async def test_synthetic_ai_branch_upgrades_when_enabled(postgres_url: str, tmp_path: Path):
@@ -203,6 +218,7 @@ async def test_synthetic_ai_branch_skipped_when_disabled(postgres_url: str, tmp_
     assert "auth_005" in versions
     assert "catalogs_001" in versions
     assert "convert_001" in versions
+    assert "books_001" in versions
 
     # Restore DB for subsequent tests.
     await _run_migrations_in_thread(real_cfg, progress_enabled=True, ai_enabled=True)

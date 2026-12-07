@@ -780,3 +780,28 @@ class ConvertJob(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class HostedBook(Base):
+    """An EPUB an account uploaded so its other devices can open it (``/books/v1``).
+
+    The file lives in the books folder (``core.books``) under ``id``; the server
+    only checks its size and SHA-256 and never reads inside it. ``content_hash``
+    links the file to the account's ``library_items`` row for the same book.
+    """
+
+    __tablename__ = "hosted_books"
+    __table_args__ = (
+        UniqueConstraint("user_id", "content_hash", name="uq_hosted_books_user_hash"),
+        CheckConstraint("state IN ('pending', 'ready')", name="ck_hosted_books_state"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String, nullable=False)
+    content_hash: Mapped[str] = mapped_column(String, nullable=False)
+    identity_hash_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    state: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

@@ -21,6 +21,7 @@ import re
 import warnings
 from contextlib import AsyncExitStack
 from datetime import timedelta
+from pathlib import Path
 
 import httpx
 from fastapi import Depends, FastAPI
@@ -245,6 +246,53 @@ def _install_convert(app: FastAPI, settings, session_factory) -> None:
     app.router.add_event_handler("shutdown", stop)
 
 
+BOOK_UPLOAD = re.compile(r"/books/v1/books/[0-9a-fA-F-]{32,36}/content")
+
+
+def _install_books(app: FastAPI, settings, session_factory) -> None:
+    """Mount ``/books/v1`` and its sweep, unless the books folder cannot be used."""
+    from quinio_server.core import books
+
+    # The conversion sweep deletes whatever it does not own in its folder, so
+    # the two folders must not share any part of the tree.
+    mine, theirs = Path(settings.books_dir).resolve(), Path(settings.convert_dir).resolve()
+    if mine == theirs or mine.is_relative_to(theirs) or theirs.is_relative_to(mine):
+        message = (
+            "Hosted books are off: QUINIO_SERVER_BOOKS_DIR overlaps "
+            "QUINIO_SERVER_CONVERT_DIR; give each its own folder"
+        )
+        logger.error(message)
+        app.state.config_warnings.append(message)
+        return
+    folder = books.Folder(settings.books_dir)
+    try:
+        folder.prepare()
+    except OSError as exc:
+        message = (
+            "Hosted books are off: QUINIO_SERVER_BOOKS_DIR cannot be prepared "
+            f"({type(exc).__name__}); mount a writable folder there"
+        )
+        logger.error(message)
+        app.state.config_warnings.append(message)
+        return
+    from quinio_server.api.books import router as books_router
+
+    app.state.books_folder = folder
+    app.state.hosting_capabilities["book_hosting"] = True
+    app.include_router(books_router, prefix="/books/v1")
+    tasks: list[asyncio.Task] = []
+
+    async def start() -> None:
+        tasks.append(asyncio.create_task(books.run_sweeps(session_factory, folder)))
+
+    async def stop() -> None:
+        for task in tasks:
+            task.cancel()
+
+    app.router.add_event_handler("startup", start)
+    app.router.add_event_handler("shutdown", stop)
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     from quinio_server.core.ai.monthly_policy import MonthlyPolicy, PolicySettings
@@ -321,6 +369,7 @@ def create_app() -> FastAPI:
         "browser_pairing": bool(identity_settings.public_url),
         "identity_provider_onboarding": bool(identity_settings.oidc_issuer),
         "pdf_conversion": False,
+        "book_hosting": False,
     }
 
     httpx_client = httpx.AsyncClient(timeout=settings.cwa_probe_timeout_s)
@@ -452,11 +501,14 @@ def create_app() -> FastAPI:
             # A PDF upload can take minutes; the route reads its row, lets the
             # connection go while the body arrives, then checks the row again.
             convert_upload = request.method == "PUT" and CONVERT_UPLOAD.fullmatch(request.url.path)
+            # A book upload likewise.
+            book_upload = request.method == "PUT" and BOOK_UPLOAD.fullmatch(request.url.path)
             if (
                 issuance
                 or legacy_ai
                 or catalog_fetch
                 or convert_upload
+                or book_upload
                 or request.url.path in {"/", "/quire"}
                 or (
                     request.url.path.startswith("/quire/")
@@ -497,6 +549,7 @@ def create_app() -> FastAPI:
                             request.url.path.startswith("/sync/")
                             or request.url.path.startswith("/library/")
                             or request.url.path == "/convert/v1/jobs"
+                            or request.url.path == "/books/v1/books"
                         )
                         and not await hosted_policy.allow_sync(user.user_id)
                     ):
@@ -730,6 +783,13 @@ def create_app() -> FastAPI:
 
     if settings.convert_enabled:
         _install_convert(app, settings, session_factory)
+    # The library table a hosted book links to lives on the progress branch.
+    if settings.books_dir and settings.progress_enabled:
+        _install_books(app, settings, session_factory)
+    elif settings.books_dir:
+        message = "Hosted books are off: they need QUINIO_SERVER_PROGRESS_ENABLED=true"
+        logger.error(message)
+        app.state.config_warnings.append(message)
 
     # Middleware: registered LAST is OUTERMOST in ASGI execution order.
     # We want RequestID outermost so it can attach X-Request-ID to ANY
@@ -738,8 +798,11 @@ def create_app() -> FastAPI:
     app.add_middleware(
         RequestSizeMiddleware,
         max_bytes=settings.max_request_bytes,
-        # The PDF upload is the one body allowed past the global limit.
-        routes=[("PUT", CONVERT_UPLOAD, settings.convert_max_bytes)],
+        # The PDF and book uploads are the bodies allowed past the global limit.
+        routes=[
+            ("PUT", CONVERT_UPLOAD, settings.convert_max_bytes),
+            ("PUT", BOOK_UPLOAD, settings.books_max_file_bytes),
+        ],
     )
     app.add_middleware(RequestIDMiddleware)
 

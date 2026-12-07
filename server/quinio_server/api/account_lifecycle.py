@@ -1,5 +1,6 @@
 """Generic account export and service-scoped closure/purge, with shared caches preserved."""
 
+import asyncio
 import hmac
 import re
 from datetime import UTC, datetime
@@ -29,6 +30,7 @@ PRIVATE = {
     "account_catalogs": "user_id",
     "book_details_reader": "user_id",
     "convert_jobs": "user_id",
+    "hosted_books": "user_id",
 }
 TENANT_SCOPED = {"ai_generation_log", "reader_profiles"}
 
@@ -89,6 +91,8 @@ async def export(request: Request, response: Response):
                     .all()
                 )
                 data[table] = [dict(row) for row in rows]
+        if any(row["state"] == "ready" for row in data.get("hosted_books", [])):
+            data["epub_files"] = "hosted"
         # Saved catalog logins leave readable: the reader has no use for ciphertext.
         data["account_catalogs"] = [
             exported_catalog(request.app.state.catalog_secrets, row)
@@ -205,6 +209,10 @@ async def purge(account_id: str, request: Request):
         native.password_hash = "closed-account"
         native.purged_at = native.purged_at or datetime.now(UTC)
         await session.commit()
+    # Files go only once their rows are gone for good.
+    folder = getattr(request.app.state, "books_folder", None)
+    if folder is not None:
+        await asyncio.to_thread(folder.forget_account, scope)
     # Minimal closed identity tombstone prevents an undeleted IdP identity from
     # silently recreating an account while its external deletion is pending.
     return {"account_id": account_id, "status": "purged", "closed_identity_tombstone": True}

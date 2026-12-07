@@ -2,6 +2,7 @@ import asyncio
 import json
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
@@ -333,6 +334,7 @@ PRIVATE_ROWS = {
     "account_catalogs": "user_id",
     "book_details_reader": "user_id",
     "convert_jobs": "user_id",
+    "hosted_books": "user_id",
 }
 
 
@@ -471,6 +473,7 @@ async def test_export_close_purge_isolation_and_shared_cache(
         assert [row["user_id"] for row in exported["reading_activity"]] == [account]
         assert [row["user_id"] for row in exported["reading_activity_resets"]] == [account]
         assert "password_hash" not in str(exported) and "token_hash" not in str(exported)
+        assert exported["epub_files"] == "not_stored"
         for owner in (account, f"native:{bob}"):
             for statement in (
                 "INSERT INTO user_ai_preferences (user_id) VALUES (:id) ON CONFLICT DO NOTHING",
@@ -495,6 +498,9 @@ async def test_export_close_purge_isolation_and_shared_cache(
                 "source_bytes, state, attempt, created_at, updated_at, expires_at) "
                 "VALUES (gen_random_uuid(), :id, 'witness-key', 'local', repeat('c', 64), 1, "
                 "'created', 1, now(), now(), now() + interval '1 day')",
+                "INSERT INTO hosted_books (id, user_id, content_hash, bytes, sha256, state, "
+                "created_at, updated_at) VALUES (gen_random_uuid(), :id, 'hosted-witness', 1, "
+                "repeat('d', 64), 'ready', now(), now())",
             ):
                 await session.execute(text(statement), {"id": owner})
             await session.execute(
@@ -502,6 +508,11 @@ async def test_export_close_purge_isolation_and_shared_cache(
                 {"id": owner},
             )
         await session.commit()
+        exported = (await client.get("/auth/v1/account/export", headers=auth)).json()
+        assert exported["epub_files"] == "hosted"
+        assert [row["content_hash"] for row in exported["hosted_books"]] == ["hosted-witness"]
+        forgotten = []
+        app.state.books_folder = SimpleNamespace(forget_account=forgotten.append)
         bob_before = await private_rows(session, f"native:{bob}")
         assert all(bob_before.values())
         assert all((await private_rows(session, account)).values())
@@ -519,11 +530,13 @@ async def test_export_close_purge_isolation_and_shared_cache(
         assert (await client.post(path + "/close")).status_code == 403
         service = {"Authorization": "Bearer " + SERVICE}
         assert (await client.post(path + "/purge", headers=service)).status_code == 409
+        assert forgotten == []
         assert (await client.post(path + "/close", headers=service)).status_code == 200
         assert (await client.post(path + "/finalize", headers=service)).status_code == 409
         assert await session.get(NativeUser, number) is not None
         assert (await client.get("/auth/v1/me", headers=auth)).status_code == 401
         assert (await client.post(path + "/purge", headers=service)).status_code == 200
+        assert forgotten == [account]
         assert (await client.post(path + "/purge", headers=service)).status_code == 200
         assert (
             await session.execute(select(LibraryItem).where(LibraryItem.user_id == f"native:{bob}"))
