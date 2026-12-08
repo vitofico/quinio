@@ -125,6 +125,10 @@ def run_migrations(cfg: Config, *, progress_enabled: bool, ai_enabled: bool) -> 
     if "convert" in labels:
         _upgrade_branch(cfg, "convert")
 
+    # Hosted books likewise, whether book hosting is on or not.
+    if "books" in labels:
+        _upgrade_branch(cfg, "books")
+
     if progress_enabled and "progress" in labels:
         _upgrade_branch(cfg, "progress")
     elif progress_enabled:

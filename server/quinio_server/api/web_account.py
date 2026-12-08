@@ -97,6 +97,7 @@ def install_web_account(app: FastAPI, settings: Settings, identity: IdentitySett
                     "/details/v1/",
                     "/catalogs/v1/",
                     "/convert/v1/",
+                    "/books/v1/",
                 )
             )
         ):

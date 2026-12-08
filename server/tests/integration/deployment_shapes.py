@@ -39,7 +39,7 @@ async def assert_partial_schema(url: str, *, enabled: str, disabled: str) -> lis
     script = ScriptDirectory.from_config(Config("alembic.ini"))
     expected = sorted(
         script.get_revision(f"{label}@head").revision
-        for label in ("auth", "catalogs", "convert", enabled)
+        for label in ("auth", "books", "catalogs", "convert", enabled)
     )
     assert applied == expected
     return expected

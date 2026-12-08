@@ -361,6 +361,13 @@ class Settings(BaseSettings):
     convert_max_active_per_owner: int = Field(2, ge=1)
     convert_daily_limit: int = Field(10, ge=1)
 
+    # Hosted books (`/books/v1/*`): an account keeps its own EPUBs here so its
+    # other devices can open them. On only when a folder is set.
+    books_dir: str | None = None
+    books_max_file_bytes: int = Field(100 * 1024 * 1024, ge=1)
+    # Each account's total when no hosted policy sets one.
+    books_max_bytes_per_account: int = Field(2 * 1024 * 1024 * 1024, ge=1)
+
     @field_validator("mcp_public_url")
     @classmethod
     def _mcp_public_origin(cls, value: str | None) -> str | None:

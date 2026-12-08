@@ -53,6 +53,7 @@ From the split point onward, every new migration belongs to exactly one branch:
 | `auth`     | `"auth"`     | shared | `auth_001` → `auth_002` → `auth_003`; always upgraded. |
 | `catalogs` | `"catalogs"` | shared | `catalogs_001` (synced catalogs saved to an account); always upgraded. |
 | `convert`  | `"convert"`  | shared | `convert_001` (PDF conversions started from the apps); always upgraded. |
+| `books`    | `"books"`    | shared | `books_001` (EPUBs an account keeps on the server for its devices); always upgraded. |
 | `core`     | `"core"`     | shared | Reserved; no migrations yet.                                                                     |
 | `progress` | `"progress"` | sync   | `progress_001` → `progress_002` → `progress_003` → `progress_004` (private highlights) → `progress_005` (comments). Spliced from `0004`. |
 | `ai`       | `"ai"`       | AI     | `ai_001` through `ai_014`; the latest admits the `discuss` log kind. |
@@ -120,7 +121,7 @@ The container entrypoint runs `python /app/scripts/migrate.py`, not
 `alembic upgrade head`. The wrapper:
 
 1. Always upgrades the unlabeled backbone (today: `0004`).
-2. Upgrades the foundational `auth`, `catalogs` and `convert` branches when present.
+2. Upgrades the foundational `auth`, `catalogs`, `convert` and `books` branches when present.
 3. For each enabled+materialized feature branch (per `QUINIO_SERVER_PROGRESS_ENABLED` and
    `QUINIO_SERVER_AI_ENABLED`), runs `alembic upgrade <branch>@head`.
 

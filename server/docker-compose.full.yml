@@ -89,6 +89,8 @@ services:
       # PDF conversion's job folder, shared with quire-convert below. Unused
       # unless QUINIO_SERVER_CONVERT_ENABLED=true.
       - quire_convert:/var/lib/quire-convert
+      # Hosted books. Unused unless QUINIO_SERVER_BOOKS_DIR=/var/lib/quinio-books.
+      - quinio_books:/var/lib/quinio-books
     command: >
       sh -c "python /app/scripts/migrate.py &&
              uvicorn quinio_server.main:app --host 0.0.0.0 --port 8000"
@@ -161,6 +163,7 @@ volumes:
   pg_data:
   quire_keys:
   quire_convert:
+  quinio_books:
   calibre_config:
   caddy_data:
   caddy_config:

@@ -66,6 +66,7 @@ from quinio_server.db.models import (
     BookInsight,
     BookTheme,
     Document,
+    HostedBook,
     LibraryItem,
     Progress,
 )
@@ -76,7 +77,23 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["library"])
 
 
-def _to_response(row: LibraryItem) -> LibraryItemResponse:
+async def _hosted_book_ids(
+    session: AsyncSession, user_id: str, rows: list[LibraryItem]
+) -> dict[str, str]:
+    """The account's ready hosted book per content hash, in one query."""
+    if not rows:
+        return {}
+    found = await session.execute(
+        select(HostedBook.content_hash, HostedBook.id).where(
+            HostedBook.user_id == user_id,
+            HostedBook.state == "ready",
+            HostedBook.content_hash.in_({row.content_hash for row in rows}),
+        )
+    )
+    return {content_hash: str(book_id) for content_hash, book_id in found}
+
+
+def _to_response(row: LibraryItem, hosted: dict[str, str]) -> LibraryItemResponse:
     return LibraryItemResponse(
         metadata_id=row.metadata_id,
         content_hash=row.content_hash,
@@ -93,6 +110,7 @@ def _to_response(row: LibraryItem) -> LibraryItemResponse:
         created_at=row.created_at,
         updated_at=row.updated_at,
         deleted_at=row.deleted_at,
+        hosted_book_id=hosted.get(row.content_hash),
     )
 
 
@@ -188,7 +206,7 @@ async def put_item(
 
     await session.commit()
     await session.refresh(row)
-    return _to_response(row)
+    return _to_response(row, await _hosted_book_ids(session, user_id, [row]))
 
 
 @router.get("/items", response_model=LibraryItemListResponse)
@@ -228,8 +246,9 @@ async def list_items(
         .all()
     )
 
+    hosted = await _hosted_book_ids(session, user_id, rows)
     return LibraryItemListResponse(
-        items=[_to_response(r) for r in rows],
+        items=[_to_response(r, hosted) for r in rows],
         server_time=server_time,
     )
 
@@ -262,7 +281,7 @@ async def delete_item(
         await session.commit()
         await session.refresh(row)
 
-    return _to_response(row)
+    return _to_response(row, await _hosted_book_ids(session, user_id, [row]))
 
 
 # ---------------------------------------------------------------------------

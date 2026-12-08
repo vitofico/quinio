@@ -17,6 +17,7 @@ import uuid
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import text
 
 pytestmark = [pytest.mark.requires_progress, pytest.mark.ci_lane("sync_only")]
 
@@ -513,3 +514,52 @@ async def test_put_rejects_invalid_catalog_id(app_under_test, unique_user):
             "/library/v1/items", json=_put_body(catalog_id="catalog-1"), headers=headers
         )
         assert r.status_code == 422
+
+
+async def test_hosted_book_id_points_at_own_ready_upload(app_under_test, unique_user, session):
+    user, _ = unique_user
+    headers = _basic(*unique_user)
+    content_hash = f"hosted-{uuid.uuid4().hex}"
+
+    async def hosted(owner: str, state: str) -> str:
+        book_id = str(uuid.uuid4())
+        await session.execute(
+            text(
+                "INSERT INTO hosted_books (id, user_id, content_hash, bytes, sha256, state, "
+                "created_at, updated_at) VALUES (:id, :owner, :hash, 1, repeat('e', 64), "
+                ":state, now(), now())"
+            ),
+            {"id": book_id, "owner": owner, "hash": content_hash, "state": state},
+        )
+        await session.commit()
+        return book_id
+
+    async def listed(c) -> str | None:
+        (item,) = (await c.get("/library/v1/items", headers=headers)).json()["items"]
+        return item["hosted_book_id"]
+
+    transport = ASGITransport(app=app_under_test)
+    async with AsyncClient(transport=transport, base_url="http://test") as c:
+        put = await c.put(
+            "/library/v1/items", json=_put_body(content_hash=content_hash), headers=headers
+        )
+        assert put.json()["hosted_book_id"] is None
+        assert await listed(c) is None
+
+        # Another account's upload of the same book is never shown.
+        await hosted(f"other-{uuid.uuid4().hex[:8]}", "ready")
+        own = await hosted(user, "pending")
+        assert await listed(c) is None
+
+        await session.execute(
+            text("UPDATE hosted_books SET state='ready' WHERE id=:id"), {"id": own}
+        )
+        await session.commit()
+        assert await listed(c) == own
+        deleted = await c.request(
+            "DELETE",
+            "/library/v1/items",
+            json={"item": {"content_hash": content_hash}},
+            headers=headers,
+        )
+        assert deleted.json()["hosted_book_id"] == own

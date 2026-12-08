@@ -1198,6 +1198,85 @@ in `Retry-After`.
 
 When to change it: to share the worker more or less generously.
 
+## Hosted books
+
+A signed-in reader can keep their own EPUBs on the server, so a book added
+on one device opens on their other devices too. Each file belongs to one
+account and no other account can see it, not even one that uploads the same
+book. The server keeps each file under a random name and checks only its
+size and SHA-256: it never unzips or reads the book. It is off by default,
+and needs `QUINIO_SERVER_PROGRESS_ENABLED=true`, because a hosted book is
+linked to the reader's synced library.
+
+The server clears up on its own every few minutes: an upload that was
+started but never finished is dropped after a day, and a file whose record
+is gone is deleted. Deleting a book in the app, or deleting the account,
+deletes the file. An account purged while hosted books are off loses its
+records at once, but its files stay on disk until hosted books are on again
+and the clean-up pass has run.
+
+**Keep it apart from PDF conversion.** The books folder must not be the
+conversion folder (`QUINIO_SERVER_CONVERT_DIR`), sit inside it, or contain
+it: the conversion clean-up deletes every file it does not own in its
+folder. When the two overlap, hosted books stay off and the server logs a
+line that begins `Hosted books are off`.
+
+**Turning it on with Docker Compose.** Both compose files already mount the
+`quinio_books` volume on the server at `/var/lib/quinio-books`. Add
+`QUINIO_SERVER_BOOKS_DIR=/var/lib/quinio-books` to `.env` and restart. Back
+the volume up together with the database: the database says which file
+belongs to whom, the volume holds the files.
+
+**On Kubernetes or another proxy.** Mount a persistent volume at the folder
+and let the reverse proxy pass request bodies up to
+`QUINIO_SERVER_BOOKS_MAX_FILE_BYTES` on `PUT /books/v1/books/*/content`
+(nginx: `client_max_body_size`; Caddy has no limit by default). The server
+drops an upload that sends nothing for 60 seconds; the proxy's read timeout
+should be at least that.
+
+### `QUINIO_SERVER_BOOKS_DIR`
+
+- Type: folder path inside the container
+- Default: unset (hosted books off)
+- Example: `QUINIO_SERVER_BOOKS_DIR=/var/lib/quinio-books`
+
+Where the uploaded books are kept. Set, it mounts `/books/v1` and starts the
+clean-up pass; unset, every hosted-books route is a 404 and the apps do not
+show the option. If the server cannot create its layout there, or
+`QUINIO_SERVER_PROGRESS_ENABLED` is off, hosted books stay off and the server
+logs a line that begins `Hosted books are off`, which `/health` repeats. The table `hosted_books` exists either way, because
+account export and deletion read it.
+
+When to change it: to let readers keep their books on this server.
+
+### `QUINIO_SERVER_BOOKS_MAX_FILE_BYTES`
+
+- Type: whole number of bytes
+- Default: `104857600` (100 MiB)
+- Example: `QUINIO_SERVER_BOOKS_MAX_FILE_BYTES=209715200`
+
+The largest single book the server accepts; a larger one gets
+`413 book_too_large`. The upload route alone is held to this instead of
+`QUINIO_SERVER_MAX_REQUEST_BYTES`, with or without a `Content-Length`
+header. A reverse proxy in front must allow bodies this large on that route.
+
+When to change it: for readers with very large illustrated books.
+
+### `QUINIO_SERVER_BOOKS_MAX_BYTES_PER_ACCOUNT`
+
+- Type: whole number of bytes
+- Default: `2147483648` (2 GiB)
+- Example: `QUINIO_SERVER_BOOKS_MAX_BYTES_PER_ACCOUNT=5368709120`
+
+How much one account may keep in total, unfinished uploads included. A new
+book past it gets `403 storage_allowance_exceeded`; deleting a book frees
+its space. A hosted deployment with a hosting policy
+(`QUINIO_POLICY_URL`) takes each account's allowance from the policy's
+`limits.storage_bytes` instead; a policy answer without that field means an
+allowance of 0, so the account cannot upload books.
+
+When to change it: to share the disk more or less generously.
+
 ## Status page
 
 `/quinio-admin` shows in one browser page what the checks in

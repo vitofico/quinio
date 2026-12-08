@@ -83,6 +83,7 @@ class MonthlyPolicy:
             window = date.fromisoformat(window) if window is not None else None
             sync_writes = policy.get("sync_writes", True)
             account_closed = policy.get("account_closed", False)
+            storage = policy["limits"].get("storage_bytes", 0)
             if (
                 policy["version"] != 1
                 or policy["account_id"] != account_id
@@ -90,6 +91,8 @@ class MonthlyPolicy:
                 or not now < expires <= now + 120
                 or type(limit) is not int
                 or not 0 <= limit < 2**31
+                or type(storage) is not int
+                or not 0 <= storage < 2**62
                 or type(sync_writes) is not bool
                 or type(account_closed) is not bool
                 or (
@@ -100,7 +103,7 @@ class MonthlyPolicy:
                 raise ValueError("invalid policy")
         except (httpx.HTTPError, ValueError, KeyError, TypeError, TimeoutError) as exc:
             raise HTTPException(503, "ai_policy_unavailable") from exc
-        self.cache[account_id] = (expires, limit, window, sync_writes, account_closed)
+        self.cache[account_id] = (expires, limit, window, sync_writes, account_closed, storage)
         self.cache.move_to_end(account_id)
         while len(self.cache) > 1024:
             self.cache.popitem(last=False)
@@ -131,6 +134,10 @@ class MonthlyPolicy:
     async def allow_sync(self, account_id):
         await self.limit(account_id)
         return self.cache[account_id][3]
+
+    async def storage_bytes(self, account_id):
+        await self.limit(account_id)
+        return self.cache[account_id][5]
 
     async def allow_account(self, account_id):
         await self.limit(account_id)
