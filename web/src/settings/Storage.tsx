@@ -1,22 +1,28 @@
 import { useEffect, useState } from 'react'
 import { ask } from '../ask'
-import { Setting, type Translate } from './Settings'
+import { hostingCapabilities, size, type HostingCapabilities } from '../books/hosted'
+import type { DiscoveryRequest } from '../discovery/api'
+import { interpolate } from '../discovery/translation'
+import { Setting, SwitchSetting, type Translate } from './Settings'
 
 /**
  * The downloads Remove all may clear: those Quinio can fetch again, books the
- * account holds that came from a catalog. The account keeps a book's details,
- * not its file, so a book added from a file keeps it: that may be its only copy.
- * The catalog source is what the app needs to offer Download from catalog.
+ * account holds that came from a catalog or, while `hosted`, that the server
+ * keeps. The library keeps a book's details, not its file, so any other book
+ * added from a file keeps it: that may be its only copy.
  */
 export function removableDownloads<Book extends {
-  hasDownload: boolean; synced: boolean; localOnly: boolean; opds_href?: string | null
-}>(books: Book[]): Book[] {
-  return books.filter((book) => book.hasDownload && book.synced && !book.localOnly && !!book.opds_href)
+  hasDownload: boolean; synced: boolean; localOnly: boolean; opds_href?: string | null; hosted_book_id?: string | null
+}>(books: Book[], hosted = false): Book[] {
+  return books.filter((book) => book.hasDownload && book.synced && !book.localOnly &&
+    (!!book.opds_href || (hosted && !!book.hosted_book_id)))
 }
 
 /** Whether the app works offline, what this browser holds, and keeping or clearing the downloads. */
-export function StorageSettings({ t, downloads, removable, removeDownloads }: {
+export function StorageSettings({ t, hosted, downloads, removable, removeDownloads }: {
   t: Translate
+  /** Books kept on the server are among those Remove all clears. */
+  hosted?: boolean
   /** Every downloaded book. */
   downloads: number
   /** Those `removableDownloads` allows. */
@@ -98,7 +104,9 @@ export function StorageSettings({ t, downloads, removable, removeDownloads }: {
         <Setting
           action
           label={t('Remove all downloaded books')}
-          description={t('Frees space in this browser. Books you can download again from a catalog are cleared; books you added from a file keep theirs. Your library, reading progress and passages stay.')}
+          description={t(hosted
+            ? 'Frees space in this browser. Books you can download again, from a catalog or from the server, are cleared; other books you added from a file keep theirs. Your library, reading progress and passages stay.'
+            : 'Frees space in this browser. Books you can download again from a catalog are cleared; books you added from a file keep theirs. Your library, reading progress and passages stay.')}
         >
           {({ id, describedBy }) => (
             <button
@@ -129,6 +137,40 @@ export function StorageSettings({ t, downloads, removable, removeDownloads }: {
         </Setting>
       )}
       {message && <p role="status">{message}</p>}
+    </>
+  )
+}
+
+/** Keeping new books on the server, and how much of the account's space they use. */
+export function ServerBooks({ t, lang, request, keep, onKeepChange }: {
+  t: Translate
+  lang: string
+  request: DiscoveryRequest
+  keep: boolean
+  onKeepChange: (on: boolean) => void
+}) {
+  const [space, setSpace] = useState<HostingCapabilities>()
+  useEffect(() => {
+    let live = true
+    hostingCapabilities(request).then((answer) => { if (live) setSpace(answer) }, () => undefined)
+    return () => { live = false }
+  }, [request])
+  return (
+    <>
+      <SwitchSetting
+        label={t('Keep new books on the server')}
+        description={t('Books you add from a file or convert from a PDF are also kept on your Quinio server, so your other devices can download them. Books from a catalog are not, as they can be downloaded again from there.')}
+        checked={keep}
+        onChange={onKeepChange}
+      />
+      {space && (
+        <dl className="facts">
+          <div>
+            <dt>{t('Space used on the server')}</dt>
+            <dd>{interpolate(t, '{used} of {allowance}', { used: size(space.used_bytes, lang), allowance: size(space.allowance_bytes, lang) })}</dd>
+          </div>
+        </dl>
+      )}
     </>
   )
 }

@@ -1,7 +1,7 @@
 import { md5 } from '@noble/hashes/legacy.js'
 import { unzip } from 'fflate'
 
-const MAX_FILE = 128 * 1024 * 1024
+export const MAX_FILE = 128 * 1024 * 1024
 const MAX_EXPANDED = 256 * 1024 * 1024
 const CONTAINER_NAMESPACE = 'urn:oasis:names:tc:opendocument:xmlns:container'
 const DC_NAMESPACE = 'http://purl.org/dc/elements/1.1/'

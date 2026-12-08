@@ -134,4 +134,19 @@ export const settingsLabels: Record<string, [string, string, string, string]> = 
   ],
   'Retry': ['Reintentar', 'Riprova', 'Réessayer', 'Erneut versuchen'],
   'Version': ['Versión', 'Versione', 'Version', 'Version'],
+  'Keep new books on the server': ['Guardar los libros nuevos en el servidor', 'Conserva i nuovi libri sul server', 'Conserver les nouveaux livres sur le serveur', 'Neue Bücher auf dem Server behalten'],
+  'Books you add from a file or convert from a PDF are also kept on your Quinio server, so your other devices can download them. Books from a catalog are not, as they can be downloaded again from there.': [
+    'Los libros que añades desde un archivo o conviertes desde un PDF también se guardan en tu servidor Quinio, para que tus otros dispositivos puedan descargarlos. Los libros de un catálogo no, porque se pueden volver a descargar desde allí.',
+    'I libri che aggiungi da un file o converti da un PDF vengono conservati anche sul tuo server Quinio, così gli altri tuoi dispositivi possono scaricarli. I libri di un catalogo no, perché si possono riscaricare da lì.',
+    'Les livres que vous ajoutez depuis un fichier ou convertissez depuis un PDF sont aussi conservés sur votre serveur Quinio, pour que vos autres appareils puissent les télécharger. Les livres d’un catalogue ne le sont pas, car ils peuvent y être téléchargés à nouveau.',
+    'Bücher, die du aus einer Datei hinzufügst oder aus einem PDF umwandelst, werden auch auf deinem Quinio-Server behalten, damit deine anderen Geräte sie herunterladen können. Bücher aus einem Katalog nicht, da du sie dort erneut herunterladen kannst.',
+  ],
+  'Space used on the server': ['Espacio usado en el servidor', 'Spazio usato sul server', 'Espace utilisé sur le serveur', 'Belegter Platz auf dem Server'],
+  '{used} of {allowance}': ['{used} de {allowance}', '{used} di {allowance}', '{used} sur {allowance}', '{used} von {allowance}'],
+  'Frees space in this browser. Books you can download again, from a catalog or from the server, are cleared; other books you added from a file keep theirs. Your library, reading progress and passages stay.': [
+    'Libera espacio en este navegador. Se quitan los libros que puedes volver a descargar, de un catálogo o del servidor; los demás que añadiste desde un archivo lo conservan. Tu biblioteca, tu progreso de lectura y tus pasajes se conservan.',
+    'Libera spazio in questo browser. Vengono rimossi i libri che puoi riscaricare, da un catalogo o dal server; gli altri aggiunti da un file lo conservano. La libreria, i progressi di lettura e i brani restano.',
+    'Libère de l’espace dans ce navigateur. Les livres que vous pouvez retélécharger, depuis un catalogue ou depuis le serveur, sont supprimés ; les autres ajoutés depuis un fichier le gardent. Votre bibliothèque, votre progression et vos passages restent.',
+    'Gibt Platz in diesem Browser frei. Bücher, die du erneut laden kannst, aus einem Katalog oder vom Server, werden entfernt; andere aus einer Datei hinzugefügte behalten ihre. Deine Bibliothek, dein Lesefortschritt und deine Passagen bleiben.',
+  ],
 }

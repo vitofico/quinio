@@ -144,6 +144,8 @@ export interface ShelfBook extends LocalBook {
   details?: BookDetails
   /** Undefined before any shared choice, null after choosing Original. */
   sharedCover?: string | null
+  /** The account's copy of this file on the server, from the library item. */
+  hosted_book_id?: string | null
 }
 
 export interface ReplicaSnapshot {

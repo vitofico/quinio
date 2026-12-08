@@ -982,6 +982,8 @@ dialog.ask .actions {
 }
 .menu-items button {
   justify-content: flex-start;
+  /* Buttons centre their text: a label that wraps would centre its lines. */
+  text-align: start;
   border-radius: 6px;
   background: none;
   min-height: 2.4rem;
@@ -992,7 +994,8 @@ dialog.ask .actions {
   background: var(--surface);
 }
 .menu-items button.danger {
-  border: 0;
+  /* Kept, transparent, so its text lines up with the other items. */
+  border-color: transparent;
 }
 
 /* Library */

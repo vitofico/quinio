@@ -36,7 +36,8 @@ import { OpenCatalogs } from './books/OpenCatalogsPanel'
 import { BackgroundPicker, SettingsPage, Setting, ThemePicker, sectionFor, useVersion } from './settings/Settings'
 import { ReadingDefaults } from './settings/ReadingDefaults'
 import { SavedCatalogs } from './settings/SavedCatalogs'
-import { StorageSettings, removableDownloads } from './settings/Storage'
+import { ServerBooks, StorageSettings, removableDownloads } from './settings/Storage'
+import { downloadHosted, joining, keepFailed, keepOnServer, keepsOnItsOwn, removeFromServer } from './books/hosted'
 import { readThemeChoice, resolveTheme, type ThemeChoice } from './settings/theme'
 import { BookDetails } from './BookDetails'
 import { Passages } from './Passages'
@@ -259,6 +260,9 @@ function Workspace({
     active.mode === 'connected' &&
     (active.capabilities?.progress_metadata_sync ?? bootstrap?.sync ?? false)
   const transport = syncEnabled ? active.request : undefined
+  // Books kept on the server: only beside sync, which says which book each file is.
+  const hosting = syncEnabled && active.capabilities?.book_hosting === true ? active.request : undefined
+  const [keepNew, setKeepNew] = useOption('keep-on-server', 'off')
   const { replica, snapshot, sync, busy, unavailable: storageUnavailable } = useReplica(
     active.namespace,
     transport,
@@ -562,12 +566,15 @@ function Workspace({
     catalogId: string | null = null,
     /** On another edition with this identifier: ask, keep this copy in this browser, or refuse. */
     conflict: 'ask' | 'keep' | 'refuse' = 'ask',
+    /** A file or a conversion is kept on the server too when the reader asked for that. */
+    origin: 'file' | 'download' = 'download',
   ) {
     const replica = await storage()
     const parsed = await openEpub(blob),
       m = parsed.metadata
     const cover = m.coverHref && parsed.bytes(m.coverHref)
     const known = snapshot.books.find((b) => b.key === parsed.identity.content_hash)
+    let localOnly = false
     const fetched = publicAcquisition(acquisition)
     const record: LocalBook = {
       ...parsed.identity,
@@ -604,7 +611,13 @@ function Workspace({
       )
         throw e
       await replica.putBook(record, blob, { localOnly: true })
+      localOnly = true
     }
+    // A failed upload leaves the book in the library: the reader only hears about it.
+    if (hosting && keepsOnItsOwn(origin, keepNew === 'on', { localOnly: localOnly || known?.localOnly, hosted_book_id: known?.hosted_book_id, opds_href: record.opds_href }))
+      void keep(record.key, record.identity_hash_version).catch((e) => {
+        if (alive.current) report(e instanceof Error ? e.message : String(e))
+      })
     if (aiAvailable && active.request && syncEnabled)
       void sync()
         .then(() =>
@@ -628,7 +641,7 @@ function Workspace({
     capability: active.capabilities?.pdf_conversion,
     // A conversion finishes in the background: it never asks, the list offers the choice.
     importEpub: (epub, keepLocal) =>
-      importLatest.current(epub, null, undefined, undefined, null, keepLocal ? 'keep' : 'refuse'),
+      importLatest.current(epub, null, undefined, undefined, null, keepLocal ? 'keep' : 'refuse', 'file'),
   })
   async function importFiles(files: File[], match?: string) {
     const pdfs = files.filter(isPdf), epubs = files.filter((picked) => !isPdf(picked))
@@ -643,7 +656,7 @@ function Workspace({
     }
     let key = ''
     for (const picked of epubs) {
-      key = await imported(picked, null, match)
+      key = await imported(picked, null, match, undefined, null, 'ask', 'file')
     }
     if (alive.current && key)
       go(
@@ -682,6 +695,19 @@ function Workspace({
       throw new Error('Choose a catalog before downloading this book.')
     const blob = await catalog.acquire(b.opds_href)
     await imported(blob, b.opds_href, b.key, undefined, b.catalog_id ?? null)
+  }
+  // One upload per book: a second ask while it runs, by hand or a second import, joins it.
+  const uploads = useRef(joining()).current
+  /** Sends the book's file to the server, then pulls the library so it shows as kept there. */
+  const keep = (key: string, identity_hash_version?: number) => uploads(key, async () => {
+    const epub = await (await storage()).getEpub(key)
+    if (!hosting || !epub) throw new Error(keepFailed)
+    await keepOnServer(hosting, epub, { content_hash: key, identity_hash_version })
+    await sync(true).catch(() => undefined)
+  })
+  const fromLibrary = async (b: ShelfBook) => {
+    if (!hosting || !b.hosted_book_id) return
+    await imported(await downloadHosted(hosting, b.hosted_book_id), null, b.key, undefined, b.catalog_id ?? null)
   }
   const storeHighlight = async (h: Highlight) => {
     if (!replica) throw new Error('Storage is unavailable.')
@@ -859,9 +885,18 @@ function Workspace({
                 </button>
               ) : (
                 <>
-                  {catalogFor(book) && (
+                  {hosting && book.hosted_book_id && (
                     <button
                       className="primary large"
+                      disabled={working}
+                      onClick={() => void run(() => fromLibrary(book))}
+                    >
+                      {t('Download from your library')}
+                    </button>
+                  )}
+                  {catalogFor(book) && (
+                    <button
+                      className={hosting && book.hosted_book_id ? undefined : 'primary large'}
                       disabled={working}
                       onClick={() => void run(() => download(book))}
                     >
@@ -869,7 +904,7 @@ function Workspace({
                     </button>
                   )}
                   <button
-                    className={catalogFor(book) ? undefined : 'primary large'}
+                    className={catalogFor(book) || (hosting && book.hosted_book_id) ? undefined : 'primary large'}
                     onClick={() => choose(book.key)}
                   >
                     {t('Open your copy')}
@@ -904,20 +939,61 @@ function Workspace({
                     {t('Remove download')}
                   </button>
                 )}
+                {hosting && book.hasDownload && !book.localOnly && !book.hosted_book_id && (
+                  <button
+                    disabled={working}
+                    onClick={() =>
+                      void run(async () => {
+                        await keep(book.key, book.identity_hash_version)
+                        setNotice('Kept on the server. Your other devices can download it from your library.')
+                      })
+                    }
+                  >
+                    {t('Keep on the server')}
+                  </button>
+                )}
+                {hosting && book.hosted_book_id && (
+                  <button
+                    className="danger"
+                    disabled={working}
+                    onClick={() =>
+                      void run(async () => {
+                        if (
+                          !(await ask(
+                            t('Remove the copy of “{title}” kept on the server? Your devices can no longer download it from your library. The book stays in your library, and downloads already on a device stay there.').replace(
+                              '{title}',
+                              book.title,
+                            ) + (book.hasDownload ? '' : ' ' + t('This browser has no copy of it, so if no other device has one, the book file is gone.')),
+                            { confirm: t('Remove from the server'), cancel: t('Cancel'), destructive: true },
+                          ))
+                        )
+                          return
+                        await removeFromServer(hosting, book.hosted_book_id!)
+                        await sync(true).catch(() => undefined)
+                        setNotice('Removed from the server.')
+                      })
+                    }
+                  >
+                    {t('Remove from the server')}
+                  </button>
+                )}
                 <button
                   className="danger"
                   onClick={() =>
                     void run(async () => {
+                      const hosted = hosting && book.hosted_book_id
                       if (
                         !(await ask(
                           t('Remove “{title}” and its reading data from this library?').replace(
                             '{title}',
                             book.title,
-                          ),
+                          ) + (hosted ? ' ' + t('The copy kept on the server is removed too.') : ''),
                           { confirm: t('Remove from library'), cancel: t('Cancel'), destructive: true },
                         ))
                       )
                         return
+                      // A failure stops here: the book stays, so its server copy is not stranded.
+                      if (hosted) await removeFromServer(hosting, hosted)
                       await replica?.removeBook(book.key)
                       go('library')
                     })
@@ -1191,7 +1267,7 @@ function Workspace({
     )
   } else if (route.view === 'settings') {
     const downloaded = snapshot.books.filter((b) => b.hasDownload)
-    const removable = removableDownloads(snapshot.books)
+    const removable = removableDownloads(snapshot.books, !!hosting)
     content = (
       <SettingsPage t={t} focus={sectionFor(route.id)}>
         {{
@@ -1258,14 +1334,20 @@ function Workspace({
             </>
           ),
           storage: (
-            <StorageSettings
-              t={t}
-              downloads={downloaded.length}
-              removable={removable.length}
-              removeDownloads={async () => {
-                for (const b of removable) await replica?.removeDownload(b.key)
-              }}
-            />
+            <>
+              <StorageSettings
+                t={t}
+                hosted={!!hosting}
+                downloads={downloaded.length}
+                removable={removable.length}
+                removeDownloads={async () => {
+                  for (const b of removable) await replica?.removeDownload(b.key)
+                }}
+              />
+              {hosting && (
+                <ServerBooks t={t} lang={lang} request={hosting} keep={keepNew === 'on'} onKeepChange={(on) => setKeepNew(on ? 'on' : 'off')} />
+              )}
+            </>
           ),
           about: <About t={t} />,
         }}

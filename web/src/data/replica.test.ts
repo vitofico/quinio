@@ -227,6 +227,23 @@ describe('offline replica', () => {
     expect((await replica.snapshot()).books).toMatchObject([{ key: 'different', hasDownload: true, localOnly: true }])
   })
 
+  it('carries the server copy of a book through the pull to the shelf, with or without its file here', async () => {
+    let row: Record<string, unknown> = { ...remote, hosted_book_id: null }
+    const api: SyncTransport = async (path) =>
+      path.startsWith('/library/v1/items') ? Response.json({ items: [row] }) : emptyPull(path)
+    const replica = await open(api)
+    await replica.sync()
+    expect((await replica.snapshot()).books).toMatchObject([{ key: book.key, hasDownload: false, hosted_book_id: null }])
+    row = { ...row, hosted_book_id: 'b1', updated_at: '2026-06-01T00:01:00Z' }
+    await replica.sync()
+    expect((await replica.snapshot()).books).toMatchObject([{ key: book.key, hasDownload: false, hosted_book_id: 'b1' }])
+    await replica.putBook(book, new Blob(['bytes']), { matchKey: book.key })
+    expect((await replica.snapshot()).books).toMatchObject([{ key: book.key, hasDownload: true, hosted_book_id: 'b1' }])
+    row = { ...row, hosted_book_id: null, updated_at: '2026-06-01T00:02:00Z' }
+    await replica.sync()
+    expect((await replica.snapshot()).books).toMatchObject([{ key: book.key, hasDownload: true, hosted_book_id: null }])
+  })
+
   it('keeps a catalog cover for a synced book until its own EPUB brings one', async () => {
     const api: SyncTransport = async (path) => path.startsWith('/library/v1/items') ? Response.json({ items: [remote] }) : emptyPull(path)
     const replica = await open(api)

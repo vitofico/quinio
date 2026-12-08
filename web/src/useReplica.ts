@@ -64,7 +64,9 @@ export function useReplica(
       db?.close()
     }
   }, [namespace, request, report, syncEnabled])
-  const sync = useCallback(async () => {
+  /** `fresh`: a sync already running may have missed a change just made, so one more follows it. */
+  const sync = useCallback(async (fresh = false) => {
+    if (fresh) await running.current?.catch(() => undefined)
     if (!replica || !request || !navigator.onLine) return
     if (!running.current) {
       setBusy(true)
