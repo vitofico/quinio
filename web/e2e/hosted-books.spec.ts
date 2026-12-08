@@ -220,7 +220,8 @@ test('a server without hosted books shows none of its controls', async ({ contex
   await expect(page.getByRole('heading', { name: 'Storage and offline' })).toBeVisible()
   await expect(page.getByText('Keep new books on the server')).toHaveCount(0)
   await expect(page.getByText('Space used on the server')).toHaveCount(0)
-  expect(server.calls).toEqual([])
+  // The library itself still syncs; only the book routes must stay untouched.
+  expect(server.calls.filter((call) => call.includes('/books/v1'))).toEqual([])
 })
 
 const importBook = async (page: Page, buffer: Buffer) => {
