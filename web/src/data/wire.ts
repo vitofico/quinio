@@ -4,6 +4,8 @@ export interface LibraryRow extends Omit<LocalBook, 'key'> {
   content_hash: string
   updated_at: string
   deleted_at: string | null
+  /** The account's `ready` hosted EPUB of this book, or null. */
+  hosted_book_id?: string | null
 }
 
 type LibraryWrite =

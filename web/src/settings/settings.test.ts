@@ -62,4 +62,13 @@ describe('removing all downloads', () => {
     ]
     expect(removableDownloads(books).map((b) => b.key)).toEqual(['from a catalog'])
   })
+
+  it('also clears books the server keeps, while it offers them', () => {
+    const books = [
+      { key: 'kept on the server', synced: true, localOnly: false, hasDownload: true, hosted_book_id: 'b1' },
+      { key: 'only here', synced: true, localOnly: false, hasDownload: true, hosted_book_id: null },
+    ]
+    expect(removableDownloads(books, true).map((b) => b.key)).toEqual(['kept on the server'])
+    expect(removableDownloads(books)).toEqual([])
+  })
 })

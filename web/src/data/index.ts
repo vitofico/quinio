@@ -173,6 +173,7 @@ export class Replica {
         ...remote, ...book,
         opds_href: book.opds_href ?? remote?.opds_href,
         catalog_id: book.catalog_id !== undefined ? book.catalog_id : remote?.catalog_id,
+        hosted_book_id: remote?.hosted_book_id,
         hasDownload: downloads.has(book.key),
         synced: Boolean(remote),
         localOnly,

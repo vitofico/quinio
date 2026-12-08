@@ -1210,8 +1210,8 @@ linked to the reader's synced library.
 
 The server clears up on its own every few minutes: an upload that was
 started but never finished is dropped after a day, and a file whose record
-is gone is deleted. Deleting a book in the app, or deleting the account,
-deletes the file. An account purged while hosted books are off loses its
+is gone is deleted. Removing a book from the library in the app, removing
+only its server copy, or deleting the account deletes the file. An account purged while hosted books are off loses its
 records at once, but its files stay on disk until hosted books are on again
 and the clean-up pass has run.
 
