@@ -375,3 +375,42 @@ it('keeps reading activity account-local and prevents cleared sessions returning
   expect(recording.enabled).toBe(false)
   expect(sessions).toEqual([])
 })
+
+describe('shared cover selection', () => {
+  it('pulls the Android choice and delivers an offline Original reset back to other devices', async () => {
+    let selection = {
+      content_hash: book.key, cover_url: 'https://covers.openlibrary.org/b/id/42-L.jpg' as string | null,
+      follow_painting: false, changed_at: 100, mutation_id: crypto.randomUUID(),
+    }
+    const api: SyncTransport = async (path, init) => {
+      if (path === '/library/v1/covers') {
+        if (init?.method === 'POST') {
+          selection = JSON.parse(String(init.body)).items[0]
+          return Response.json(null)
+        }
+        return Response.json({ items: [selection], next: null })
+      }
+      if (path.startsWith('/library/v1/items?')) return Response.json({ items: [remote] })
+      return emptyPull(path)
+    }
+    const first = await open(api)
+    await first.sync()
+    expect((await first.snapshot()).books[0].sharedCover).toBe(selection.cover_url)
+    const webCover = 'https://covers.openlibrary.org/b/id/99-L.jpg'
+    await first.setDetails(book.key, { attempted_at: 1, cover_url: webCover }, undefined, { url: webCover })
+    await first.sync()
+    expect(selection.cover_url).toBe(webCover)
+    await first.setDetails(book.key, { attempted_at: 2, original: true }, undefined, { url: null })
+    expect(await first.snapshot()).toMatchObject({ books: [{ sharedCover: null }], pending: 1 })
+    first.close()
+
+    const reopened = await open(api)
+    await reopened.sync()
+    expect(await reopened.snapshot()).toMatchObject({ books: [{ sharedCover: null }], pending: 0 })
+    expect(selection.cover_url).toBeNull()
+
+    const second = await open(api, namespace + ':another-device')
+    await second.sync()
+    expect((await second.snapshot()).books[0].sharedCover).toBeNull()
+  })
+})

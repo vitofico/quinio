@@ -51,6 +51,7 @@ function PreferenceForm({ request, config, preferences, t }: {
   }, [preferences]);
   const retired = missingProvider(config, shown);
   const profilesAvailable = config.progress_supported !== false;
+  const defaultModel = config.providers?.find((provider) => provider.id === "default")?.upstream_model;
   const providers = (config.providers ?? []).filter((provider) => provider.id !== "default");
   const language = Object.hasOwn(insightLanguages, shown.style.language) ? shown.style.language : "auto";
 
@@ -98,7 +99,7 @@ function PreferenceForm({ request, config, preferences, t }: {
           {({ id, describedBy }) => (
             <select id={id} aria-describedby={describedBy} value={shown.provider_id}
               onChange={(event) => void save({ ...shown, provider_id: event.target.value })}>
-              <option value="default">{t("Server default")}</option>
+              <option value="default">{t("Server default")}{defaultModel ? ` · ${defaultModel}` : ""}</option>
               {retired && <option disabled value={shown.provider_id}>{t("Unavailable provider")}</option>}
               {providers.map((provider) => <option key={provider.id} value={provider.id}>{provider.label} ({provider.model_id})</option>)}
             </select>

@@ -121,13 +121,13 @@ fun BookDetailScreen(
                                     text = {
                                         Text(
                                             stringResource(
-                                                if (switchable.useOriginal) R.string.details_use_found else R.string.details_use_original,
+                                                if (switchable.useOriginal && !switchable.hasSelectedCover) R.string.details_use_found else R.string.details_use_original,
                                             ),
                                         )
                                     },
                                     onClick = {
                                         menuExpanded = false
-                                        viewModel.useOriginalDetails(!switchable.useOriginal)
+                                        viewModel.useOriginalDetails(!switchable.useOriginal || switchable.hasSelectedCover)
                                     },
                                 )
                             }
@@ -175,7 +175,7 @@ fun BookDetailContent(
     val found = state.details.shown
     // The found details over the book's own, when the reader kept them.
     val document = own.shownWith(found)
-    val metadata = found?.let { foundMetadata(state.metadata, own, it) } ?: state.metadata
+    val metadata = found?.takeUnless { it.useOriginal }?.let { foundMetadata(state.metadata, own, it) } ?: state.metadata
     val progress = state.progress
     val context = LocalContext.current
     val locale = LocalConfiguration.current.locales[0]

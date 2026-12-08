@@ -19,6 +19,7 @@ PRIVATE = {
     "documents": "user_id",
     "library_items": "user_id",
     "library_sync_receipts": "user_id",
+    "cover_selections": "user_id",
     "reading_activity": "user_id",
     "reading_activity_resets": "user_id",
     "user_ai_preferences": "user_id",

@@ -50,6 +50,7 @@ class AIProviderSettings(BaseModel):
     model: str = Field(min_length=1, max_length=200)
     key_env: str = Field(pattern=r"^[A-Z][A-Z0-9_]{0,100}$")
     temperature: float | None = None
+    show_upstream_model: bool = False
 
     @field_validator("base_url")
     @classmethod
@@ -150,6 +151,7 @@ class Settings(BaseSettings):
     ai_base_url: str | None = None
     ai_api_key: str | None = None
     ai_model: str | None = None
+    ai_default_show_upstream_model: bool = False
     ai_providers: list[AIProviderSettings] = Field(default_factory=list, max_length=15)
 
     @field_validator("ai_providers")
@@ -336,6 +338,9 @@ class Settings(BaseSettings):
     # Quinio Web opens a saved catalog through `/catalogs/v1/catalogs/{id}/fetch`,
     # the server fetching on the browser's behalf. Off leaves sync for phones.
     catalog_proxy_enabled: bool = True
+    # Last successful public Gutenberg metadata snapshot. A persistent mount
+    # here retains the snapshot across container replacements.
+    gutenberg_cache_file: str = "/tmp/quinio-gutenberg/pg_catalog.csv"
     # Let that fetch reach RFC 1918, CGNAT and IPv6 ULA addresses (a catalog
     # on the home network). Loopback and link-local stay refused.
     catalog_proxy_allow_private: bool = False

@@ -1,5 +1,5 @@
 import {
-  type CoverChoice, type DetailsAnswer, type DetailsFields, type BookDetails, type ShelfBook, type TidiedField, bookDocument,
+  type CoverChoice, type CoverEdit, type DetailsAnswer, type DetailsFields, type BookDetails, type ShelfBook, type TidiedField, bookDocument,
 } from './data'
 import {
   type DiscoveryRequest, type InsightIdentity, DiscoveryHttpError, catalogInsightIdentity, discoveryJson,
@@ -67,12 +67,15 @@ export function wantsLookup(book: ShelfBook, now: number): boolean {
 /** Fetches the cover the answer names: a drawn one from this server, or Open Library's. */
 async function coverOf(request: DiscoveryRequest, answer: DetailsAnswer, signal?: AbortSignal) {
   const { url, source } = answer.cover
-  if (!url || (source !== 'generated' && source !== 'openlibrary')) return undefined
+  if (url && (source === 'generated' || source === 'openlibrary')) return fetchCover(request, url, signal)
+}
+
+export async function fetchCover(request: DiscoveryRequest, url: string, signal?: AbortSignal) {
   let response: Response
-  if (source === 'generated') {
-    if (!/^\/details\/v1\/covers\/[0-9a-f]{64}\?v=[0-9a-f]+$/.test(url)) return undefined
+  if (/^\/details\/v1\/covers\/[0-9a-f]{64}\?v=[0-9a-f]+$/.test(url)) {
     response = await request(url, { signal })
   } else {
+    if (!url.startsWith('https://')) return undefined
     const address = new URL(url)
     if (address.protocol !== 'https:' || address.hostname !== 'covers.openlibrary.org') return undefined
     response = await fetch(address, { signal, credentials: 'omit', referrerPolicy: 'no-referrer' })
@@ -89,7 +92,7 @@ async function coverOf(request: DiscoveryRequest, answer: DetailsAnswer, signal?
 
 export type DetailsStore = {
   /** Keeps `cover` as the image behind `details.cover_url`; without `cover_url` the stored image goes. */
-  setDetails(key: string, details: BookDetails, cover?: Blob): Promise<void>
+  setDetails(key: string, details: BookDetails, cover?: Blob, edit?: CoverEdit): Promise<void>
   getPreference<T>(key: string): Promise<T | undefined>
   setPreference<T>(key: string, value: T): Promise<void>
 }
@@ -297,7 +300,12 @@ export async function proposeDetails(
           attempted_at, retry_at, answer: merged, cover_url, painting_checks, basis, accepted, original: false,
           cover_choice: choice === 'keep' ? undefined : choice,
         }
-        await store.setDetails(book.key, details, chosen.image)
+        // With no original image, the preview's default option is “Find a cover”.
+        const foundForUncoveredBook = !(book.cover instanceof Blob) && !book.sharedCover
+        const edit = (choice !== 'keep' || foundForUncoveredBook) && cover && url && !book.localOnly
+          ? { url, followPainting: choice === 'paint' && !!(merged.cover.painting || merged.cover.painted) }
+          : undefined
+        await store.setDetails(book.key, details, chosen.image, edit)
         return details
       } finally {
         end()
@@ -421,6 +429,7 @@ export function fillDetails(store: DetailsStore, request: DiscoveryRequest, book
  * the reader chose another, and did not choose the original.
  */
 export function foundCover(book: ShelfBook): string | undefined {
+  if (book.sharedCover !== undefined) return book.sharedCover ?? undefined
   const record = book.details
   const url = record?.cover_url
   const chosen = !!record?.cover_choice && record.cover_choice !== 'keep'
@@ -445,6 +454,9 @@ function shown(book: ShelfBook, field: keyof DetailsFields): boolean {
 /** What to say about a value that is not the book's own; `null` when it is. */
 export function originLabel(book: ShelfBook, field: keyof DetailsFields | 'cover', t: (key: string) => string): string | null {
   const record = book.details
+  if (field === 'cover' && book.sharedCover !== undefined) {
+    return book.sharedCover ? t(book.sharedCover.startsWith('/') ? 'Tidied by AI' : 'From Open Library') : null
+  }
   const source = field !== 'cover' && !shown(book, field) ? undefined : record?.original ? undefined : record?.answer?.origins[field]
   // A value this client does not know is still not the book's own: label it as AI-made.
   return !source || source === 'file' || source === 'catalog' ? null

@@ -94,7 +94,7 @@ export type AiConfig = {
   cover_choice_supported?: boolean;
   /** `cover_choice: "paint"` is served: the server paints cover artwork. */
   cover_painting_supported?: boolean;
-  providers: { id: string; label: string; base_url_host: string; model_id: string }[];
+  providers: { id: string; label: string; base_url_host: string; model_id: string; upstream_model?: string | null }[];
   sources_enabled: string[];
   daily_budget: number;
   regen_daily_limit: number;

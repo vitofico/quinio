@@ -3,8 +3,10 @@
 import base64
 import json
 
+import httpx
 import pytest
 
+from quinio_server.core.ai.client import AIClient
 from quinio_server.core.ai.health_state import AiHealthState
 
 pytestmark = pytest.mark.requires_ai
@@ -87,6 +89,84 @@ async def test_provider_selection(client_factory, app, configure_ai, monkeypatch
             "/ai/v1/preferences", headers=auth("provider-alice"), json={"provider_id": "default"}
         )
         assert reset.json()["provider_id"] == "default"
+
+
+async def test_provider_picker_follows_router_alias_without_changing_provider_identity(
+    client_factory, app, monkeypatch
+):
+    router_key = "synthetic-router-key"
+    monkeypatch.setenv("TEST_ROUTER_KEY", router_key)
+    context = client_factory(
+        ai_enabled=True,
+        ai_base_url="http://router/v1",
+        ai_api_key=router_key,
+        ai_model="low",
+        ai_default_show_upstream_model=True,
+        ai_providers=json.dumps(
+            [
+                {
+                    "id": "svincolo-middle",
+                    "label": "Svincolo medium",
+                    "base_url": "http://router/v1",
+                    "model": "medium",
+                    "key_env": "TEST_ROUTER_KEY",
+                    "show_upstream_model": True,
+                }
+            ]
+        ),
+    )
+    default_target: str | None
+    medium_target: str | None
+
+    def catalog(request):
+        assert request.method == "GET"
+        assert request.url.path == "/v1/models"
+        assert request.headers["authorization"] == f"Bearer {router_key}"
+        if default_target is None:
+            return httpx.Response(503)
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {"id": "low", "upstream_model": default_target},
+                    {"id": "medium", "upstream_model": medium_target},
+                ]
+            },
+        )
+
+    transport = httpx.MockTransport(catalog)
+    monkeypatch.setattr(app.state.ai_client, "_transport", transport)
+    app.state.ai_provider_orchestrators["svincolo-middle"].ai = AIClient(
+        base_url="http://router/v1",
+        api_key=router_key,
+        model="medium",
+        transport=transport,
+    )
+    headers = auth("router-alice")
+    async with context as client:
+        saved = await client.put(
+            "/ai/v1/preferences", headers=headers, json={"provider_id": "svincolo-middle"}
+        )
+        assert saved.status_code == 200
+        for targets, medium_label in [
+            (("haiku-v1", "terra-v1"), "Svincolo medium · terra-v1"),
+            (("sonnet-v2", "sol-v2"), "Svincolo medium · sol-v2"),
+            ((None, None), "Svincolo medium"),
+        ]:
+            default_target, medium_target = targets
+            response = await client.get("/ai/v1/config", headers=headers)
+            assert response.status_code == 200, response.text
+            config = response.json()
+            default, provider = config["providers"]
+            assert default["id"] == "default"
+            assert default["model_id"] == "low"
+            assert default["upstream_model"] == targets[0]
+            assert default["label"] == (f"low · {targets[0]}" if targets[0] else "low")
+            assert provider["upstream_model"] == targets[1]
+            assert provider["label"] == medium_label
+            assert config["provider_id"] == provider["id"] == "svincolo-middle"
+            assert config["model_id"] == provider["model_id"] == "svincolo-middle:medium"
+            assert router_key not in response.text
 
 
 def test_provider_clones_share_limits_and_locks(monkeypatch):

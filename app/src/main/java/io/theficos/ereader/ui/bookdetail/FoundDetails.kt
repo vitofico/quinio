@@ -90,6 +90,7 @@ internal fun foundMetadata(metadata: MetadataBundle?, document: Document, detail
 
 /** Whether the found details change what [document] shows, so going back to the original would show something else. */
 internal fun differsFromOriginal(document: Document, metadata: MetadataBundle?, details: BookDetails): Boolean {
+    if (details.hasSelectedCover) return true
     val improved = details.copy(useOriginal = false)
     val own = metadata ?: MetadataBundle(title = document.title, author = document.author)
     return document.shownWith(improved) != document || foundMetadata(metadata, document, improved) != own

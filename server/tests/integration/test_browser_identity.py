@@ -323,6 +323,7 @@ PRIVATE_ROWS = {
     "documents": "user_id",
     "library_items": "user_id",
     "library_sync_receipts": "user_id",
+    "cover_selections": "user_id",
     "reading_activity": "user_id",
     "reading_activity_resets": "user_id",
     "user_ai_preferences": "user_id",
@@ -439,7 +440,23 @@ async def test_export_close_purge_isolation_and_shared_cache(
             )
             assert keyed.status_code == 200, keyed.text
         activity = "/library/v1/reading-activity"
-        for headers in (proof, {"Authorization": "Bearer " + bob_token}):
+        device_headers = (proof, {"Authorization": "Bearer " + bob_token})
+        for cover_id, headers in zip((42, 43), device_headers, strict=True):
+            selected = await client.post(
+                "/library/v1/covers",
+                headers=headers,
+                json={
+                    "items": [
+                        {
+                            "content_hash": "shared",
+                            "cover_url": f"https://covers.openlibrary.org/b/id/{cover_id}-L.jpg",
+                            "changed_at": 1,
+                            "mutation_id": str(uuid4()),
+                        }
+                    ],
+                },
+            )
+            assert selected.status_code == 200, selected.text
             reset = await client.delete(activity, headers=headers)
             assert reset.status_code == 200, reset.text
             cutoff = reset.json()["cleared_before"]
@@ -470,6 +487,9 @@ async def test_export_close_purge_isolation_and_shared_cache(
         assert exported["highlights"][0]["deleted_at"] is not None
         assert exported["highlight_sync_state"] == [{"user_id": account, "revision": 2}]
         assert [receipt["user_id"] for receipt in exported["library_sync_receipts"]] == [account]
+        assert [(row["user_id"], row["cover_url"]) for row in exported["cover_selections"]] == [
+            (account, "https://covers.openlibrary.org/b/id/42-L.jpg")
+        ]
         assert [row["user_id"] for row in exported["reading_activity"]] == [account]
         assert [row["user_id"] for row in exported["reading_activity_resets"]] == [account]
         assert "password_hash" not in str(exported) and "token_hash" not in str(exported)

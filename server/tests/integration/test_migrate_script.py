@@ -80,7 +80,7 @@ async def test_default_state_upgrades_backbone_then_ai_branch(postgres_url: str)
         "books_001",
         "catalogs_001",
         "convert_001",
-        "progress_008",
+        "progress_009",
     }
 
 
@@ -100,7 +100,7 @@ async def test_idempotent_second_run(postgres_url: str):
         "books_001",
         "catalogs_001",
         "convert_001",
-        "progress_008",
+        "progress_009",
     }
 
 
@@ -213,7 +213,7 @@ async def test_synthetic_ai_branch_skipped_when_disabled(postgres_url: str, tmp_
     assert "ai_001" not in versions
     # progress branch advanced (progress_enabled=True). The backbone itself
     # is no longer a head once progress_003 sits on top of 0004.
-    assert "progress_008" in versions
+    assert "progress_009" in versions
     # The always-on `auth` branch advances regardless of mode flags.
     assert "auth_005" in versions
     assert "catalogs_001" in versions

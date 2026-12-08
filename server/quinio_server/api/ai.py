@@ -10,6 +10,7 @@ this seam only swings on `/ai/v1/*`.
 
 from __future__ import annotations
 
+import asyncio
 import math
 from datetime import UTC, datetime
 from typing import Annotated
@@ -125,6 +126,25 @@ def _provider_views() -> list[AIProviderView]:
             for p in settings.ai_providers
         ],
     ]
+
+
+async def _show_upstream_models(request: Request, providers: list[AIProviderView]) -> None:
+    settings = get_settings()
+    orchestrators = getattr(request.app.state, "ai_provider_orchestrators", {})
+    clients = {
+        p.id: orchestrators[p.id].ai
+        for p in settings.ai_providers
+        if p.show_upstream_model and p.id in orchestrators
+    }
+    default_client = getattr(request.app.state, "ai_client", None)
+    if settings.ai_default_show_upstream_model and default_client is not None:
+        clients["default"] = default_client
+    lookups = [(p, clients[p.id]) for p in providers if p.id in clients]
+    targets = await asyncio.gather(*(client.resolve_upstream_model() for _, client in lookups))
+    for (provider, _), target in zip(lookups, targets, strict=True):
+        if target:
+            provider.upstream_model = target
+            provider.label = f"{provider.label} · {target}"
 
 
 def _enabled_sources(app: FastAPI) -> list[str]:
@@ -363,6 +383,7 @@ async def get_config(
     runtime = runtime_settings(request.app)
     selected_id = await _provider_id(session, principal)
     providers = _provider_views()
+    await _show_upstream_models(request, providers)
     selected = next((p for p in providers if p.id == selected_id), None)
     configured = bool(settings.ai_enabled and settings.ai_base_url and settings.ai_model)
     # PR-η / Lock #24: expose the runtime-resolved PROMPT_VERSION so the

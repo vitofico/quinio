@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  catalogInsightIdentity, type DiscoveryRequest, insightBundle, insightIdentity, promotePreview, rememberPreview,
+  catalogInsightIdentity, type AiConfig, type DiscoveryRequest, insightBundle, insightIdentity, promotePreview, rememberPreview,
 } from "./api";
 import { translator } from "../language";
 import { DiscoveryPanel } from "./DiscoveryPanel";
@@ -23,11 +23,13 @@ function response(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
 
-function mockAccount({ enabled = false, configured = true, provider = "default", quota = false } = {}) {
+function mockAccount({
+  enabled = false, configured = true, provider = "default", quota = false, providers = [] as AiConfig["providers"],
+} = {}) {
   let preferences = { ai_enabled: enabled, style, provider_id: provider };
   return vi.fn<DiscoveryRequest>(async (path, init) => {
     switch (path) {
-      case "/ai/v1/config": return response({ configured, providers: [], progress_supported: true });
+      case "/ai/v1/config": return response({ configured, providers, progress_supported: true });
       case "/ai/v1/preferences":
         if (init?.method === "PUT") preferences = { ...preferences, ...JSON.parse(String(init.body)) };
         return response(preferences);
@@ -220,6 +222,20 @@ describe("AI panels", () => {
 });
 
 describe("AI settings saved as they change", () => {
+  it.each([
+    ["claude-sonnet-5-5", "Server default · claude-sonnet-5-5"],
+    [undefined, "Server default"],
+  ])("labels the default option when its upstream model is %s", async (upstreamModel, optionLabel) => {
+    const request = mockAccount({ providers: [
+      { id: "default", label: "low", base_url_host: "router.example", model_id: "low", upstream_model: upstreamModel },
+      { id: "medium", label: "Medium", base_url_host: "router.example", model_id: "medium" },
+    ] });
+    render(<AiSettingsPanel request={request} />);
+    const option = await screen.findByRole<HTMLOptionElement>("option", { name: optionLabel });
+    expect(option.value).toBe("default");
+    expect(option.selected).toBe(true);
+  });
+
   /**
    * An account that applies each preference save as it arrives, in order, but
    * answers only when the test says so: answers can come back in any order.

@@ -394,6 +394,16 @@ budget. Very small models sometimes cannot produce the card's structure
 (`provider_invalid_output`); the server's own hint names
 `gpt-oss:120b-cloud` on Ollama as a model known to work.
 
+#### `QUINIO_SERVER_AI_DEFAULT_SHOW_UPSTREAM_MODEL`
+
+- Type: boolean
+- Default: `false`
+
+Set this to `true` when the default model is an alias on a router such as
+Svincolo. Quinio reads the alias's current `upstream_model` from the router's
+`/models` catalog and shows it beside **Server default**. Requests use the
+alias configured in `QUINIO_SERVER_AI_MODEL`.
+
 #### `QUINIO_SERVER_AI_TEMPERATURE`
 
 - Type: number, decimals allowed, or empty / `none` (case-insensitive)
@@ -931,6 +941,21 @@ public service where anyone can sign up, weigh keeping it off.
 
 When to change it: on a server that should not carry readers' downloads from
 other sites, or one open to accounts you do not know.
+
+### `QUINIO_SERVER_GUTENBERG_CACHE_FILE`
+
+- Type: writable file path
+- Default: `/tmp/quinio-gutenberg/pg_catalog.csv`
+
+If the public Project Gutenberg OPDS service returns HTTP 504, Quinio can search
+a local copy of Gutenberg’s catalog metadata and fetch EPUBs from its published
+mirrors. Language, text search, and pagination still work. The snapshot is
+refreshed daily during use. Quinio keeps the previous copy and retries later if
+refresh fails. The snapshot has no download counts or cover images.
+
+Place the file on a persistent volume to keep the last valid snapshot across
+container replacements. The server downloads the CSV on first fallback use if
+no snapshot exists.
 
 ### `QUINIO_SERVER_CATALOG_PROXY_ALLOW_PRIVATE`
 
@@ -2270,6 +2295,13 @@ connection has `id`, `label`, `base_url`, `model`, `key_env` and an optional
 characters, and cannot be `default`. Set `key_env` to the name of a separate
 server environment variable holding that provider's key. Never put keys in the
 JSON, the app, or source control. At most 15 additional connections are allowed.
+
+For a router such as Svincolo, use a stable label and set
+`show_upstream_model: true` on the connection to append the alias's current
+target to the picker label. Quinio reads `upstream_model` from the matching
+entry in the router's `/models` catalog. If the catalog is unavailable, the
+picker shows the configured label. Requests continue to use the configured alias.
+The [server default](#quinio_server_ai_default_show_upstream_model) has its own setting.
 
 For example, with a separately supplied `OPENAI_API_KEY`:
 

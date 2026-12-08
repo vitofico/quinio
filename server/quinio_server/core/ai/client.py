@@ -29,6 +29,7 @@ Strategy:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from typing import TypeVar
@@ -209,6 +210,26 @@ class AIClient:
         # it accepted `json_schema` mode and ignored it, and stays there. Not
         # from the start: the schema text roughly triples the prompt.
         self._schema_in_prompt = False
+
+    async def resolve_upstream_model(self) -> str | None:
+        """Read the current target of an alias from a compatible router catalog."""
+        try:
+            async with asyncio.timeout(2), self._build_client(2) as http:
+                response = await http.get(f"{self._base_url}/models")
+                response.raise_for_status()
+                catalog = response.json()
+        except (httpx.HTTPError, TimeoutError, ValueError):
+            return None
+
+        entries = catalog.get("data") if isinstance(catalog, dict) else None
+        if not isinstance(entries, list):
+            return None
+        for entry in entries:
+            if isinstance(entry, dict) and entry.get("id") == self._model:
+                target = entry.get("upstream_model")
+                if isinstance(target, str) and 0 < len(target) <= 200 and target.isprintable():
+                    return target
+        return None
 
     async def chat_structured(
         self,

@@ -138,7 +138,7 @@ async def test_status_reports_what_the_server_runs_with(admin_client, alice):
         "books_001",
         "catalogs_001",
         "convert_001",
-        "progress_008",
+        "progress_009",
     ]
     rows = {row["name"]: row for row in body["settings"]}
     assert rows["QUINIO_SERVER_ADMIN_USERS"] == {

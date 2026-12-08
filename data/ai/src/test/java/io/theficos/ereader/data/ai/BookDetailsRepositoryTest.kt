@@ -100,7 +100,7 @@ class BookDetailsRepositoryTest {
         chain.proceed(chain.request().newBuilder().url(openLibrary.url(chain.request().url.encodedPath)).build())
     }
 
-    private fun newRepository() = BookDetailsRepository(
+    private fun newRepository(coverSync: BookCoverSync? = null) = BookDetailsRepository(
         client = client,
         ai = ai,
         documents = documents,
@@ -113,6 +113,7 @@ class BookDetailsRepositoryTest {
         prefs = ApplicationProvider.getApplicationContext<Context>().getSharedPreferences("book_details", Context.MODE_PRIVATE),
         scope = scope,
         clock = { now },
+        coverSync = coverSync,
         sleep = { ms ->
             now += ms
             waits.send(ms)
@@ -720,6 +721,35 @@ class BookDetailsRepositoryTest {
         repo.setUseOriginal(doc.id, true)
         withTimeout(5_000) { repo.shown.first { doc.id !in it } }
         assertThat(doc.shownWith(repo.shown.value[doc.id]).coverPath).isEqualTo(own.path)
+    }
+
+    @Test fun `a shared Web cover appears on the Android shelf and Original is sent back`() = runBlocking {
+        val prefs = ApplicationProvider.getApplicationContext<Context>()
+            .getSharedPreferences("book_cover_sync", Context.MODE_PRIVATE)
+        val sync = BookCoverSync(prefs)
+        repo = newRepository(sync)
+        val own = File(dir, "own.jpg").apply { writeText("own") }
+        val doc = book(title = "Dune", cover = own.path)
+        val path = "/library/v1/covers"
+        answer(path, """{"items":[{"content_hash":"hash-Dune","cover_url":"$generatedCover","changed_at":42,"mutation_id":"web"}],"next":null}""")
+        answer(generatedCover, "web cover")
+        val render = scope.launch { repo.followSharedCovers() }
+        val exchange = scope.launch { sync.follow(checkNotNull(owner.value), client) }
+        try {
+            val shared = shownFor(doc.id) { it.hasSelectedCover && it.coverPath != null }
+            assertThat(File(doc.shownWith(shared).coverPath!!).readText()).isEqualTo("web cover")
+
+            answer(path, "null")
+            answer(path, """{"items":[]}""")
+            repo.setUseOriginal(doc.id, true)
+            waitFor { doc.shownWith(repo.shown.value[doc.id]).coverPath == own.path }
+            waitFor { received.any { it.path == path && it.method == "POST" } }
+            val post = received.first { it.path == path && it.method == "POST" }
+            assertThat(post.body.readUtf8()).contains(""""cover_url":null""")
+        } finally {
+            exchange.cancelAndJoin()
+            render.cancelAndJoin()
+        }
     }
 
     @Test fun `a server that stopped painting keeps the drawn cover and is asked for it from then on`() = runBlocking {

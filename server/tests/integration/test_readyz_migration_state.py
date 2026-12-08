@@ -83,7 +83,7 @@ async def test_readyz_200_when_at_ai_head(
         "books_001",
         "catalogs_001",
         "convert_001",
-        "progress_008",
+        "progress_009",
     ]
 
 

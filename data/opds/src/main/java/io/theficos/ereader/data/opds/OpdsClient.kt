@@ -10,6 +10,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.readium.r2.opds.OPDS1Parser
 import org.readium.r2.shared.util.AbsoluteUrl
+import java.io.IOException
 import java.net.URLEncoder
 import org.w3c.dom.Document
 import org.w3c.dom.Element
@@ -25,11 +26,28 @@ class OpdsClient(
      * description that answers 404, so its template comes from `open-catalogs.json`.
      */
     private val searchFallbacks: () -> List<String> = { emptyList() },
+    private val gutenbergFallback: GutenbergFallback? = null,
 ) {
     suspend fun fetch(absoluteUrl: String): OpdsFeed = withContext(Dispatchers.IO) {
-        val response = okHttp.newCall(Request.Builder().url(absoluteUrl).get().build()).execute()
+        val url = absoluteUrl.toHttpUrl()
+        if (gutenbergFallback?.isSnapshotPage(url) == true) {
+            return@withContext gutenbergFallback.feed(url)
+                ?: throw IllegalArgumentException("Invalid Gutenberg snapshot query")
+        }
+        val response = okHttp.newCall(Request.Builder().url(url).get().build()).execute()
         response.use {
-            if (!it.isSuccessful) throw OpdsHttpException(it.code, "OPDS fetch ${it.code} for ${redactUrl(absoluteUrl)}")
+            if (!it.isSuccessful) {
+                val failure = OpdsHttpException(it.code, "OPDS fetch ${it.code} for ${redactUrl(absoluteUrl)}")
+                if (it.code == 504 && gutenbergFallback != null && it.request.header("Authorization") == null) {
+                    it.close()
+                    try {
+                        gutenbergFallback.feed(url)?.let { feed -> return@withContext feed }
+                    } catch (_: IOException) {
+                        // Surface the original upstream error if no snapshot is available.
+                    }
+                }
+                throw failure
+            }
             val bytes = it.body!!.bytes()
             val baseUrl = AbsoluteUrl(absoluteUrl)
                 ?: error("Not an absolute URL: ${redactUrl(absoluteUrl)}")
