@@ -1480,7 +1480,7 @@ function About({ t }: { t: (s: string) => string }) {
       )}
       <p className="actions">
         <a href={noticesUrl}>{t('Open-source licenses')}</a>
-        <a href="https://github.com/vitofico/quire">{t('Source code')}</a>
+        <a href="https://github.com/vitofico/quinio">{t('Source code')}</a>
       </p>
     </>
   )

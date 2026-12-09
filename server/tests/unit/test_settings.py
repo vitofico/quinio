@@ -61,8 +61,8 @@ def test_defaults_match_pr_a_contract(monkeypatch):
         pytest.param({"AI_AUTH_MODE": "token"}, {"ai_auth_mode": "token"}, id="token-mode"),
         pytest.param({"AUTH_BACKEND": "native"}, {"auth_backend": "native"}, id="native-backend"),
         pytest.param(
-            {"AI_TOKEN_ISSUER": "quire-cloud", "AI_TOKEN_AUDIENCE": "quinio-server"},
-            {"ai_token_issuer": "quire-cloud", "ai_token_audience": "quinio-server"},
+            {"AI_TOKEN_ISSUER": "quinio-cloud", "AI_TOKEN_AUDIENCE": "quinio-server"},
+            {"ai_token_issuer": "quinio-cloud", "ai_token_audience": "quinio-server"},
             id="issuer-and-audience",
         ),
     ],

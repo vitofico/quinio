@@ -50,7 +50,7 @@ export function Welcome({ account, t, readAsGuest }: Props) {
           </section>
         )}
         <footer className="welcome-footer">
-          <a href="https://github.com/vitofico/quire">{t('Source code')}</a>
+          <a href="https://github.com/vitofico/quinio">{t('Source code')}</a>
           <a href={noticesUrl}>{t('Open-source licenses')}</a>
         </footer>
       </main>

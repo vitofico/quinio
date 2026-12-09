@@ -13,7 +13,7 @@ Quinio has no telemetry. Catalog and sync credentials are stored on the
 device, and you choose which catalogs and server to connect to.
 
 Source code, server setup, and documentation:
-https://github.com/vitofico/quire
+https://github.com/vitofico/quinio
 
 Optional AI features (off by default): when your Quinio Server administrator
 configures an AI endpoint (such as a self-hosted Ollama or a third-party

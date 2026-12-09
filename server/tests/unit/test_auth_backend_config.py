@@ -48,7 +48,7 @@ async def test_auth_routes_follow_selected_backend(monkeypatch, native, ai_mode)
     if ai_mode == "token":
         monkeypatch.setenv("QUINIO_SERVER_AI_AUTH_MODE", "token")
         monkeypatch.setenv("QUINIO_SERVER_AI_TOKEN_SECRETS", '{"k1":"' + "x" * 32 + '"}')
-        monkeypatch.setenv("QUINIO_SERVER_AI_TOKEN_ISSUER", "quire-cloud")
+        monkeypatch.setenv("QUINIO_SERVER_AI_TOKEN_ISSUER", "quinio-cloud")
         monkeypatch.setenv("QUINIO_SERVER_AI_TOKEN_AUDIENCE", "quinio-server")
     app = create_app()
     paths = set(app.openapi()["paths"])
