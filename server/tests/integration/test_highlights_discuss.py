@@ -282,7 +282,9 @@ async def test_the_opt_in_the_allowance_and_the_rate_apply(client_factory, app, 
         "used",
         "limit",
         "resets_at",
+        "cap",
     }
+    assert spent.json()["detail"]["cap"] == "daily"
     assert "Retry-After" in spent.headers
     assert limited.status_code == 429 and limited.json()["detail"] == "discuss_rate_limited"
     assert int(limited.headers["Retry-After"]) >= 1

@@ -320,23 +320,56 @@ async def test_nothing_due_means_no_model_call(client_factory, app, session):
     assert (await session.execute(select(AIUsageDaily))).scalars().all() == []
 
 
-async def test_the_allowance_counts_tidies_and_forced_regenerations(client_factory, app, session):
+async def test_the_allowance_counts_tidies_and_forced_ones(client_factory, app, session):
     async with client_factory(**AI_ENV) as client:
         install(app, tidy_answer(), daily_budget=2, regen_daily_limit=1)
         await opt_in(client, "alice")
         first = await client.post("/details/v1/lookup", headers=creds("alice"), json=body())
-        regen = await client.post("/details/v1/tidy", headers=creds("alice"), json=body())
+        forced = await client.post("/details/v1/tidy", headers=creds("alice"), json=body())
         other = {**body(title="dune_messiah_(retail)"), "identity": {"content_hash": "messiah"}}
         spent = await client.post("/details/v1/lookup", headers=creds("alice"), json=other)
         refused = await client.post("/details/v1/tidy", headers=creds("alice"), json=other)
         hit = await client.post("/details/v1/lookup", headers=creds("alice"), json=body())
 
-    assert first.json()["tidy"] == "done" and regen.json()["tidy"] == "done"
+    assert first.json()["tidy"] == "done" and forced.json()["tidy"] == "done"
     assert spent.status_code == 200 and spent.json()["tidy"] == "quota_exceeded"
     assert refused.status_code == 429 and "Retry-After" in refused.headers
+    assert refused.json()["detail"]["cap"] == "daily"
     assert hit.json()["cached"] is True  # a stored tidy is free even with nothing left
     usage = (await session.execute(select(AIUsageDaily))).scalars().one()
-    assert (usage.count, usage.regen_count) == (2, 1)
+    # A forced tidy is not a card regeneration: only the daily budget counts it.
+    assert (usage.count, usage.regen_count) == (2, 0)
+
+
+async def test_a_forced_tidy_ignores_a_spent_regeneration_limit(client_factory, app, session):
+    from datetime import UTC, datetime
+
+    async with client_factory(**AI_ENV) as client:
+        install(app, tidy_answer(), regen_daily_limit=3)
+        await opt_in(client, "alice")
+        first = await client.post("/details/v1/lookup", headers=creds("alice"), json=body())
+        usage = (await session.execute(select(AIUsageDaily))).scalars().one()
+        assert usage.day == datetime.now(UTC).date()
+        usage.regen_count = 3  # every card regeneration of the day spent
+        await session.commit()
+        forced = await client.post("/details/v1/tidy", headers=creds("alice"), json=body())
+
+    assert first.json()["tidy"] == "done"
+    assert forced.status_code == 200, forced.text
+    await session.refresh(usage)
+    assert (usage.count, usage.regen_count) == (2, 3)
+
+
+async def test_a_failed_tidy_costs_nothing(client_factory, app, session):
+    async with client_factory(**AI_ENV) as client:
+        install(app, tidy_answer(year=1965))  # refused as off-schema every time
+        await opt_in(client, "alice")
+        looked_up = await client.post("/details/v1/lookup", headers=creds("alice"), json=body())
+        forced = await client.post("/details/v1/tidy", headers=creds("alice"), json=body())
+
+    assert looked_up.json()["tidy"] == "failed" and forced.status_code == 502
+    usage = (await session.execute(select(AIUsageDaily))).scalars().one()
+    assert (usage.count, usage.regen_count) == (0, 0)
 
 
 async def test_the_cover_is_cached_rate_limited_and_marked_generated(client_factory, app, session):

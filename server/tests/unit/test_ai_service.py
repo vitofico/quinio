@@ -242,10 +242,62 @@ async def test_regen_has_tighter_daily_limit(session, make_orchestrator):
     await orch.regenerate(
         session, ident, MetadataBundle(title="X"), user_id="u-regen", reason="no good"
     )
-    with pytest.raises(QuotaExceeded):
+    with pytest.raises(QuotaExceeded) as exc:
         await orch.regenerate(
             session, ident, MetadataBundle(title="X"), user_id="u-regen", reason="still no good"
         )
+    assert exc.value.cap == "regenerate"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["generate", "regenerate", "structured"])
+async def test_a_failed_model_call_is_given_back_and_a_successful_one_counts(
+    session, make_orchestrator, path
+):
+    from quinio_server.api.ai_schemas import BookInsightPayload
+    from quinio_server.db.models import AIUsageDaily
+
+    orch = make_orchestrator()
+    user = f"u-refund-{path}"
+    bundle = MetadataBundle(title="X")
+    await orch.generate(
+        session, DocumentIdentity(metadata_id=None, content_hash=f"{user}-0"), bundle, user_id=user
+    )
+    ident = DocumentIdentity(
+        metadata_id=None, content_hash=f"{user}-1" if path == "generate" else f"{user}-0"
+    )
+
+    async def call():
+        if path == "generate":
+            return await orch.generate(session, ident, bundle, user_id=user)
+        if path == "regenerate":
+            return await orch.regenerate(session, ident, bundle, user_id=user, reason="again")
+        out = await orch.generate_structured(
+            session,
+            kind="details",
+            prompt_version="t1",
+            system="s",
+            user="u",
+            schema=BookInsightPayload,
+            user_id=user,
+            tenant_id="local",
+        )
+        await session.commit()
+        return out
+
+    async def counts():
+        row = await session.scalar(select(AIUsageDaily).where(AIUsageDaily.user_id == user))
+        await session.refresh(row)
+        return row.count, row.regen_count
+
+    working = orch.ai
+    orch.ai = _ExplodingAIClient()
+    with pytest.raises(RuntimeError):
+        await call()
+    assert await counts() == (1, 0)
+    orch.ai = working
+    await call()
+    assert await counts() == (2, 1 if path == "regenerate" else 0)
 
 
 @pytest.mark.asyncio

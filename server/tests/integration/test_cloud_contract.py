@@ -45,9 +45,21 @@ async def test_monthly_admission_atomic_across_jobs_and_months(engine):
         results = await asyncio.gather(
             *(policy.reserve("native:quota-test") for _ in range(8)), return_exceptions=True
         )
-        assert results.count(None) == 3
+        october = datetime(2026, 10, 1, tzinfo=UTC).date()
+        assert results.count(october) == 3
         errors = [r for r in results if isinstance(r, HTTPException)]
         assert len(errors) == 5 and all(e.status_code == 429 for e in errors)
+        # A released job frees its place, and releasing never goes below zero.
+        await policy.release("native:quota-test", october)
+        assert await policy.reserve("native:quota-test") == october
+        for _ in range(5):
+            await policy.release("native:quota-test", october)
+        async with engine.begin() as conn:
+            left = await conn.scalar(
+                text("SELECT count FROM ai_usage_monthly WHERE user_id=:id AND month=:m"),
+                {"id": "native:quota-test", "m": october},
+            )
+        assert left == 0
         now[0] = datetime(2026, 11, 1, tzinfo=UTC)
         await policy.reserve("native:quota-test")
 

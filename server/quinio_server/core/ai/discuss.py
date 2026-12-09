@@ -199,7 +199,6 @@ async def discuss(
         schema=DiscussOutput,
         user_id=user_id,
         tenant_id=tenant_id,
-        is_regen=False,
     )
     # Commit the log row first: an unusable answer below was still charged.
     await session.commit()

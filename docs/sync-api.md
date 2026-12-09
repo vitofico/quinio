@@ -1073,9 +1073,15 @@ Two layers protect the configured AI endpoint:
   briefly under load.
 - **`AI_DAILY_BUDGET`** (default 200) and **`AI_REGEN_DAILY_LIMIT`**
   (default 3): per-user counters in `ai_usage_daily`. Exceeding either
-  returns **429** with a JSON body `{ "detail": { "used", "limit", "resets_at" } }`
-  and a `Retry-After` header (seconds until next UTC midnight). Set
-  `AI_DAILY_BUDGET=0` to disable the per-user cap.
+  returns **429** with a JSON body
+  `{ "detail": { "used", "limit", "resets_at", "cap" } }` and a
+  `Retry-After` header (seconds until next UTC midnight). `cap` is
+  `"regenerate"` when the regeneration limit ran out and `"daily"` for any
+  other daily limit; servers before it was added send no `cap`, which
+  clients read as `"daily"`. Set `AI_DAILY_BUDGET=0` to disable the
+  per-user cap. A generation whose model call fails costs nothing: the
+  counts it took (and the hosted monthly one, where that applies) are
+  given back.
 
 ### AI provider errors
 
@@ -1434,7 +1440,8 @@ previous row's id in `previous_insight_ids`.
 
 Requires opt-in. Subject to a tighter daily ceiling
 (`AI_REGEN_DAILY_LIMIT`, default 3 per user). Returns 429 with the same body
-shape as `lookup` when exceeded.
+shape as `lookup` when exceeded, with `cap: "regenerate"` when it was this
+limit that ran out.
 
 A failed model call returns **502** or **504** with the body described under
 [AI provider errors](#ai-provider-errors).
@@ -1960,7 +1967,9 @@ Otherwise the answer is the client's fields plus what the find added, with
 choice spends a generation exactly when the same lookup with `"keep"`
 would, so a client may send a stored choice on its automatic lookups
 without making them cost more. `POST /details/v1/tidy` always tidies, for
-a reader who asks.
+a reader who asks. Every tidy, forced or not, counts against
+`AI_DAILY_BUDGET` only, never against `AI_REGEN_DAILY_LIMIT`, which is for
+insight cards.
 
 A stored record is served with the Open Library result found when it was
 tidied, so serving it makes no Open Library request. When a tidy fails

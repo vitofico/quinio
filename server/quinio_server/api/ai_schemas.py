@@ -713,6 +713,9 @@ class QuotaResponse(BaseModel):
     used: int
     limit: int
     resets_at: str  # ISO-8601, next UTC midnight
+    # Which limit ran out: "regenerate" for the regeneration limit, "daily"
+    # for every other daily one. Older clients ignore it.
+    cap: Literal["daily", "regenerate"] = "daily"
 
 
 class RetrievalSourceHealth(BaseModel):

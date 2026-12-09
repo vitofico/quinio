@@ -37,6 +37,7 @@ from sqlalchemy import (
     or_,
     select,
     text,
+    update,
 )
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
@@ -98,13 +99,27 @@ logger = logging.getLogger(__name__)
 
 
 class QuotaExceeded(Exception):
-    """Raised when the per-user daily budget is full. Carries values for the 429 body."""
+    """Raised when a per-user daily limit is full. Carries values for the 429 body.
 
-    def __init__(self, *, used: int, limit: int, resets_at: datetime) -> None:
+    ``cap`` is ``"regenerate"`` when the regeneration limit was hit and
+    ``"daily"`` for every other daily limit, so clients can say which one.
+    """
+
+    def __init__(self, *, used: int, limit: int, resets_at: datetime, cap: str = "daily") -> None:
         self.used = used
         self.limit = limit
         self.resets_at = resets_at
-        super().__init__(f"daily budget exhausted: {used}/{limit}")
+        self.cap = cap
+        super().__init__(f"{cap} limit exhausted: {used}/{limit}")
+
+
+@dataclass(frozen=True, slots=True)
+class _Reservation:
+    """What ``_reserve_budget`` charged, so a failed model call can give it back."""
+
+    day: date | None  # the ai_usage_daily row counted, None when none was
+    is_regen: bool
+    month: date | None  # the hosted monthly window charged, None when none was
 
 
 @dataclass(slots=True)
@@ -509,12 +524,13 @@ class InsightOrchestrator:
                 await session.commit()
                 return self._row_to_response(row)
 
-            await self._reserve_budget(session, user_id=user_id, is_regen=False)
+            reservation = await self._reserve_budget(session, user_id=user_id, is_regen=False)
             await self._bucket.acquire()
             row = await self._do_generate(
                 session,
                 ident,
                 bundle,
+                reservation=reservation,
                 user_id=user_id,
                 tenant_id=tenant_id,
                 style=style,
@@ -556,7 +572,7 @@ class InsightOrchestrator:
         async with lock:
             # Admission can reject for daily/monthly quota or policy outage.
             # Preserve the shared live insight until that decision succeeds.
-            await self._reserve_budget(session, user_id=user_id, is_regen=True)
+            reservation = await self._reserve_budget(session, user_id=user_id, is_regen=True)
             existing = await self._cache_lookup(
                 session,
                 ident,
@@ -575,6 +591,7 @@ class InsightOrchestrator:
                 session,
                 ident,
                 bundle,
+                reservation=reservation,
                 user_id=user_id,
                 tenant_id=tenant_id,
                 style=style,
@@ -722,6 +739,7 @@ class InsightOrchestrator:
         ident: DocumentIdentity,
         bundle: MetadataBundle,
         *,
+        reservation: _Reservation | None,
         user_id: str,
         tenant_id: str,
         style: AiStyle | None,
@@ -763,6 +781,7 @@ class InsightOrchestrator:
                     started=t0,
                     prompt_chars=len(user_prompt),
                 )
+                await self._refund_budget(session, user_id=user_id, reservation=reservation)
                 raise
             # PR5: chat_structured succeeded → provider is reachable now.
             if self._health is not None:
@@ -935,17 +954,16 @@ class InsightOrchestrator:
         schema: type,
         user_id: str,
         tenant_id: str,
-        is_regen: bool,
     ):
         """One model call outside the insight card, under the same guards.
 
-        It counts against the reader's daily and monthly allowance (as a
-        regeneration when ``is_regen``), waits for the process-wide rate and
-        the concurrency cap, and stages the ``kind`` row of
-        ``ai_generation_log``, which the caller commits with its result.
-        Book details (``core/ai/details.py``) use it.
+        It counts against the reader's daily and monthly allowance, never the
+        regeneration limit, and gives both back when the model call fails. It
+        waits for the process-wide rate and the concurrency cap, and stages
+        the ``kind`` row of ``ai_generation_log``, which the caller commits
+        with its result. Book details and discussion use it.
         """
-        await self._reserve_budget(session, user_id=user_id, is_regen=is_regen)
+        reservation = await self._reserve_budget(session, user_id=user_id, is_regen=False)
         await self._bucket.acquire()
         async with self._sem:
             t0 = time.monotonic()
@@ -962,6 +980,7 @@ class InsightOrchestrator:
                     started=t0,
                     prompt_chars=len(user),
                 )
+                await self._refund_budget(session, user_id=user_id, reservation=reservation)
                 raise
             if self._health is not None:
                 await self._health.record_provider_success(model_id=self.model_id)
@@ -983,11 +1002,13 @@ class InsightOrchestrator:
         *,
         user_id: str,
         is_regen: bool,
-    ) -> None:
+    ) -> _Reservation | None:
+        """Charge one generation before the model call; ``None`` when nothing was."""
         if self._daily_budget <= 0 and not is_regen:
-            if self._monthly_policy is not None:
-                await self._monthly_policy.reserve(user_id)
-            return
+            if self._monthly_policy is None:
+                return None
+            month = await self._monthly_policy.reserve(user_id)
+            return _Reservation(day=None, is_regen=False, month=month)
         # Distinct books use distinct singleflight locks. Serialize daily
         # admission by user across workers, including creation of today's row.
         await session.execute(
@@ -1018,14 +1039,54 @@ class InsightOrchestrator:
                 used=usage.regen_count,
                 limit=self._regen_daily_limit,
                 resets_at=_next_utc_midnight(today),
+                cap="regenerate",
             )
 
+        month = None
         if self._monthly_policy is not None:
-            await self._monthly_policy.reserve(user_id)
+            month = await self._monthly_policy.reserve(user_id)
         usage.count += 1
         if is_regen:
             usage.regen_count += 1
         await session.commit()
+        return _Reservation(day=today, is_regen=is_regen, month=month)
+
+    async def _refund_budget(
+        self,
+        session: AsyncSession,
+        *,
+        user_id: str,
+        reservation: _Reservation | None,
+    ) -> None:
+        """Give back what ``_reserve_budget`` charged when the model call failed.
+
+        Takes the same per-user lock as admission, whose read-then-write would
+        otherwise overwrite this decrement, and never goes below zero. A
+        refund that fails is logged, so the reader still sees the model error.
+        """
+        if reservation is None:
+            return
+        try:
+            if reservation.day is not None:
+                await session.execute(
+                    text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+                    {"key": "ai-daily:" + user_id},
+                )
+                await session.execute(
+                    update(AIUsageDaily)
+                    .where(AIUsageDaily.user_id == user_id, AIUsageDaily.day == reservation.day)
+                    .values(
+                        count=func.greatest(AIUsageDaily.count - 1, 0),
+                        regen_count=func.greatest(
+                            AIUsageDaily.regen_count - int(reservation.is_regen), 0
+                        ),
+                    )
+                )
+                await session.commit()
+            if reservation.month is not None and self._monthly_policy is not None:
+                await self._monthly_policy.release(user_id, reservation.month)
+        except Exception as e:
+            logger.warning("ai.refund.failed subject=%s err=%s", user_id, type(e).__name__)
 
     async def _backfill_language(
         self, session: AsyncSession, bundle: MetadataBundle
@@ -1821,8 +1882,12 @@ class InsightOrchestrator:
 
             # 5. Daily cap (after low-data short-circuit).
             await self._enforce_profile_daily_cap(session, principal)
+            # The daily profile count is charged on success only; the hosted
+            # monthly one is taken now and given back if the model call fails.
+            reservation = None
             if self._monthly_policy is not None:
-                await self._monthly_policy.reserve(principal.subject)
+                month = await self._monthly_policy.reserve(principal.subject)
+                reservation = _Reservation(day=None, is_regen=False, month=month)
 
             # 6. Build digest + candidates and call the LLM under the global
             #    semaphore.
@@ -1889,6 +1954,9 @@ class InsightOrchestrator:
                         error_class=type(exc).__name__,
                     )
                     await session.commit()
+                    await self._refund_budget(
+                        session, user_id=principal.subject, reservation=reservation
+                    )
                     log.warning(
                         "profile.refresh.error tenant=%s subject=%s latency_ms=%d err=%s",
                         principal.tenant_id,
