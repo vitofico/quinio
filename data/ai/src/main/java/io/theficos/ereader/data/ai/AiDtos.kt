@@ -196,7 +196,11 @@ data class QuotaInfo(
     val used: Int,
     val limit: Int,
     @SerialName("resets_at") val resetsAt: String,
+    /** [CAP_REGENERATE] or "daily"; servers before it was added send none, which is daily. */
+    val cap: String = "daily",
 )
+
+const val CAP_REGENERATE = "regenerate"
 
 /**
  * One entry in [AiHealthResponse.retrievalSources].

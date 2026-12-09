@@ -7,7 +7,6 @@
     <string name="bookdetail_couldn_t_read_cached_insight_2">"Impossibile leggere l’approfondimento memorizzato."</string>
     <string name="bookdetail_couldn_t_invalidate">"Impossibile invalidare (%1$s)."</string>
     <string name="bookdetail_series_book">"%1$s · libro %2$s"</string>
-    <string name="bookdetail_you_ve_reached_today_s_regeneration_limit">"Hai raggiunto il limite di rigenerazioni di oggi. Riprova dopo il %1$s."</string>
     <string name="bookdetail_couldn_t_generate_insights">"Impossibile generare gli approfondimenti (%1$s)."</string>
     <string name="bookdetail_you_ve_reached_today_s_regeneration_limit_2">"Hai raggiunto il limite di rigenerazioni di oggi. Riprova domani."</string>
     <string name="bookdetail_the_server_took_too_long_to_answer">"Il server ha impiegato troppo tempo a rispondere. Potrebbe essere ancora in fase di generazione; riprova tra un minuto."</string>

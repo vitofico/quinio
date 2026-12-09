@@ -445,7 +445,7 @@ private fun fieldList(fields: List<String>): UiText {
 
 /** Why "Improve details" did not work, in the reader's words. */
 internal fun tidyErrorMessage(e: Throwable): UiText = when {
-    e is AiQuotaException -> uiText(R.string.details_allowance_used_until, e.info.resetsAt.take(10))
+    e is AiQuotaException -> quotaMessage(e.info)
     e is AiHttpException && e.code == 429 && e.detail == "details_rate_limited" -> uiText(R.string.details_busy)
     e is AiHttpException && e.code == 429 -> uiText(R.string.details_allowance_used)
     e is AiHttpException && e.code == 409 -> uiText(R.string.details_ai_not_available)

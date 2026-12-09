@@ -5,6 +5,7 @@
     <string name="details_nothing_to_tidy">"Diese Angaben sehen schon richtig aus."</string>
     <string name="details_allowance_used">"Dein KI-Kontingent ist vorerst aufgebraucht."</string>
     <string name="details_allowance_used_until">"Dein KI-Kontingent ist aufgebraucht. Es wird am %1$s erneuert."</string>
+    <string name="ai_regenerate_limit_until">"Du hast das heutige Limit von %1$d Neugenerierungen erreicht. Es wird am %2$s erneuert."</string>
     <string name="details_ai_not_available">"KI ist für dein Konto gerade nicht verfügbar. Prüfe die KI-Funktionen in den Einstellungen."</string>
     <string name="details_not_offered">"Dieser Server räumt Buchdetails gerade nicht auf."</string>
     <string name="details_couldn_t_tidy">"Die Details konnten nicht aufgeräumt werden. Versuche es später noch einmal."</string>

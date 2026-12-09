@@ -231,6 +231,19 @@ class BookDetailViewModelDetailsTest {
         assertThat(failed.details.stored).isNull()
     }
 
+    @Test fun `a spent regeneration limit is named as such`() = runTest {
+        answer("/details/v1/tidy", """{"detail":{"used":3,"limit":3,"resets_at":"2026-12-01T00:00:00+00:00","cap":"regenerate"}}""", code = 429)
+        holdTidy.countDown()
+        val vm = viewModel()
+        vm.state.first { it.details.available }
+
+        vm.improveDetails()
+        val failed = vm.state.first { it.details.outcome.isNotEmpty() }
+
+        assertThat(failed.details.outcome.single().asString(englishContext()))
+            .isEqualTo("You’ve reached today’s limit of 3 regenerations. It renews on 2026-12-01.")
+    }
+
     @Test fun `Use original is remembered for the book`() = runTest {
         answer("/details/v1/tidy", tidied)
         holdTidy.countDown()

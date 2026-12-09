@@ -7,7 +7,6 @@
     <string name="bookdetail_couldn_t_read_cached_insight_2">"Gespeicherter Einblick konnte nicht gelesen werden."</string>
     <string name="bookdetail_couldn_t_invalidate">"Verwerfen fehlgeschlagen (%1$s)."</string>
     <string name="bookdetail_series_book">"%1$s · Band %2$s"</string>
-    <string name="bookdetail_you_ve_reached_today_s_regeneration_limit">"Du hast das heutige Limit für Neugenerierungen erreicht. Versuche es nach dem %1$s erneut."</string>
     <string name="bookdetail_couldn_t_generate_insights">"Einblicke konnten nicht erstellt werden (%1$s)."</string>
     <string name="bookdetail_you_ve_reached_today_s_regeneration_limit_2">"Du hast das heutige Limit für Neugenerierungen erreicht. Versuche es morgen erneut."</string>
     <string name="bookdetail_the_server_took_too_long_to_answer">"Der Server hat zu lange für die Antwort gebraucht. Die Generierung läuft möglicherweise noch. Versuche es in einer Minute erneut."</string>
