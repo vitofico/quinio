@@ -5,6 +5,7 @@
     <string name="details_nothing_to_tidy">"Questi dati sembrano già corretti."</string>
     <string name="details_allowance_used">"Hai esaurito la tua quota di IA per ora."</string>
     <string name="details_allowance_used_until">"Hai esaurito la tua quota di IA. Si rinnova il %1$s."</string>
+    <string name="ai_regenerate_limit_until">"Hai raggiunto il limite di oggi di %1$d rigenerazioni. Si rinnova il %2$s."</string>
     <string name="details_ai_not_available">"L’IA non è disponibile per il tuo account in questo momento. Controlla le funzioni IA nelle Impostazioni."</string>
     <string name="details_not_offered">"Questo server al momento non riordina i dettagli dei libri."</string>
     <string name="details_couldn_t_tidy">"Impossibile riordinare i dettagli. Riprova più tardi."</string>

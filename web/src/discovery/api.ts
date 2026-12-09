@@ -141,11 +141,12 @@ export function jsonBody(method: "POST" | "PUT", data: unknown, signal?: AbortSi
   return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(data), signal };
 }
 
-export type RequestMessage = { message: string; reset?: string };
+export type RequestMessage = { message: string; reset?: string; limit?: number };
 
 export function translateRequestMessage(t: Translate, error: RequestMessage): string {
   if (!error.reset) return t(error.message);
-  return interpolate(t, error.message, { date: new Date(error.reset).toLocaleString(document.documentElement.lang || undefined) });
+  const date = new Date(error.reset).toLocaleString(document.documentElement.lang || undefined);
+  return interpolate(t, error.message, { date, limit: error.limit ?? "" });
 }
 
 export function requestMessage(error: unknown): RequestMessage {
@@ -154,7 +155,12 @@ export function requestMessage(error: unknown): RequestMessage {
     if (status === 401 || status === 403) return { message: "This feature needs a supported account and AI permission." };
     if (status === 429 && (detail === "details_rate_limited" || detail === "discuss_rate_limited")) return { message: "Busy right now. Try again in a minute." };
     if (status === 429) {
-      const reset = (detail as { resets_at?: string } | null)?.resets_at;
+      const quota = detail as { resets_at?: string; limit?: number; cap?: string } | null;
+      const reset = quota?.resets_at;
+      // Servers before the `cap` field send none: that is the daily budget.
+      if (reset && quota?.cap === "regenerate") {
+        return { message: "Today's limit of {limit} regenerations is reached. It renews {date}.", reset, limit: quota.limit };
+      }
       return reset
         ? { message: "AI limit reached. Resets {date}.", reset }
         : { message: "AI limit reached. Try again after the quota resets." };
