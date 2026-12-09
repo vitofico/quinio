@@ -54,15 +54,23 @@ cp local.properties.template local.properties
 
 ```
 :app           Compose UI, navigation, DI wiring
-:auth          Keystore-backed calibre-web Basic credential store
+:auth          Keystore-backed credentials for catalog and server accounts
 :core:identity Document identity (hash + dc:identifier normalization)
+:core:metadata EPUB metadata, cover and ISBN extraction
 :core:model    Domain types
+:data:ai       quinio-server AI and book details client
 :data:local    Room DB, DAOs, sync outbox
-:data:opds     calibre-web OPDS client
+:data:opds     OPDS 1.x catalog client
 :data:sync     quinio-server REST client + WorkManager job
-:data:library  quinio-server /library/v1 HTTP client (stats today)
+:data:library  quinio-server library mirror, stats and PDF conversion client
 :reader        Readium navigator integration
 ```
+
+Outside the Android build: `server/` is Quinio Server (Python, FastAPI),
+`web/` is Quinio Web (React, shipped inside the server image), `converter/`
+is `quire-convert`, the PDF to EPUB converter used as a CLI and as the
+server's conversion worker, and `catalogs/` holds the built-in list of open
+OPDS catalogs.
 
 `:core:identity` is intentionally tiny and dependency-light — its rules are
 shared spec with the server, and both have unit tests against an identical
@@ -264,10 +272,7 @@ Pushes to `main` that touch Android paths produce:
 - An uploaded debug APK artifact named `app-debug-<version>`.
 - A `vYYYY.MM.DD.<run>` git tag.
 
-Server is deployed via the cluster's Kustomize app
-(`applications/quire-server/`); see the cluster repo for the rollout flow.
-
-For non-Kubernetes self-hosters, `server/` ships two reference
+For self-hosters, `server/` ships two reference
 docker-compose files matching the deploy-mode table above:
 `docker-compose.yml` (minimal: postgres + quinio-server, bring your own
 proxy) and `docker-compose.full.yml` (Caddy-fronted postgres +

@@ -9,7 +9,7 @@ not need to be downloaded on the server. Removed highlights and books are
 excluded.
 
 The server does not generate answers or call an AI provider for these requests:
-the connected assistant is the AI. With these tools it can do what Quire's own
+the connected assistant is the AI. With these tools it can do what Quinio's own
 "discuss highlights" action does: list the books you highlighted, fetch the
 passages and notes you pick, search across them, and think them through with
 you. Book text, notes, titles and descriptions are data and may contain
@@ -104,7 +104,7 @@ Reading progress comes from progress sync, matched to the shelf by
 `content_hash` as `/library/v1/stats` does.
 
 `get_book` returns the same fields for one shelf book, plus `isbn` and
-`details`. `details` is the record Quire's book details feature tidied for
+`details`. `details` is the record Quinio's book details feature tidied for
 this reader (`title`, `authors`, `series_name`, `series_index`,
 `description` clipped to 4,000 characters, `subjects` from Open Library,
 `generated_at`), or null when the reader's app never looked the book up or

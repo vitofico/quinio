@@ -2243,8 +2243,11 @@ What to expect:
 - **Status page.** Both paths show the same page. If a reverse proxy in
   front of the server forwards only `/quire-admin`, keep using that path
   until you add `/quinio-admin` to the proxy.
-- **Image.** Pull `ghcr.io/vitofico/quire-server` for Quinio Server builds.
-  Both Compose files use this public package by default.
+- **Image.** Every server build is published as
+  `ghcr.io/vitofico/quinio-server` and, under its old name,
+  `ghcr.io/vitofico/quire-server`, with the same tags. Both Compose files
+  still pull `quire-server` by default, so existing deployments keep
+  updating; set `QUINIO_SERVER_IMAGE` to move to the new name.
 - **Compose.** The service is `quire-server` in both Compose files. Keep
   using your existing Compose project and volumes for the database, catalog
   credentials and conversion jobs.
@@ -2275,9 +2278,9 @@ To see which build you run, read `version` from `GET /health`: the commit id
 the image was built from, or `dev` for an image you built yourself. Images
 built before 22 September 2026 have no `version` field. Compare it with the
 newest commit under
-[`server/` on main](https://github.com/vitofico/quire/commits/main/server)
+[`server/` on main](https://github.com/vitofico/quinio/commits/main/server)
 or with the tags on the
-[image's package page](https://github.com/vitofico/quire/pkgs/container/quire-server).
+[image's package page](https://github.com/vitofico/quinio/pkgs/container/quinio-server).
 To update, pull and recreate; migrations run on their own at start:
 
 ```sh

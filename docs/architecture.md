@@ -378,8 +378,8 @@ copies of those responses.
 ## AuthBackend abstraction (Phase 0, 2026-05-22)
 
 Self-hosted deployments can move from Calibre-Web Basic authentication to
-independent Quire accounts using the `transition` backend. Android uses separate
-connections for Quire sessions and OPDS catalog credentials. Bound readers have
+independent Quinio accounts using the `transition` backend. Android uses separate
+connections for Quinio sessions and OPDS catalog credentials. Bound readers have
 a native account ID for session management and retain their historical storage
 key for progress, library, highlights and personal AI data. See the
 [migration guide](independent-login-migration.md).
