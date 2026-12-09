@@ -159,7 +159,7 @@
     <string name="common_network_error">"Netzwerkfehler."</string>
     <string name="common_welcome_to_quire">"Willkommen bei Quinio"</string>
     <string name="common_connect_to_my_server">"Mit meinem Server verbinden"</string>
-    <string name="common_sign_in_to_quire_cloud">"Bei Quinio Cloud anmelden"</string>
+    <string name="common_sign_in_to_quinio_cloud">"Bei Quinio Cloud anmelden"</string>
     <string name="common_skip_use_offline_only">"Überspringen und offline verwenden"</string>
     <string name="common_font_size">"Schriftgröße: %1$s"</string>
     <string name="common_line_spacing">"Zeilenabstand: %1$s"</string>

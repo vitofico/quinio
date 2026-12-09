@@ -65,7 +65,7 @@ ARG QUINIO_VERSION=dev
 ENV QUINIO_SERVER_VERSION=$QUINIO_VERSION
 
 LABEL org.opencontainers.image.title="quinio-server" \
-      org.opencontainers.image.source="https://github.com/vitofico/quire" \
+      org.opencontainers.image.source="https://github.com/vitofico/quinio" \
       org.opencontainers.image.description="Quinio Server" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 

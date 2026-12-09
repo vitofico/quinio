@@ -66,7 +66,7 @@ RUN useradd --uid 1000 --no-create-home --home-dir /tmp --shell /usr/sbin/nologi
 USER 1000:1000
 
 LABEL org.opencontainers.image.title="quire-convert" \
-      org.opencontainers.image.source="https://github.com/vitofico/quire" \
+      org.opencontainers.image.source="https://github.com/vitofico/quinio" \
       org.opencontainers.image.description="Quire's PDF to EPUB conversion worker" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 

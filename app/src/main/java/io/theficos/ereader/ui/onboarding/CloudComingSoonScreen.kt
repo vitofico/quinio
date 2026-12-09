@@ -46,7 +46,7 @@ fun CloudComingSoonScreen(onBack: () -> Unit) {
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
-                    text = stringResource(R.string.onboarding_quire_cloud_is_coming_soon),
+                    text = stringResource(R.string.onboarding_quinio_cloud_is_coming_soon),
                     style = MaterialTheme.typography.headlineMedium,
                     textAlign = TextAlign.Center,
                 )

@@ -90,9 +90,9 @@ fun WelcomeScreen(
                     onClick = onCloudSignIn,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .localizedDescription(R.string.common_sign_in_to_quire_cloud),
+                        .localizedDescription(R.string.common_sign_in_to_quinio_cloud),
                 ) {
-                    Text(stringResource(R.string.common_sign_in_to_quire_cloud))
+                    Text(stringResource(R.string.common_sign_in_to_quinio_cloud))
                 }
                 Spacer(modifier = Modifier.height(24.dp))
                 TextButton(

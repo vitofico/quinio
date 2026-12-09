@@ -47,7 +47,7 @@ _TTL = timedelta(days=30)
 _WIKI_BASE = "https://en.wikipedia.org/api/rest_v1"
 _WIKI_SEARCH = "https://en.wikipedia.org/w/rest.php/v1/search/page"
 _OL_BASE = "https://openlibrary.org"
-_USER_AGENT = "quinio-server/ai-retrieval (+https://github.com/vitofico/quire)"
+_USER_AGENT = "quinio-server/ai-retrieval (+https://github.com/vitofico/quinio)"
 # Prefix of the wikipedia title keys and the openlibrary keys. Bump it when the
 # lookup strategy changes: an empty result cached by the old strategy would
 # otherwise keep a book ungrounded for the rest of its 30 days.

@@ -165,7 +165,7 @@ async def test_lookups_name_a_contact_in_the_user_agent(session: AsyncSession):
     await r.lookup_wikipedia(author=None, title="Dune")
     await r.lookup_openlibrary(author=None, title="Dune", isbn=None)
 
-    assert agents == {"quinio-server/ai-retrieval (+https://github.com/vitofico/quire)"}
+    assert agents == {"quinio-server/ai-retrieval (+https://github.com/vitofico/quinio)"}
 
 
 @pytest.mark.asyncio
