@@ -5,6 +5,7 @@
     <string name="details_nothing_to_tidy">"Estos datos ya parecen correctos."</string>
     <string name="details_allowance_used">"Has agotado tu cupo de IA por ahora."</string>
     <string name="details_allowance_used_until">"Has agotado tu cupo de IA. Se renueva el %1$s."</string>
+    <string name="ai_regenerate_limit_until">"Has alcanzado el límite de hoy de %1$d regeneraciones. Se renueva el %2$s."</string>
     <string name="details_ai_not_available">"La IA no está disponible para tu cuenta en este momento. Revisa las funciones de IA en Ajustes."</string>
     <string name="details_not_offered">"Este servidor no ordena los detalles de los libros en este momento."</string>
     <string name="details_couldn_t_tidy">"No se pudieron ordenar los detalles. Inténtalo más tarde."</string>

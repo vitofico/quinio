@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Highlight, ShelfBook } from './data'
-import { type DiscoveryRequest, DiscoveryHttpError, requestMessage } from './discovery/api'
+import { type DiscoveryRequest, DiscoveryHttpError, requestMessage, translateRequestMessage } from './discovery/api'
 import { Passages } from './Passages'
 import type { DiscussLimits } from './discovery/api'
 import { type Passage, discussBody, passagesOf, shareNote } from './discuss'
@@ -108,6 +108,13 @@ describe('discuss errors', () => {
     expect(message(429, 'discuss_rate_limited')).toBe('Busy right now. Try again in a minute.')
     expect(message(429, 'monthly_ai_quota_exhausted')).toBe('AI limit reached. Try again after the quota resets.')
     expect(message(429, { used: 200, limit: 200, resets_at: '2026-11-27T00:00:00Z' })).toBe('AI limit reached. Resets {date}.')
+    expect(message(429, { used: 200, limit: 200, resets_at: '2026-11-27T00:00:00Z', cap: 'daily' })).toBe('AI limit reached. Resets {date}.')
+  })
+
+  it('names the regeneration limit apart from the daily allowance', () => {
+    const error = requestMessage(new DiscoveryHttpError(429, { used: 3, limit: 3, resets_at: '2026-11-27T00:00:00Z', cap: 'regenerate' }))
+    expect(error).toEqual({ message: "Today's limit of {limit} regenerations is reached. It renews {date}.", reset: '2026-11-27T00:00:00Z', limit: 3 })
+    expect(translateRequestMessage((text) => text, error)).toMatch(/^Today's limit of 3 regenerations is reached\. It renews .+\.$/)
   })
 })
 

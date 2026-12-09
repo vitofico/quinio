@@ -174,6 +174,22 @@ class AiClientTest {
             assertThat(e.info.used).isEqualTo(200)
             assertThat(e.info.limit).isEqualTo(200)
             assertThat(e.info.resetsAt).contains("2026-05-10")
+            assertThat(e.info.cap).isEqualTo("daily") // a server from before the field
+        }
+    }
+
+    @Test
+    fun `429 names the regeneration limit when the server says so`() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(429).setBody(
+                """{"detail":{"used":3,"limit":3,"resets_at":"2026-05-10T00:00:00+00:00","cap":"regenerate"}}"""
+            )
+        )
+        try {
+            client.lookupInsight(DocumentIdentity(null, "ch"), MetadataBundle(title = "X"))
+            error("expected throw")
+        } catch (e: AiQuotaException) {
+            assertThat(e.info.cap).isEqualTo(CAP_REGENERATE)
         }
     }
 

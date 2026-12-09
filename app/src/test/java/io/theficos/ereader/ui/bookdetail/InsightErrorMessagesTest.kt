@@ -31,9 +31,16 @@ class InsightErrorMessagesTest {
 
     @Test
     fun `quota exception names the reset date`() {
-        val e = AiQuotaException(QuotaInfo(used = 3, limit = 3, resetsAt = "2026-09-17T00:00:00+00:00"))
+        val e = AiQuotaException(QuotaInfo(used = 200, limit = 200, resetsAt = "2026-09-17T00:00:00+00:00"))
         assertThat(insightErrorMessage(e).asString(englishContext()))
-            .isEqualTo("You've reached today's regeneration limit. Try again after 2026-09-17.")
+            .isEqualTo("You’ve used up your AI allowance. It renews on 2026-09-17.")
+    }
+
+    @Test
+    fun `the regeneration limit is named apart from the allowance`() {
+        val e = AiQuotaException(QuotaInfo(used = 3, limit = 3, resetsAt = "2026-09-17T00:00:00+00:00", cap = "regenerate"))
+        assertThat(insightErrorMessage(e).asString(englishContext()))
+            .isEqualTo("You’ve reached today’s limit of 3 regenerations. It renews on 2026-09-17.")
     }
 
     @Test

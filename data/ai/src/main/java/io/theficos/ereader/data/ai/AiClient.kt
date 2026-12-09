@@ -362,7 +362,7 @@ class AiClient(
             null
         }
         if (code == 429 && detail != null) {
-            // 429 body shape from server: {detail: {used, limit, resets_at}}
+            // 429 body shape from server: {detail: {used, limit, resets_at, cap}}
             try {
                 return AiQuotaException(json.decodeFromString(QuotaInfo.serializer(), detail.toString()), retryAfterSeconds)
             } catch (ignored: Exception) {

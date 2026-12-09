@@ -7,7 +7,6 @@
     <string name="bookdetail_couldn_t_read_cached_insight_2">"Couldn\'t read cached insight."</string>
     <string name="bookdetail_couldn_t_invalidate">"Couldn\'t invalidate (%1$s)."</string>
     <string name="bookdetail_series_book">"%1$s — book %2$s"</string>
-    <string name="bookdetail_you_ve_reached_today_s_regeneration_limit">"You\'ve reached today\'s regeneration limit. Try again after %1$s."</string>
     <string name="bookdetail_couldn_t_generate_insights">"Couldn\'t generate insights (%1$s)."</string>
     <string name="bookdetail_you_ve_reached_today_s_regeneration_limit_2">"You\'ve reached today\'s regeneration limit. Try again tomorrow."</string>
     <string name="bookdetail_the_server_took_too_long_to_answer">"The server took too long to answer. It may still be generating; try again in a minute."</string>

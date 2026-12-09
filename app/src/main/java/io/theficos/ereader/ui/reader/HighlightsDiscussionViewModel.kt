@@ -15,6 +15,7 @@ import io.theficos.ereader.data.ai.discussDraft
 import io.theficos.ereader.data.ai.discussPassages
 import io.theficos.ereader.data.ai.discussShareNote
 import io.theficos.ereader.ui.UiText
+import io.theficos.ereader.ui.bookdetail.quotaMessage
 import io.theficos.ereader.ui.uiText
 import io.theficos.quire.R
 import java.io.IOException
@@ -159,7 +160,7 @@ class HighlightsDiscussionViewModel(
 
 /** Why a question about highlights got no answer, in the reader's words. */
 internal fun discussErrorMessage(e: Throwable): UiText = when {
-    e is AiQuotaException -> uiText(R.string.details_allowance_used_until, e.info.resetsAt.take(10))
+    e is AiQuotaException -> quotaMessage(e.info)
     e is AiProviderException && e.serverMessage.isNotBlank() -> UiText.Dynamic(e.serverMessage)
     e is AiHttpException -> when {
         e.code == 401 -> uiText(R.string.quire_account_expired)
