@@ -272,10 +272,7 @@ Pushes to `main` that touch Android paths produce:
 - An uploaded debug APK artifact named `app-debug-<version>`.
 - A `vYYYY.MM.DD.<run>` git tag.
 
-Server is deployed via the cluster's Kustomize app
-(`applications/quire-server/`); see the cluster repo for the rollout flow.
-
-For non-Kubernetes self-hosters, `server/` ships two reference
+For self-hosters, `server/` ships two reference
 docker-compose files matching the deploy-mode table above:
 `docker-compose.yml` (minimal: postgres + quinio-server, bring your own
 proxy) and `docker-compose.full.yml` (Caddy-fronted postgres +

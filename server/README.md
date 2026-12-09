@@ -451,8 +451,8 @@ The two flags and what each mode mounts are in
 [`docs/configuration.md`](../docs/configuration.md#deploy-modes).
 
 Update the health-probe path: it moved from `/sync/v1/healthz` (pre-PR-A) to
-`/health` in PR-A. The k8s manifests in `theficos-cluster` need a one-line
-bump alongside this release.
+`/health` in PR-A. Kubernetes probes that point at the old path need
+updating alongside this release.
 
 ### Push-model API: deprecated server-side metadata fallback (Phase 0, 2026-05-22)
 
