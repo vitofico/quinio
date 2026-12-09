@@ -439,7 +439,9 @@ Migrations run automatically on container start via `scripts/migrate.py`,
 which respects the deploy-mode flags `QUINIO_SERVER_PROGRESS_ENABLED` and
 `QUINIO_SERVER_AI_ENABLED` (both default `true`). See `migrations/README.md`
 for the branch-label convention. The image is published to
-`ghcr.io/vitofico/quire-server:latest` by `server-ci.yaml`.
+`ghcr.io/vitofico/quinio-server:latest` by `server-ci.yaml`, and under its old
+name `ghcr.io/vitofico/quire-server:latest`, which the Compose files still
+pull by default.
 
 ### Deploy modes
 

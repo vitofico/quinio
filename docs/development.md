@@ -54,15 +54,23 @@ cp local.properties.template local.properties
 
 ```
 :app           Compose UI, navigation, DI wiring
-:auth          Keystore-backed calibre-web Basic credential store
+:auth          Keystore-backed credentials for catalog and server accounts
 :core:identity Document identity (hash + dc:identifier normalization)
+:core:metadata EPUB metadata, cover and ISBN extraction
 :core:model    Domain types
+:data:ai       quinio-server AI and book details client
 :data:local    Room DB, DAOs, sync outbox
-:data:opds     calibre-web OPDS client
+:data:opds     OPDS 1.x catalog client
 :data:sync     quinio-server REST client + WorkManager job
-:data:library  quinio-server /library/v1 HTTP client (stats today)
+:data:library  quinio-server library mirror, stats and PDF conversion client
 :reader        Readium navigator integration
 ```
+
+Outside the Android build: `server/` is Quinio Server (Python, FastAPI),
+`web/` is Quinio Web (React, shipped inside the server image), `converter/`
+is `quire-convert`, the PDF to EPUB converter used as a CLI and as the
+server's conversion worker, and `catalogs/` holds the built-in list of open
+OPDS catalogs.
 
 `:core:identity` is intentionally tiny and dependency-light — its rules are
 shared spec with the server, and both have unit tests against an identical

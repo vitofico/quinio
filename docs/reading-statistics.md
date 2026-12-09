@@ -3,14 +3,14 @@
 **More → Reading statistics** in the library (also the chart button on the insights
 screen) is the app's one statistics screen. It shows how long, when and how fast
 someone reads, from sessions recorded on this device, and a **Your library** card
-with the figures Quire's server counts. Settings has **Record reading statistics**,
+with the figures Quinio's server counts. Settings has **Record reading statistics**,
 on by default; turning it off stops new sessions and offers to clear the stored
 ones. By default these sessions are kept on the device and in the phone's own
 Android backup.
 
 ## Sync reading activity
 
-Sign in to the same Quire account on both devices and enable **Sync reading
+Sign in to the same Quinio account on both devices and enable **Sync reading
 activity** in Android's **Reading statistics** and Web's **Discover**. Each
 device keeps recording locally and shares its existing and future sessions
 after you enable sync there. An upgraded Android app can upload the sessions
@@ -18,7 +18,7 @@ already on the phone, with their original dates and reading times. Recorded time
 and pace are separate from the AI reader profile and never go to the AI provider.
 
 Turning sync off stops uploads and hides activity from other devices on this
-device. Data already synced stays in the Quire account. While sync is on,
+device. Data already synced stays in the Quinio account. While sync is on,
 **Clear statistics** on the statistics screen clears the account's activity and
 its synced copies as the devices reconnect. The control in Android Settings
 clears this phone's own recordings.
@@ -32,7 +32,7 @@ library and the progress synced from every device, so it needs no recorded sessi
 and still shows with recording off. Its finished count therefore replaces the
 device's own **Books finished** tile while it is there; when the server can't be
 reached the card says why with a retry, and the tile counts the books finished on
-this device instead, even before any session is recorded. Without a Quire server
+this device instead, even before any session is recorded. Without a Quinio server
 set up (offline only, or a catalog-only account) the card is left out and nothing
 is fetched. The last figures received are kept in memory for the life of the app,
 with the account they belong to, and shown at once on reopening while fresh ones
