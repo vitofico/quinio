@@ -1,8 +1,8 @@
 """Optional generic HTTP AI allowance, disabled for ordinary self-hosting.
 
 Policy is authenticated service-to-service; it cannot identify browser users.
-It admits logical generation jobs, including bounded provider retries. Failed
-jobs remain charged to make provider spend conservative. Cache hits are free.
+It admits logical generation jobs, including bounded provider retries. A job
+whose model call fails is given back with ``release``. Cache hits are free.
 """
 
 import asyncio
@@ -130,6 +130,19 @@ class MonthlyPolicy:
             await session.commit()
         if admitted is None:
             raise HTTPException(429, "monthly_ai_quota_exhausted")
+        return month
+
+    async def release(self, account_id, month):
+        """Give back one job ``reserve`` admitted for ``month``; never below zero."""
+        async with self.sf() as session:
+            await session.execute(
+                text(
+                    "UPDATE ai_usage_monthly SET count=GREATEST(count-1,0) "
+                    "WHERE user_id=:user AND month=:month"
+                ),
+                {"user": account_id, "month": month},
+            )
+            await session.commit()
 
     async def allow_sync(self, account_id):
         await self.limit(account_id)

@@ -358,7 +358,9 @@ async def _resolve_bundle(
 
 
 def _quota_http_exception(exc: QuotaExceeded) -> HTTPException:
-    body = QuotaResponse(used=exc.used, limit=exc.limit, resets_at=exc.resets_at.isoformat())
+    body = QuotaResponse(
+        used=exc.used, limit=exc.limit, resets_at=exc.resets_at.isoformat(), cap=exc.cap
+    )
     return HTTPException(
         status_code=status.HTTP_429_TOO_MANY_REQUESTS,
         detail=body.model_dump(),

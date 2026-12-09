@@ -572,12 +572,13 @@ without a restart, unless the environment sets it.
 - Default: `200`
 - Example: `QUINIO_SERVER_AI_DAILY_BUDGET=50`
 
-How many card generations, regenerations included, each reader may trigger
-per day. Days are counted in UTC (Coordinated Universal Time, the clock at
-longitude 0), so the budget resets at midnight UTC, not at your midnight.
-The count is kept in the database and survives restarts. Over the budget,
-the server answers 429 with `used`, `limit` and `resets_at`. `0` turns the
-budget off.
+How many card generations, regenerations, book detail tidies and highlight
+discussions included, each reader may trigger per day. Days are counted in
+UTC (Coordinated Universal Time, the clock at longitude 0), so the budget
+resets at midnight UTC, not at your midnight. The count is kept in the
+database and survives restarts. A generation whose model call fails is not
+counted. Over the budget, the server answers 429 with `used`, `limit`,
+`resets_at` and `cap: "daily"`. `0` turns the budget off.
 
 When to change it: lower it on a paid provider to cap what each reader can
 spend.
@@ -593,7 +594,9 @@ without a restart, unless the environment sets it.
 
 How many times per UTC day each reader may regenerate a card, that is, ask
 for a new one for a book that already has one. Regenerations also count
-against `QUINIO_SERVER_AI_DAILY_BUDGET`. Unlike the other limits, `0` does
+against `QUINIO_SERVER_AI_DAILY_BUDGET`. Tidying a book's details again does
+not count here, only against the daily budget. Over the limit, the server
+answers 429 with `cap: "regenerate"`. Unlike the other limits, `0` does
 not turn it off: it blocks regeneration completely.
 
 When to change it: raise it while you try out models or styles.
@@ -2214,7 +2217,7 @@ with no hint, which no current failure produces.
 | 404 on every `/ai/v1` address | AI is off: `QUINIO_SERVER_AI_ENABLED=false`. |
 | 503 `ai_disabled` | AI is on, but `QUINIO_SERVER_AI_BASE_URL` or `QUINIO_SERVER_AI_MODEL` is missing. `/health` warns about it. |
 | 409 `ai_not_opted_in` | This reader has not turned AI on in the app. |
-| 429 with `used`, `limit` and `resets_at` | One of the daily budgets ran out; it resets at midnight UTC. |
+| 429 with `used`, `limit`, `resets_at` and `cap` | One of the daily budgets ran out (`cap` says `regenerate` for the regeneration limit, `daily` otherwise); it resets at midnight UTC. |
 | 400 `metadata_required` | The request carried no book details; current apps always send them. |
 | 503 `upstream auth unavailable` | The login check against calibre-web failed. |
 

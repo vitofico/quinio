@@ -523,7 +523,6 @@ async def tidy(
     cover: str | None,
     user_id: str,
     tenant_id: str,
-    is_regen: bool,
 ) -> BookDetails:
     """Run the tidy call and store its guarded record under ``key``,
     replacing any earlier one. Quota and provider errors propagate.
@@ -531,7 +530,8 @@ async def tidy(
     A reader's ``/tidy`` replaces the record every reader with the same
     input is served. That is wanted: the record depends only on that input
     and Open Library, so a new tidy can differ only in the model's wording
-    and design, and it counts against that reader's regenerations."""
+    and design. It counts against that reader's daily allowance, never the
+    regeneration limit, which is for insight cards."""
     out = await orch.generate_structured(
         session,
         kind="details",
@@ -541,7 +541,6 @@ async def tidy(
         schema=TidyOutput,
         user_id=user_id,
         tenant_id=tenant_id,
-        is_regen=is_regen,
     )
     record = guard(fields, found.book, out)
     renamed = record["title"] != fields.title or record["authors"] != fields.authors
@@ -680,7 +679,6 @@ async def lookup(
                 cover=cover,
                 user_id=user_id,
                 tenant_id=tenant_id,
-                is_regen=existing is not None,
             )
         except Exception as e:
             # The reader did not ask for this tidy, so the lookup still
