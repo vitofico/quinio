@@ -410,7 +410,10 @@ async def test_explicit_artwork_is_idempotent_regenerable_and_independent_of_met
     assert "Title: I promessi sposi" in calls[0]["prompt"]
 
 
-async def test_explicit_artwork_distinguishes_provider_and_budget_errors(client_factory, app):
+async def test_explicit_artwork_distinguishes_provider_and_budget_errors(
+    client_factory, app, session
+):
+    assert (await session.scalars(select(BookCoverArt))).all() == []
     book = body()
     payload = {"request_id": str(uuid4()), "book": book["book"], "identity": book["identity"]}
     path = "/details/v1/cover-art"
