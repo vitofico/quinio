@@ -16,6 +16,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.MaterialTheme
 import io.theficos.ereader.ui.theme.BackgroundStyle
 import io.theficos.ereader.ui.theme.LocalBackgroundStyle
+import io.theficos.ereader.ui.theme.LocalPalette
 import io.theficos.quire.R
 
 /** One static edge crop, behind browsing chrome only; never used by the EPUB reader. */
@@ -26,19 +27,20 @@ fun InkBackground(
 ) {
     if (style != BackgroundStyle.ARTWORK) return
     val ink = MaterialTheme.colorScheme.primary
+    val endpaper = LocalPalette.current.usesMarbledEndpaper
     Box(modifier.clipToBounds().graphicsLayer {
         // Apply the quiet background opacity after the pigment-to-alpha filter;
         // paint alpha before that filter would erase most of the ink detail.
         compositingStrategy = CompositingStrategy.Offscreen
-        alpha = 0.11f
+        alpha = if (endpaper) 0.14f else 0.11f
     }) {
         Image(
-            painter = painterResource(R.drawable.background_ink),
+            painter = painterResource(if (endpaper) R.drawable.malachite_endpaper else R.drawable.background_ink),
             contentDescription = null,
             modifier = Modifier.fillMaxSize(),
             // Move the pigment detail into alpha before tinting: a simple tint flattens
             // the light veins into solid shapes and loses the approved ink texture.
-            colorFilter = ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
+            colorFilter = if (endpaper) ColorFilter.tint(ink) else ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
                 0f, 0f, 0f, 0f, ink.red * 255f,
                 0f, 0f, 0f, 0f, ink.green * 255f,
                 0f, 0f, 0f, 0f, ink.blue * 255f,

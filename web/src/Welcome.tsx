@@ -5,15 +5,16 @@ import noticesUrl from './legal/notices.txt?url'
 
 type Props = {
   account: AccountState
+  artwork: boolean
   t: (s: string) => string
   /** Present when the server lets signed-out visitors read their own files. */
   readAsGuest?: () => void
 }
 
 /** The front door for signed-out visitors on a server that offers accounts. */
-export function Welcome({ account, t, readAsGuest }: Props) {
+export function Welcome({ account, artwork, t, readAsGuest }: Props) {
   return (
-    <div className="welcome">
+    <div className={'welcome' + (artwork ? ' artwork' : '')}>
       <main className="welcome-main" id="content">
         <div className="brand">
           <Mark />

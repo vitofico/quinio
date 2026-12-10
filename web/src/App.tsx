@@ -220,6 +220,7 @@ export default function App() {
       <ErrorBoundary>
         <Welcome
           account={account}
+          artwork={prefs.art === 'on'}
           t={prefs.t}
           readAsGuest={guestAllowed ? () => setGuest('yes') : undefined}
         />
@@ -1472,7 +1473,7 @@ function About({ t }: { t: (s: string) => string }) {
   return (
     <>
       <h3>{t('What’s new')}</h3>
-      <p>{t('Read EPUBs, keep passages and continue from another device with Quinio Web.')}</p>
+      <p>{t('Try Malachite in Appearance settings for green accents and marbled endpaper in your library.')}</p>
       {version && (
         <dl className="facts">
           <div><dt>{t('Version')}</dt><dd>{version}</dd></div>

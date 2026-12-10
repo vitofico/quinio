@@ -43,17 +43,16 @@ private const val KEY_LEGACY = "theme"
 
 private fun SharedPreferences.readTheme(): AppTheme {
     val mode = getString(KEY_MODE, null)
-    if (mode == null) {
-        val migrated = legacyTheme(getString(KEY_LEGACY, null))
-        edit().putTheme(migrated).remove(KEY_LEGACY).apply()
-        return migrated
-    }
-    val defaults = AppTheme()
-    return AppTheme(
-        mode = ThemeMode.entries.firstOrNull { it.name == mode } ?: defaults.mode,
-        light = palette(getString(KEY_LIGHT, null), dark = false) ?: defaults.light,
-        dark = palette(getString(KEY_DARK, null), dark = true) ?: defaults.dark,
+    val baseline = legacyTheme(getString(KEY_LEGACY, null))
+    val theme = AppTheme(
+        mode = ThemeMode.entries.firstOrNull { it.name == mode } ?: baseline.mode,
+        light = palette(getString(KEY_LIGHT, null), dark = false) ?: baseline.light,
+        dark = palette(getString(KEY_DARK, null), dark = true) ?: baseline.dark,
     )
+    if (mode == null) {
+        edit().putTheme(theme).remove(KEY_LEGACY).apply()
+    }
+    return theme
 }
 
 /** A saved palette of the right brightness, or null for anything else. */
@@ -62,10 +61,11 @@ private fun palette(name: String?, dark: Boolean): Palette? =
 
 /** The appearance each old single choice gave, so an upgrade changes nothing on screen. */
 private fun legacyTheme(name: String?): AppTheme = when (name) {
-    "LIGHT" -> AppTheme(mode = ThemeMode.LIGHT)
-    "DARK" -> AppTheme(mode = ThemeMode.DARK)
-    "SAGE" -> AppTheme(mode = ThemeMode.LIGHT, light = Palette.SAGE)
-    "MIDNIGHT" -> AppTheme(mode = ThemeMode.DARK, dark = Palette.MIDNIGHT)
+    "SYSTEM" -> AppTheme(light = Palette.PAPER, dark = Palette.INK)
+    "LIGHT" -> AppTheme(mode = ThemeMode.LIGHT, light = Palette.PAPER, dark = Palette.INK)
+    "DARK" -> AppTheme(mode = ThemeMode.DARK, light = Palette.PAPER, dark = Palette.INK)
+    "SAGE" -> AppTheme(mode = ThemeMode.LIGHT, light = Palette.SAGE, dark = Palette.INK)
+    "MIDNIGHT" -> AppTheme(mode = ThemeMode.DARK, light = Palette.PAPER, dark = Palette.MIDNIGHT)
     else -> AppTheme()
 }
 

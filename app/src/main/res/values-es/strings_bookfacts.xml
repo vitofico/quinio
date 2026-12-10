@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="palette_malachite">"Malaquita"</string>
     <string name="palette_paper">"Papel"</string>
     <string name="palette_ink">"Tinta"</string>
     <string name="reader_type_and_theme">"Tipografía y tema"</string>

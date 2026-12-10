@@ -77,12 +77,13 @@ const labels: Record<string, [string, string, string, string]> = {
     'Buch und Passagen kopieren',
   ],
   'What’s new': ['Novedades', 'Novità', 'Nouveautés', 'Neuigkeiten'],
-  'Read EPUBs, keep passages and continue from another device with Quinio Web.':
+  Malachite: ['Malaquita', 'Malachite', 'Malachite', 'Malachit'],
+  'Try Malachite in Appearance settings for green accents and marbled endpaper in your library.':
     [
-      'Lee EPUB, guarda pasajes y sigue leyendo desde otro dispositivo con Quinio Web.',
-      'Leggi EPUB, salva brani e riprendi da un altro dispositivo con Quinio Web.',
-      'Lisez vos EPUB, conservez vos passages et reprenez sur un autre appareil avec Quinio Web.',
-      'Lies EPUBs, speichere Passagen und lies mit Quinio Web auf einem anderen Gerät weiter.',
+      'Prueba Malaquita en los ajustes de apariencia para dar a tu biblioteca toques verdes y papel marmolado.',
+      'Prova Malachite nelle impostazioni di aspetto per dare alla libreria accenti verdi e carta marmorizzata.',
+      'Essayez Malachite dans les réglages d’apparence pour parer votre bibliothèque de touches de vert et de papier marbré.',
+      'Probiere Malachit in den Designeinstellungen aus, um deiner Bibliothek grüne Akzente und marmoriertes Papier zu geben.',
     ],
   'Open-source licenses': [
     'Licencias de código abierto',

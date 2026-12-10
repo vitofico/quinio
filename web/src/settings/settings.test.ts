@@ -6,8 +6,8 @@ import { removableDownloads } from './Storage'
 const from = (values: Record<string, string>) => (key: string) => values[key] ?? null
 
 describe('app theme', () => {
-  it('starts on System, with Paper for light and Ink for dark', () => {
-    expect(readThemeChoice(from({}))).toEqual({ mode: 'system', light: 'paper', dark: 'ink' })
+  it('starts on System, with Malachite for light and dark', () => {
+    expect(readThemeChoice(from({}))).toEqual({ mode: 'system', light: 'malachite-light', dark: 'malachite-dark' })
   })
 
   it('keeps the one theme the earlier picker stored', () => {
@@ -20,7 +20,7 @@ describe('app theme', () => {
     expect(readThemeChoice(from({ theme: 'Ink', 'theme-mode': 'system', 'theme-light': 'sage', 'theme-dark': 'midnight' })))
       .toEqual({ mode: 'system', light: 'sage', dark: 'midnight' })
     expect(readThemeChoice(from({ 'theme-mode': 'sepia', 'theme-light': 'ink', 'theme-dark': 'paper' })))
-      .toEqual({ mode: 'system', light: 'paper', dark: 'ink' })
+      .toEqual({ mode: 'system', light: 'malachite-light', dark: 'malachite-dark' })
   })
 
   it('in System follows the device with the chosen light and dark theme', () => {

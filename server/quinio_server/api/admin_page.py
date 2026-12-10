@@ -56,13 +56,13 @@ _EDITABLE_TEXT = {
 }
 
 _STYLE = """
-:root { color-scheme: light dark; --bg: #f8f4ec; --fg: #1f1a14; --muted: #77664e;
-  --line: #e5dac7; --card: #fefbf4; --ok: #1f7a3a; --bad: #b3261e; --accent: #7a2e2a;
-  --on-accent: #f5efe3; }
+:root { color-scheme: light dark; --bg: #f6f1e7; --fg: #292621; --muted: #59574d;
+  --line: #d6cdbf; --card: #fffbf4; --ok: #35674f; --bad: #b3261e; --accent: #35674f;
+  --on-accent: #f6f1e7; }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #1a1612; --fg: #ede5d5; --muted: #b2a58e; --line: #40372d;
-    --card: #241f18; --ok: #6cc585; --bad: #f2877e; --accent: #d88a82;
-    --on-accent: #1a1612; } }
+  :root { --bg: #292621; --fg: #f6f1e7; --muted: #c4bcae; --line: #4c473d;
+    --card: #322f29; --ok: #8cc9a7; --bad: #f2877e; --accent: #8cc9a7;
+    --on-accent: #292621; } }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg);
   font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
@@ -107,15 +107,15 @@ td.src { color: var(--muted); font-size: 13px; white-space: nowrap; }
 tr.default td:nth-child(2) { color: var(--muted); }
 """
 
-_BACKGROUND_INK = b64encode(
-    files("quinio_server").joinpath("assets/background-ink.webp").read_bytes()
+_ENDPAPER = b64encode(
+    files("quinio_server").joinpath("assets/malachite-endpaper.webp").read_bytes()
 ).decode()
 _STYLE += f"""
 header {{ position: relative; isolation: isolate; padding-block: 12px; }}
 body::before {{ content: ""; position: fixed; pointer-events: none;
-  width: min(90vw, 850px); height: 100dvh; right: 0; top: 0; opacity: .11;
+  width: min(90vw, 850px); height: 100dvh; right: 0; top: 0; opacity: .14;
   background: var(--accent);
-  mask: url("data:image/webp;base64,{_BACKGROUND_INK}") right top / 100% 100% no-repeat; }}
+  mask: url("data:image/webp;base64,{_ENDPAPER}") right top / auto 100% no-repeat; }}
 body[data-background-style="plain"]::before {{ display: none; }}
 main {{ position: relative; }}
 .appearance {{ display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }}

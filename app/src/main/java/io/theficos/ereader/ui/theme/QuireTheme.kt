@@ -10,6 +10,7 @@ import androidx.compose.material3.Shapes
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -24,6 +25,8 @@ enum class ThemeMode(@StringRes val label: Int) {
 
 /** The app's colour palettes. Each is either light or dark, never both. */
 enum class Palette(@StringRes val label: Int, val isDark: Boolean) {
+    MALACHITE_LIGHT(R.string.palette_malachite, isDark = false),
+    MALACHITE_DARK(R.string.palette_malachite, isDark = true),
     PAPER(R.string.palette_paper, isDark = false),
     SAGE(R.string.common_sage, isDark = false),
     INK(R.string.palette_ink, isDark = true),
@@ -32,11 +35,16 @@ enum class Palette(@StringRes val label: Int, val isDark: Boolean) {
 
     val colors: ColorScheme
         get() = when (this) {
+            MALACHITE_LIGHT -> MalachiteLightColors
+            MALACHITE_DARK -> MalachiteDarkColors
             PAPER -> PaperColors
             SAGE -> SageColors
             INK -> InkColors
             MIDNIGHT -> MidnightColors
         }
+
+    val usesMarbledEndpaper: Boolean
+        get() = this == MALACHITE_LIGHT || this == MALACHITE_DARK
 }
 
 /**
@@ -46,8 +54,8 @@ enum class Palette(@StringRes val label: Int, val isDark: Boolean) {
  */
 data class AppTheme(
     val mode: ThemeMode = ThemeMode.SYSTEM,
-    val light: Palette = Palette.PAPER,
-    val dark: Palette = Palette.INK,
+    val light: Palette = Palette.MALACHITE_LIGHT,
+    val dark: Palette = Palette.MALACHITE_DARK,
 ) {
     init {
         require(!light.isDark) { "light palette is dark: $light" }
@@ -73,6 +81,8 @@ data class AppTheme(
     }
 }
 
+internal val LocalPalette = staticCompositionLocalOf { Palette.MALACHITE_LIGHT }
+
 internal val QuireShapes = Shapes(
     extraSmall = RoundedCornerShape(4.dp),  // covers
     small = RoundedCornerShape(8.dp),
@@ -87,16 +97,16 @@ fun QuireTheme(
     backgroundStyle: BackgroundStyle = LocalBackgroundStyle.current,
     content: @Composable () -> Unit,
 ) {
-    val colors = theme.palette(isSystemInDarkTheme()).colors
+    val palette = theme.palette(isSystemInDarkTheme())
     // Lora loads from assets, which needs the context; build it once, not per recomposition.
     val assets = LocalContext.current.assets
     val typography = remember(assets) { quireTypography(loraFontFamily(assets)) }
-    CompositionLocalProvider(LocalBackgroundStyle provides backgroundStyle) {
-    MaterialTheme(
-        colorScheme = colors,
-        typography = typography,
-        shapes = QuireShapes,
-        content = content,
-    )
+    CompositionLocalProvider(LocalBackgroundStyle provides backgroundStyle, LocalPalette provides palette) {
+        MaterialTheme(
+            colorScheme = palette.colors,
+            typography = typography,
+            shapes = QuireShapes,
+            content = content,
+        )
     }
 }
