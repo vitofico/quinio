@@ -12,12 +12,11 @@ import io.theficos.ereader.data.ai.AiHttpException
 import io.theficos.ereader.data.ai.AiRepository
 import io.theficos.ereader.data.ai.BookDetailsRepository
 import io.theficos.ereader.data.ai.COVER_DRAW
+import io.theficos.ereader.data.ai.COVER_FIND
 import io.theficos.ereader.data.ai.COVER_KEEP
 import io.theficos.ereader.data.ai.COVER_PAINT
-import io.theficos.ereader.data.ai.FIELD_AUTHORS
-import io.theficos.ereader.data.ai.FIELD_DESCRIPTION
-import io.theficos.ereader.data.ai.FIELD_SERIES
-import io.theficos.ereader.data.ai.FIELD_TITLE
+import io.theficos.ereader.data.ai.DETAILS_FIELDS
+import io.theficos.ereader.data.ai.shownWith
 import io.theficos.ereader.data.local.DocumentRepository
 import io.theficos.ereader.data.local.ProgressRepository
 import io.theficos.ereader.data.local.db.EReaderDatabase
@@ -133,33 +132,33 @@ class BookDetailViewModelDetailsTest {
     private val tidied = """{"key":"k","book":{"title":"Dune","authors":["Frank Herbert"]},""" +
         """"origins":{"title":"ai","authors":"openlibrary"},"tidy":"done"}"""
 
-    @Test fun `Improve details shows its progress, then a preview, and says what changed`() = runTest {
+    private suspend fun offerCoverChoices() {
+        answer("/ai/v1/config", """{"configured":true,"details_supported":true,"cover_choice_supported":true,"cover_painting_supported":true}""")
+        answer("/ai/v1/preferences", """{"ai_enabled":true,"style":{"tone":"neutral","language":"auto"}}""")
+        ai.refresh()
+    }
+
+    @Test fun `Improve details saves all metadata before the optional cover choice`() = runTest {
+        offerCoverChoices()
         answer("/details/v1/tidy", tidied)
         val vm = viewModel()
-        vm.state.first { it.details.available }
+        vm.state.first { it.details.canChooseCover }
 
         vm.improveDetails()
         assertThat(vm.state.value.details.improving).isTrue()
         holdTidy.countDown()
-        val preview = vm.state.first { it.details.preview?.cover?.preview != null }.details.preview!!
+        val done = vm.state.first { it.details.coverSheet != null && it.details.shown?.response?.declined == null &&
+            it.details.shown?.response?.book?.title == "Dune" }
 
-        assertThat(preview.changes.map { it.field }).containsExactly(FIELD_TITLE, FIELD_AUTHORS).inOrder()
-        assertThat(preview.changes.first().current).isEqualTo("dune_frank_herbert")
-        assertThat(preview.changes.first().proposed).isEqualTo("Dune")
-        assertThat(preview.coverOptions).isEmpty()
-        // Nothing applied yet: at most the decline the open preview holds, which shows the book's own details.
-        assertThat(details.observe(bookId).first()?.response?.declined ?: "k").isEqualTo("k")
-        assertThat(preview.kept(FIELD_TITLE)).isEqualTo("Dune")
-        assertThat(preview.kept(FIELD_SERIES)).isNull()
+        assertThat(done.details.outcome.joinToString(" ") { it.asString(englishContext()) }).isEqualTo("Updated: title and authors.")
+        assertThat(done.details.shown!!.response.accepted).containsExactlyElementsIn(DETAILS_FIELDS)
+        assertThat(done.document!!.shownWith(done.details.shown).title).isEqualTo("Dune")
+        assertThat(done.details.coverSheet!!.choice).isEqualTo(COVER_KEEP)
+        assertThat(done.document.shownWith(done.details.shown).coverPath).isNull()
 
-        vm.toggleChange(FIELD_AUTHORS)
-        assertThat(vm.state.value.details.preview!!.kept(FIELD_AUTHORS)).isNull()
-        vm.applyPreview()
-        val done = vm.state.first { it.details.preview == null && it.details.outcome.isNotEmpty() && it.details.shown?.let { shown -> shown.response.declined == null } == true }
-
-        assertThat(done.details.outcome.joinToString(" ") { it.asString(englishContext()) }).isEqualTo("Updated: title.")
-        assertThat(done.details.shown!!.response.accepted).containsExactly(FIELD_TITLE, FIELD_SERIES, FIELD_DESCRIPTION)
-        assertThat(done.document!!.title).isEqualTo("dune_frank_herbert")
+        vm.closeCoverSheet()
+        assertThat(vm.state.value.details.coverSheet).isNull()
+        assertThat(vm.state.value.details.shown!!.response.book.title).isEqualTo("Dune")
     }
 
     @Test fun `with nothing to change and no cover to choose there is no preview`() = runTest {
@@ -171,7 +170,7 @@ class BookDetailViewModelDetailsTest {
         vm.improveDetails()
         val done = vm.state.first { it.details.outcome.isNotEmpty() }
 
-        assertThat(done.details.preview).isNull()
+        assertThat(done.details.coverSheet).isNull()
         assertThat(done.details.outcome.single().asString(englishContext())).isEqualTo("These details already look right.")
         // Nothing was there to reject, so nothing is kept.
         assertThat(db.bookDetailsDao().find(bookId)).isNull()
@@ -188,33 +187,79 @@ class BookDetailViewModelDetailsTest {
         vm.state.first { it.details.available }
 
         vm.improveDetails()
-        val preview = vm.state.first { it.details.preview?.cover?.preview != null }.details.preview!!
-
-        assertThat(preview.changes.map { it.field }).containsExactly(FIELD_TITLE)
-        vm.applyPreview()
-        val done = vm.state.first { it.details.preview == null && it.details.outcome.isNotEmpty() }
+        val done = vm.state.first { it.details.outcome.isNotEmpty() && it.details.shown?.response?.book?.title == "Dune" }
         assertThat(done.details.outcome.joinToString(" ") { it.asString(englishContext()) }).isEqualTo("Updated: title.")
+        assertThat(done.document!!.shownWith(done.details.shown).author).isEqualTo("Frank Herbert")
     }
 
-    @Test fun `the cover choices offered follow the server and the book`() = runTest {
-        answer("/ai/v1/config", """{"configured":true,"details_supported":true,"cover_choice_supported":true,"cover_painting_supported":true}""")
-        answer("/ai/v1/preferences", """{"ai_enabled":true,"style":{"tone":"neutral","language":"auto"}}""")
-        ai.refresh()
-        answer("/details/v1/tidy", """{"key":"k","book":{"title":"dune_frank_herbert"},"tidy":"not_needed"}""")
-        holdTidy.countDown()
+    @Test fun `the cover sheet can open without tidying metadata`() = runTest {
+        offerCoverChoices()
         val vm = viewModel()
-        vm.state.first { it.details.available }
+        vm.state.first { it.details.canChooseCover }
+        vm.openCoverSheet()
 
+        val sheet = vm.state.value.details.coverSheet!!
+        assertThat(sheet.options).containsExactly(COVER_KEEP, COVER_FIND, COVER_DRAW, COVER_PAINT).inOrder()
+        assertThat(sheet.choice).isEqualTo(COVER_KEEP)
+        assertThat(db.bookDetailsDao().find(bookId)).isNull()
+    }
+
+    @Test fun `an illustration failure stays in the sheet and the current cover is preserved`() = runTest {
+        offerCoverChoices()
+        answer("/details/v1/tidy", tidied)
+        val vm = viewModel()
+        holdTidy.countDown()
+        vm.state.first { it.details.canChooseCover }
         vm.improveDetails()
-        val preview = vm.state.first { it.details.preview != null }.details.preview!!
+        vm.state.first { it.details.coverSheet != null && it.details.shown?.response?.book?.title == "Dune" }
 
-        // No cover of its own: the first choice already finds one.
-        assertThat(preview.coverOptions).containsExactly(COVER_KEEP, COVER_DRAW, COVER_PAINT).inOrder()
-        assertThat(preview.changes).isEmpty()
-        vm.cancelPreview()
-        assertThat(vm.state.value.details.preview).isNull()
-        val declined = details.observe(bookId).first { it != null }!!
-        assertThat(declined.response.declined).isEqualTo("k")
+        vm.chooseCover(COVER_PAINT)
+        assertThat(vm.state.value.details.coverSheet!!.loading).isFalse()
+        answer("/details/v1/lookup", tidied)
+        vm.loadCover()
+        val error = vm.state.first { it.details.coverSheet?.error != null }
+        assertThat(error.details.coverSheet!!.error!!.asString(englishContext()))
+            .isEqualTo("Couldn’t generate the illustration. The current cover is still in use.")
+        assertThat(error.details.coverSheet.canSave).isFalse()
+        assertThat(error.details.shown!!.response.book.title).isEqualTo("Dune")
+        assertThat(error.document!!.shownWith(error.details.shown).coverPath).isNull()
+    }
+
+    @Test fun `an illustration stays a preview until explicitly saved and keeps independently chosen metadata`() = runTest {
+        offerCoverChoices()
+        val vm = viewModel()
+        val key = "a".repeat(64)
+        val address = "/details/v1/covers/$key?v=quickpreview"
+        answer("/details/v1/lookup", """
+            {"key":"$key","book":{"title":"Server metadata"},"tidy":"done",
+            "cover":{"source":"generated","url":"$address","generated":true,"painted":true}}
+        """.trimIndent())
+        answer(address, "illustrated")
+        vm.state.first { it.details.canChooseCover }
+        vm.openCoverSheet()
+        vm.chooseCover(COVER_PAINT)
+        vm.loadCover()
+        val preview = vm.state.first { it.details.coverSheet?.canSave == true }
+        assertThat(db.bookDetailsDao().find(bookId)).isNull()
+        assertThat(preview.document!!.shownWith(preview.details.shown).coverPath).isNull()
+
+        vm.saveCover()
+        val saved = vm.state.first { it.details.coverSheet == null && it.details.shown?.coverPath != null }
+        val coverPath = saved.document!!.shownWith(saved.details.shown).coverPath
+        assertThat(coverPath).isNotNull()
+        assertThat(saved.document.shownWith(saved.details.shown).title).isEqualTo("dune_frank_herbert")
+
+        answer("/details/v1/tidy", tidied)
+        holdTidy.countDown()
+        vm.improveDetails()
+        val updated = vm.state.first { it.details.coverSheet != null && it.details.shown?.response?.book?.title == "Dune" }
+        assertThat(updated.document!!.shownWith(updated.details.shown).coverPath).isEqualTo(coverPath)
+
+        vm.closeCoverSheet()
+        vm.useOriginalDetails(true)
+        val restored = vm.state.first { it.details.stored?.useOriginal == true }
+        assertThat(restored.document!!.shownWith(restored.details.shown).title).isEqualTo("dune_frank_herbert")
+        assertThat(restored.document.shownWith(restored.details.shown).coverPath).isEqualTo(coverPath)
     }
 
     @Test fun `a spent allowance says when it renews`() = runTest {
@@ -250,10 +295,7 @@ class BookDetailViewModelDetailsTest {
         val vm = viewModel()
         vm.state.first { it.details.available }
         vm.improveDetails()
-        vm.state.first { it.details.preview?.canApply == true }
-        vm.applyPreview()
-        // The decline the preview holds is a stored answer too: wait for the applied one.
-        vm.state.first { it.details.shown?.let { shown -> shown.response.declined == null } == true }
+        vm.state.first { !it.details.improving && it.details.shown?.response?.book?.title == "Dune" }
 
         vm.useOriginalDetails(true)
         vm.state.first { it.details.stored?.useOriginal == true }
