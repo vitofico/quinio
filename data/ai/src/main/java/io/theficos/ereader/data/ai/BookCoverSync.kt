@@ -10,10 +10,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 internal data class CoverSelection(
     @SerialName("content_hash") val book: String,
@@ -21,6 +24,7 @@ internal data class CoverSelection(
     @SerialName("follow_painting") val followPainting: Boolean = false,
     @SerialName("changed_at") val changedAt: Long,
     @SerialName("mutation_id") val mutationId: String,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val painted: Boolean = false,
 )
 
 @Serializable

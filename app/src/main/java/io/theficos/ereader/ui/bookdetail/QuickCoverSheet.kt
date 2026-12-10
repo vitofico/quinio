@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import io.theficos.ereader.core.model.Document
 import io.theficos.ereader.data.ai.COVER_DRAW
 import io.theficos.ereader.data.ai.COVER_FIND
+import io.theficos.ereader.data.ai.COVER_KEEP
 import io.theficos.ereader.data.ai.COVER_PAINT
 import io.theficos.ereader.ui.components.CoverImage
 import io.theficos.ereader.ui.components.RadioOptionRow
@@ -70,9 +71,6 @@ internal fun QuickCoverSheet(
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.semantics { heading() },
             )
-            sheet.metadataStatus?.let {
-                Text(it.asString(), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(Modifier.width(90.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     val candidate = sheet.candidate?.path
@@ -123,12 +121,18 @@ internal fun QuickCoverSheet(
                 )
             }
 
-            if (!sheet.loading && sheet.candidate?.path == null) {
-                if (error != null && (sheet.choice == COVER_PAINT || sheet.candidate == null)) {
-                    TextButton(onClick = onLoad) { Text(stringResource(R.string.common_retry)) }
-                } else if (sheet.choice == COVER_PAINT) {
-                    TextButton(onClick = onLoad) { Text(stringResource(R.string.details_cover_generate)) }
-                }
+            val hasPreview = sheet.candidate?.path != null
+            val previewAction = when {
+                sheet.loading || sheet.saving || sheet.choice == COVER_KEEP -> null
+                sheet.choice == COVER_PAINT && sheet.waitingForArt -> R.string.details_cover_check
+                error != null && (!hasPreview || sheet.artRequestId != null) -> R.string.common_retry
+                sheet.choice == COVER_PAINT && sheet.canRegenerate && (hasPreview || sheet.currentIsIllustrated) ->
+                    R.string.details_cover_regenerate
+                sheet.choice == COVER_PAINT && !hasPreview -> R.string.details_cover_generate
+                else -> null
+            }
+            if (hasPreview && previewAction != null) {
+                TextButton(onClick = onLoad) { Text(stringResource(previewAction)) }
             }
 
             Row(
@@ -137,8 +141,14 @@ internal fun QuickCoverSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TextButton(onClick = onClose, enabled = !sheet.saving) { Text(stringResource(R.string.reader_done)) }
-                Button(onClick = onSave, enabled = sheet.canSave) {
-                    Text(stringResource(R.string.details_cover_use))
+                if (hasPreview) {
+                    Button(onClick = onSave, enabled = sheet.canSave) {
+                        Text(stringResource(R.string.details_cover_use))
+                    }
+                } else if (previewAction != null) {
+                    Button(onClick = onLoad) {
+                        Text(stringResource(previewAction))
+                    }
                 }
             }
         }

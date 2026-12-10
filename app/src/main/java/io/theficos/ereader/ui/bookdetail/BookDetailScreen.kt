@@ -136,7 +136,9 @@ fun BookDetailScreen(
             onOpenReader = onOpenReader,
             onRetryInsight = viewModel::retry,
             onImproveDetails = (viewModel::improveDetails).takeIf { state.details.available },
-            onChooseCover = (viewModel::openCoverSheet).takeIf { state.details.canChooseCover },
+            onChooseCover = (viewModel::openCoverSheet).takeIf {
+                state.details.available && (state.details.canChooseCover || state.details.legacyCover != null)
+            },
             modifier = Modifier
                 .padding(padding)
                 .fillMaxSize()

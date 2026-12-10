@@ -175,6 +175,9 @@ class AiClient(
     suspend fun tidyDetails(body: DetailsLookupBody): DetailsResponse =
         post("/details/v1/tidy", body, client = longCallHttp(generationTimeoutS))
 
+    internal suspend fun requestCoverArt(body: CoverArtBody): CoverArtResponse =
+        post("/details/v1/cover-art", body)
+
     internal suspend fun getCoverSelections(after: String?): CoverSelectionPage {
         val url = ("${resolveBaseUrl()}/library/v1/covers").toHttpUrl().newBuilder()
             .apply { after?.let { addQueryParameter("after", it) } }.build()

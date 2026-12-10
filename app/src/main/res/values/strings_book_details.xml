@@ -13,7 +13,6 @@
     <string name="details_from_open_library">"From Open Library"</string>
     <string name="details_tidied_by_ai">"Tidied by AI"</string>
     <string name="details_written_by_ai">"Written by AI"</string>
-    <string name="details_generated_cover">"Generated cover"</string>
     <string name="details_cover_from_open_library">"Cover from Open Library"</string>
     <string name="details_view_on_open_library">"View on Open Library"</string>
     <string name="details_improve">"Improve details"</string>
@@ -47,4 +46,8 @@
     <string name="details_cover_load_failed">"Couldn’t load the cover."</string>
     <string name="details_cover_save_failed">"Couldn’t save the cover. Try again."</string>
     <string name="details_metadata_saved">"Book details updated."</string>
+    <string name="details_cover_regenerate">"Generate another illustration"</string>
+    <string name="details_cover_check">"Check progress"</string>
+    <string name="details_cover_budget">"The server’s illustration limit has been reached. Try again later."</string>
+    <string name="details_cover_unavailable">"The image provider is unavailable. Try again later."</string>
 </resources>

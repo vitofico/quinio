@@ -86,6 +86,7 @@ class CoverCandidate internal constructor(
     internal val choice: String,
     internal val response: DetailsResponse,
     val path: String?,
+    val artError: String? = null,
 ) {
     val painting: Boolean get() = response.cover.painting
 }
@@ -176,7 +177,8 @@ class BookDetailsRepository(
             val previous = saved?.response ?: DetailsResponse(
                 key = "", book = DetailsBook(title = doc.title), tidy = "not_needed", accepted = emptyList(),
             )
-            val cover = selection.asDetailsCover()
+            val cover = previous.cover.takeIf { selection.url != null && it.url == selection.url && it.painted }
+                ?: selection.asDetailsCover()
             val path = selection.url?.let { url ->
                 files[doc.id]?.takeIf { it.first == url }?.second
                     ?: saved?.coverPath?.takeIf { previous.cover.url == url }
@@ -208,7 +210,12 @@ class BookDetailsRepository(
     private fun CoverSelection.asDetailsCover(): DetailsCover {
         val link = url ?: return DetailsCover()
         val generated = link.startsWith("/details/v1/covers/")
-        return DetailsCover(source = if (generated) "generated" else ORIGIN_OPEN_LIBRARY, url = link, generated = generated)
+        return DetailsCover(
+            source = if (generated) "generated" else ORIGIN_OPEN_LIBRARY,
+            url = link,
+            generated = generated,
+            painted = painted,
+        )
     }
 
     /** The answers the shelves show, by book id: [showable], less those whose reader chose the original. */
@@ -302,10 +309,27 @@ class BookDetailsRepository(
     }.await()
 
     /** Look up artwork without changing the displayed cover or saving any metadata from the lookup. */
-    suspend fun previewCover(documentId: Long, choice: String, legacy: DetailsResponse? = null): CoverCandidate {
+    suspend fun previewCover(
+        documentId: Long,
+        choice: String,
+        legacy: DetailsResponse? = null,
+        artRequestId: String? = null,
+    ): CoverCandidate {
         val account = owner.first()
         val doc = requireNotNull(documents.findById(documentId))
-        val response = legacy ?: client.lookupDetails(requestFor(doc, choice))
+        val request = requestFor(doc, choice)
+        val art = artRequestId?.let { client.requestCoverArt(CoverArtBody(it, request.identity, request.book)) }
+        val response = if (art == null) {
+            legacy ?: client.lookupDetails(request)
+        } else {
+            DetailsResponse(
+                key = art.key,
+                book = request.book,
+                origins = if (art.cover.painted) mapOf("cover" to "ai") else emptyMap(),
+                cover = art.cover,
+                tidy = "not_needed",
+            )
+        }
         check(owner.first() == account) { "Cover account changed" }
         val cover = response.cover
         val available = when (choice) {
@@ -315,7 +339,7 @@ class BookDetailsRepository(
             else -> false
         }
         val path = if (available) coverImage(doc, response, chosen = true) else null
-        return CoverCandidate(account, documentId, choice, response, path)
+        return CoverCandidate(account, documentId, choice, response, path, artError = art?.error)
     }
 
     /** Keep a downloaded candidate, changing only the cover and its provenance. */
@@ -573,7 +597,8 @@ class BookDetailsRepository(
                 due = minOf(due ?: soon, soon)
                 continue
             }
-            val request = requestFor(doc, seen?.toDetails()?.response?.coverChoice)
+            val coverChoice = seen?.toDetails()?.response?.takeUnless { it.coverSelected }?.coverChoice
+            val request = requestFor(doc, coverChoice)
             if (seen == null && !needsDetails(doc, request.book)) {
                 saveUnlessChanged(null, BookDetailsEntity(doc.id, null, null, useOriginal = false, retryAt = null))
                 continue

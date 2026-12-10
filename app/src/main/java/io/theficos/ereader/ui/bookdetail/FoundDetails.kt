@@ -53,7 +53,8 @@ internal fun titleNote(document: Document, details: BookDetails): Int? {
 @StringRes
 internal fun coverNote(details: BookDetails): Int? = when {
     details.coverPath == null -> null
-    details.response.cover.generated -> R.string.details_generated_cover
+    details.response.cover.painted -> R.string.details_cover_paint
+    details.response.cover.generated -> R.string.details_cover_draw
     else -> R.string.details_cover_from_open_library
 }
 

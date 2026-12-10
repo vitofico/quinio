@@ -40,7 +40,7 @@ class FoundDetailsTest {
                 coverPath = "/covers/k.cover",
             ),
         )
-        assertThat(notes).containsExactly(R.string.details_tidied_by_ai, R.string.details_generated_cover).inOrder()
+        assertThat(notes).containsExactly(R.string.details_tidied_by_ai, R.string.details_cover_draw).inOrder()
 
         assertThat(headerNotes(doc.copy(coverPath = "/own.jpg"), found(mapOf("authors" to "openlibrary"), coverPath = "/covers/k.cover")))
             .containsExactly(R.string.details_from_open_library)

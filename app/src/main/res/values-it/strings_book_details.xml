@@ -13,7 +13,6 @@
     <string name="details_from_open_library">"Da Open Library"</string>
     <string name="details_tidied_by_ai">"Riordinato dall’IA"</string>
     <string name="details_written_by_ai">"Scritto dall’IA"</string>
-    <string name="details_generated_cover">"Copertina generata"</string>
     <string name="details_cover_from_open_library">"Copertina da Open Library"</string>
     <string name="details_view_on_open_library">"Vedi su Open Library"</string>
     <string name="details_improve">"Migliora i dati"</string>
@@ -47,4 +46,8 @@
     <string name="details_cover_load_failed">"Impossibile caricare la copertina."</string>
     <string name="details_cover_save_failed">"Impossibile salvare la copertina. Riprova."</string>
     <string name="details_metadata_saved">"Dati del libro aggiornati."</string>
+    <string name="details_cover_regenerate">"Genera un’altra illustrazione"</string>
+    <string name="details_cover_check">"Controlla lo stato"</string>
+    <string name="details_cover_budget">"Il server ha raggiunto il limite di illustrazioni. Riprova più tardi."</string>
+    <string name="details_cover_unavailable">"Il servizio di illustrazione non è disponibile. Riprova più tardi."</string>
 </resources>

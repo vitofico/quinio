@@ -1135,6 +1135,7 @@ Returns the user-visible AI configuration. Public to authed users.
   "details_supported": true,
   "cover_choice_supported": true,
   "cover_painting_supported": false,
+  "cover_regeneration_supported": false,
   "conversion_supported": false,
   "highlights_discuss": true,
   "highlights_discuss_limits": {
@@ -1197,7 +1198,9 @@ that carries the field with 422, so a client sends `cover_choice` only when
 this flag is true. `cover_painting_supported` is true only when, in
 addition, the server has an image provider for
 [painted cover artwork](#painted-cover-artwork); only then may a client send
-`cover_choice: "paint"`. Both are false when omitted.
+`cover_choice: "paint"`. `cover_regeneration_supported` advertises
+[`POST /details/v1/cover-art`](#post-detailsv1cover-art). These flags
+default to false when omitted.
 
 `conversion_supported` is true when the server mounts
 [`/convert/v1`](#pdf-conversion-convert-v1). Conversion does not need AI,
@@ -2004,6 +2007,21 @@ moves the pointer to that record. The pointer belongs to one reader and
 only ever picks among records made for their own lookups, so it cannot
 change what any other reader is served. It is deleted with the account and
 included in the account export.
+
+### `POST /details/v1/cover-art`
+
+Generate a fresh cover illustration without looking up or tidying metadata.
+Send `request_id` (a UUID), `identity` and `book` (the same book fields used
+by lookup). The response contains `key`, `cover` and an optional `error`.
+Repeat the request with the same UUID to check a response with
+`cover.painting: true`. A successful response sets `cover.painted: true` and
+returns a versioned image URL. Use a new UUID for a new preview or to retry
+a completed failure. Previously generated URLs continue to serve their own
+illustrations. Generating a preview does not select it for the book.
+
+The route requires AI opt-in and shares the server’s daily cover artwork
+budget. The response can report `busy`, `budget`, `unavailable`, or `failed`.
+An illustration uses no text generation allowance.
 
 ### `POST /details/v1/lookup` and `POST /details/v1/tidy`
 

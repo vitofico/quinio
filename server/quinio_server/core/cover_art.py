@@ -8,11 +8,12 @@ the request: the answer that scheduled it carries the drawn cover.
 The renderer (``core/covers.py``) then sets the title and author on the
 artwork, so the type is always the book's and always legible.
 
-What reaches the image provider is a prompt built here from the shared
-record's title, a few subjects and a trimmed description, never from what
-one reader's device sent. Nothing about the reader does. Book text is
-untrusted: it is capped, stripped of control characters and fenced as
-reference material.
+What reaches the image provider is the book's title, a few subjects and
+a trimmed description. Shared artwork uses only the shared details record.
+An explicit illustration gets its own immutable record and can use the
+book's fields when no shared record exists. No reader identifiers reach
+the provider. Book text is untrusted: it is capped, stripped of control
+characters and fenced as reference material.
 
 Each record key gets one attempt, recorded in ``book_cover_art``: 'pending'
 while a server paints it, 'painted' with the image, 'failed' with the
@@ -36,6 +37,7 @@ import logging
 import time
 import unicodedata
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
 import httpx
 from PIL import Image, ImageOps
@@ -44,7 +46,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from quinio_server.db.models import AIGenerationLog, BookCoverArt
+from quinio_server.db.models import AIGenerationLog, BookCoverArt, BookDetails
 
 logger = logging.getLogger(__name__)
 
@@ -102,7 +104,9 @@ def record_prompt(record: dict) -> str:
     description, else the Open Library book it was matched to, whose
     subjects it uses."""
     found = (record.get("found") or {}).get("book") or {}
-    subjects = [s for s in found.get("subjects") or [] if isinstance(s, str)]
+    subjects = [
+        s for s in record.get("subjects") or found.get("subjects") or [] if isinstance(s, str)
+    ]
     return art_prompt(
         record.get("title") or found.get("title") or "",
         subjects,
@@ -255,12 +259,16 @@ class ImageProvider:
 
 
 def _refusal(status: int, raw: bytes) -> str:
+    if status == 402:
+        return "spend_limit"
     if status == 429:
         return "rate_limited"
     if status >= 500:
         return "unavailable"
     try:
         error = json.loads(raw).get("error") or {}
+        if error.get("param") == "model" or error.get("code") == "model_not_found":
+            return "model_unavailable"
         code = f"{error.get('code') or ''} {error.get('type') or ''}".lower()
     except (ValueError, AttributeError):
         code = ""
@@ -327,11 +335,59 @@ class CoverArtist:
         if self._spent_on == datetime.now(UTC).date() or len(self._queued) >= self._max_queued:
             return False
         self._queued.add(key)
-        prompt = record_prompt(record)
-        task = asyncio.create_task(self._run(key, prompt, subject, tenant_id))
+        self._enqueue(key, record_prompt(record), subject, tenant_id)
+        return True
+
+    async def start(
+        self, record: BookDetails, *, subject: str, tenant_id: str
+    ) -> Literal["pending", "busy", "budget"] | None:
+        """Reserve a reader-requested variant. A duplicate joins its existing job."""
+        key = record.key
+        if key in self._queued:
+            return "pending"
+        if len(self._queued) >= self._max_queued:
+            return "busy"
+        prompt = record_prompt(record.record)
+        self._queued.add(key)
+        enqueued = False
+        try:
+            async with self._sf() as session:
+                await session.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _CLAIM_LOCK})
+                if await session.get(BookCoverArt, key) is not None:
+                    return None
+                now = datetime.now(UTC)
+                if not await self._has_budget(session, now):
+                    return "budget"
+                session.add(record)
+                await session.flush()
+                session.add(
+                    BookCoverArt(
+                        key=key,
+                        status="pending",
+                        model_id=self.provider.model,
+                        attempted_at=now,
+                    )
+                )
+                await session.commit()
+            self._enqueue(key, prompt, subject, tenant_id, claimed_at=now)
+            enqueued = True
+        finally:
+            if not enqueued:
+                self._queued.discard(key)
+        return None
+
+    def _enqueue(
+        self,
+        key: str,
+        prompt: str,
+        subject: str,
+        tenant_id: str,
+        *,
+        claimed_at: datetime | None = None,
+    ) -> None:
+        task = asyncio.create_task(self._run(key, prompt, subject, tenant_id, claimed_at))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
-        return True
 
     async def drain(self) -> None:
         """Wait for every queued painting. Test-only: the server never
@@ -345,10 +401,12 @@ class CoverArtist:
         await asyncio.gather(*list(self._tasks), return_exceptions=True)
         await self.provider.aclose()
 
-    async def _run(self, key: str, prompt: str, subject: str, tenant_id: str) -> None:
+    async def _run(
+        self, key: str, prompt: str, subject: str, tenant_id: str, claimed_at: datetime | None
+    ) -> None:
         try:
             async with self._gate:
-                await self._paint(key, prompt, subject, tenant_id)
+                await self._paint(key, prompt, subject, tenant_id, claimed_at)
         except Exception as e:
             # A background painting never takes the server down.
             logger.warning("cover_art.failed err=%s", type(e).__name__)
@@ -362,14 +420,7 @@ class CoverArtist:
         a restart counts too; the lock makes the count and the claim one step
         across server processes."""
         await session.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _CLAIM_LOCK})
-        midnight = datetime(now.year, now.month, now.day, tzinfo=UTC)
-        used = await session.scalar(
-            select(func.count())
-            .select_from(BookCoverArt)
-            .where(BookCoverArt.attempted_at >= midnight)
-        )
-        if (used or 0) >= self._budget:
-            self._spent_on = now.date()
+        if not await self._has_budget(session, now):
             await session.rollback()
             return False
         values = {
@@ -393,11 +444,26 @@ class CoverArtist:
         await session.commit()
         return claimed
 
-    async def _paint(self, key: str, prompt: str, subject: str, tenant_id: str) -> None:
-        now = datetime.now(UTC)
-        async with self._sf() as session:
-            if not await self._claim(session, key, now):
-                return
+    async def _has_budget(self, session: AsyncSession, now: datetime) -> bool:
+        midnight = datetime(now.year, now.month, now.day, tzinfo=UTC)
+        used = await session.scalar(
+            select(func.count())
+            .select_from(BookCoverArt)
+            .where(BookCoverArt.attempted_at >= midnight)
+        )
+        if (used or 0) >= self._budget:
+            self._spent_on = now.date()
+            return False
+        return True
+
+    async def _paint(
+        self, key: str, prompt: str, subject: str, tenant_id: str, claimed_at: datetime | None
+    ) -> None:
+        now = claimed_at or datetime.now(UTC)
+        if claimed_at is None:
+            async with self._sf() as session:
+                if not await self._claim(session, key, now):
+                    return
         started = time.monotonic()
         image = digest = error = None
         try:
@@ -417,7 +483,11 @@ class CoverArtist:
         async with self._sf() as session:
             await session.execute(
                 update(BookCoverArt)
-                .where(BookCoverArt.key == key, BookCoverArt.status == "pending")
+                .where(
+                    BookCoverArt.key == key,
+                    BookCoverArt.status == "pending",
+                    BookCoverArt.attempted_at == now,
+                )
                 .values(
                     status="failed" if error else "painted",
                     image=image,

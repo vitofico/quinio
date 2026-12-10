@@ -1,5 +1,6 @@
 package io.theficos.ereader.ui.bookdetail
 
+import androidx.core.text.HtmlCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.theficos.ereader.core.metadata.MetadataBundle
@@ -48,11 +49,11 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.math.BigDecimal
-import androidx.core.text.HtmlCompat
 import java.io.IOException
 import java.io.InterruptedIOException
+import java.math.BigDecimal
 import java.net.SocketTimeoutException
+import java.util.UUID
 
 sealed interface InsightUiState {
     data object Hidden : InsightUiState
@@ -63,14 +64,14 @@ sealed interface InsightUiState {
 
 /**
  * Found and tidied details. [available]: the reader may ask for a tidy now. [stored]: the
- * answer kept for this book. [coverSheet] is an optional cover choice after the metadata
- * has already been saved. [outcome] is the result of the last book detail action.
+ * answer kept for this book. [outcome] is the result of the last book detail action.
  */
 data class DetailsUiState(
     val available: Boolean = false,
     val stored: BookDetails? = null,
     val improving: Boolean = false,
     val canChooseCover: Boolean = false,
+    val legacyCover: DetailsResponse? = null,
     val coverSheet: CoverSheetState? = null,
     val outcome: List<UiText> = emptyList(),
 ) {
@@ -81,7 +82,10 @@ data class DetailsUiState(
 data class CoverSheetState(
     val options: List<String>,
     val choice: String = COVER_KEEP,
-    val metadataStatus: UiText? = null,
+    val canRegenerate: Boolean = false,
+    val currentIsIllustrated: Boolean = false,
+    val artRequestId: String? = null,
+    val waitingForArt: Boolean = false,
     val legacy: DetailsResponse? = null,
     val candidate: CoverCandidate? = null,
     val loading: Boolean = false,
@@ -222,7 +226,7 @@ class BookDetailViewModel(
                     changedFacts -> uiText(R.string.details_metadata_saved)
                     else -> uiText(R.string.details_nothing_to_tidy)
                 }
-                finishImproving(status, coverSheet(status, proposal.answer))
+                finishImproving(status, proposal.answer)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -233,72 +237,110 @@ class BookDetailViewModel(
         }
     }
 
-    private fun finishImproving(status: UiText? = null, sheet: CoverSheetState? = null) {
+    private fun finishImproving(status: UiText? = null, answer: DetailsResponse? = null) {
+        val legacy = answer?.takeIf {
+            ai.config.value?.coverChoiceSupported != true && legacyCoverChoice(it) != null
+        }
         _state.update { it.copy(details = it.details.copy(
             improving = false,
             outcome = listOfNotNull(status),
-            coverSheet = sheet,
+            legacyCover = legacy ?: it.details.legacyCover,
         )) }
     }
 
     fun openCoverSheet() {
         val current = _state.value.details
-        if (current.improving || current.coverSheet != null || !current.canChooseCover) return
-        val sheet = coverSheet() ?: return
+        if (current.improving || current.coverSheet != null || !current.available) return
+        val sheet = coverSheet(current) ?: return
         _state.update { it.copy(details = it.details.copy(coverSheet = sheet)) }
     }
 
-    private fun coverSheet(status: UiText? = null, answer: DetailsResponse? = null): CoverSheetState? {
+    private fun coverSheet(current: DetailsUiState): CoverSheetState? {
         val config = ai.config.value
         if (config?.coverChoiceSupported == true) {
             val options = listOfNotNull(
                 COVER_KEEP, COVER_FIND, COVER_DRAW, COVER_PAINT.takeIf { config.coverPaintingSupported },
             )
-            return CoverSheetState(options, metadataStatus = status)
+            return CoverSheetState(
+                options,
+                canRegenerate = config.coverRegenerationSupported,
+                currentIsIllustrated = current.shown?.let { it.coverPath != null && it.response.cover.painted } == true,
+            )
         }
-        // Older servers offer only the image that came with this particular tidy.
-        val cover = answer?.cover?.takeIf { it.url != null } ?: return null
-        val choice = when {
+        val answer = current.legacyCover ?: return null
+        val choice = legacyCoverChoice(answer) ?: return null
+        return CoverSheetState(listOf(COVER_KEEP, choice), legacy = answer)
+    }
+
+    private fun legacyCoverChoice(answer: DetailsResponse): String? {
+        val cover = answer.cover.takeIf { it.url != null } ?: return null
+        return when {
             cover.source == ORIGIN_OPEN_LIBRARY -> COVER_FIND
             cover.generated && !cover.painted -> COVER_DRAW
-            else -> return null
+            else -> null
         }
-        return CoverSheetState(listOf(COVER_KEEP, choice), metadataStatus = status, legacy = answer)
     }
 
     fun chooseCover(choice: String) {
         val sheet = _state.value.details.coverSheet ?: return
         if (sheet.saving || choice !in sheet.options || choice == sheet.choice) return
         coverJob?.cancel()
-        updateCover { it.copy(choice = choice, candidate = null, loading = false, error = null) }
+        updateCover {
+            it.copy(choice = choice, candidate = null, loading = false, error = null)
+        }
         if (choice == COVER_FIND || choice == COVER_DRAW) loadCover()
     }
 
     fun loadCover() {
         val sheet = _state.value.details.coverSheet ?: return
         if (sheet.choice == COVER_KEEP || sheet.loading || sheet.saving) return
-        updateCover { it.copy(loading = true, error = null) }
+        val painting = sheet.choice == COVER_PAINT
+        val requestId = if (painting && sheet.canRegenerate) {
+            sheet.artRequestId ?: UUID.randomUUID().toString()
+        } else null
+        updateCover {
+            it.copy(loading = true, error = null, artRequestId = requestId ?: it.artRequestId)
+        }
         coverJob = viewModelScope.launch {
             try {
-                var candidate = details.previewCover(documentId, sheet.choice, sheet.legacy)
+                var candidate = details.previewCover(documentId, sheet.choice, sheet.legacy, requestId)
                 var checks = 0
-                while (sheet.choice == COVER_PAINT && candidate.painting && checks < 18) {
+                while (painting && candidate.painting && checks < 18) {
+                    updateCover { it.copy(waitingForArt = true) }
                     delay(8_000)
-                    candidate = details.previewCover(documentId, sheet.choice)
+                    candidate = details.previewCover(documentId, sheet.choice, artRequestId = requestId)
                     checks++
                 }
                 val error = when {
                     candidate.path != null -> null
                     candidate.painting -> uiText(R.string.details_cover_still_generating)
+                    candidate.artError == "budget" -> uiText(R.string.details_cover_budget)
+                    candidate.artError == "busy" -> uiText(R.string.details_busy)
+                    candidate.artError == "unavailable" -> uiText(R.string.details_cover_unavailable)
                     sheet.choice == COVER_FIND -> uiText(R.string.details_cover_no_catalog)
-                    sheet.choice == COVER_PAINT -> uiText(R.string.details_cover_generation_failed)
+                    painting -> uiText(R.string.details_cover_generation_failed)
                     else -> uiText(R.string.details_cover_load_failed)
                 }
-                updateCover { it.copy(candidate = candidate, loading = false, error = error) }
+                updateCover {
+                    it.copy(
+                        candidate = candidate.takeIf { it.path != null } ?: it.candidate,
+                        loading = false,
+                        error = error,
+                        waitingForArt = if (painting) candidate.painting else it.waitingForArt,
+                        artRequestId = if (painting) requestId.takeIf { candidate.painting } else it.artRequestId,
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                val error = if (sheet.choice == COVER_PAINT) R.string.details_cover_generation_failed else R.string.details_cover_load_failed
+            } catch (e: Exception) {
+                val error = when {
+                    e is AiHttpException && e.code == 429 -> R.string.details_busy
+                    painting && e is AiHttpException && e.detail == "cover_art_unavailable" ->
+                        R.string.details_cover_unavailable
+                    painting -> R.string.details_cover_generation_failed
+                    else -> R.string.details_cover_load_failed
+                }
+                // A network failure may have happened after the server accepted the request.
                 updateCover { it.copy(loading = false, error = uiText(error)) }
             }
         }
@@ -329,7 +371,7 @@ class BookDetailViewModel(
                     outcome = listOf(uiText(R.string.details_new_cover)),
                 )) }
             } else {
-                updateCover { it.copy(candidate = null, saving = false, error = uiText(R.string.details_cover_save_failed)) }
+                updateCover { it.copy(saving = false, error = uiText(R.string.details_cover_save_failed)) }
             }
         }
     }
