@@ -36,6 +36,16 @@ data class DetailsLookupBody(
 )
 
 @Serializable
+internal data class CoverArtBody(
+    @SerialName("request_id") val requestId: String,
+    val identity: DocumentIdentity,
+    val book: DetailsBook,
+)
+
+@Serializable
+internal data class CoverArtResponse(val key: String, val cover: DetailsCover, val error: String? = null)
+
+@Serializable
 data class DetailsCover(
     val source: String? = null,
     /** Absolute for Open Library, a server path for a generated cover. */

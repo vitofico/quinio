@@ -8,6 +8,8 @@ allowance. The work is in ``core/ai/details.py`` and ``core/covers.py``.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 from collections import OrderedDict
 from typing import Annotated
 
@@ -17,7 +19,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from quinio_server.api.ai import _orchestrator, _quota_http_exception, _require_opt_in
 from quinio_server.api.ai_auth import AiPrincipal, get_ai_principal
-from quinio_server.api.details_schemas import DetailsLookupBody, DetailsResponse
+from quinio_server.api.details_schemas import (
+    CoverArtBody,
+    CoverArtResponse,
+    DetailsCover,
+    DetailsLookupBody,
+    DetailsResponse,
+)
 from quinio_server.config import get_settings
 from quinio_server.core import cover_art
 from quinio_server.core.ai import details
@@ -161,6 +169,68 @@ async def tidy_details(
 ) -> DetailsResponse:
     """Tidy now, replacing the stored record: the reader asked for it."""
     return await _run(request, body, principal, session, force=True)
+
+
+@router.post("/cover-art", response_model=CoverArtResponse)
+async def request_cover_art(
+    request: Request,
+    body: CoverArtBody,
+    principal: Annotated[AiPrincipal, Depends(get_ai_principal)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> CoverArtResponse:
+    """Start or check a reader-requested illustration without looking up or tidying metadata."""
+    artist: cover_art.CoverArtist | None = getattr(request.app.state, "cover_artist", None)
+    if artist is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="cover_art_unavailable")
+    await _require_opt_in(session, principal.subject)
+    identity = await details.canonical_identity(session, body.identity, user_id=principal.subject)
+    if identity is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail="no canonical identity")
+    scope = ["cover-art", principal.tenant_id, principal.subject, identity, str(body.request_id)]
+    key = hashlib.sha256(json.dumps(scope).encode()).hexdigest()
+    answer = CoverArtResponse(key=key, cover=DetailsCover(source=None))
+    art = await session.get(BookCoverArt, key)
+    if art is None:
+        limiter: RateLimit = request.app.state.details_lookup_limit
+        wait = limiter.retry_after(principal.subject, get_settings().details_lookup_rate_per_min)
+        if wait is not None:
+            raise _rate_limited("details_rate_limited", wait)
+        record = await details.cover_snapshot(session, key, identity, body.book, principal.subject)
+        error = await artist.start(record, subject=principal.subject, tenant_id=principal.tenant_id)
+        if error == "pending":
+            answer.cover.painting = True
+            return answer
+        if error is not None:
+            answer.error = error
+            return answer
+        art = await session.get(BookCoverArt, key)
+    if art is None:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail="cover_art_unavailable")
+    if art.status == "painted":
+        snapshot = await session.get(BookDetails, key)
+        if snapshot is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, detail="cover_not_found")
+        etag = details.cover_etag(snapshot, art.digest)
+        answer.cover = DetailsCover(
+            source="generated",
+            url=f"/details/v1/covers/{key}?v={etag}",
+            generated=True,
+            painted=True,
+        )
+    elif art.status == "pending" and not cover_art.due(art.status, art.attempted_at):
+        answer.cover.painting = True
+    else:
+        answer.error = (
+            "unavailable"
+            if art.error_class
+            in {"model_unavailable", "http_401", "http_403", "http_404", "unavailable"}
+            else "budget"
+            if art.error_class == "spend_limit"
+            else "busy"
+            if art.error_class == "rate_limited"
+            else "failed"
+        )
+    return answer
 
 
 @router.get("/covers/{key}")

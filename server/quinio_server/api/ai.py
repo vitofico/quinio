@@ -396,6 +396,7 @@ async def get_config(
     from quinio_server.core.ai._compat import _resolve_prompt_version
 
     details = bool(settings.ai_enabled and settings.details_enabled)
+    paints_covers = details and getattr(request.app.state, "cover_artist", None) is not None
 
     return ConfigResponse(
         providers=providers,
@@ -418,8 +419,8 @@ async def get_config(
         ),
         details_supported=details,
         cover_choice_supported=details,
-        cover_painting_supported=details
-        and getattr(request.app.state, "cover_artist", None) is not None,
+        cover_painting_supported=paints_covers,
+        cover_regeneration_supported=paints_covers,
         conversion_supported=request.app.state.hosting_capabilities["pdf_conversion"],
         highlights_discuss=configured,
         highlights_discuss_limits=(

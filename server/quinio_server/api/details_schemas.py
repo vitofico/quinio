@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unicodedata
 from typing import Annotated, Literal, get_args
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -103,6 +104,14 @@ class DetailsLookupBody(BaseModel):
     cover_choice: CoverChoice = "keep"
 
 
+class CoverArtBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    request_id: UUID
+    identity: DocumentIdentity
+    book: BookFields
+
+
 class DetailsCover(BaseModel):
     """The cover to show: the client's own, Open Library's or a generated one.
 
@@ -118,6 +127,12 @@ class DetailsCover(BaseModel):
     generated: bool = False
     painted: bool = False
     painting: bool = False
+
+
+class CoverArtResponse(BaseModel):
+    key: str
+    cover: DetailsCover
+    error: Literal["busy", "budget", "unavailable", "failed"] | None = None
 
 
 class DetailsResponse(BaseModel):

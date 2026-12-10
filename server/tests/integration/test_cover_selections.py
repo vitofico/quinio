@@ -24,13 +24,15 @@ async def test_newest_selection_and_reset_are_private_and_replay_safe(app_under_
         assert (await client.post(PATH, auth=auth, json={"items": [selected]})).is_success
         response = await client.get(PATH, auth=auth)
         assert response.headers["cache-control"] == "no-store"
-        assert response.json()["items"] == [{**selected, "follow_painting": False}]
+        assert response.json()["items"] == [
+            {**selected, "follow_painting": False, "painted": False}
+        ]
         assert (await client.get(PATH, auth=BasicAuth(other, "pw"))).json()["items"] == []
 
         assert (await client.post(PATH, auth=auth, json={"items": [reset]})).is_success
         assert (await client.post(PATH, auth=auth, json={"items": [selected]})).is_success
         assert (await client.get(PATH, auth=auth)).json()["items"] == [
-            {**reset, "follow_painting": False}
+            {**reset, "follow_painting": False, "painted": False}
         ]
 
         library = {"item": {"content_hash": "the-book", "title": "The book"}}

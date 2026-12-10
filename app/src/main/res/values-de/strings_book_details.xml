@@ -13,7 +13,6 @@
     <string name="details_from_open_library">"Von Open Library"</string>
     <string name="details_tidied_by_ai">"Von KI aufgeräumt"</string>
     <string name="details_written_by_ai">"Von KI geschrieben"</string>
-    <string name="details_generated_cover">"Erzeugtes Cover"</string>
     <string name="details_cover_from_open_library">"Cover von Open Library"</string>
     <string name="details_view_on_open_library">"Auf Open Library ansehen"</string>
     <string name="details_improve">"Angaben verbessern"</string>
@@ -47,4 +46,8 @@
     <string name="details_cover_load_failed">"Das Cover konnte nicht geladen werden."</string>
     <string name="details_cover_save_failed">"Das Cover konnte nicht gespeichert werden. Versuche es erneut."</string>
     <string name="details_metadata_saved">"Buchdetails aktualisiert."</string>
+    <string name="details_cover_regenerate">"Weiteres Bild erstellen"</string>
+    <string name="details_cover_check">"Fortschritt prüfen"</string>
+    <string name="details_cover_budget">"Das Limit für Illustrationen auf dem Server ist erreicht. Versuche es später erneut."</string>
+    <string name="details_cover_unavailable">"Der Bilddienst ist derzeit nicht verfügbar. Versuche es später erneut."</string>
 </resources>

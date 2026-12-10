@@ -44,8 +44,12 @@ class Selection(BaseModel):
         return self
 
 
+class SelectedCover(Selection):
+    painted: bool = False
+
+
 class CoverPage(BaseModel):
-    items: list[Selection]
+    items: list[SelectedCover]
     next: str | None
 
 
@@ -82,8 +86,8 @@ async def list_covers(
         query = query.where(CoverSelection.content_hash > after)
     query = query.order_by(CoverSelection.content_hash).limit(PAGE + 1)
     rows = (await session.scalars(query)).all()
-    items = [Selection.model_validate(row) for row in rows[:PAGE]]
-    generated: dict[str, list[tuple[Selection, str]]] = {}
+    items = [SelectedCover.model_validate(row) for row in rows[:PAGE]]
+    generated: dict[str, list[tuple[SelectedCover, str]]] = {}
     for item in items:
         match = GENERATED.fullmatch(item.cover_url or "")
         if match:
@@ -107,6 +111,7 @@ async def list_covers(
             painted = cover_etag(record, digest) if digest else None
             for item, version in generated[record.key]:
                 if item.follow_painting or version not in (drawn, painted):
-                    current = painted if item.follow_painting and painted else drawn
-                    item.cover_url = f"/details/v1/covers/{record.key}?v={current}"
+                    version = painted if item.follow_painting and painted else drawn
+                    item.cover_url = f"/details/v1/covers/{record.key}?v={version}"
+                item.painted = version == painted
     return CoverPage(items=items, next=rows[PAGE - 1].content_hash if len(rows) > PAGE else None)

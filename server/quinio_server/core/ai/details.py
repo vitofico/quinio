@@ -512,6 +512,23 @@ def _identity_hash(identity: str) -> str:
     return hashlib.sha256(identity.encode()).hexdigest()
 
 
+async def cover_snapshot(
+    session: AsyncSession, key: str, identity: str, fields: BookFields, user_id: str
+) -> BookDetails:
+    """Freeze the cover's inputs so it survives later metadata changes and syncs by URL."""
+    previous = await _pointed(session, user_id=user_id, identity=identity)
+    if previous is None:
+        previous = await session.get(BookDetails, details_key(identity, fields))
+    return BookDetails(
+        key=key,
+        identity=identity,
+        record=dict(previous.record) if previous else fields.model_dump(),
+        design=dict(previous.design) if previous else {},
+        model_id="cover-art",
+        prompt_version="cover-art-snapshot",
+    )
+
+
 async def tidy(
     orch: InsightOrchestrator,
     session: AsyncSession,

@@ -13,7 +13,6 @@
     <string name="details_from_open_library">"De Open Library"</string>
     <string name="details_tidied_by_ai">"Ordenado por IA"</string>
     <string name="details_written_by_ai">"Escrito por IA"</string>
-    <string name="details_generated_cover">"Portada generada"</string>
     <string name="details_cover_from_open_library">"Portada de Open Library"</string>
     <string name="details_view_on_open_library">"Ver en Open Library"</string>
     <string name="details_improve">"Mejorar datos"</string>
@@ -47,4 +46,8 @@
     <string name="details_cover_load_failed">"No se pudo cargar la portada."</string>
     <string name="details_cover_save_failed">"No se pudo guardar la portada. Inténtalo de nuevo."</string>
     <string name="details_metadata_saved">"Datos del libro actualizados."</string>
+    <string name="details_cover_regenerate">"Generar otra ilustración"</string>
+    <string name="details_cover_check">"Comprobar el progreso"</string>
+    <string name="details_cover_budget">"El servidor ha alcanzado el límite de ilustraciones. Vuelve a intentarlo más tarde."</string>
+    <string name="details_cover_unavailable">"El servicio de ilustración no está disponible. Vuelve a intentarlo más tarde."</string>
 </resources>

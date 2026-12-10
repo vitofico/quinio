@@ -642,6 +642,7 @@ class ConfigResponse(BaseModel):
     # True when `cover_choice: "paint"` can be served: the cover artist is
     # configured. Older servers omit it.
     cover_painting_supported: bool = False
+    cover_regeneration_supported: bool = False
     # True when /convert/v1 is mounted: PDF to EPUB conversion. Works without
     # AI too; `GET /convert/v1/capabilities` is the full answer.
     conversion_supported: bool = False

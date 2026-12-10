@@ -27,6 +27,9 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -64,6 +67,7 @@ class BookDetailViewModelDetailsTest {
     private lateinit var ai: AiRepository
     private lateinit var details: BookDetailsRepository
     private val responses = ConcurrentHashMap<String, ConcurrentLinkedQueue<MockResponse>>()
+    private val artRequests = ConcurrentLinkedQueue<String>()
     private val holdTidy = CountDownLatch(1)
     private val viewModels = mutableListOf<BookDetailViewModel>()
     private val repositoryScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -79,6 +83,10 @@ class BookDetailViewModelDetailsTest {
             dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     if (request.path == "/details/v1/tidy") holdTidy.await(10, TimeUnit.SECONDS)
+                    if (request.path == "/details/v1/cover-art") {
+                        val body = Json.parseToJsonElement(request.body.readUtf8()).jsonObject
+                        artRequests += body.getValue("request_id").jsonPrimitive.content
+                    }
                     return responses[request.path]?.poll() ?: MockResponse().setResponseCode(404)
                 }
             }
@@ -132,13 +140,13 @@ class BookDetailViewModelDetailsTest {
     private val tidied = """{"key":"k","book":{"title":"Dune","authors":["Frank Herbert"]},""" +
         """"origins":{"title":"ai","authors":"openlibrary"},"tidy":"done"}"""
 
-    private suspend fun offerCoverChoices() {
-        answer("/ai/v1/config", """{"configured":true,"details_supported":true,"cover_choice_supported":true,"cover_painting_supported":true}""")
+    private suspend fun offerCoverChoices(regenerate: Boolean = false) {
+        answer("/ai/v1/config", """{"configured":true,"details_supported":true,"cover_choice_supported":true,"cover_painting_supported":true,"cover_regeneration_supported":$regenerate}""")
         answer("/ai/v1/preferences", """{"ai_enabled":true,"style":{"tone":"neutral","language":"auto"}}""")
         ai.refresh()
     }
 
-    @Test fun `Improve details saves all metadata before the optional cover choice`() = runTest {
+    @Test fun `Improve details saves metadata without opening the cover sheet`() = runTest {
         offerCoverChoices()
         answer("/details/v1/tidy", tidied)
         val vm = viewModel()
@@ -147,18 +155,15 @@ class BookDetailViewModelDetailsTest {
         vm.improveDetails()
         assertThat(vm.state.value.details.improving).isTrue()
         holdTidy.countDown()
-        val done = vm.state.first { it.details.coverSheet != null && it.details.shown?.response?.declined == null &&
+        val done = vm.state.first { !it.details.improving && it.details.outcome.isNotEmpty() && it.details.shown?.response?.declined == null &&
             it.details.shown?.response?.book?.title == "Dune" }
 
         assertThat(done.details.outcome.joinToString(" ") { it.asString(englishContext()) }).isEqualTo("Updated: title and authors.")
         assertThat(done.details.shown!!.response.accepted).containsExactlyElementsIn(DETAILS_FIELDS)
         assertThat(done.document!!.shownWith(done.details.shown).title).isEqualTo("Dune")
-        assertThat(done.details.coverSheet!!.choice).isEqualTo(COVER_KEEP)
+        assertThat(done.details.coverSheet).isNull()
         assertThat(done.document.shownWith(done.details.shown).coverPath).isNull()
-
-        vm.closeCoverSheet()
-        assertThat(vm.state.value.details.coverSheet).isNull()
-        assertThat(vm.state.value.details.shown!!.response.book.title).isEqualTo("Dune")
+        assertThat(artRequests).isEmpty()
     }
 
     @Test fun `with nothing to change and no cover to choose there is no preview`() = runTest {
@@ -211,7 +216,8 @@ class BookDetailViewModelDetailsTest {
         holdTidy.countDown()
         vm.state.first { it.details.canChooseCover }
         vm.improveDetails()
-        vm.state.first { it.details.coverSheet != null && it.details.shown?.response?.book?.title == "Dune" }
+        vm.state.first { !it.details.improving && it.details.shown?.response?.book?.title == "Dune" }
+        vm.openCoverSheet()
 
         vm.chooseCover(COVER_PAINT)
         assertThat(vm.state.value.details.coverSheet!!.loading).isFalse()
@@ -252,7 +258,8 @@ class BookDetailViewModelDetailsTest {
         answer("/details/v1/tidy", tidied)
         holdTidy.countDown()
         vm.improveDetails()
-        val updated = vm.state.first { it.details.coverSheet != null && it.details.shown?.response?.book?.title == "Dune" }
+        val updated = vm.state.first { !it.details.improving && it.details.shown?.response?.book?.title == "Dune" }
+        assertThat(updated.details.coverSheet).isNull()
         assertThat(updated.document!!.shownWith(updated.details.shown).coverPath).isEqualTo(coverPath)
 
         vm.closeCoverSheet()
@@ -260,6 +267,46 @@ class BookDetailViewModelDetailsTest {
         val restored = vm.state.first { it.details.stored?.useOriginal == true }
         assertThat(restored.document!!.shownWith(restored.details.shown).title).isEqualTo("dune_frank_herbert")
         assertThat(restored.document.shownWith(restored.details.shown).coverPath).isEqualTo(coverPath)
+    }
+
+    @Test fun `another illustration uses a new request and preserves the previous preview on failure`() = runTest {
+        offerCoverChoices(regenerate = true)
+        val vm = viewModel()
+        val path = "/details/v1/cover-art"
+        val firstUrl = "/details/v1/covers/${"a".repeat(64)}?v=first"
+        val secondUrl = "/details/v1/covers/${"b".repeat(64)}?v=second"
+        fun painted(url: String) = """
+            {"key":"k","book":{"title":"Server metadata"},"tidy":"not_needed",
+            "cover":{"source":"generated","url":"$url","generated":true,"painted":true}}
+        """.trimIndent()
+        answer(path, """{"key":"k","book":{"title":"Dune"},"tidy":"not_needed","cover":{"painting":true}}""")
+        answer(path, painted(firstUrl))
+        answer(firstUrl, "first")
+        vm.state.first { it.details.canChooseCover }
+        vm.openCoverSheet()
+        vm.chooseCover(COVER_PAINT)
+        vm.loadCover()
+        val first = vm.state.first { it.details.coverSheet?.canSave == true }
+        val preview = checkNotNull(first.details.coverSheet?.candidate?.path)
+        assertThat(artRequests.toList()).containsExactly(artRequests.first(), artRequests.first())
+
+        answer(path, """{"key":"k","book":{"title":"Dune"},"tidy":"not_needed","cover":{},"error":"budget"}""")
+        vm.loadCover()
+        val failure = vm.state.first { it.details.coverSheet?.error != null }
+        assertThat(failure.details.coverSheet?.candidate?.path).isEqualTo(preview)
+        assertThat(failure.details.coverSheet?.canSave).isTrue()
+
+        answer(path, painted(secondUrl))
+        answer(secondUrl, "second")
+        vm.loadCover()
+        val second = vm.state.first { it.details.coverSheet?.canSave == true }
+        assertThat(second.details.coverSheet?.candidate?.path).isNotEqualTo(preview)
+        assertThat(artRequests.toSet()).hasSize(3)
+        assertThat(db.bookDetailsDao().find(bookId)).isNull()
+        vm.saveCover()
+        vm.state.first { it.details.coverSheet == null && it.details.shown?.coverPath != null }
+        vm.openCoverSheet()
+        assertThat(vm.state.value.details.coverSheet?.currentIsIllustrated).isTrue()
     }
 
     @Test fun `a spent allowance says when it renews`() = runTest {

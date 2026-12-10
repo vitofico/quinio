@@ -7,6 +7,7 @@ import base64
 import io
 import json
 from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -14,7 +15,13 @@ from PIL import Image
 from sqlalchemy import select, update
 
 from quinio_server.core.cover_art import ImageProvider
-from quinio_server.db.models import AIGenerationLog, AIUsageDaily, BookCoverArt, BookDetails
+from quinio_server.db.models import (
+    AIGenerationLog,
+    AIUsageDaily,
+    BookCoverArt,
+    BookDetails,
+    BookDetailsReader,
+)
 
 from .test_book_details import AI_ENV, body, creds, install, opt_in, tidy_answer
 
@@ -348,3 +355,78 @@ async def test_a_painted_cover_may_replace_the_books_own(client_factory, app, se
     assert cover["source"] == "generated" and cover["painting"] is True
     assert r.json()["tidy"] == "not_needed"
     assert len(calls) == 1
+
+
+async def test_explicit_artwork_is_idempotent_regenerable_and_independent_of_metadata(
+    client_factory, app, session
+):
+    gate = asyncio.Event()
+    auth = creds("alice")
+    book = body(title="I promessi sposi", authors=["Alessandro Manzoni"])
+    payload = {"request_id": str(uuid4()), "book": book["book"], "identity": book["identity"]}
+    path = "/details/v1/cover-art"
+    async with client_factory(**ART_ENV) as client:
+        text_calls = install(app, tidy_answer())
+        calls = await paint_with(app, gate=gate)
+        denied = await client.post(path, headers=auth, json=payload)
+        assert denied.status_code == 409 and denied.json()["detail"] == "ai_not_opted_in"
+        await opt_in(client, "alice")
+
+        first, repeat = await asyncio.gather(
+            client.post(path, headers=auth, json=payload),
+            client.post(path, headers=auth, json=payload),
+        )
+        assert first.status_code == repeat.status_code == 200
+        assert first.json()["key"] == repeat.json()["key"]
+        assert first.json()["cover"]["painting"] or repeat.json()["cover"]["painting"]
+        gate.set()
+        await app.state.cover_artist.drain()
+        original = (await client.post(path, headers=auth, json=payload)).json()["cover"]
+        assert original["painted"]
+        assert len(calls) == 1
+
+        second_gate = asyncio.Event()
+        second_image = base64.b64encode(png((150, 60, 30))).decode()
+        second_calls = await paint_with(
+            app,
+            httpx.Response(200, json={"data": [{"b64_json": second_image}]}),
+            gate=second_gate,
+        )
+        payload["request_id"] = str(uuid4())
+        assert (await client.post(path, headers=auth, json=payload)).json()["cover"]["painting"]
+        second_gate.set()
+        await app.state.cover_artist.drain()
+        replacement = (await client.post(path, headers=auth, json=payload)).json()["cover"]
+        assert replacement["painted"] and replacement["url"] != original["url"]
+        old = await client.get(original["url"], headers=auth)
+        new = await client.get(replacement["url"], headers=auth)
+
+    assert len(second_calls) == 1
+    assert old.status_code == new.status_code == 200
+    assert old.content != new.content
+    assert text_calls == []
+    assert (await session.scalars(select(BookDetailsReader))).all() == []
+    assert (await session.scalars(select(AIUsageDaily))).all() == []
+    assert "Title: I promessi sposi" in calls[0]["prompt"]
+
+
+async def test_explicit_artwork_distinguishes_provider_and_budget_errors(client_factory, app):
+    book = body()
+    payload = {"request_id": str(uuid4()), "book": book["book"], "identity": book["identity"]}
+    path = "/details/v1/cover-art"
+    auth = creds("alice")
+    async with client_factory(**ART_ENV, cover_art_daily_budget=1) as client:
+        install(app, tidy_answer())
+        failure = httpx.Response(400, json={"error": {"code": "invalid_value", "param": "model"}})
+        gate = asyncio.Event()
+        calls = await paint_with(app, failure, gate=gate)
+        await opt_in(client, "alice")
+        assert (await client.post(path, headers=auth, json=payload)).json()["cover"]["painting"]
+        gate.set()
+        await app.state.cover_artist.drain()
+        failed = (await client.post(path, headers=auth, json=payload)).json()
+        assert failed["error"] == "unavailable"
+        payload["request_id"] = str(uuid4())
+        budget = (await client.post(path, headers=auth, json=payload)).json()
+        assert budget["error"] == "budget" and not budget["cover"]["painting"]
+        assert len(calls) == 1
