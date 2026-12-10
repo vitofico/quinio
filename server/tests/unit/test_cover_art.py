@@ -274,14 +274,12 @@ async def test_no_key_sends_no_authorization():
 # --- When a painting is due -------------------------------------------------
 
 
-def test_each_book_is_tried_once_then_after_a_wait_that_suits_the_failure():
+def test_failed_artwork_can_be_retried_after_24_hours():
     now = datetime.now(UTC)
     hours = lambda n: now - timedelta(hours=n)  # noqa: E731
-    assert due(None, None, None)
-    assert not due("painted", None, hours(10_000))
-    assert not due("pending", None, hours(0.5))
-    assert due("pending", None, hours(2))
-    assert not due("failed", "timeout", hours(12))
-    assert due("failed", "timeout", hours(25))
-    assert not due("failed", "refused", hours(25))
-    assert due("failed", "refused", hours(24 * 31))
+    assert due(None, None)
+    assert not due("painted", hours(10_000))
+    assert not due("pending", hours(0.5))
+    assert due("pending", hours(2))
+    assert not due("failed", hours(23))
+    assert due("failed", hours(25))

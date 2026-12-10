@@ -16,10 +16,9 @@ reference material.
 
 Each record key gets one attempt, recorded in ``book_cover_art``: 'pending'
 while a server paints it, 'painted' with the image, 'failed' with the
-reason. A failure waits a day before a later lookup may try again when it
-looks passing (a timeout, the provider busy or down), and 30 days otherwise
-(a refusal, a bad image). A server restarted mid-painting leaves a 'pending'
-row that counts as abandoned after an hour. Attempts are capped server-wide
+reason. A failure waits 24 hours before a later lookup may try again.
+A restart during painting leaves a 'pending' row that counts as abandoned
+after an hour. Attempts are capped server-wide
 per UTC day by ``QUINIO_SERVER_COVER_ART_DAILY_BUDGET``, counted from the rows
 attempted today, and logged in ``ai_generation_log`` as kind 'cover_art';
 they are never charged to the reader's allowance.
@@ -60,10 +59,8 @@ _MIN_SIDE = 256
 # stored per artwork (the table's check allows 512 KiB).
 _MAX_RESPONSE = 32 * 1024 * 1024
 _MAX_STORED = 400_000
-_TRANSIENT = frozenset({"timeout", "unavailable", "rate_limited"})
 _ABANDONED = timedelta(hours=1)
-_RETRY_TRANSIENT = timedelta(days=1)
-_RETRY_FAILED = timedelta(days=30)
+_RETRY_FAILED = timedelta(hours=24)
 # Serialises claims across server processes, so the daily budget holds.
 _CLAIM_LOCK = 0x51C0A47
 
@@ -277,7 +274,7 @@ def _refusal(status: int, raw: bytes) -> str:
 # ---------------------------------------------------------------------------
 
 
-def due(status: str | None, error_class: str | None, attempted_at: datetime | None) -> bool:
+def due(status: str | None, attempted_at: datetime | None) -> bool:
     """Whether a record with this artwork row may be painted now."""
     if status is None or attempted_at is None:
         return True
@@ -285,7 +282,7 @@ def due(status: str | None, error_class: str | None, attempted_at: datetime | No
     if status == "pending":
         return age > _ABANDONED
     if status == "failed":
-        return age > (_RETRY_TRANSIENT if error_class in _TRANSIENT else _RETRY_FAILED)
+        return age > _RETRY_FAILED
     return False
 
 
@@ -293,16 +290,7 @@ def _claimable(now: datetime):
     """The SQL form of ``due`` for an existing row."""
     return or_(
         and_(BookCoverArt.status == "pending", BookCoverArt.attempted_at < now - _ABANDONED),
-        and_(
-            BookCoverArt.status == "failed",
-            or_(
-                BookCoverArt.attempted_at < now - _RETRY_FAILED,
-                and_(
-                    BookCoverArt.error_class.in_(_TRANSIENT),
-                    BookCoverArt.attempted_at < now - _RETRY_TRANSIENT,
-                ),
-            ),
-        ),
+        and_(BookCoverArt.status == "failed", BookCoverArt.attempted_at < now - _RETRY_FAILED),
     )
 
 

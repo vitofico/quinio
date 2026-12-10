@@ -2244,14 +2244,12 @@ cover's address and `painted` and `painting` are false. Both addresses are
 served ([covers](#get-detailsv1coverskey)), so each reader keeps the
 picture they chose.
 
-A painting that fails (the provider refused, timed out or answered with no
-usable image) is not retried on every lookup: after a timeout or a busy or
-unavailable provider a later lookup may try again a day later, otherwise
-after 30 days. The server paints at most `QUINIO_SERVER_COVER_ART_DAILY_BUDGET`
-covers a day in all; a `"paint"` request made once the day's budget is
-spent, or for a book whose painting failed and may not be tried again yet,
-answers with the drawn cover and `painting: false`, `painted: false`. None
-of this is charged to the reader's allowance.
+A later request for an illustrated cover can retry a failed painting after
+24 hours. This also applies to previously stored failures. The server paints
+at most `QUINIO_SERVER_COVER_ART_DAILY_BUDGET` covers per UTC day. During a
+cooldown or after the budget is spent, a `"paint"` request returns the drawn
+cover with `painting: false` and `painted: false`. Artwork attempts use the
+server's budget and leave the reader's allowance available.
 
 `painting: true` means "ask again later": look the book up again with
 `cover_choice: "paint"` (an hour is plenty), which is free because the

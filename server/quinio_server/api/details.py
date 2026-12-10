@@ -121,7 +121,6 @@ async def _with_art(
             select(
                 BookCoverArt.status,
                 BookCoverArt.digest,
-                BookCoverArt.error_class,
                 BookCoverArt.attempted_at,
             ).where(BookCoverArt.key == answer.key)
         )
@@ -131,7 +130,7 @@ async def _with_art(
         answer.cover.url = f"/details/v1/covers/{answer.key}?v={etag}"
         answer.cover.painted = True
         return answer
-    if art is None or cover_art.due(art.status, art.error_class, art.attempted_at):
+    if art is None or cover_art.due(art.status, art.attempted_at):
         # Painted from the shared record, never from this reader's own
         # fields: every reader of the record sees the same artwork.
         answer.cover.painting = artist.schedule(

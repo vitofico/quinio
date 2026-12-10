@@ -6,11 +6,12 @@ import asyncio
 import base64
 import io
 import json
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
 from PIL import Image
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from quinio_server.core.cover_art import ImageProvider
 from quinio_server.db.models import AIGenerationLog, AIUsageDaily, BookCoverArt, BookDetails
@@ -152,6 +153,40 @@ async def test_a_refusal_is_remembered_and_not_retried(client_factory, app, sess
         .one()
     )
     assert (log.status, log.error_class) == ("error", "refused")
+
+
+async def test_http_400_artwork_can_be_retried_after_a_day(client_factory, app, session):
+    async with client_factory(**ART_ENV) as client:
+        install(app, tidy_answer())
+        failure = httpx.Response(400, json={"error": {"code": "invalid_size"}})
+        failed_calls = await paint_with(app, failure)
+        await opt_in(client, "alice")
+        first = await lookup(client)
+        await app.state.cover_artist.drain()
+        assert len(failed_calls) == 1
+
+        calls = await paint_with(app)
+        await session.execute(
+            update(BookCoverArt)
+            .where(BookCoverArt.key == first["key"])
+            .values(attempted_at=datetime.now(UTC) - timedelta(hours=23))
+        )
+        await session.commit()
+        waiting = await lookup(client)
+        assert waiting["cover"]["painting"] is False
+        assert calls == []
+
+        await session.execute(
+            update(BookCoverArt)
+            .where(BookCoverArt.key == first["key"])
+            .values(attempted_at=datetime.now(UTC) - timedelta(hours=25))
+        )
+        await session.commit()
+        retry = await lookup(client)
+        assert retry["key"] == first["key"] and retry["cover"]["painting"] is True
+        await app.state.cover_artist.drain()
+        assert len(calls) == 1
+        assert (await lookup(client))["cover"]["painted"] is True
 
 
 async def test_the_daily_budget_stops_paintings(client_factory, app, session):
