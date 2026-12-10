@@ -70,6 +70,8 @@ data class DetailsResponse(
     val declined: String? = null,
     /** The book's details as sent for this answer, so a field the catalog changed since shows the catalog's value. */
     val basis: DetailsBook? = null,
+    /** A cover chosen on its own, independently of whether found metadata is shown. */
+    @SerialName("cover_selected") val coverSelected: Boolean = false,
 )
 
 const val ORIGIN_FILE = "file"

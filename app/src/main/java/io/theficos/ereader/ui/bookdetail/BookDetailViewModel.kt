@@ -17,20 +17,17 @@ import io.theficos.ereader.data.ai.COVER_FIND
 import io.theficos.ereader.data.ai.COVER_KEEP
 import io.theficos.ereader.data.ai.COVER_PAINT
 import io.theficos.ereader.data.ai.Citation
-import io.theficos.ereader.data.ai.CoverPreview
+import io.theficos.ereader.data.ai.CoverCandidate
 import io.theficos.ereader.data.ai.DETAILS_FIELDS
 import io.theficos.ereader.data.ai.DetailsBook
-import io.theficos.ereader.data.ai.DetailsCover
-import io.theficos.ereader.data.ai.DetailsProposal
+import io.theficos.ereader.data.ai.DetailsResponse
 import io.theficos.ereader.data.ai.FIELD_AUTHORS
 import io.theficos.ereader.data.ai.FIELD_DESCRIPTION
 import io.theficos.ereader.data.ai.FIELD_SERIES
 import io.theficos.ereader.data.ai.FIELD_TITLE
-import io.theficos.ereader.data.ai.ORIGIN_CATALOG
-import io.theficos.ereader.data.ai.ORIGIN_FILE
+import io.theficos.ereader.data.ai.ORIGIN_OPEN_LIBRARY
 import io.theficos.ereader.data.ai.aiIdentity
 import io.theficos.ereader.data.ai.shownWith
-import io.theficos.ereader.data.ai.showsCover
 import io.theficos.ereader.data.local.DocumentRepository
 import io.theficos.ereader.data.local.ProgressRepository
 import io.theficos.ereader.ui.UiText
@@ -40,6 +37,8 @@ import io.theficos.ereader.ui.uiText
 import io.theficos.quire.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -64,61 +63,32 @@ sealed interface InsightUiState {
 
 /**
  * Found and tidied details. [available]: the reader may ask for a tidy now. [stored]: the
- * answer kept for this book, shown unless the reader chose the original. [preview]: a tidy
- * waiting for the reader to accept or reject it. [outcome]: how the last "Improve details"
- * went, sentence by sentence.
+ * answer kept for this book. [coverSheet] is an optional cover choice after the metadata
+ * has already been saved. [outcome] is the result of the last book detail action.
  */
 data class DetailsUiState(
     val available: Boolean = false,
     val stored: BookDetails? = null,
     val improving: Boolean = false,
-    val preview: DetailsPreview? = null,
+    val canChooseCover: Boolean = false,
+    val coverSheet: CoverSheetState? = null,
     val outcome: List<UiText> = emptyList(),
 ) {
     /** The found details in use, or null when the book shows its own. */
     val shown: BookDetails? get() = stored?.takeUnless { it.useOriginal && !it.hasSelectedCover }
 }
 
-/** One field a tidy would change, as the book shows it now and as proposed. */
-data class DetailsChange(
-    /** One of [DETAILS_FIELDS]. */
-    val field: String,
-    val current: String,
-    val proposed: String,
-    /** [current] is the book's own description, which may be HTML. */
-    val currentIsHtml: Boolean = false,
-)
-
-/** A cover choice's preview: loading until it has a [preview] or [failed]. */
-data class CoverLoad(val preview: CoverPreview? = null, val failed: UiText? = null)
-
-/**
- * A tidy's proposal: the [changes] with those [ticked] to keep, and the cover. With
- * [coverOptions] the reader picks one ([choice]); without them (a server that takes no cover
- * choice) a [newCover] the tidy brings is kept while [keepCover].
- */
-data class DetailsPreview(
-    val proposal: DetailsProposal,
-    val changes: List<DetailsChange>,
-    val ticked: Set<String>,
-    val coverOptions: List<String>,
-    val choice: String,
-    val newCover: Boolean,
-    val keepCover: Boolean = true,
-    val covers: Map<String, CoverLoad> = emptyMap(),
-    val applying: Boolean = false,
-    val failed: UiText? = null,
+data class CoverSheetState(
+    val options: List<String>,
+    val choice: String = COVER_KEEP,
+    val metadataStatus: UiText? = null,
+    val legacy: DetailsResponse? = null,
+    val candidate: CoverCandidate? = null,
+    val loading: Boolean = false,
+    val saving: Boolean = false,
+    val error: UiText? = null,
 ) {
-    /** The preview of the cover that Apply would keep. */
-    val cover: CoverLoad? get() = covers[if (coverOptions.isEmpty()) COVER_KEEP else choice]
-
-    /** What [field] reads after Apply when its change is ticked, else null: the book keeps its own. */
-    fun kept(field: String): String? = changes.firstOrNull { it.field == field && field in ticked }?.proposed
-
-    val canApply: Boolean get() {
-        val loading = cover.let { it == null || (it.preview == null && it.failed == null) }
-        return !applying && !(loading && (coverOptions.isNotEmpty() || (newCover && keepCover)))
-    }
+    val canSave: Boolean get() = candidate?.path != null && !loading && !saving
 }
 
 data class BookDetailState(
@@ -144,6 +114,7 @@ class BookDetailViewModel(
 
     private val _state = MutableStateFlow(BookDetailState())
     val state: StateFlow<BookDetailState> = _state.asStateFlow()
+    private var coverJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -152,9 +123,16 @@ class BookDetailViewModel(
             }
         }
         viewModelScope.launch {
-            combine(details.available, details.observe(documentId), ::Pair).collect { (available, stored) ->
-                _state.update { it.copy(details = it.details.copy(available = available, stored = stored)) }
-            }
+            combine(details.available, details.observe(documentId), ai.config, ::Triple)
+                .collect { (available, stored, config) ->
+                    _state.update {
+                        it.copy(details = it.details.copy(
+                            available = available,
+                            stored = stored,
+                            canChooseCover = available && config?.coverChoiceSupported == true,
+                        ))
+                    }
+                }
         }
         viewModelScope.launch { load() }
     }
@@ -211,14 +189,9 @@ class BookDetailViewModel(
         viewModelScope.launch { load() }
     }
 
-    /**
-     * "Improve details": tidies now, even for a book the automatic pass left alone, and opens
-     * a preview of what would change. When nothing would and the server offers no cover
-     * choice, says so instead.
-     */
     fun improveDetails() {
-        val current = _state.value
-        if (current.details.improving || current.details.preview != null) return
+        val current = _state.value.details
+        if (!current.available || current.improving || current.coverSheet != null) return
         _state.update { it.copy(details = it.details.copy(improving = true, outcome = emptyList())) }
         viewModelScope.launch {
             val proposal = try {
@@ -226,142 +199,149 @@ class BookDetailViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(details = it.details.copy(improving = false, outcome = listOf(tidyErrorMessage(e)))) }
+                finishImproving(tidyErrorMessage(e))
                 return@launch
             }
-            val state = _state.value
-            val doc = proposal.document
-            val stored = state.details.stored
-            val config = ai.config.value
-            val choices = config?.coverChoiceSupported == true
-            val changes = detailsChanges(doc, state.metadata, stored, proposal.answer.book)
-            val newCover = proposedCover(doc, proposal.answer.cover) != shownCover(doc, stored)
-            if (!choices && changes.isEmpty() && !newCover) {
-                // Nothing to decide, so nothing is declined: the book keeps all it showed.
-                details.dismiss(proposal)
-                _state.update { it.copy(details = it.details.copy(improving = false, outcome = listOf(uiText(R.string.details_nothing_to_tidy)))) }
-                return@launch
-            }
-            val own = doc.coverPath != null
-            val options = if (!choices) {
-                emptyList()
-            } else {
-                listOfNotNull(COVER_KEEP, COVER_FIND.takeIf { own }, COVER_DRAW, COVER_PAINT.takeIf { config?.coverPaintingSupported == true })
-            }
-            // The reader's last choice, while this server still offers it; without a cover of its own, "keep" already finds one.
-            val last = stored?.response?.coverChoice?.takeIf { choices && !stored.hasSharedCover } ?: COVER_KEEP
-            val choice = when {
-                last == COVER_PAINT && COVER_PAINT !in options -> COVER_DRAW
-                last == COVER_FIND && !own -> COVER_KEEP
-                else -> last
-            }
-            val preview = DetailsPreview(proposal, changes, changes.mapTo(HashSet()) { it.field }, options, choice, newCover)
-            _state.update { it.copy(details = it.details.copy(improving = false, preview = preview)) }
-            loadCover(if (options.isEmpty()) COVER_KEEP else choice)
-        }
-    }
-
-    fun toggleChange(field: String) = updatePreview { p ->
-        p.copy(ticked = if (field in p.ticked) p.ticked - field else p.ticked + field)
-    }
-
-    fun keepNewCover(keep: Boolean) = updatePreview { it.copy(keepCover = keep) }
-
-    fun chooseCover(choice: String) {
-        updatePreview { it.copy(choice = choice) }
-        loadCover(choice)
-    }
-
-    /** Ends the preview, rejecting the tidy: a later lookup served the same record brings none of its changes. */
-    fun cancelPreview() {
-        val preview = _state.value.details.preview ?: return
-        if (preview.applying) return
-        details.close(preview.proposal)
-        _state.update { it.copy(details = it.details.copy(preview = null)) }
-    }
-
-    /** Keeps the ticked changes and the chosen cover, then says what changed. */
-    fun applyPreview() {
-        val preview = _state.value.details.preview ?: return
-        if (!preview.canApply) return
-        updatePreview { it.copy(applying = true, failed = null) }
-        viewModelScope.launch {
-            val before = _state.value.details.stored
-            val choices = preview.coverOptions.isNotEmpty()
-            val accepted = DETAILS_FIELDS.filter { field -> preview.changes.none { it.field == field } || field in preview.ticked }
-            // A cover that failed to download leaves the cover as it is; the text changes still apply.
-            val chosen = if (choices || preview.keepCover) preview.cover?.preview else null
-            val choice = when {
-                chosen == null -> before?.response?.coverChoice?.takeIf { choices } ?: COVER_KEEP
-                choices -> preview.choice
-                else -> COVER_KEEP
-            }
-            val applied = try {
-                details.apply(preview.proposal, accepted, choice, chosen)
+            try {
+                val state = _state.value
+                val doc = proposal.document
+                val stored = state.details.stored
+                val fields = changedFields(doc, state.metadata, stored, proposal.answer.book)
+                val base = state.metadata ?: MetadataBundle(title = doc.title, author = doc.author)
+                val previous = stored?.takeUnless { it.useOriginal }?.let { foundMetadata(base, doc, it) } ?: base
+                val incoming = foundMetadata(base, doc, BookDetails(proposal.answer, null, false))
+                val changedFacts = incoming.copy(description = null) != previous.copy(description = null)
+                if (fields.isEmpty() && !changedFacts) {
+                    details.dismiss(proposal)
+                } else if (!details.applyMetadata(proposal)) {
+                    finishImproving()
+                    return@launch
+                }
+                val status = when {
+                    fields.isNotEmpty() -> uiText(R.string.details_updated, fieldList(fields))
+                    changedFacts -> uiText(R.string.details_metadata_saved)
+                    else -> uiText(R.string.details_nothing_to_tidy)
+                }
+                finishImproving(status, coverSheet(status, proposal.answer))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                updatePreview { it.copy(applying = false, failed = tidyErrorMessage(e)) }
-                return@launch
-            }
-            val doc = preview.proposal.document
-            val outcome = buildList {
-                val kept = preview.changes.map { it.field }.filter { it in preview.ticked }
-                if (kept.isNotEmpty()) add(uiText(R.string.details_updated, fieldList(kept)))
-                if (applied != null && coverNow(doc, applied) != coverNow(doc, before)) add(uiText(R.string.details_new_cover))
-                if (applied != null && choice == COVER_PAINT && chosen != null) {
-                    val cover = applied.response.cover
-                    add(
-                        uiText(
-                            when {
-                                cover.painting -> R.string.details_painting_on_its_way
-                                cover.painted -> R.string.details_new_cover
-                                else -> R.string.details_no_painting_today
-                            },
-                        ),
-                    )
-                }
-            }.distinct().ifEmpty { listOf(uiText(R.string.details_nothing_changed)) }
-            _state.update {
-                it.copy(details = it.details.copy(preview = null, outcome = if (applied == null) emptyList() else outcome))
+                finishImproving(tidyErrorMessage(e))
+            } finally {
+                details.close(proposal)
             }
         }
     }
 
-    /** "Use original" and back; remembered for the book. */
+    private fun finishImproving(status: UiText? = null, sheet: CoverSheetState? = null) {
+        _state.update { it.copy(details = it.details.copy(
+            improving = false,
+            outcome = listOfNotNull(status),
+            coverSheet = sheet,
+        )) }
+    }
+
+    fun openCoverSheet() {
+        val current = _state.value.details
+        if (current.improving || current.coverSheet != null || !current.canChooseCover) return
+        val sheet = coverSheet() ?: return
+        _state.update { it.copy(details = it.details.copy(coverSheet = sheet)) }
+    }
+
+    private fun coverSheet(status: UiText? = null, answer: DetailsResponse? = null): CoverSheetState? {
+        val config = ai.config.value
+        if (config?.coverChoiceSupported == true) {
+            val options = listOfNotNull(
+                COVER_KEEP, COVER_FIND, COVER_DRAW, COVER_PAINT.takeIf { config.coverPaintingSupported },
+            )
+            return CoverSheetState(options, metadataStatus = status)
+        }
+        // Older servers offer only the image that came with this particular tidy.
+        val cover = answer?.cover?.takeIf { it.url != null } ?: return null
+        val choice = when {
+            cover.source == ORIGIN_OPEN_LIBRARY -> COVER_FIND
+            cover.generated && !cover.painted -> COVER_DRAW
+            else -> return null
+        }
+        return CoverSheetState(listOf(COVER_KEEP, choice), metadataStatus = status, legacy = answer)
+    }
+
+    fun chooseCover(choice: String) {
+        val sheet = _state.value.details.coverSheet ?: return
+        if (sheet.saving || choice !in sheet.options || choice == sheet.choice) return
+        coverJob?.cancel()
+        updateCover { it.copy(choice = choice, candidate = null, loading = false, error = null) }
+        if (choice == COVER_FIND || choice == COVER_DRAW) loadCover()
+    }
+
+    fun loadCover() {
+        val sheet = _state.value.details.coverSheet ?: return
+        if (sheet.choice == COVER_KEEP || sheet.loading || sheet.saving) return
+        updateCover { it.copy(loading = true, error = null) }
+        coverJob = viewModelScope.launch {
+            try {
+                var candidate = details.previewCover(documentId, sheet.choice, sheet.legacy)
+                var checks = 0
+                while (sheet.choice == COVER_PAINT && candidate.painting && checks < 18) {
+                    delay(8_000)
+                    candidate = details.previewCover(documentId, sheet.choice)
+                    checks++
+                }
+                val error = when {
+                    candidate.path != null -> null
+                    candidate.painting -> uiText(R.string.details_cover_still_generating)
+                    sheet.choice == COVER_FIND -> uiText(R.string.details_cover_no_catalog)
+                    sheet.choice == COVER_PAINT -> uiText(R.string.details_cover_generation_failed)
+                    else -> uiText(R.string.details_cover_load_failed)
+                }
+                updateCover { it.copy(candidate = candidate, loading = false, error = error) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                val error = if (sheet.choice == COVER_PAINT) R.string.details_cover_generation_failed else R.string.details_cover_load_failed
+                updateCover { it.copy(loading = false, error = uiText(error)) }
+            }
+        }
+    }
+
+    fun closeCoverSheet() {
+        if (_state.value.details.coverSheet?.saving == true) return
+        coverJob?.cancel()
+        _state.update { it.copy(details = it.details.copy(coverSheet = null)) }
+    }
+
+    fun saveCover() {
+        val sheet = _state.value.details.coverSheet ?: return
+        val candidate = sheet.candidate ?: return
+        if (!sheet.canSave) return
+        updateCover { it.copy(saving = true, error = null) }
+        viewModelScope.launch {
+            val saved = try {
+                details.saveCover(candidate)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
+            }
+            if (saved) {
+                _state.update { it.copy(details = it.details.copy(
+                    coverSheet = null,
+                    outcome = listOf(uiText(R.string.details_new_cover)),
+                )) }
+            } else {
+                updateCover { it.copy(candidate = null, saving = false, error = uiText(R.string.details_cover_save_failed)) }
+            }
+        }
+    }
+
     fun useOriginalDetails(useOriginal: Boolean) {
         viewModelScope.launch { details.setUseOriginal(documentId, useOriginal) }
     }
 
-    override fun onCleared() {
-        // Leaving the book ends the preview, so the automatic pass goes on; an Apply under way finishes on its own.
-        _state.value.details.preview?.takeUnless { it.applying }?.let { details.close(it.proposal) }
+    private fun updateCover(change: (CoverSheetState) -> CoverSheetState) = _state.update { state ->
+        state.details.coverSheet?.let { state.copy(details = state.details.copy(coverSheet = change(it))) } ?: state
     }
 
-    private fun updatePreview(change: (DetailsPreview) -> DetailsPreview) = _state.update { state ->
-        state.details.preview?.let { state.copy(details = state.details.copy(preview = change(it))) } ?: state
-    }
-
-    /** Fetches [choice]'s cover once, and again after a failure when the reader picks it again. */
-    private fun loadCover(choice: String) {
-        val preview = _state.value.details.preview ?: return
-        val loaded = preview.covers[choice]
-        if (loaded != null && loaded.failed == null) return
-        val proposal = preview.proposal
-        fun store(load: CoverLoad) = updatePreview { if (it.proposal === proposal) it.copy(covers = it.covers + (choice to load)) else it }
-        store(CoverLoad())
-        viewModelScope.launch {
-            store(
-                try {
-                    CoverLoad(preview = details.coverPreview(proposal, choice))
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    CoverLoad(failed = tidyErrorMessage(e))
-                },
-            )
-        }
-    }
 }
 
 /** What the book shows for each field group now, as [DETAILS_FIELDS] names them. */
@@ -380,7 +360,7 @@ private fun shownFields(own: Document, metadata: MetadataBundle?, stored: BookDe
  * The fields whose [proposed] value differs from what the book shows now. A field proposed
  * empty is left out: a found answer never empties a field, the book's own value shows instead.
  */
-internal fun detailsChanges(own: Document, metadata: MetadataBundle?, stored: BookDetails?, proposed: DetailsBook): List<DetailsChange> {
+private fun changedFields(own: Document, metadata: MetadataBundle?, stored: BookDetails?, proposed: DetailsBook): List<String> {
     val now = shownFields(own, metadata, stored)
     val found = stored?.takeUnless { it.useOriginal }
     val ownDescription = found == null || !usesFoundDescription(found)
@@ -390,12 +370,12 @@ internal fun detailsChanges(own: Document, metadata: MetadataBundle?, stored: Bo
         FIELD_SERIES to seriesText(proposed.seriesName, proposed.seriesIndex),
         FIELD_DESCRIPTION to proposed.description.orEmpty(),
     )
-    return DETAILS_FIELDS.mapNotNull { field ->
+    return DETAILS_FIELDS.filter { field ->
         val html = field == FIELD_DESCRIPTION && ownDescription
         val current = now.getValue(field)
         val shownText = if (html) plainText(current) else current
-        DetailsChange(field, current, next.getValue(field), currentIsHtml = html)
-            .takeIf { it.proposed.isNotBlank() && shownText.collapse() != it.proposed.collapse() }
+        val proposedText = next.getValue(field)
+        proposedText.isNotBlank() && shownText.collapse() != proposedText.collapse()
     }
 }
 
@@ -409,19 +389,6 @@ private fun plainText(raw: String): String =
     if (Regex("<[a-zA-Z/!]").containsMatchIn(raw)) HtmlCompat.fromHtml(raw, HtmlCompat.FROM_HTML_MODE_LEGACY).toString() else raw
 
 private fun String.collapse() = trim().replace(Regex("\\s+"), " ")
-
-/** The cover [doc] shows now with [stored]: the found one's address, "own" or "none". */
-private fun shownCover(doc: Document, stored: BookDetails?): String =
-    stored?.takeIf { it.showsCover(doc) }?.response?.cover?.url
-        ?: if (doc.coverPath != null) "own" else "none"
-
-/** The cover a tidy's answer would show, said as [shownCover] says it. */
-private fun proposedCover(doc: Document, cover: DetailsCover): String =
-    cover.url ?: if (doc.coverPath != null && (cover.source == ORIGIN_FILE || cover.source == ORIGIN_CATALOG)) "own" else "none"
-
-/** The cover [doc] shows with [details]: the found one's local copy, else the book's own, else none. */
-private fun coverNow(doc: Document, details: BookDetails?): String? =
-    details?.takeIf { it.showsCover(doc) }?.coverPath ?: doc.coverPath
 
 /** The changed fields, as a sentence lists them: "title and series". */
 private fun fieldList(fields: List<String>): UiText {

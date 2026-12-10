@@ -37,6 +37,7 @@ internal fun headerNotes(document: Document, details: BookDetails): List<Int> =
 /** Where the found title, authors and series [document] shows came from, or null when they are the book's own. */
 @StringRes
 internal fun titleNote(document: Document, details: BookDetails): Int? {
+    if (details.useOriginal) return null
     val origins = listOf("title" to FIELD_TITLE, "authors" to FIELD_AUTHORS, "series_name" to FIELD_SERIES, "series_index" to FIELD_SERIES)
         .filter { (_, group) -> details.shows(group, document) }
         .mapNotNull { (field, _) -> detailsOrigin(details.response.origins[field]) }
@@ -90,8 +91,9 @@ internal fun foundMetadata(metadata: MetadataBundle?, document: Document, detail
 
 /** Whether the found details change what [document] shows, so going back to the original would show something else. */
 internal fun differsFromOriginal(document: Document, metadata: MetadataBundle?, details: BookDetails): Boolean {
-    if (details.hasSelectedCover) return true
-    val improved = details.copy(useOriginal = false)
+    val independentCover = details.response.coverSelected
+    if (details.hasSelectedCover && !independentCover) return true
+    val improved = details.copy(useOriginal = false, coverPath = details.coverPath.takeUnless { independentCover })
     val own = metadata ?: MetadataBundle(title = document.title, author = document.author)
     return document.shownWith(improved) != document || foundMetadata(metadata, document, improved) != own
 }

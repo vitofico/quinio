@@ -4,6 +4,8 @@ import android.text.format.DateUtils
 import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -88,7 +90,7 @@ fun BookDetailScreen(
                     // The stored answer, offered even with AI off so found details can always be put away,
                     // but only while switching to or from it changes something the reader can see.
                     val switchable = details.stored?.takeIf { doc != null && differsFromOriginal(doc, state.metadata, it) }
-                    if (hasInsight || details.available || switchable != null) {
+                    if (hasInsight || switchable != null) {
                         IconButton(onClick = { menuExpanded = true }) {
                             Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.common_more))
                         }
@@ -106,28 +108,20 @@ fun BookDetailScreen(
                                     },
                                 )
                             }
-                            if (details.available) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.details_improve)) },
-                                    enabled = doc != null && !details.improving && details.preview == null,
-                                    onClick = {
-                                        menuExpanded = false
-                                        viewModel.improveDetails()
-                                    },
-                                )
-                            }
                             if (switchable != null) {
+                                val useFound = switchable.useOriginal &&
+                                    (switchable.response.coverSelected || !switchable.hasSelectedCover)
                                 DropdownMenuItem(
                                     text = {
                                         Text(
                                             stringResource(
-                                                if (switchable.useOriginal && !switchable.hasSelectedCover) R.string.details_use_found else R.string.details_use_original,
+                                                if (useFound) R.string.details_use_found else R.string.details_use_original,
                                             ),
                                         )
                                     },
                                     onClick = {
                                         menuExpanded = false
-                                        viewModel.useOriginalDetails(!switchable.useOriginal || switchable.hasSelectedCover)
+                                        viewModel.useOriginalDetails(!useFound)
                                     },
                                 )
                             }
@@ -141,6 +135,8 @@ fun BookDetailScreen(
             state = state,
             onOpenReader = onOpenReader,
             onRetryInsight = viewModel::retry,
+            onImproveDetails = (viewModel::improveDetails).takeIf { state.details.available },
+            onChooseCover = (viewModel::openCoverSheet).takeIf { state.details.canChooseCover },
             modifier = Modifier
                 .padding(padding)
                 .fillMaxSize()
@@ -148,28 +144,28 @@ fun BookDetailScreen(
                 .padding(horizontal = 16.dp),
         )
     }
-    val preview = state.details.preview
-    if (preview != null && doc != null) {
-        DetailsPreviewSheet(
-            preview = preview,
+    val sheet = state.details.coverSheet
+    if (sheet != null && doc != null) {
+        QuickCoverSheet(
+            sheet = sheet,
             shown = doc.shownWith(state.details.shown),
-            ownCover = doc.coverPath,
-            onToggle = viewModel::toggleChange,
-            onChooseCover = viewModel::chooseCover,
-            onKeepCover = viewModel::keepNewCover,
-            onApply = viewModel::applyPreview,
-            onCancel = viewModel::cancelPreview,
+            onChoose = viewModel::chooseCover,
+            onLoad = viewModel::loadCover,
+            onSave = viewModel::saveCover,
+            onClose = viewModel::closeCoverSheet,
         )
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun BookDetailContent(
     state: BookDetailState,
     onOpenReader: ((Long) -> Unit)?,
     onRetryInsight: () -> Unit,
     modifier: Modifier = Modifier,
+    onImproveDetails: (() -> Unit)? = null,
+    onChooseCover: (() -> Unit)? = null,
 ) {
     val own = state.document ?: return
     val found = state.details.shown
@@ -209,6 +205,21 @@ fun BookDetailContent(
             )?.asString(),
             notes = found?.let { headerNotes(own, it) }.orEmpty().map { stringResource(it) },
         )
+
+        if (onImproveDetails != null || onChooseCover != null) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (onImproveDetails != null) {
+                    TextButton(onClick = onImproveDetails, enabled = !state.details.improving) {
+                        Text(stringResource(R.string.details_improve))
+                    }
+                }
+                if (onChooseCover != null) {
+                    TextButton(onClick = onChooseCover, enabled = !state.details.improving) {
+                        Text(stringResource(R.string.details_choose_cover))
+                    }
+                }
+            }
+        }
 
         if (state.details.improving) {
             Spacer(Modifier.height(12.dp))

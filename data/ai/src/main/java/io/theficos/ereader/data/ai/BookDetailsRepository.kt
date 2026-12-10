@@ -54,7 +54,7 @@ data class BookDetails(
     /** A shared selection or reset takes precedence over this device's cover. */
     val hasSharedCover: Boolean = false,
 ) {
-    val hasSelectedCover: Boolean get() = hasSharedCover && response.cover.url != null
+    val hasSelectedCover: Boolean get() = (hasSharedCover || response.coverSelected) && response.cover.url != null
 }
 
 /**
@@ -78,6 +78,17 @@ class DetailsProposal internal constructor(
 
 /** The cover a choice gives: the answer that names it and the local copy of its image, none for the book's own or no cover. */
 data class CoverPreview(val response: DetailsResponse, val coverPath: String?)
+
+/** A cover preview belongs to the account, book and choice that produced it. */
+class CoverCandidate internal constructor(
+    internal val account: String?,
+    internal val documentId: Long,
+    internal val choice: String,
+    internal val response: DetailsResponse,
+    val path: String?,
+) {
+    val painting: Boolean get() = response.cover.painting
+}
 
 /**
  * Book details and covers (`/details/v1`). Asks the server to fill and tidy a library book's
@@ -221,7 +232,9 @@ class BookDetailsRepository(
             } else null
             storeMutex.withLock {
                 dao.setUseOriginal(documentId, useOriginal)
-                if (who != null && book != null && owner.first() == who) coverSync?.select(who, book, null)
+                if (who != null && book != null && owner.first() == who &&
+                    dao.find(documentId)?.toDetails()?.response?.coverSelected != true
+                ) coverSync?.select(who, book, null)
             }
         }.await()
     }
@@ -259,6 +272,83 @@ class BookDetailsRepository(
             throw e
         }
     }
+
+    /** Save the tidy immediately, retaining the current cover and any cover work already in progress. */
+    suspend fun applyMetadata(proposal: DetailsProposal): Boolean = scope.async {
+        try {
+            storeMutex.withLock {
+                val id = proposal.document.id
+                if (!proposal.open.get() || tidiesOf(id) != proposal.turn) return@withLock false
+                val current = dao.find(id)
+                val previous = current?.toDetails()?.takeIf { !it.useOriginal || it.hasSelectedCover }
+                val cover = previous?.response
+                val response = proposal.answer.copy(
+                    cover = cover?.cover ?: DetailsCover(),
+                    origins = proposal.answer.origins - "cover" + cover?.origins.orEmpty().filterKeys { it == "cover" },
+                    coverChoice = cover?.coverChoice,
+                    coverSelected = cover?.coverSelected == true,
+                    paintingChecks = cover?.paintingChecks ?: 0,
+                    accepted = DETAILS_FIELDS,
+                    basis = proposal.request.book,
+                )
+                val keepOriginal = current?.useOriginal == true && proposal.previous?.useOriginal != true
+                val retryAt = current?.retryAt?.takeIf { cover?.cover?.painting == true }
+                save(BookDetailsEntity(id, encode(response), previous?.coverPath, keepOriginal, retryAt))
+                true
+            }
+        } finally {
+            endPreview(proposal)
+        }
+    }.await()
+
+    /** Look up artwork without changing the displayed cover or saving any metadata from the lookup. */
+    suspend fun previewCover(documentId: Long, choice: String, legacy: DetailsResponse? = null): CoverCandidate {
+        val account = owner.first()
+        val doc = requireNotNull(documents.findById(documentId))
+        val response = legacy ?: client.lookupDetails(requestFor(doc, choice))
+        check(owner.first() == account) { "Cover account changed" }
+        val cover = response.cover
+        val available = when (choice) {
+            COVER_FIND -> cover.source == ORIGIN_OPEN_LIBRARY
+            COVER_DRAW -> cover.generated && !cover.painted
+            COVER_PAINT -> cover.painted
+            else -> false
+        }
+        val path = if (available) coverImage(doc, response, chosen = true) else null
+        return CoverCandidate(account, documentId, choice, response, path)
+    }
+
+    /** Keep a downloaded candidate, changing only the cover and its provenance. */
+    suspend fun saveCover(candidate: CoverCandidate): Boolean = scope.async {
+        val path = candidate.path ?: return@async false
+        storeMutex.withLock {
+            if (owner.first() != candidate.account || !File(path).isFile) return@withLock false
+            val doc = documents.findById(candidate.documentId) ?: return@withLock false
+            val current = dao.find(doc.id)
+            val previous = current?.toDetails()
+            val found = candidate.response
+            val base = previous?.response ?: DetailsResponse(
+                key = found.key, book = DetailsBook(title = doc.title), tidy = "not_needed", accepted = emptyList(),
+            )
+            val response = base.copy(
+                cover = found.cover,
+                origins = base.origins - "cover" + found.origins.filterKeys { it == "cover" },
+                coverChoice = candidate.choice,
+                coverSelected = true,
+                paintingChecks = 0,
+            )
+            val retryAt = current?.retryAt?.takeIf { base.tidy == TIDY_FAILED || base.tidy == TIDY_QUOTA_EXCEEDED }
+            save(BookDetailsEntity(doc.id, encode(response), path, previous?.useOriginal ?: false, retryAt))
+            val url = response.cover.url
+            val book = doc.identity.contentHash
+            val who = candidate.account
+            if (who != null && book != null && url != null && owner.first() == who) {
+                coverSync?.select(who, book, url, followPainting = false)
+            }
+            current?.coverPath?.takeIf { it != path }?.let { File(it).setLastModified(clock()) }
+            true
+        }
+    }.await()
 
     /**
      * The cover [choice] gives, from the record the tidy stored, so trying it costs no
@@ -572,7 +662,11 @@ class BookDetailsRepository(
      */
     private suspend fun store(doc: Document, response: DetailsResponse, seen: BookDetailsEntity?, sent: DetailsBook, turn: Int): Long? {
         val before = seen?.toDetails()?.response
-        val (coverPath, coverMissing) = coverFor(doc, response, seen?.coverPath, chosen = before?.coverChoice != null)
+        val (coverPath, coverMissing) = if (before?.coverSelected == true) {
+            seen?.coverPath to false
+        } else {
+            coverFor(doc, response, seen?.coverPath, chosen = before?.coverChoice != null)
+        }
         val checks = if (response.cover.painting && before?.cover?.painting == true) before.paintingChecks + 1 else 0
         val retryAt = when {
             response.tidy == TIDY_QUOTA_EXCEEDED || response.tidy == TIDY_FAILED -> clock() + DAY_S * 1000L
@@ -580,7 +674,7 @@ class BookDetailsRepository(
             response.cover.painting && checks < PAINTING_CHECKS -> clock() + PAINTING_WAIT_S * 1000L
             else -> null
         }
-        val kept = if (before != null && response.key == before.declined) {
+        val record = if (before != null && response.key == before.declined) {
             // A record the reader rejected brings none of its changes: the book keeps what it showed, with the new cover.
             before.copy(
                 cover = response.cover,
@@ -597,6 +691,15 @@ class BookDetailsRepository(
                 // The same record again keeps the fields it was asked for, so a field the catalog changed since still shows.
                 basis = if (response.cached && response.key == before?.key) before.basis else sent,
             )
+        }
+        val kept = if (before?.coverSelected == true) {
+            record.copy(
+                cover = before.cover,
+                origins = record.origins - "cover" + before.origins.filterKeys { it == "cover" },
+                coverSelected = true,
+            )
+        } else {
+            record
         }
         val row = BookDetailsEntity(doc.id, encode(kept), coverPath, useOriginal = seen?.useOriginal ?: false, retryAt = retryAt)
         storeMutex.withLock {
