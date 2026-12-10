@@ -31,7 +31,11 @@ class AppThemeTest {
     }
 
     @Test fun `the defaults are Quinio's own palettes, following the system`() {
-        assertThat(AppTheme()).isEqualTo(AppTheme(ThemeMode.SYSTEM, Palette.PAPER, Palette.INK))
+        assertThat(AppTheme()).isEqualTo(AppTheme(ThemeMode.SYSTEM, Palette.MALACHITE_LIGHT, Palette.MALACHITE_DARK))
+        assertThat(AppTheme().light.colors.background).isEqualTo(Color(0xFFF6F1E7))
+        assertThat(AppTheme().dark.colors.background).isEqualTo(Color(0xFF292621))
+        assertThat(AppTheme().light.colors.primary).isEqualTo(Color(0xFF35674F))
+        assertThat(AppTheme().dark.colors.primary).isEqualTo(Color(0xFF8CC9A7))
     }
 
     @Test(expected = IllegalArgumentException::class)
@@ -93,7 +97,7 @@ class AppThemeTest {
     }
 
     @Test fun `ambient ink preserves text contrast in every palette`() {
-        Palette.entries.forEach { palette ->
+        Palette.entries.filterNot { it.usesCutLetterArtwork }.forEach { palette ->
             val colors = palette.colors
             val strongestInk = colors.primary.copy(alpha = 0.11f).compositeOver(colors.background)
             listOf(colors.onBackground, colors.onSurfaceVariant, colors.primary).forEach { text ->

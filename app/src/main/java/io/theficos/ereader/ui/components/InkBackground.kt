@@ -16,6 +16,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.MaterialTheme
 import io.theficos.ereader.ui.theme.BackgroundStyle
 import io.theficos.ereader.ui.theme.LocalBackgroundStyle
+import io.theficos.ereader.ui.theme.LocalPalette
 import io.theficos.quire.R
 
 /** One static edge crop, behind browsing chrome only; never used by the EPUB reader. */
@@ -24,7 +25,7 @@ fun InkBackground(
     modifier: Modifier = Modifier,
     style: BackgroundStyle = LocalBackgroundStyle.current,
 ) {
-    if (style != BackgroundStyle.ARTWORK) return
+    if (style != BackgroundStyle.ARTWORK || LocalPalette.current.usesCutLetterArtwork) return
     val ink = MaterialTheme.colorScheme.primary
     Box(modifier.clipToBounds().graphicsLayer {
         // Apply the quiet background opacity after the pigment-to-alpha filter;
@@ -48,4 +49,17 @@ fun InkBackground(
             alignment = Alignment.CenterEnd,
         )
     }
+}
+
+/** The two printed impressions share the palette's pigment at different opacities. */
+@Composable
+internal fun MalachiteArtwork(modifier: Modifier = Modifier) {
+    Image(
+        painter = painterResource(R.drawable.malachite_curves),
+        contentDescription = null,
+        modifier = modifier,
+        colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.primary),
+        contentScale = ContentScale.Fit,
+        alignment = Alignment.BottomEnd,
+    )
 }

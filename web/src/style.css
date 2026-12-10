@@ -32,6 +32,7 @@
   --radius-card: 16px;
   --display: 'Quire Lora', Georgia, 'Times New Roman', serif;
   --body: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --malachite-curves: url(../../branding/malachite-curves.webp);
   font: 400 1rem/1.5 var(--body);
   background: var(--paper);
   color: var(--ink);
@@ -78,6 +79,36 @@
   --accent: #a4c7db;
   --on-accent: #191f28;
   --mark: #2f5468;
+}
+:root:not([data-theme]),
+:root[data-theme='malachite-light'],
+[data-preview='malachite-light'] {
+  color-scheme: light;
+  --paper: #f6f1e7;
+  --card: #fffbf4;
+  --surface: #eee8dc;
+  --ink: #292621;
+  --muted: #59574d;
+  --accent: #35674f;
+  --on-accent: #f6f1e7;
+  --line: #d6cdbf;
+  --control-line: #7c786b;
+}
+:root[data-theme='malachite-dark'],
+[data-preview='malachite-dark'] {
+  color-scheme: dark;
+  --paper: #292621;
+  --card: #322f29;
+  --surface: #3a362f;
+  --ink: #f6f1e7;
+  --muted: #c4bcae;
+  --accent: #8cc9a7;
+  --on-accent: #292621;
+  --line: #4c473d;
+  --control-line: #9e9688;
+  --danger: #f0a39b;
+  --shadow-card: 0 0 0 1px var(--line), 0 10px 28px -18px #000c;
+  --shadow-pop: 0 0 0 1px var(--line), 0 18px 40px -16px #000e;
 }
 
 * {
@@ -471,6 +502,9 @@ select.quiet:hover {
 :root:is([data-theme='ink'], [data-theme='midnight']) .artwork .rail::after {
   opacity: 0.6;
 }
+:root[data-theme^='malachite-'] .artwork .rail::after {
+  display: none;
+}
 .rail .brand {
   padding: 0 0.5rem;
 }
@@ -562,6 +596,24 @@ a.account-chip:hover {
 }
 .heading p {
   margin: 0.3rem 0 0;
+}
+:root[data-theme^='malachite-'] .artwork .library-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(7rem, 27vw, 22rem);
+  align-items: center;
+  gap: 0.65rem 1rem;
+}
+:root[data-theme^='malachite-'] .artwork .library-heading > button {
+  justify-self: start;
+}
+:root[data-theme^='malachite-'] .artwork .library-heading::after {
+  content: '';
+  grid-area: 1 / 2 / span 2;
+  align-self: end;
+  aspect-ratio: 1000 / 312;
+  background: var(--accent);
+  mask: var(--malachite-curves) right bottom / contain no-repeat;
+  pointer-events: none;
 }
 .tools,
 .actions {
@@ -884,6 +936,19 @@ input.switch:checked::after {
     url(../../branding/background-ink.webp) right bottom / 18rem auto no-repeat,
     var(--surface);
 }
+:root[data-theme^='malachite-'] .background-preview.artwork {
+  position: relative;
+  isolation: isolate;
+  background: var(--surface);
+}
+:root[data-theme^='malachite-'] .background-preview.artwork::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--accent);
+  mask: var(--malachite-curves) right bottom / min(85%, 12rem) auto no-repeat;
+}
 .range {
   display: flex;
   align-items: center;
@@ -1181,6 +1246,9 @@ dialog.ask .actions {
     linear-gradient(90deg, var(--card) 45%, color-mix(in srgb, var(--card) 70%, transparent)),
     url(../../branding/background-ink.webp) right center / cover no-repeat,
     var(--card);
+}
+:root[data-theme^='malachite-'] .empty.artwork {
+  background: var(--card);
 }
 .empty h2 {
   margin: 0.5rem 0 0;
@@ -1612,12 +1680,34 @@ label:has(> input[type='radio']) {
 .welcome {
   min-height: 100vh;
   display: grid;
+}
+.welcome.artwork {
   background:
     linear-gradient(90deg, var(--paper) 38%, color-mix(in srgb, var(--paper) 55%, transparent) 75%),
     url(../../branding/background-ink.webp) right center / cover no-repeat,
     var(--paper);
   /* Size the artwork to the window, so opening a section below doesn't move it. */
   background-attachment: fixed;
+}
+:root[data-theme^='malachite-'] .welcome.artwork {
+  background: none;
+}
+@media (min-width: 960px) {
+  :root[data-theme^='malachite-'] .welcome.artwork {
+    position: relative;
+    isolation: isolate;
+  }
+  :root[data-theme^='malachite-'] .welcome.artwork::after {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: auto 0 0 auto;
+    width: min(40vw, 40rem);
+    aspect-ratio: 1000 / 312;
+    background: var(--accent);
+    mask: var(--malachite-curves) right bottom / contain no-repeat;
+    pointer-events: none;
+  }
 }
 .welcome-main {
   width: min(100%, 30rem);
@@ -1761,7 +1851,7 @@ label:has(> input[type='radio']) {
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .welcome {
+  .welcome.artwork {
     background: var(--paper);
   }
   .welcome-main {

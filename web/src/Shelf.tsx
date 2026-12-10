@@ -160,7 +160,7 @@ export function Shelf({
     )
   return (
     <>
-      <div className="heading">
+      <div className="heading library-heading">
         <div>
           <h1>{t('Your library')}</h1>
           {rows.length > 0 && (

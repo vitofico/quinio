@@ -100,11 +100,11 @@ class AppThemePreferencesStoreTest {
 
     @Test fun `each old single choice migrates to the appearance it gave`() {
         mapOf(
-            "SYSTEM" to AppTheme(),
-            "LIGHT" to AppTheme(mode = ThemeMode.LIGHT),
-            "DARK" to AppTheme(mode = ThemeMode.DARK),
-            "SAGE" to AppTheme(mode = ThemeMode.LIGHT, light = Palette.SAGE),
-            "MIDNIGHT" to AppTheme(mode = ThemeMode.DARK, dark = Palette.MIDNIGHT),
+            "SYSTEM" to AppTheme(light = Palette.PAPER, dark = Palette.INK),
+            "LIGHT" to AppTheme(mode = ThemeMode.LIGHT, light = Palette.PAPER, dark = Palette.INK),
+            "DARK" to AppTheme(mode = ThemeMode.DARK, light = Palette.PAPER, dark = Palette.INK),
+            "SAGE" to AppTheme(mode = ThemeMode.LIGHT, light = Palette.SAGE, dark = Palette.INK),
+            "MIDNIGHT" to AppTheme(mode = ThemeMode.DARK, light = Palette.PAPER, dark = Palette.MIDNIGHT),
             "UNKNOWN_THEME" to AppTheme(),
         ).forEach { (legacy, expected) ->
             prefs.edit().clear().putString("theme", legacy).commit()
@@ -113,6 +113,18 @@ class AppThemePreferencesStoreTest {
             assertWithMessage(legacy).that(prefs.contains("theme")).isFalse()
             assertWithMessage(legacy).that(AppThemePreferencesStore(context).flow.value).isEqualTo(expected)
         }
+    }
+
+    @Test fun `stored light and dark palettes stay selected when mode changes`() {
+        prefs.edit()
+            .putString("mode", "SYSTEM")
+            .putString("light", "PAPER")
+            .putString("dark", "MIDNIGHT")
+            .commit()
+        val store = AppThemePreferencesStore(context)
+        store.update(store.flow.value.copy(mode = ThemeMode.DARK))
+        assertThat(AppThemePreferencesStore(context).flow.value)
+            .isEqualTo(AppTheme(mode = ThemeMode.DARK, light = Palette.PAPER, dark = Palette.MIDNIGHT))
     }
 
     @Test fun `unknown or mismatched saved values fall back one by one`() {

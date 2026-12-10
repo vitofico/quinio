@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="whats_new_malachite_title">Malachite per la tua libreria</string>
+    <string name="whats_new_malachite_description">Prova Malachite nelle impostazioni di aspetto per dare alla libreria accenti verdi e curve serigrafate.</string>
     <string name="whats_new_title">Novità</string>
     <string name="whats_new_unread">Novità non lette</string>
     <string name="whats_new_latest">Ultime novità</string>

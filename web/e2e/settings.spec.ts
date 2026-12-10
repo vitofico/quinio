@@ -115,10 +115,16 @@ test('a theme picked in settings applies at once, survives a reload, and System 
   const dark = page.getByRole('group', { name: 'Dark theme' })
   const light = page.getByRole('group', { name: 'Light theme' })
   await expect(mode.getByRole('radio', { name: 'System' })).toBeChecked()
-  expect(await theme(page)).toBe('paper')
+  await expect(light.getByRole('radio')).toHaveCount(3)
+  await expect(dark.getByRole('radio')).toHaveCount(3)
+  await expect(light.getByRole('radio', { name: 'Malachite' })).toBeChecked()
+  expect(await theme(page)).toBe('malachite-light')
+  await expect(page.locator('meta[name=theme-color]')).toHaveAttribute('content', '#f6f1e7')
 
   await mode.getByRole('radio', { name: 'Dark' }).check()
-  expect(await theme(page)).toBe('ink')
+  expect(await theme(page)).toBe('malachite-dark')
+  await expect(dark.getByRole('radio', { name: 'Malachite' })).toBeChecked()
+  await expect(page.locator('meta[name=theme-color]')).toHaveAttribute('content', '#292621')
   await expect(light.getByRole('radio', { name: 'Sage' })).toBeDisabled()
   // The group says why it is off.
   await expect(light).toHaveAccessibleDescription('Used when Mode is System or Light.')
@@ -142,6 +148,22 @@ test('a theme picked in settings applies at once, survives a reload, and System 
   await expect.poll(() => theme(page)).toBe('sage')
 })
 
+test('the first paint uses Malachite or the explicit saved palette before the app loads', async ({ page }) => {
+  await page.route(/\/assets\/.*\.js$/, (route) => route.abort())
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.goto('/quire/')
+  expect(await theme(page)).toBe('malachite-dark')
+  await expect(page.locator('meta[name=theme-color]')).toHaveAttribute('content', '#292621')
+
+  await page.evaluate(() => {
+    localStorage.setItem('quire-ui:theme-mode', 'light')
+    localStorage.setItem('quire-ui:theme-light', 'paper')
+  })
+  await page.reload()
+  expect(await theme(page)).toBe('paper')
+  await expect(page.locator('meta[name=theme-color]')).toHaveAttribute('content', '#f8f4ec')
+})
+
 test('a theme kept by the earlier single picker carries over', async ({ page }) => {
   await page.addInitScript(() => { if (!sessionStorage.getItem('seeded')) { localStorage.setItem('quire-ui:theme', 'Midnight'); sessionStorage.setItem('seeded', '1') } })
   await page.goto('/quire/#/settings')
@@ -151,6 +173,10 @@ test('a theme kept by the earlier single picker carries over', async ({ page }) 
 })
 
 test('the background choice says what it is and persists', async ({ page }) => {
+  await page.goto('/quire/')
+  const heading = page.locator('.library-heading')
+  await expect.poll(() => heading.evaluate(element => getComputedStyle(element, '::after').maskImage))
+    .toContain('malachite-curves')
   await page.goto('/quire/#/settings')
   const background = page.getByRole('group', { name: 'Background' })
   await expect(background).toHaveAccessibleDescription(/Reading pages stay unchanged/)
@@ -160,6 +186,9 @@ test('the background choice says what it is and persists', async ({ page }) => {
   await page.reload()
   await expect(page.getByRole('group', { name: 'Background' }).getByRole('radio', { name: 'Plain' })).toBeChecked()
   await expect(page.locator('.shell')).not.toHaveClass(/artwork/)
+  await page.getByRole('link', { name: 'Library', exact: true }).click()
+  await expect.poll(() => heading.evaluate(element => getComputedStyle(element, '::after').content))
+    .toBe('none')
 })
 
 const languages = ['en', 'es', 'it', 'fr', 'de']

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -65,6 +66,7 @@ import io.theficos.ereader.notify.NotificationFeatures
 import io.theficos.ereader.reader.ReaderFontFamily
 import io.theficos.ereader.reader.ReaderTheme
 import io.theficos.ereader.ui.components.InkBackground
+import io.theficos.ereader.ui.components.MalachiteArtwork
 import io.theficos.ereader.ui.components.QuireCard
 import io.theficos.ereader.ui.components.RadioOptionRow
 import io.theficos.ereader.ui.components.SectionLabel
@@ -75,6 +77,7 @@ import io.theficos.ereader.ui.onboarding.PairingQr
 import io.theficos.ereader.ui.reader.displayLabel
 import io.theficos.ereader.ui.theme.AppTheme
 import io.theficos.ereader.ui.theme.BackgroundStyle
+import io.theficos.ereader.ui.theme.LocalPalette
 import io.theficos.ereader.ui.theme.Palette
 import io.theficos.ereader.ui.theme.ThemeMode
 import io.theficos.ereader.ui.toneLabel
@@ -186,7 +189,13 @@ fun SettingsScreen(
                     BackgroundStyle.entries.forEach { style ->
                         Column(Modifier.weight(1f).selectable(selected = backgroundStyle == style, role = Role.RadioButton, onClick = { viewModel.setBackgroundStyle(style) })) {
                             Box(Modifier.fillMaxWidth().height(76.dp).clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surface).border(1.dp, if (backgroundStyle == style) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, MaterialTheme.shapes.medium)) {
-                                InkBackground(Modifier.matchParentSize(), style)
+                                if (LocalPalette.current.usesCutLetterArtwork) {
+                                    if (style == BackgroundStyle.ARTWORK) {
+                                        MalachiteArtwork(Modifier.matchParentSize().padding(top = 18.dp))
+                                    }
+                                } else {
+                                    InkBackground(Modifier.matchParentSize(), style)
+                                }
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 RadioButton(selected = backgroundStyle == style, onClick = null)
@@ -918,12 +927,13 @@ private fun PaletteRow(
         modifier = Modifier.alpha(if (enabled) 1f else 0.38f),
     ) {
         Text(title, style = MaterialTheme.typography.titleSmall)
-        Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             palettes.forEach { palette ->
                 ThemeSwatch(
                     palette = palette,
                     selected = palette == selected,
                     enabled = enabled,
+                    modifier = Modifier.weight(1f, fill = false),
                     onSelect = { onSelect(palette) },
                 )
             }
@@ -933,18 +943,26 @@ private fun PaletteRow(
 
 /** A thumbnail of a palette: its page, a card strip, its accent and its type. */
 @Composable
-private fun ThemeSwatch(palette: Palette, selected: Boolean, enabled: Boolean, onSelect: () -> Unit) {
+private fun ThemeSwatch(
+    palette: Palette,
+    selected: Boolean,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onSelect: () -> Unit,
+) {
     val colors = palette.colors
     val shape = MaterialTheme.shapes.medium
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
+        modifier = modifier
             .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onSelect)
             .padding(4.dp),
     ) {
         Box(
             modifier = Modifier
-                .size(width = 96.dp, height = 64.dp)
+                .widthIn(max = 96.dp)
+                .fillMaxWidth()
+                .height(64.dp)
                 .clip(shape)
                 .background(colors.surface)
                 .border(

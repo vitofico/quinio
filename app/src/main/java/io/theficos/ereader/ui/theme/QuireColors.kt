@@ -6,13 +6,81 @@ import androidx.compose.ui.graphics.Color
 
 // Every palette sets every Material role except error*: an unset role falls back to Material's
 // baseline purple, which is how the default theme once ended up with lilac sheets and menus.
-// The baseline error red is kept on purpose; it reads on all four surfaces.
+// The baseline error red is kept on purpose; it reads across the palettes.
 //
 // Roles the app leans on: cards sit on surfaceContainer with an outlineVariant hairline, text
 // fields draw their border in outline, and secondary text is onSurfaceVariant. surfaceVariant is
 // never used as a container colour.
 
-/** Warm paper with an oxblood accent: Quinio's own light palette. */
+internal val MalachiteLightColors = lightColorScheme(
+    primary = Color(0xFF35674F),
+    onPrimary = Color(0xFFF6F1E7),
+    primaryContainer = Color(0xFFD9E9DD),
+    onPrimaryContainer = Color(0xFF183D2D),
+    secondary = Color(0xFF545C48),
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFE5E8D8),
+    onSecondaryContainer = Color(0xFF2D3424),
+    tertiary = Color(0xFF695434),
+    onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFF0E0C1),
+    onTertiaryContainer = Color(0xFF392A15),
+    background = Color(0xFFF6F1E7),
+    onBackground = Color(0xFF292621),
+    surface = Color(0xFFF6F1E7),
+    onSurface = Color(0xFF292621),
+    surfaceVariant = Color(0xFFE6DFD2),
+    onSurfaceVariant = Color(0xFF59574D),
+    surfaceTint = Color(0xFF35674F),
+    surfaceDim = Color(0xFFE7E0D4),
+    surfaceBright = Color(0xFFFCF8F0),
+    surfaceContainerLowest = Color(0xFFFFFBF4),
+    surfaceContainerLow = Color(0xFFF3EEE3),
+    surfaceContainer = Color(0xFFEEE8DC),
+    surfaceContainerHigh = Color(0xFFEAE3D7),
+    surfaceContainerHighest = Color(0xFFE6DFD2),
+    outline = Color(0xFF7C786B),
+    outlineVariant = Color(0xFFD6CDBF),
+    inverseSurface = Color(0xFF37332D),
+    inverseOnSurface = Color(0xFFF6F1E7),
+    inversePrimary = Color(0xFF8CC9A7),
+)
+
+internal val MalachiteDarkColors = darkColorScheme(
+    primary = Color(0xFF8CC9A7),
+    onPrimary = Color(0xFF292621),
+    primaryContainer = Color(0xFF2D5340),
+    onPrimaryContainer = Color(0xFFD4F0DF),
+    secondary = Color(0xFFC1C9AC),
+    onSecondary = Color(0xFF2C3424),
+    secondaryContainer = Color(0xFF3B4534),
+    onSecondaryContainer = Color(0xFFE1E9CC),
+    tertiary = Color(0xFFE2C69B),
+    onTertiary = Color(0xFF412D15),
+    tertiaryContainer = Color(0xFF564229),
+    onTertiaryContainer = Color(0xFFF5DFBA),
+    background = Color(0xFF292621),
+    onBackground = Color(0xFFF6F1E7),
+    surface = Color(0xFF292621),
+    onSurface = Color(0xFFF6F1E7),
+    surfaceVariant = Color(0xFF49443B),
+    onSurfaceVariant = Color(0xFFC4BCAE),
+    surfaceTint = Color(0xFF8CC9A7),
+    surfaceDim = Color(0xFF292621),
+    surfaceBright = Color(0xFF3A362F),
+    surfaceContainerLowest = Color(0xFF22201C),
+    surfaceContainerLow = Color(0xFF2D2A25),
+    surfaceContainer = Color(0xFF322F29),
+    surfaceContainerHigh = Color(0xFF3A362F),
+    surfaceContainerHighest = Color(0xFF49443B),
+    outline = Color(0xFF9E9688),
+    outlineVariant = Color(0xFF4C473D),
+    inverseSurface = Color(0xFFF6F1E7),
+    inverseOnSurface = Color(0xFF292621),
+    inversePrimary = Color(0xFF35674F),
+)
+
+/** Warm paper with an oxblood accent. */
 internal val PaperColors = lightColorScheme(
     primary = Color(0xFF7A2E2A),
     onPrimary = Color(0xFFF5EFE3),

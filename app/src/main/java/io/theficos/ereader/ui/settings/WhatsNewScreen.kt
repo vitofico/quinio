@@ -41,7 +41,7 @@ import io.theficos.ereader.ui.components.SectionLabel
 import io.theficos.quire.R
 
 // Change this when a new entry becomes the lead story. Editing copy keeps its ID.
-internal const val WHATS_NEW_LATEST_ENTRY_ID = "insight-language"
+internal const val WHATS_NEW_LATEST_ENTRY_ID = "malachite"
 
 @Composable
 internal fun WhatsNewSettingsRow(unread: Boolean, onOpen: () -> Unit) {
@@ -107,12 +107,17 @@ internal fun WhatsNewScreen(onBack: () -> Unit) {
             ) {
                 UpdateEntry(
                     group = stringResource(R.string.whats_new_latest),
-                    title = stringResource(R.string.whats_new_insight_language_title),
-                    description = stringResource(R.string.whats_new_insight_language_description),
+                    title = stringResource(R.string.whats_new_malachite_title),
+                    description = stringResource(R.string.whats_new_malachite_description),
                 )
                 HorizontalDivider()
                 UpdateEntry(
                     group = stringResource(R.string.whats_new_earlier),
+                    title = stringResource(R.string.whats_new_insight_language_title),
+                    description = stringResource(R.string.whats_new_insight_language_description),
+                )
+                UpdateEntry(
+                    group = null,
                     title = stringResource(R.string.whats_new_unified_stats_title),
                     description = stringResource(
                         R.string.whats_new_unified_stats_description,
