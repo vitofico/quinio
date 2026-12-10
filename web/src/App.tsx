@@ -38,7 +38,7 @@ import { ReadingDefaults } from './settings/ReadingDefaults'
 import { SavedCatalogs } from './settings/SavedCatalogs'
 import { ServerBooks, StorageSettings, removableDownloads } from './settings/Storage'
 import { downloadHosted, joining, keepFailed, keepOnServer, keepsOnItsOwn, removeFromServer } from './books/hosted'
-import { readThemeChoice, resolveTheme, type ThemeChoice } from './settings/theme'
+import { readBackgroundStyle, readThemeChoice, resolveTheme, type BackgroundStyle, type ThemeChoice } from './settings/theme'
 import { BookDetails } from './BookDetails'
 import { Passages } from './Passages'
 import { GuestImport } from './GuestImport'
@@ -173,8 +173,12 @@ function usePreferences() {
       ? navigator.language.split('-')[0]
       : 'en',
   )
-  const [theme, chooseTheme] = useState(() => readThemeChoice(stored)),
-    [art, setArt] = useOption('art', 'on')
+  const [theme, chooseTheme] = useState(() => readThemeChoice(stored))
+  const [art, chooseBackground] = useState(() => readBackgroundStyle(stored('art')))
+  const setArt = (style: BackgroundStyle) => {
+    chooseBackground(style)
+    store('art', style)
+  }
   const setTheme = (next: ThemeChoice) => {
     chooseTheme(next)
     store('theme-mode', next.mode)
@@ -220,7 +224,7 @@ export default function App() {
       <ErrorBoundary>
         <Welcome
           account={account}
-          artwork={prefs.art === 'on'}
+          artwork={prefs.art}
           t={prefs.t}
           readAsGuest={guestAllowed ? () => setGuest('yes') : undefined}
         />
@@ -1275,7 +1279,7 @@ function Workspace({
           appearance: (
             <>
               <ThemePicker choice={theme} onChange={setTheme} t={t} />
-              <BackgroundPicker artwork={art === 'on'} onChange={(on) => setArt(on ? 'on' : 'off')} t={t} />
+              <BackgroundPicker artwork={art} onChange={setArt} t={t} />
               <Setting label={t('Language')} description={t('The language of Quinio’s menus and messages in this browser.')}>
                 {({ id, describedBy }) => (
                   <select id={id} aria-describedby={describedBy} value={lang} onChange={(e) => setLang(e.target.value)}>
@@ -1369,7 +1373,6 @@ function Workspace({
         <Shelf
           ready={!!replica && account.status !== 'loading'}
           local={!connected}
-          art={art === 'on'}
           t={t}
           data={snapshot}
           filter={shelfFilters.find(filter => filter === savedShelfFilter) ?? shelfFilters[0]}
@@ -1397,9 +1400,8 @@ function Workspace({
     )
   return (
     <div
-      className={
-        route.view === 'read' ? '' : 'shell' + (art === 'on' ? ' artwork' : '')
-      }
+      className={route.view === 'read' ? undefined : 'shell'}
+      data-background={route.view === 'read' ? undefined : art}
     >
       <a
         className="skip"
@@ -1473,7 +1475,7 @@ function About({ t }: { t: (s: string) => string }) {
   return (
     <>
       <h3>{t('What’s new')}</h3>
-      <p>{t('Try Malachite in Appearance settings to give your library green accents and screen-printed curves.')}</p>
+      <p>{t('Choose Original ink, Printed curves or Plain in Appearance. Any colour theme can use either artwork.')}</p>
       {version && (
         <dl className="facts">
           <div><dt>{t('Version')}</dt><dd>{version}</dd></div>

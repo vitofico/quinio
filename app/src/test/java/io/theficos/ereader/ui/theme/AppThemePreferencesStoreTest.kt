@@ -27,19 +27,22 @@ class AppThemePreferencesStoreTest {
 
     @Test fun `background choice is saved separately and survives palette changes`() {
         val store = AppThemePreferencesStore(context)
-        assertThat(store.backgroundStyle.value).isEqualTo(BackgroundStyle.ARTWORK)
-        store.updateBackgroundStyle(BackgroundStyle.PLAIN)
+        assertThat(store.backgroundStyle.value).isEqualTo(BackgroundStyle.ORIGINAL)
+        store.updateBackgroundStyle(BackgroundStyle.CURVES)
         store.update(AppTheme(mode = ThemeMode.DARK, dark = Palette.MIDNIGHT))
         val reloaded = AppThemePreferencesStore(context)
-        assertThat(reloaded.backgroundStyle.value).isEqualTo(BackgroundStyle.PLAIN)
+        assertThat(reloaded.backgroundStyle.value).isEqualTo(BackgroundStyle.CURVES)
         assertThat(reloaded.flow.value.dark).isEqualTo(Palette.MIDNIGHT)
-        reloaded.updateBackgroundStyle(BackgroundStyle.ARTWORK)
+        reloaded.updateBackgroundStyle(BackgroundStyle.PLAIN)
         assertThat(reloaded.flow.value.mode).isEqualTo(ThemeMode.DARK)
+        assertThat(AppThemePreferencesStore(context).backgroundStyle.value).isEqualTo(BackgroundStyle.PLAIN)
     }
 
-    @Test fun `unknown background preferences restore artwork without changing theme`() {
-        prefs.edit().putString("background-style", "unsupported").commit()
-        assertThat(AppThemePreferencesStore(context).backgroundStyle.value).isEqualTo(BackgroundStyle.ARTWORK)
+    @Test fun `legacy artwork and unknown preferences show original ink`() {
+        for (saved in listOf("ARTWORK", "unsupported")) {
+            prefs.edit().putString("background-style", saved).commit()
+            assertThat(AppThemePreferencesStore(context).backgroundStyle.value).isEqualTo(BackgroundStyle.ORIGINAL)
+        }
     }
 
     @Test fun `a fresh install follows the system with Quinio's palettes`() {

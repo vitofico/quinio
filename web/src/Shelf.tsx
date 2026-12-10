@@ -91,7 +91,6 @@ type Props = {
   ready: boolean
   /** Books live only in this browser. */
   local?: boolean
-  art?: boolean
   data: ReplicaSnapshot
   filter: ShelfFilter
   onFilterChange: (filter: ShelfFilter) => void
@@ -110,7 +109,7 @@ type Props = {
   conversions?: ReactNode
 }
 export function Shelf({
-  ready, local, art, data, filter, onFilterChange, sort, onSortChange, view, onViewChange,
+  ready, local, data, filter, onFilterChange, sort, onSortChange, view, onViewChange,
   loadCover, t, choose, details, read, pdf, conversions,
 }: Props) {
   const importLabel = t(pdf ? 'Import EPUB or PDF' : 'Import EPUB')
@@ -216,7 +215,7 @@ export function Shelf({
       {!ready ? (
         <p aria-live="polite">{t('Opening library…')}</p>
       ) : !rows.length ? (
-        <section className={'empty' + (art ? ' artwork' : '')}>
+        <section className="empty">
           <span className="empty-icon">
             <Icon name="library" />
           </span>

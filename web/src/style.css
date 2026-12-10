@@ -484,11 +484,11 @@ select.quiet:hover {
   background: var(--surface);
 }
 /* A faint wash of the ink artwork at the foot of the rail, behind the account chip. */
-.artwork .rail {
+.shell[data-background='original'] .rail {
   isolation: isolate;
   overflow: hidden;
 }
-.artwork .rail::after {
+.shell[data-background='original'] .rail::after {
   content: '';
   position: absolute;
   inset: auto 0 0;
@@ -499,11 +499,23 @@ select.quiet:hover {
   mask-image: linear-gradient(transparent, #000 70%);
   pointer-events: none;
 }
-:root:is([data-theme='ink'], [data-theme='midnight']) .artwork .rail::after {
+:root:is([data-theme='ink'], [data-theme='midnight'], [data-theme='malachite-dark']) .shell[data-background='original'] .rail::after {
   opacity: 0.6;
 }
-:root[data-theme^='malachite-'] .artwork .rail::after {
-  display: none;
+
+:is(.shell, .welcome)[data-background='curves'] {
+  isolation: isolate;
+}
+:is(.shell, .welcome)[data-background='curves']::before {
+  content: '';
+  position: fixed;
+  z-index: -1;
+  inset: 20% 0 0 auto;
+  width: min(86vw, 68rem);
+  background: var(--accent);
+  mask: var(--malachite-curves) right bottom / 100% 100% no-repeat;
+  opacity: 0.15;
+  pointer-events: none;
 }
 .rail .brand {
   padding: 0 0.5rem;
@@ -597,19 +609,19 @@ a.account-chip:hover {
 .heading p {
   margin: 0.3rem 0 0;
 }
-:root[data-theme^='malachite-'] .artwork .library-heading {
+.shell[data-background='curves'] .library-heading {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(7rem, 27vw, 22rem);
-  align-items: center;
-  gap: 0.65rem 1rem;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 0.4rem 1rem;
 }
-:root[data-theme^='malachite-'] .artwork .library-heading > button {
-  justify-self: start;
+.shell[data-background='curves'] .library-heading > button {
+  grid-area: 1 / 3;
 }
-:root[data-theme^='malachite-'] .artwork .library-heading::after {
+.shell[data-background='curves'] .library-heading::after {
   content: '';
-  grid-area: 1 / 2 / span 2;
+  grid-area: 1 / 2;
   align-self: end;
+  width: clamp(9rem, 19vw, 18rem);
   aspect-ratio: 1000 / 312;
   background: var(--accent);
   mask: var(--malachite-curves) right bottom / contain no-repeat;
@@ -931,23 +943,24 @@ input.switch:checked::after {
   background: var(--surface);
   box-shadow: 0 0 0 1px var(--control-line);
 }
-.background-preview.artwork {
+.background-preview[data-background='original'] {
   background:
     url(../../branding/background-ink.webp) right bottom / 18rem auto no-repeat,
     var(--surface);
 }
-:root[data-theme^='malachite-'] .background-preview.artwork {
+.background-preview[data-background='curves'] {
   position: relative;
   isolation: isolate;
   background: var(--surface);
 }
-:root[data-theme^='malachite-'] .background-preview.artwork::after {
+.background-preview[data-background='curves']::after {
   content: '';
   position: absolute;
   inset: 0;
   border-radius: inherit;
   background: var(--accent);
-  mask: var(--malachite-curves) right bottom / min(85%, 12rem) auto no-repeat;
+  mask: var(--malachite-curves) right bottom / 85% 70% no-repeat;
+  opacity: 0.45;
 }
 .range {
   display: flex;
@@ -1241,14 +1254,11 @@ dialog.ask .actions {
   border: 1.5px dashed var(--line);
   background: var(--card);
 }
-.empty.artwork {
+.shell[data-background='original'] .empty {
   background:
     linear-gradient(90deg, var(--card) 45%, color-mix(in srgb, var(--card) 70%, transparent)),
     url(../../branding/background-ink.webp) right center / cover no-repeat,
     var(--card);
-}
-:root[data-theme^='malachite-'] .empty.artwork {
-  background: var(--card);
 }
 .empty h2 {
   margin: 0.5rem 0 0;
@@ -1681,33 +1691,13 @@ label:has(> input[type='radio']) {
   min-height: 100vh;
   display: grid;
 }
-.welcome.artwork {
+.welcome[data-background='original'] {
   background:
     linear-gradient(90deg, var(--paper) 38%, color-mix(in srgb, var(--paper) 55%, transparent) 75%),
     url(../../branding/background-ink.webp) right center / cover no-repeat,
     var(--paper);
   /* Size the artwork to the window, so opening a section below doesn't move it. */
   background-attachment: fixed;
-}
-:root[data-theme^='malachite-'] .welcome.artwork {
-  background: none;
-}
-@media (min-width: 960px) {
-  :root[data-theme^='malachite-'] .welcome.artwork {
-    position: relative;
-    isolation: isolate;
-  }
-  :root[data-theme^='malachite-'] .welcome.artwork::after {
-    content: '';
-    position: absolute;
-    z-index: -1;
-    inset: auto 0 0 auto;
-    width: min(40vw, 40rem);
-    aspect-ratio: 1000 / 312;
-    background: var(--accent);
-    mask: var(--malachite-curves) right bottom / contain no-repeat;
-    pointer-events: none;
-  }
 }
 .welcome-main {
   width: min(100%, 30rem);
@@ -1770,6 +1760,21 @@ label:has(> input[type='radio']) {
     display: block;
     padding-bottom: calc(4.25rem + env(safe-area-inset-bottom, 0px));
   }
+  .shell[data-background='curves'] .library-heading {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .shell[data-background='curves'] .library-heading > div {
+    grid-area: 1 / 1 / span 2;
+  }
+  .shell[data-background='curves'] .library-heading > button {
+    grid-area: 1 / 2;
+    justify-self: end;
+  }
+  .shell[data-background='curves'] .library-heading::after {
+    grid-area: 2 / 2;
+    justify-self: end;
+    width: clamp(6.25rem, 28vw, 9rem);
+  }
   .rail {
     position: fixed;
     inset: auto 0 0;
@@ -1781,7 +1786,7 @@ label:has(> input[type='radio']) {
   }
   .rail .brand,
   .account-chip,
-  .artwork .rail::after {
+  .shell[data-background='original'] .rail::after {
     display: none;
   }
   .rail nav {
@@ -1851,7 +1856,7 @@ label:has(> input[type='radio']) {
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .welcome.artwork {
+  .welcome[data-background='original'] {
     background: var(--paper);
   }
   .welcome-main {

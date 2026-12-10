@@ -29,7 +29,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
 from sqlalchemy import func, select
 
-from quinio_server.api.admin_page import render_page
+from quinio_server.api.admin_page import normalize_background_style, render_page
 from quinio_server.api.health import _enabled_modes, migration_state
 from quinio_server.config import ENV_PREFIX, Settings, get_settings
 from quinio_server.core.auth import get_auth_backend
@@ -506,9 +506,9 @@ async def get_page(request: Request, _: Admin) -> HTMLResponse:
 
 def _page_response(request: Request, page_status: dict, **kwargs) -> HTMLResponse:
     style = request.query_params.get(
-        "background", request.cookies.get("quire_background_style", "artwork")
+        "background", request.cookies.get("quire_background_style", "original")
     )
-    style = "plain" if style == "plain" else "artwork"
+    style = normalize_background_style(style)
     csrf_token = ""
     if get_settings().auth_backend != "calibreweb":
         from quinio_server.api.browser_identity import csrf

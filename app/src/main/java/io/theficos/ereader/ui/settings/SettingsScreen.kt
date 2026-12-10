@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -29,6 +31,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -54,10 +57,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import io.theficos.ereader.auth.AccountCredentials
 import io.theficos.ereader.data.ai.AiHealthResponse
@@ -65,8 +71,7 @@ import io.theficos.ereader.data.ai.RetrievalSourceHealth
 import io.theficos.ereader.notify.NotificationFeatures
 import io.theficos.ereader.reader.ReaderFontFamily
 import io.theficos.ereader.reader.ReaderTheme
-import io.theficos.ereader.ui.components.InkBackground
-import io.theficos.ereader.ui.components.MalachiteArtwork
+import io.theficos.ereader.ui.components.ArtworkBackground
 import io.theficos.ereader.ui.components.QuireCard
 import io.theficos.ereader.ui.components.RadioOptionRow
 import io.theficos.ereader.ui.components.SectionLabel
@@ -77,7 +82,6 @@ import io.theficos.ereader.ui.onboarding.PairingQr
 import io.theficos.ereader.ui.reader.displayLabel
 import io.theficos.ereader.ui.theme.AppTheme
 import io.theficos.ereader.ui.theme.BackgroundStyle
-import io.theficos.ereader.ui.theme.LocalPalette
 import io.theficos.ereader.ui.theme.Palette
 import io.theficos.ereader.ui.theme.ThemeMode
 import io.theficos.ereader.ui.toneLabel
@@ -185,25 +189,7 @@ fun SettingsScreen(
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.background_title), style = MaterialTheme.typography.titleSmall)
                 Text(stringResource(R.string.background_hint), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    BackgroundStyle.entries.forEach { style ->
-                        Column(Modifier.weight(1f).selectable(selected = backgroundStyle == style, role = Role.RadioButton, onClick = { viewModel.setBackgroundStyle(style) })) {
-                            Box(Modifier.fillMaxWidth().height(76.dp).clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surface).border(1.dp, if (backgroundStyle == style) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, MaterialTheme.shapes.medium)) {
-                                if (LocalPalette.current.usesCutLetterArtwork) {
-                                    if (style == BackgroundStyle.ARTWORK) {
-                                        MalachiteArtwork(Modifier.matchParentSize().padding(top = 18.dp))
-                                    }
-                                } else {
-                                    InkBackground(Modifier.matchParentSize(), style)
-                                }
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                RadioButton(selected = backgroundStyle == style, onClick = null)
-                                Text(stringResource(if (style == BackgroundStyle.PLAIN) R.string.background_plain else R.string.background_artwork))
-                            }
-                        }
-                    }
-                }
+                BackgroundChoices(backgroundStyle, onChange = viewModel::setBackgroundStyle)
             }
         }
 
@@ -1003,6 +989,74 @@ private fun ThemeSwatch(
 }
 
 /** "Record reading statistics", and clearing what is stored. Turning it off offers to clear. */
+@Composable
+private fun BackgroundChoices(selected: BackgroundStyle, onChange: (BackgroundStyle) -> Unit) {
+    val labels = BackgroundStyle.entries.map { stringResource(it.label) }
+    val textStyle = LocalTextStyle.current
+    val measurer = rememberTextMeasurer()
+    val longestWord = labels.flatMap { it.split(' ') }.maxOf { word ->
+        measurer.measure(
+            AnnotatedString(word), style = textStyle, softWrap = false, maxLines = 1,
+        ).size.width
+    }
+    val wordWidth = with(LocalDensity.current) { longestWord.toDp() }
+    val radioWidth = 24.dp
+    val tileGap = 12.dp
+    val rowGap = 8.dp
+
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val tileWidth = (maxWidth - tileGap * (labels.size - 1)) / labels.size
+        if (tileWidth >= wordWidth + radioWidth + 1.dp) {
+            Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(tileGap)) {
+                BackgroundStyle.entries.forEachIndexed { index, style ->
+                    val checked = selected == style
+                    Column(
+                        Modifier.weight(1f).selectable(
+                            selected = checked, role = Role.RadioButton, onClick = { onChange(style) },
+                        ),
+                    ) {
+                        BackgroundPreview(style, checked, Modifier.fillMaxWidth().height(76.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = checked, onClick = null, modifier = Modifier.size(radioWidth))
+                            Text(labels[index])
+                        }
+                    }
+                }
+            }
+        } else {
+            val previewWidth = (maxWidth - wordWidth - radioWidth - rowGap * 2 - 1.dp).coerceIn(24.dp, 72.dp)
+            Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(rowGap)) {
+                BackgroundStyle.entries.forEachIndexed { index, style ->
+                    val checked = selected == style
+                    Row(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(
+                            selected = checked, role = Role.RadioButton, onClick = { onChange(style) },
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(rowGap),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = checked, onClick = null, modifier = Modifier.size(radioWidth))
+                        Text(labels[index], Modifier.weight(1f))
+                        BackgroundPreview(style, checked, Modifier.size(width = previewWidth, height = 48.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BackgroundPreview(style: BackgroundStyle, selected: Boolean, modifier: Modifier) {
+    val shape = MaterialTheme.shapes.medium
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier.clip(shape).background(colors.surface)
+            .border(1.dp, if (selected) colors.primary else colors.outline, shape),
+    ) {
+        ArtworkBackground(Modifier.matchParentSize(), style)
+    }
+}
+
 @Composable
 private fun ReadingStatsSettings(viewModel: SettingsViewModel) {
     val flow = viewModel.recordReadingStats ?: return

@@ -10,7 +10,6 @@ import androidx.compose.material3.Shapes
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -43,8 +42,6 @@ enum class Palette(@StringRes val label: Int, val isDark: Boolean) {
             MIDNIGHT -> MidnightColors
         }
 
-    val usesCutLetterArtwork: Boolean
-        get() = this == MALACHITE_LIGHT || this == MALACHITE_DARK
 }
 
 /**
@@ -81,8 +78,6 @@ data class AppTheme(
     }
 }
 
-internal val LocalPalette = staticCompositionLocalOf { Palette.MALACHITE_LIGHT }
-
 internal val QuireShapes = Shapes(
     extraSmall = RoundedCornerShape(4.dp),  // covers
     small = RoundedCornerShape(8.dp),
@@ -101,7 +96,7 @@ fun QuireTheme(
     // Lora loads from assets, which needs the context; build it once, not per recomposition.
     val assets = LocalContext.current.assets
     val typography = remember(assets) { quireTypography(loraFontFamily(assets)) }
-    CompositionLocalProvider(LocalBackgroundStyle provides backgroundStyle, LocalPalette provides palette) {
+    CompositionLocalProvider(LocalBackgroundStyle provides backgroundStyle) {
         MaterialTheme(
             colorScheme = palette.colors,
             typography = typography,
