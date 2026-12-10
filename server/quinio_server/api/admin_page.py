@@ -107,25 +107,49 @@ td.src { color: var(--muted); font-size: 13px; white-space: nowrap; }
 tr.default td:nth-child(2) { color: var(--muted); }
 """
 
-_MALACHITE_CURVES = b64encode(
-    files("quinio_server").joinpath("assets/malachite-curves.webp").read_bytes()
-).decode()
-_STYLE += f"""
-header {{ position: relative; padding-block: 12px; }}
-body[data-background-style="artwork"] header::after {{
-  content: ""; display: block; pointer-events: none; margin: 12px 0 0 auto;
-  width: min(45%, 280px); aspect-ratio: 1000 / 312; background: var(--accent);
-  mask: url("data:image/webp;base64,{_MALACHITE_CURVES}") right bottom / contain no-repeat; }}
-@media (min-width: 640px) {{
-  body[data-background-style="artwork"] header {{ padding-inline-end: 36%; }}
-  body[data-background-style="artwork"] header::after {{
-    position: absolute; inset: auto 0 12px auto; width: 35%; margin: 0; }}
-}}
-.appearance {{ display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }}
-.appearance select {{ font: inherit; color: var(--fg); background: var(--card);
-  border: 1px solid var(--line); border-radius: 6px; padding: 6px; }}
-h1 {{ font-family: Georgia, serif; font-size: 30px; }}
+_STYLE += """
+header { position: relative; isolation: isolate; padding-block: 12px; }
+main { position: relative; }
+.appearance { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.appearance select { font: inherit; color: var(--fg); background: var(--card);
+  border: 1px solid var(--line); border-radius: 6px; padding: 6px; }
+h1 { font-family: Georgia, serif; font-size: 30px; }
 """
+
+_BACKGROUND_NAMES = {"original": "Original ink", "curves": "Printed curves", "plain": "Plain"}
+
+
+def _mask(asset: str) -> str:
+    data = b64encode(files("quinio_server").joinpath("assets", asset).read_bytes()).decode()
+    return f'url("data:image/webp;base64,{data}")'
+
+
+_BACKGROUND_RULES = {
+    "original": f"""
+    body::before {{ content: ""; position: fixed; pointer-events: none;
+      width: min(90vw, 850px); height: 100dvh; right: 0; top: 0; opacity: .11;
+      background: var(--accent);
+      mask: {_mask("background-ink.webp")} right top / 100% 100% no-repeat; }}
+    """,
+    "curves": f"""
+    body {{ --printed-curves: {_mask("malachite-curves.webp")}; }}
+    body::before {{ content: ""; position: fixed; pointer-events: none;
+      inset: 20% 0 0 auto; width: min(86vw, 850px); opacity: .15;
+      background: var(--accent);
+      mask: var(--printed-curves) right bottom / 100% 100% no-repeat; }}
+    @media (min-width: 640px) {{
+      header {{ padding-inline-end: 36%; }}
+      header::after {{
+        content: ""; position: absolute; pointer-events: none; inset: auto 0 12px auto;
+        width: 35%; aspect-ratio: 1000 / 312; background: var(--accent);
+        mask: var(--printed-curves) right bottom / contain no-repeat; }}
+    }}
+    """,
+}
+
+
+def normalize_background_style(value: str) -> str:
+    return value if value in _BACKGROUND_NAMES else "original"
 
 
 def _e(value: object) -> str:
@@ -433,24 +457,25 @@ def render_page(
     status: dict,
     probe: dict | None = None,
     settings_notice: dict | None = None,
-    background_style: str = "artwork",
+    background_style: str = "original",
     csrf_token: str = "",
     base_path: str = "/quinio-admin",
 ) -> str:
     csrf_field = (
         f'<input type="hidden" name="csrf_token" value="{_e(csrf_token)}">' if csrf_token else ""
     )
-    background_style = "plain" if background_style == "plain" else "artwork"
+    background_style = normalize_background_style(background_style)
     options = "".join(
         f'<option value="{value}"{" selected" if value == background_style else ""}>'
         f"{label}</option>"
-        for value, label in (("plain", "Plain"), ("artwork", "Artwork"))
+        for value, label in _BACKGROUND_NAMES.items()
     )
     serving = ", ".join(_MODE_LABELS.get(m, m) for m in status["modes"]) or "health checks only"
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        f"<title>Quinio Server status</title><style>{_STYLE}</style></head>"
+        f"<title>Quinio Server status</title>"
+        f"<style>{_STYLE}{_BACKGROUND_RULES.get(background_style, '')}</style></head>"
         f'<body data-background-style="{background_style}"><main>'
         "<header><h1>Quinio Server</h1>"
         f'<p class="meta">Build <code>{_e(status["version"])}</code>. '

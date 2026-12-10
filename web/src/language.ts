@@ -78,13 +78,12 @@ const labels: Record<string, [string, string, string, string]> = {
   ],
   'What’s new': ['Novedades', 'Novità', 'Nouveautés', 'Neuigkeiten'],
   Malachite: ['Malaquita', 'Malachite', 'Malachite', 'Malachit'],
-  'Try Malachite in Appearance settings to give your library green accents and screen-printed curves.':
-    [
-      'Prueba Malaquita en los ajustes de apariencia para dar a tu biblioteca toques verdes y curvas serigrafiadas.',
-      'Prova Malachite nelle impostazioni di aspetto per dare alla libreria accenti verdi e curve serigrafate.',
-      'Essayez Malachite dans les réglages d’apparence pour parer votre bibliothèque de touches de vert et de courbes sérigraphiées.',
-      'Probiere Malachit in den Designeinstellungen aus, um deiner Bibliothek grüne Akzente und Siebdruckkurven zu geben.',
-    ],
+  'Choose Original ink, Printed curves or Plain in Appearance. Any colour theme can use either artwork.': [
+    'Elige Tinta original, Curvas impresas o Liso en Aspecto. Las dos ilustraciones se pueden combinar con cualquier tema de color.',
+    'Scegli Inchiostro originale, Curve stampate o Semplice in Aspetto. Entrambe le illustrazioni si abbinano a qualsiasi tema colore.',
+    'Choisissez Encre d’origine, Courbes imprimées ou Uni dans Apparence. Les deux illustrations s’accordent avec tous les thèmes de couleur.',
+    'Wähle Originaltinte, Gedruckte Kurven oder Schlicht unter Darstellung. Beide Illustrationen lassen sich mit jedem Farbthema kombinieren.',
+  ],
   'Open-source licenses': [
     'Licencias de código abierto',
     'Licenze open source',
@@ -345,7 +344,8 @@ const labels: Record<string, [string, string, string, string]> = {
   'Choose a filter': ['Elige un filtro', 'Scegli un filtro', 'Choisir un filtre', 'Filter auswählen'],
   Filters: ['Filtros', 'Filtri', 'Filtres', 'Filter'],
   System: ['Sistema', 'Sistema', 'Système', 'System'],
-  Artwork: ['Ilustración', 'Illustrazione', 'Illustration', 'Illustration'],
+  'Original ink': ['Tinta original', 'Inchiostro originale', 'Encre d’origine', 'Originaltinte'],
+  'Printed curves': ['Curvas impresas', 'Curve stampate', 'Courbes imprimées', 'Gedruckte Kurven'],
   'Catalog URL': [
     'URL del catálogo',
     'URL del catalogo',

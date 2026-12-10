@@ -1,13 +1,19 @@
 import { describe, expect, it } from 'vitest'
-import { readThemeChoice, resolveTheme } from './theme'
+import { readBackgroundStyle, readThemeChoice, resolveTheme } from './theme'
 import { settingsLabels } from './labels'
 import { removableDownloads } from './Storage'
 
 const from = (values: Record<string, string>) => (key: string) => values[key] ?? null
 
 describe('app theme', () => {
-  it('starts on System, with Malachite for light and dark', () => {
+  it('starts on System, with Malachite in both modes and the original artwork', () => {
     expect(readThemeChoice(from({}))).toEqual({ mode: 'system', light: 'malachite-light', dark: 'malachite-dark' })
+    expect(readBackgroundStyle(null)).toBe('original')
+  })
+
+  it('keeps saved artwork choices and gives the legacy switch its original meaning', () => {
+    expect(['on', 'off', 'original', 'curves', 'plain', 'unknown'].map(readBackgroundStyle))
+      .toEqual(['original', 'plain', 'original', 'curves', 'plain', 'original'])
   })
 
   it('keeps the one theme the earlier picker stored', () => {

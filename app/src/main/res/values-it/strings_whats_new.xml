@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="whats_new_malachite_title">Malachite per la tua libreria</string>
-    <string name="whats_new_malachite_description">Prova Malachite nelle impostazioni di aspetto per dare alla libreria accenti verdi e curve serigrafate.</string>
+    <string name="whats_new_artwork_title">Scegli lo sfondo della tua libreria</string>
+    <string name="whats_new_artwork_description">Scegli Inchiostro originale, Curve stampate o Semplice in Aspetto. Entrambe le illustrazioni si abbinano a qualsiasi tema colore.</string>
     <string name="whats_new_title">Novità</string>
     <string name="whats_new_unread">Novità non lette</string>
     <string name="whats_new_latest">Ultime novità</string>

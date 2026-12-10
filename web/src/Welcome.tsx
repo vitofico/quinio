@@ -1,11 +1,12 @@
 import { SignIn, type AccountState } from './account'
 import { Icon } from './icons'
 import { Mark } from './Mark'
+import type { BackgroundStyle } from './settings/theme'
 import noticesUrl from './legal/notices.txt?url'
 
 type Props = {
   account: AccountState
-  artwork: boolean
+  artwork: BackgroundStyle
   t: (s: string) => string
   /** Present when the server lets signed-out visitors read their own files. */
   readAsGuest?: () => void
@@ -14,7 +15,7 @@ type Props = {
 /** The front door for signed-out visitors on a server that offers accounts. */
 export function Welcome({ account, artwork, t, readAsGuest }: Props) {
   return (
-    <div className={'welcome' + (artwork ? ' artwork' : '')}>
+    <div className="welcome" data-background={artwork}>
       <main className="welcome-main" id="content">
         <div className="brand">
           <Mark />

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import re
+from base64 import b64encode
+from importlib.resources import files
 
 import pytest
 
@@ -171,18 +173,30 @@ def test_render_page_escapes_every_value():
 
 
 def test_background_choice_is_independent_and_validated():
-    artwork = render_page(_status())
+    original = render_page(_status())
+    legacy = render_page(_status(), background_style="artwork")
+    curves = render_page(_status(), background_style="curves")
     plain = render_page(_status(), background_style="plain")
     invalid = render_page(_status(), background_style='plain" onload="alert(1)')
-    assert '<body data-background-style="artwork">' in artwork
+    assert '<body data-background-style="original">' in original
+    assert '<body data-background-style="curves">' in curves
     assert '<body data-background-style="plain">' in plain
     assert '<option value="plain" selected>Plain</option>' in plain
-    assert '<body data-background-style="artwork">' in invalid
-    assert "onload" not in invalid
-    assert "<script" not in artwork
+    assert original == legacy == invalid
+    assert "<script" not in original
+
+    assets = files("quinio_server").joinpath("assets")
+    ink = b64encode(assets.joinpath("background-ink.webp").read_bytes()).decode()
+    print_curves = b64encode(assets.joinpath("malachite-curves.webp").read_bytes()).decode()
+    assert ink in original and ink not in curves
+    assert print_curves in curves and print_curves not in original
+    assert "data:image/webp" not in plain
 
 
-def test_background_preference_cookie_survives_page_actions():
+@pytest.mark.parametrize(
+    ("saved", "expected"), [("plain", "plain"), ("curves", "curves"), ("artwork", "original")]
+)
+def test_background_preference_cookie_survives_page_actions(saved, expected):
     from starlette.requests import Request
 
     from quinio_server.api.admin import _page_response
@@ -193,14 +207,14 @@ def test_background_preference_cookie_survives_page_actions():
             "method": "GET",
             "path": "/quinio-admin",
             "scheme": "https",
-            "query_string": b"background=plain",
+            "query_string": f"background={saved}".encode(),
             "headers": [],
             "server": ("example.org", 443),
         }
     )
     response = _page_response(request, _status())
-    assert 'data-background-style="plain"' in response.body.decode()
-    assert "quire_background_style=plain" in response.headers["set-cookie"]
+    assert f'data-background-style="{expected}"' in response.body.decode()
+    assert f"quire_background_style={expected}" in response.headers["set-cookie"]
     assert "HttpOnly" in response.headers["set-cookie"]
     assert "Secure" in response.headers["set-cookie"]
     request = Request(
@@ -210,12 +224,12 @@ def test_background_preference_cookie_survives_page_actions():
             "path": "/quinio-admin/probe",
             "scheme": "https",
             "query_string": b"",
-            "headers": [(b"cookie", b"quire_background_style=plain")],
+            "headers": [(b"cookie", f"quire_background_style={saved}".encode())],
             "server": ("example.org", 443),
         }
     )
     response = _page_response(request, _status())
-    assert 'data-background-style="plain"' in response.body.decode()
+    assert f'data-background-style="{expected}"' in response.body.decode()
 
 
 def test_render_page_says_when_the_provider_was_never_checked():

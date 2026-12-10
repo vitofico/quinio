@@ -65,8 +65,7 @@ import io.theficos.ereader.data.ai.RetrievalSourceHealth
 import io.theficos.ereader.notify.NotificationFeatures
 import io.theficos.ereader.reader.ReaderFontFamily
 import io.theficos.ereader.reader.ReaderTheme
-import io.theficos.ereader.ui.components.InkBackground
-import io.theficos.ereader.ui.components.MalachiteArtwork
+import io.theficos.ereader.ui.components.ArtworkBackground
 import io.theficos.ereader.ui.components.QuireCard
 import io.theficos.ereader.ui.components.RadioOptionRow
 import io.theficos.ereader.ui.components.SectionLabel
@@ -77,7 +76,6 @@ import io.theficos.ereader.ui.onboarding.PairingQr
 import io.theficos.ereader.ui.reader.displayLabel
 import io.theficos.ereader.ui.theme.AppTheme
 import io.theficos.ereader.ui.theme.BackgroundStyle
-import io.theficos.ereader.ui.theme.LocalPalette
 import io.theficos.ereader.ui.theme.Palette
 import io.theficos.ereader.ui.theme.ThemeMode
 import io.theficos.ereader.ui.toneLabel
@@ -189,17 +187,11 @@ fun SettingsScreen(
                     BackgroundStyle.entries.forEach { style ->
                         Column(Modifier.weight(1f).selectable(selected = backgroundStyle == style, role = Role.RadioButton, onClick = { viewModel.setBackgroundStyle(style) })) {
                             Box(Modifier.fillMaxWidth().height(76.dp).clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surface).border(1.dp, if (backgroundStyle == style) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, MaterialTheme.shapes.medium)) {
-                                if (LocalPalette.current.usesCutLetterArtwork) {
-                                    if (style == BackgroundStyle.ARTWORK) {
-                                        MalachiteArtwork(Modifier.matchParentSize().padding(top = 18.dp))
-                                    }
-                                } else {
-                                    InkBackground(Modifier.matchParentSize(), style)
-                                }
+                                ArtworkBackground(Modifier.matchParentSize(), style)
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 RadioButton(selected = backgroundStyle == style, onClick = null)
-                                Text(stringResource(if (style == BackgroundStyle.PLAIN) R.string.background_plain else R.string.background_artwork))
+                                Text(stringResource(style.label))
                             }
                         }
                     }

@@ -85,7 +85,7 @@ import io.theficos.ereader.ui.bookdetail.shownCoverNote
 import io.theficos.ereader.ui.bookdetail.titleNote
 import io.theficos.ereader.ui.bookdetail.withNote
 import io.theficos.ereader.ui.components.CoverImage
-import io.theficos.ereader.ui.components.MalachiteArtwork
+import io.theficos.ereader.ui.components.PrintedCurves
 import io.theficos.ereader.ui.components.MarbledInk
 import io.theficos.ereader.ui.components.QuireLoading
 import io.theficos.ereader.ui.components.CoverInfoButton
@@ -99,7 +99,6 @@ import io.theficos.ereader.ui.convert.isPdf
 import io.theficos.ereader.ui.convert.showsBanner
 import io.theficos.ereader.ui.theme.BackgroundStyle
 import io.theficos.ereader.ui.theme.LocalBackgroundStyle
-import io.theficos.ereader.ui.theme.LocalPalette
 import io.theficos.quire.R
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -438,18 +437,14 @@ fun LibraryScreen(
                     )
                 } else {
                     val label = stringResource(R.string.common_library, items.size)
-                    if (LocalPalette.current.usesCutLetterArtwork &&
-                        LocalBackgroundStyle.current == BackgroundStyle.ARTWORK
-                    ) {
+                    if (LocalBackgroundStyle.current == BackgroundStyle.CURVES) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.Bottom,
                         ) {
                             SectionLabel(label)
-                            MalachiteArtwork(
-                                Modifier.weight(1f).height(48.dp),
-                            )
+                            PrintedCurves(Modifier.weight(1f).height(34.dp))
                         }
                     } else {
                         SectionLabel(label)
@@ -709,14 +704,12 @@ private fun EmptyState(
             modifier = Modifier.padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (LocalPalette.current.usesCutLetterArtwork) {
-                if (LocalBackgroundStyle.current == BackgroundStyle.ARTWORK) {
-                    MalachiteArtwork(
-                        Modifier.align(Alignment.End).size(width = 232.dp, height = 84.dp).padding(bottom = 16.dp),
-                    )
-                }
-            } else {
-                MarbledInk(Modifier.size(width = 256.dp, height = 144.dp).padding(bottom = 16.dp))
+            when (LocalBackgroundStyle.current) {
+                BackgroundStyle.ORIGINAL ->
+                    MarbledInk(Modifier.size(width = 256.dp, height = 144.dp).padding(bottom = 16.dp))
+                BackgroundStyle.CURVES ->
+                    PrintedCurves(Modifier.align(Alignment.End).size(width = 184.dp, height = 68.dp).padding(bottom = 12.dp))
+                BackgroundStyle.PLAIN -> Unit
             }
             Text(
                 text = stringResource(R.string.common_your_shelf_is_empty),

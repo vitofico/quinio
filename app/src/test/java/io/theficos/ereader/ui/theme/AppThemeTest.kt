@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.compositeOver
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import io.theficos.ereader.reader.ReaderTheme
+import io.theficos.ereader.ui.components.CURVES_BACKGROUND_ALPHA
 import kotlin.math.max
 import kotlin.math.min
 import org.junit.Test
@@ -96,10 +97,10 @@ class AppThemeTest {
         }
     }
 
-    @Test fun `ambient ink preserves text contrast in every palette`() {
-        Palette.entries.filterNot { it.usesCutLetterArtwork }.forEach { palette ->
+    @Test fun `ambient artwork preserves text contrast in every palette`() {
+        Palette.entries.forEach { palette ->
             val colors = palette.colors
-            val strongestInk = colors.primary.copy(alpha = 0.11f).compositeOver(colors.background)
+            val strongestInk = colors.primary.copy(alpha = CURVES_BACKGROUND_ALPHA).compositeOver(colors.background)
             listOf(colors.onBackground, colors.onSurfaceVariant, colors.primary).forEach { text ->
                 assertWithMessage("$palette text over artwork").that(contrastRatio(text, strongestInk)).isAtLeast(4.5)
             }

@@ -1,7 +1,7 @@
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import {
-  darkThemes, lightThemes, themeModes, themeNames,
-  type ThemeChoice, type Theme,
+  backgroundNames, backgroundStyles, darkThemes, lightThemes, themeModes, themeNames,
+  type BackgroundStyle, type ThemeChoice, type Theme,
 } from './theme'
 
 export type Translate = (label: string) => string
@@ -184,10 +184,10 @@ export function ThemePicker({ choice, onChange, t }: {
   )
 }
 
-/** The plain background or the ink artwork, each shown as it looks. */
+/** Preview each background in the current colour theme. */
 export function BackgroundPicker({ artwork, onChange, t }: {
-  artwork: boolean
-  onChange: (artwork: boolean) => void
+  artwork: BackgroundStyle
+  onChange: (artwork: BackgroundStyle) => void
   t: Translate
 }) {
   return (
@@ -196,12 +196,12 @@ export function BackgroundPicker({ artwork, onChange, t }: {
       description={t('Choose a background independently of your colour theme. Reading pages stay unchanged.')}
       className="theme-options"
     >
-      {[false, true].map((art) => (
-        <label key={String(art)} className="theme-option">
-          <span className={'background-preview' + (art ? ' artwork' : '')} aria-hidden="true" />
+      {backgroundStyles.map((art) => (
+        <label key={art} className="theme-option">
+          <span className="background-preview" data-background={art} aria-hidden="true" />
           <span className="choice">
             <input type="radio" name="background" checked={artwork === art} onChange={() => onChange(art)} />
-            {t(art ? 'Artwork' : 'Plain')}
+            {t(backgroundNames[art])}
           </span>
         </label>
       ))}

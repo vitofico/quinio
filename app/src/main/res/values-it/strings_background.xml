@@ -2,5 +2,6 @@
     <string name="background_title">Sfondo</string>
     <string name="background_hint">Scegli uno sfondo indipendentemente dal tema colore. Le pagine di lettura restano invariate.</string>
     <string name="background_plain">Semplice</string>
-    <string name="background_artwork">Illustrazione</string>
+    <string name="background_original">Inchiostro originale</string>
+    <string name="background_curves">Curve stampate</string>
 </resources>

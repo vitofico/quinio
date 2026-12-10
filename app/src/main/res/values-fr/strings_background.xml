@@ -2,5 +2,6 @@
     <string name="background_title">Arrière-plan</string>
     <string name="background_hint">Choisissez un arrière-plan indépendant du thème de couleur. Les pages de lecture restent inchangées.</string>
     <string name="background_plain">Uni</string>
-    <string name="background_artwork">Illustration</string>
+    <string name="background_original">Encre d’origine</string>
+    <string name="background_curves">Courbes imprimées</string>
 </resources>

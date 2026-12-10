@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="whats_new_malachite_title">Malachite pour votre bibliothèque</string>
-    <string name="whats_new_malachite_description">Essayez Malachite dans les réglages d’apparence pour parer votre bibliothèque de touches de vert et de courbes sérigraphiées.</string>
+    <string name="whats_new_artwork_title">Choisissez le décor de votre bibliothèque</string>
+    <string name="whats_new_artwork_description">Choisissez Encre d’origine, Courbes imprimées ou Uni dans Apparence. Les deux illustrations s’accordent avec tous les thèmes de couleur.</string>
     <string name="whats_new_title">Nouveautés</string>
     <string name="whats_new_unread">Nouveautés non lues</string>
     <string name="whats_new_latest">Dernières nouveautés</string>

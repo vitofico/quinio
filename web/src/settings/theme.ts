@@ -24,6 +24,18 @@ export const themeNames: Record<Theme, string> = {
   paper: 'Paper', sage: 'Sage', ink: 'Ink', midnight: 'Midnight',
 }
 
+export const backgroundStyles = ['original', 'curves', 'plain'] as const
+export type BackgroundStyle = (typeof backgroundStyles)[number]
+export const backgroundNames: Record<BackgroundStyle, string> = {
+  original: 'Original ink', curves: 'Printed curves', plain: 'Plain',
+}
+
+export function readBackgroundStyle(value: string | null): BackgroundStyle {
+  if (value === 'curves') return 'curves'
+  if (value === 'plain' || value === 'off') return 'plain'
+  return 'original'
+}
+
 const legacyDefault: ThemeChoice = { mode: 'system', light: 'paper', dark: 'ink' }
 
 const pick = <T extends string>(value: string | null, options: readonly T[], fallback: T): T =>
