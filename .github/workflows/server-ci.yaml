@@ -69,6 +69,10 @@ jobs:
       - name: Lint
         if: matrix.mode == 'full'
         run: uv run ruff check . && uv run ruff format --check .
+      - name: Type check Python source and tests (advisory)
+        if: matrix.mode == 'full'
+        continue-on-error: true
+        run: uv run --no-sync ty check --output-format github quire_server tests
       - name: Install ripgrep (rename guard)
         if: matrix.mode == 'full'
         run: |
