@@ -13,8 +13,8 @@ exports = {
     root / "server/quinio_server/assets/marbled-ink.webp": "marbled-ink.webp",
     root / "app/src/main/res/drawable-nodpi/background_ink.webp": "background-ink.webp",
     root / "server/quinio_server/assets/background-ink.webp": "background-ink.webp",
-    root / "app/src/main/res/drawable-nodpi/malachite_endpaper.webp": "malachite-endpaper.webp",
-    root / "server/quinio_server/assets/malachite-endpaper.webp": "malachite-endpaper.webp",
+    root / "app/src/main/res/drawable-nodpi/malachite_curves.webp": "malachite-curves.webp",
+    root / "server/quinio_server/assets/malachite-curves.webp": "malachite-curves.webp",
 }
 stale = [
     path

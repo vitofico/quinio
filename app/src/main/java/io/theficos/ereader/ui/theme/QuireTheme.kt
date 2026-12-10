@@ -43,7 +43,7 @@ enum class Palette(@StringRes val label: Int, val isDark: Boolean) {
             MIDNIGHT -> MidnightColors
         }
 
-    val usesMarbledEndpaper: Boolean
+    val usesCutLetterArtwork: Boolean
         get() = this == MALACHITE_LIGHT || this == MALACHITE_DARK
 }
 

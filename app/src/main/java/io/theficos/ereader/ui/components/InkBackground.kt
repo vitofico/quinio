@@ -25,22 +25,21 @@ fun InkBackground(
     modifier: Modifier = Modifier,
     style: BackgroundStyle = LocalBackgroundStyle.current,
 ) {
-    if (style != BackgroundStyle.ARTWORK) return
+    if (style != BackgroundStyle.ARTWORK || LocalPalette.current.usesCutLetterArtwork) return
     val ink = MaterialTheme.colorScheme.primary
-    val endpaper = LocalPalette.current.usesMarbledEndpaper
     Box(modifier.clipToBounds().graphicsLayer {
         // Apply the quiet background opacity after the pigment-to-alpha filter;
         // paint alpha before that filter would erase most of the ink detail.
         compositingStrategy = CompositingStrategy.Offscreen
-        alpha = if (endpaper) 0.14f else 0.11f
+        alpha = 0.11f
     }) {
         Image(
-            painter = painterResource(if (endpaper) R.drawable.malachite_endpaper else R.drawable.background_ink),
+            painter = painterResource(R.drawable.background_ink),
             contentDescription = null,
             modifier = Modifier.fillMaxSize(),
             // Move the pigment detail into alpha before tinting: a simple tint flattens
             // the light veins into solid shapes and loses the approved ink texture.
-            colorFilter = if (endpaper) ColorFilter.tint(ink) else ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
+            colorFilter = ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
                 0f, 0f, 0f, 0f, ink.red * 255f,
                 0f, 0f, 0f, 0f, ink.green * 255f,
                 0f, 0f, 0f, 0f, ink.blue * 255f,
@@ -50,4 +49,17 @@ fun InkBackground(
             alignment = Alignment.CenterEnd,
         )
     }
+}
+
+/** The two printed impressions share the palette's pigment at different opacities. */
+@Composable
+internal fun MalachiteArtwork(modifier: Modifier = Modifier) {
+    Image(
+        painter = painterResource(R.drawable.malachite_curves),
+        contentDescription = null,
+        modifier = modifier,
+        colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.primary),
+        contentScale = ContentScale.Fit,
+        alignment = Alignment.BottomEnd,
+    )
 }

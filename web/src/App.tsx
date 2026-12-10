@@ -1473,7 +1473,7 @@ function About({ t }: { t: (s: string) => string }) {
   return (
     <>
       <h3>{t('What’s new')}</h3>
-      <p>{t('Try Malachite in Appearance settings for green accents and marbled endpaper in your library.')}</p>
+      <p>{t('Try Malachite in Appearance settings to give your library green accents and screen-printed curves.')}</p>
       {version && (
         <dl className="facts">
           <div><dt>{t('Version')}</dt><dd>{version}</dd></div>

@@ -32,7 +32,7 @@
   --radius-card: 16px;
   --display: 'Quire Lora', Georgia, 'Times New Roman', serif;
   --body: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  --endpaper-mask: url(../../branding/malachite-endpaper.webp);
+  --malachite-curves: url(../../branding/malachite-curves.webp);
   font: 400 1rem/1.5 var(--body);
   background: var(--paper);
   color: var(--ink);
@@ -502,24 +502,8 @@ select.quiet:hover {
 :root:is([data-theme='ink'], [data-theme='midnight']) .artwork .rail::after {
   opacity: 0.6;
 }
-:root[data-theme^='malachite-'] :is(.shell, .welcome).artwork {
-  isolation: isolate;
-}
-:root[data-theme^='malachite-'] :is(.shell, .welcome).artwork::before {
-  content: '';
-  position: fixed;
-  z-index: -1;
-  inset: 0 0 0 auto;
-  width: min(91vw, 46rem);
-  background: var(--accent);
-  mask: var(--endpaper-mask) right center / cover no-repeat;
-  opacity: 0.14;
-  pointer-events: none;
-}
 :root[data-theme^='malachite-'] .artwork .rail::after {
-  background: var(--accent);
-  mask: var(--endpaper-mask) right bottom / 17rem auto no-repeat;
-  opacity: 0.17;
+  display: none;
 }
 .rail .brand {
   padding: 0 0.5rem;
@@ -612,6 +596,24 @@ a.account-chip:hover {
 }
 .heading p {
   margin: 0.3rem 0 0;
+}
+:root[data-theme^='malachite-'] .artwork .library-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(7rem, 27vw, 22rem);
+  align-items: center;
+  gap: 0.65rem 1rem;
+}
+:root[data-theme^='malachite-'] .artwork .library-heading > button {
+  justify-self: start;
+}
+:root[data-theme^='malachite-'] .artwork .library-heading::after {
+  content: '';
+  grid-area: 1 / 2 / span 2;
+  align-self: end;
+  aspect-ratio: 1000 / 312;
+  background: var(--accent);
+  mask: var(--malachite-curves) right bottom / contain no-repeat;
+  pointer-events: none;
 }
 .tools,
 .actions {
@@ -945,8 +947,7 @@ input.switch:checked::after {
   inset: 0;
   border-radius: inherit;
   background: var(--accent);
-  mask: var(--endpaper-mask) right 67% / 10rem auto no-repeat;
-  opacity: 0.33;
+  mask: var(--malachite-curves) right bottom / min(85%, 12rem) auto no-repeat;
 }
 .range {
   display: flex;
@@ -1247,7 +1248,7 @@ dialog.ask .actions {
     var(--card);
 }
 :root[data-theme^='malachite-'] .empty.artwork {
-  background: color-mix(in srgb, var(--card) 90%, transparent);
+  background: var(--card);
 }
 .empty h2 {
   margin: 0.5rem 0 0;
@@ -1690,6 +1691,23 @@ label:has(> input[type='radio']) {
 }
 :root[data-theme^='malachite-'] .welcome.artwork {
   background: none;
+}
+@media (min-width: 960px) {
+  :root[data-theme^='malachite-'] .welcome.artwork {
+    position: relative;
+    isolation: isolate;
+  }
+  :root[data-theme^='malachite-'] .welcome.artwork::after {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: auto 0 0 auto;
+    width: min(40vw, 40rem);
+    aspect-ratio: 1000 / 312;
+    background: var(--accent);
+    mask: var(--malachite-curves) right bottom / contain no-repeat;
+    pointer-events: none;
+  }
 }
 .welcome-main {
   width: min(100%, 30rem);

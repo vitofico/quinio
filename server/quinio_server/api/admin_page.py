@@ -107,17 +107,20 @@ td.src { color: var(--muted); font-size: 13px; white-space: nowrap; }
 tr.default td:nth-child(2) { color: var(--muted); }
 """
 
-_ENDPAPER = b64encode(
-    files("quinio_server").joinpath("assets/malachite-endpaper.webp").read_bytes()
+_MALACHITE_CURVES = b64encode(
+    files("quinio_server").joinpath("assets/malachite-curves.webp").read_bytes()
 ).decode()
 _STYLE += f"""
-header {{ position: relative; isolation: isolate; padding-block: 12px; }}
-body::before {{ content: ""; position: fixed; pointer-events: none;
-  width: min(90vw, 850px); height: 100dvh; right: 0; top: 0; opacity: .14;
-  background: var(--accent);
-  mask: url("data:image/webp;base64,{_ENDPAPER}") right top / auto 100% no-repeat; }}
-body[data-background-style="plain"]::before {{ display: none; }}
-main {{ position: relative; }}
+header {{ position: relative; padding-block: 12px; }}
+body[data-background-style="artwork"] header::after {{
+  content: ""; display: block; pointer-events: none; margin: 12px 0 0 auto;
+  width: min(45%, 280px); aspect-ratio: 1000 / 312; background: var(--accent);
+  mask: url("data:image/webp;base64,{_MALACHITE_CURVES}") right bottom / contain no-repeat; }}
+@media (min-width: 640px) {{
+  body[data-background-style="artwork"] header {{ padding-inline-end: 36%; }}
+  body[data-background-style="artwork"] header::after {{
+    position: absolute; inset: auto 0 12px auto; width: 35%; margin: 0; }}
+}}
 .appearance {{ display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }}
 .appearance select {{ font: inherit; color: var(--fg); background: var(--card);
   border: 1px solid var(--line); border-radius: 6px; padding: 6px; }}

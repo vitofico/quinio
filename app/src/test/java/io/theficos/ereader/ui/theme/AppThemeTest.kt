@@ -97,10 +97,9 @@ class AppThemeTest {
     }
 
     @Test fun `ambient ink preserves text contrast in every palette`() {
-        Palette.entries.forEach { palette ->
+        Palette.entries.filterNot { it.usesCutLetterArtwork }.forEach { palette ->
             val colors = palette.colors
-            val artworkAlpha = if (palette.usesMarbledEndpaper) 0.14f else 0.11f
-            val strongestInk = colors.primary.copy(alpha = artworkAlpha).compositeOver(colors.background)
+            val strongestInk = colors.primary.copy(alpha = 0.11f).compositeOver(colors.background)
             listOf(colors.onBackground, colors.onSurfaceVariant, colors.primary).forEach { text ->
                 assertWithMessage("$palette text over artwork").that(contrastRatio(text, strongestInk)).isAtLeast(4.5)
             }

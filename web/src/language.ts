@@ -78,12 +78,12 @@ const labels: Record<string, [string, string, string, string]> = {
   ],
   'What’s new': ['Novedades', 'Novità', 'Nouveautés', 'Neuigkeiten'],
   Malachite: ['Malaquita', 'Malachite', 'Malachite', 'Malachit'],
-  'Try Malachite in Appearance settings for green accents and marbled endpaper in your library.':
+  'Try Malachite in Appearance settings to give your library green accents and screen-printed curves.':
     [
-      'Prueba Malaquita en los ajustes de apariencia para dar a tu biblioteca toques verdes y papel marmolado.',
-      'Prova Malachite nelle impostazioni di aspetto per dare alla libreria accenti verdi e carta marmorizzata.',
-      'Essayez Malachite dans les réglages d’apparence pour parer votre bibliothèque de touches de vert et de papier marbré.',
-      'Probiere Malachit in den Designeinstellungen aus, um deiner Bibliothek grüne Akzente und marmoriertes Papier zu geben.',
+      'Prueba Malaquita en los ajustes de apariencia para dar a tu biblioteca toques verdes y curvas serigrafiadas.',
+      'Prova Malachite nelle impostazioni di aspetto per dare alla libreria accenti verdi e curve serigrafate.',
+      'Essayez Malachite dans les réglages d’apparence pour parer votre bibliothèque de touches de vert et de courbes sérigraphiées.',
+      'Probiere Malachit in den Designeinstellungen aus, um deiner Bibliothek grüne Akzente und Siebdruckkurven zu geben.',
     ],
   'Open-source licenses': [
     'Licencias de código abierto',

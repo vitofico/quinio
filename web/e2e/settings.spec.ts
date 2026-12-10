@@ -173,6 +173,10 @@ test('a theme kept by the earlier single picker carries over', async ({ page }) 
 })
 
 test('the background choice says what it is and persists', async ({ page }) => {
+  await page.goto('/quire/')
+  const heading = page.locator('.library-heading')
+  await expect.poll(() => heading.evaluate(element => getComputedStyle(element, '::after').maskImage))
+    .toContain('malachite-curves')
   await page.goto('/quire/#/settings')
   const background = page.getByRole('group', { name: 'Background' })
   await expect(background).toHaveAccessibleDescription(/Reading pages stay unchanged/)
@@ -182,6 +186,9 @@ test('the background choice says what it is and persists', async ({ page }) => {
   await page.reload()
   await expect(page.getByRole('group', { name: 'Background' }).getByRole('radio', { name: 'Plain' })).toBeChecked()
   await expect(page.locator('.shell')).not.toHaveClass(/artwork/)
+  await page.getByRole('link', { name: 'Library', exact: true }).click()
+  await expect.poll(() => heading.evaluate(element => getComputedStyle(element, '::after').content))
+    .toBe('none')
 })
 
 const languages = ['en', 'es', 'it', 'fr', 'de']
