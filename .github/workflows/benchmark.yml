@@ -1,0 +1,307 @@
+name: Unpublished Android control
+on:
+  push:
+    branches: [bench/android-ci-control-20261211]
+permissions:
+  contents: read
+env:
+  GRADLE_OPTS: -Dorg.gradle.caching=false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # A healthy run is ~6 minutes. Two runs (2026-07-09, 2026-07-28) hung inside
+    # `./gradlew test` and, with no ceiling of our own, were only killed by
+    # GitHub's 6-hour maximum-execution limit — burning six runner-hours and, on
+    # the second one, stranding a pushed tag with no Release (issue #93). 30
+    # minutes is generous for a cold Gradle cache and still fails fast on a hang.
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      released: ${{ steps.push.outputs.released }}
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          # A dispatched run builds main as it stands when the run starts, not
+          # when it was requested: it may have sat in the concurrency queue
+          # while more commits landed. Other events build their own commit.
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.ref || '' }}
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699 # v4
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;34.0.0"
+      - uses: gradle/actions/setup-gradle@4c125117fe7c5aed11272ec4213f602f012f89f2 # v5
+      # PRs run this in a path-filtered parallel job. Main must pass it before tagging.
+      - name: Reader structural-anchor browser tests
+        if: github.event_name != 'pull_request'
+        uses: ./.github/actions/reader-browser
+      - name: Release tooling tests
+        run: python3 -m unittest discover -s scripts/tests -p 'test_*.py'
+      - id: version
+        name: Compute version
+        run: |
+          python3 scripts/android-release.py
+          if [ "$GITHUB_REF" = "refs/heads/bench/android-ci-control-20261211" ]; then
+            # On main: compute the next CalVer from date + run number, write it
+            # into gradle.properties and commit + tag it LOCALLY. Nothing is
+            # pushed here — "Push version bump + tag" below does that, but only
+            # once the tests and lint have passed. Everything Gradle builds in
+            # between therefore already carries the bumped version, while a run
+            # that fails or hangs leaves origin untouched.
+            BUILD_DATE=$(date -u +%Y-%m-%d)
+            NEW_NAME="${BUILD_DATE//-/.}.${GITHUB_RUN_NUMBER}"
+            NEW_CODE=$(python3 scripts/android-release.py --next-version-code "$BUILD_DATE")
+
+            sed -i "s/^VERSION_NAME=.*/VERSION_NAME=$NEW_NAME/" gradle.properties
+            sed -i "s/^VERSION_CODE=.*/VERSION_CODE=$NEW_CODE/" gradle.properties
+
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+            git add gradle.properties
+            git commit -m ":bookmark: chore: release v$NEW_NAME"
+            git tag "v$NEW_NAME"
+
+            # Hand the tag name to the push step rather than letting it derive
+            # the name a second time — a run straddling UTC midnight would
+            # otherwise push a tag that disagrees with the commit it points at.
+            echo "RELEASE_VERSION_NAME=$NEW_NAME" >> "$GITHUB_ENV"
+
+            VERSION="$NEW_NAME"
+          else
+            # On PRs / feature branches: just read the static value from
+            # gradle.properties — no bump, no tag, no commit.
+            VERSION=$(grep '^VERSION_NAME=' gradle.properties | cut -d= -f2)
+          fi
+          python3 scripts/android-release.py
+          echo "VERSION_NAME=$VERSION" >> "$GITHUB_ENV"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Building version $VERSION"
+      - name: Install ripgrep (rename guard)
+        run: |
+          if ! command -v rg >/dev/null; then
+            sudo apt-get update && sudo apt-get install -y ripgrep
+          fi
+      - name: Check MockWebServer waits have a deadline
+        run: |
+          if rg -n -U '\.takeRequest\s*\(\s*\)' --glob '*.kt' app auth core data reader; then
+            exit 1
+          else
+            test "$?" = 1
+          fi
+      - name: Rename guard self-test
+        run: |
+          set -e
+          # Proves the rename-guard regex catches OPDS_SYNC_<X> patterns.
+          tmp=$(mktemp /tmp/rename-guard-self-test-XXXX.txt)
+          printf 'OPDS_SYNC_AI_ENABLED: true\n' > "$tmp"
+          if ! rg -P '\bopds[-_]sync\b|(?<![A-Z0-9_])OPDS_SYNC_[A-Z0-9_]*' "$tmp" >/dev/null; then
+            echo "::error::Rename guard regex failed self-test (did NOT match OPDS_SYNC_AI_ENABLED)."
+            rm -f "$tmp"
+            exit 1
+          fi
+          rm -f "$tmp"
+      - name: Rename guard
+        run: |
+          set -o pipefail
+          # Mirror of the server-ci rename guard. Lives here too because
+          # server-ci is path-filtered to server/** and would not run for
+          # Android-side regressions that smuggle in legacy names.
+          if rg -n -P '\bopds[-_]sync\b|(?<![A-Z0-9_])OPDS_SYNC_[A-Z0-9_]*' \
+                -g '!.claude/**' \
+                -g '!CHANGELOG.md' \
+                -g '!server/migrations/versions/*.py' \
+                -g '!server/quinio_server/config.py' \
+                -g '!server/docker-compose.yml' \
+                -g '!server/docker-compose.full.yml' \
+                -g '!server/alembic.ini' \
+                -g '!server/migrations/env.py' \
+                -g '!server/tests/conftest.py' \
+                . ; then
+            echo "::error::Rename guard found un-allowlisted OPDS_SYNC / opds-sync / opds_sync references."
+            exit 1
+          fi
+      - name: AboutLibraries JSON drift check
+        run: |
+          set -e
+          # app/src/main/res/raw/aboutlibraries.json is checked in and packaged
+          # as-is (registerAndroidTasks=false in app/build.gradle.kts) so F-Droid's
+          # reproducible-build check passes — the plugin's build-time collector is
+          # environment-dependent and produced a non-reproducible res/M7.json.
+          # Fail if the committed file drifts from the current release dep graph.
+          tmpdir="$(mktemp -d)"
+          ./gradlew :app:exportLibraryDefinitions \
+            -PaboutLibraries.exportVariant=release \
+            -PaboutLibraries.exportPath="$tmpdir" --stacktrace
+          if ! diff -u app/src/main/res/raw/aboutlibraries.json "$tmpdir/aboutlibraries.json"; then
+            echo "::error::app/src/main/res/raw/aboutlibraries.json is stale. Regenerate: scripts/dgradle :app:exportLibraryDefinitions -PaboutLibraries.exportVariant=release -PaboutLibraries.exportPath=src/main/res/raw"
+            exit 1
+          fi
+      - name: Assemble debug and optimized release APKs
+        run: ./gradlew :app:clean assembleDebug :app:assembleRelease --stacktrace
+      # Robolectric fetches a full Android SDK jar for each API level the tests
+      # use (28 and 33) from Maven Central at test time, into ~/.m2, which the
+      # Gradle cache does not cover. On 2026-09-24 one of those downloads was
+      # reset mid-transfer, the tests failed, and that release was never cut.
+      # So the jars are kept between runs. Restore and save are separate steps
+      # because a run only fetches the jars its tests need, and Gradle's build
+      # cache skips unchanged test tasks entirely: one entry saved under a
+      # fixed key would freeze whatever partial set the first run fetched.
+      # Instead each entry is named after the jars it holds and saved only
+      # when that set grows, and the newest entry is the one restored here.
+      - name: Restore Robolectric SDK jars
+        id: robolectric-restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ github.sha }}
+          restore-keys: robolectric-
+      - name: Unit tests
+        id: unit-tests
+        # Keep the JVM modules' test tasks and skip the duplicate Android release tests.
+        run: ./gradlew test -x testReleaseUnitTest --stacktrace
+      - name: Summarize unit test reports
+        if: ${{ !cancelled() && steps.unit-tests.outcome != 'skipped' }}
+        run: |
+          python3 - <<'PYTHON'
+          from collections import Counter
+          import os
+          from pathlib import Path
+          import subprocess
+          import xml.etree.ElementTree as ET
+
+          test_sources = subprocess.check_output([
+              "git", "ls-files", "-z", "--",
+              ":(glob)**/src/test/**/*.kt", ":(glob)**/src/test/**/*.java",
+              ":(glob)**/src/testDebug/**/*.kt", ":(glob)**/src/testDebug/**/*.java",
+          ]).decode().split("\0")
+          modules = sorted({name.split("/src/", 1)[0] for name in test_sources if name})
+          if not modules:
+              raise SystemExit("No unit test modules found")
+
+          lines = ["| Module | Tests | Failures | Errors | Skipped |", "| --- | ---: | ---: | ---: | ---: |"]
+          counts = ("tests", "failures", "errors", "skipped")
+          total = Counter()
+          skipped = []
+          for module in modules:
+              results = Path(module) / "build/test-results"
+              reports = [*results.glob("test/TEST-*.xml"), *results.glob("testDebugUnitTest/TEST-*.xml")]
+              if not reports:
+                  raise SystemExit(f"No unit test XML reports for {module}")
+              module_counts = Counter()
+              for report in reports:
+                  suite = ET.parse(report).getroot()
+                  module_counts.update({name: int(suite.attrib[name]) for name in counts})
+                  for case in suite.findall("testcase[skipped]"):
+                      skipped.append(f"- {case.attrib['classname']} / {case.attrib['name']}")
+              lines.append("| " + " | ".join([module, *(str(module_counts[name]) for name in counts)]) + " |")
+              total.update(module_counts)
+          lines.append("| " + " | ".join(["Total", *(str(total[name]) for name in counts)]) + " |")
+          if skipped:
+              lines.extend(["", "Skipped cases", "", *skipped])
+          summary = "\n".join(lines)
+          print(summary)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as output:
+              print(summary, file=output)
+          PYTHON
+      - name: List Robolectric SDK jars
+        id: robolectric-jars
+        run: |
+          dir="$HOME/.m2/repository/org/robolectric"
+          if [ -d "$dir" ]; then
+            echo "key=robolectric-$(cd "$dir" && find . -name '*.jar' | sort | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Save Robolectric SDK jars
+        if: steps.robolectric-jars.outputs.key != '' && steps.robolectric-jars.outputs.key != steps.robolectric-restore.outputs.cache-matched-key
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ${{ steps.robolectric-jars.outputs.key }}
+      - name: Lint
+        run: ./gradlew lint --stacktrace
+      - name: Save local tag without pushing
+        id: push
+        run: |
+          git bundle create "$RUNNER_TEMP/version.bundle" "refs/tags/v$VERSION_NAME" "^HEAD~1"
+          echo "released=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: version
+          path: ${{ runner.temp }}/version.bundle
+          retention-days: 1
+      - name: Upload debug APK
+        if: steps.push.outputs.released == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: app-debug-${{ env.VERSION_NAME }}
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: version
+          path: ${{ runner.temp }}
+      - name: Restore locally tagged source
+        env:
+          TAG: v${{ needs.build.outputs.version }}
+        run: |
+          git fetch "$RUNNER_TEMP/version.bundle" "refs/tags/$TAG:refs/tags/$TAG"
+          git checkout --detach "$TAG"
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699 # v4
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;34.0.0"
+      - uses: gradle/actions/setup-gradle@4c125117fe7c5aed11272ec4213f602f012f89f2 # v5
+        env:
+          # Both jobs share the workflow event SHA and cache context.
+          GRADLE_BUILD_ACTION_CACHE_KEY_JOB: build
+        with:
+          cache-read-only: true
+      - name: Verify tagged source
+        env:
+          TAG: v${{ needs.build.outputs.version }}
+        run: python3 scripts/android-release.py --tag "$TAG"
+      - name: Use a disposable key
+        run: |
+          keytool -genkeypair -alias benchmark -storetype PKCS12 -keystore "$RUNNER_TEMP/release.keystore" -keyalg RSA -keysize 2048 -validity 2 -dname CN=Benchmark -storepass benchmark
+          keytool -exportcert -alias benchmark -keystore "$RUNNER_TEMP/release.keystore" -storepass benchmark | sha256sum | cut -d' ' -f1 > "$RUNNER_TEMP/cert"
+      - name: Assemble release APK
+        env:
+          QUIRE_RELEASE_KEYSTORE: ${{ format('{0}/release.keystore', runner.temp) }}
+          QUIRE_RELEASE_KEYSTORE_PASSWORD: benchmark
+          QUIRE_RELEASE_KEY_ALIAS: benchmark
+          QUIRE_RELEASE_KEY_PASSWORD: benchmark
+        run: ./gradlew :app:clean :app:assembleRelease --stacktrace
+      - name: Retain release R8 mapping
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release-mapping-${{ needs.build.outputs.version }}
+          path: app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: error
+      - name: Verify APK and record its source identity
+        env:
+          TAG: v${{ needs.build.outputs.version }}
+        run: |
+          python3 scripts/android-release.py --tag "$TAG" \
+            --apk app/build/outputs/apk/release/app-release.apk \
+            --build-tools "$ANDROID_HOME/build-tools/34.0.0" \
+            --certificate-sha256 "$RUNNER_TEMP/cert"
+      - name: Remove temporary keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.keystore"
