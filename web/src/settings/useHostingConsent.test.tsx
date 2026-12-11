@@ -9,6 +9,22 @@ function library() {
   return {getPreference: vi.fn(async () => on), setPreference: vi.fn(async (_key: string, value: boolean) => { on = value })} as unknown as Replica
 }
 describe('account upload consent', () => {
+  it('only enables changes after opening and reading the active account', async () => {
+    const storage = library(), report = vi.fn()
+    let answer!: (value: boolean) => void
+    vi.spyOn(storage, 'getPreference').mockImplementation(() => new Promise(resolve => { answer = resolve }) as never)
+    const {result, rerender} = renderHook((current: Replica | null) => useHostingConsent(current, report),
+      {initialProps: null as Replica | null})
+    expect(result.current[2]).toBe(false)
+    rerender(storage)
+    expect(result.current[2]).toBe(false)
+    await act(async () => answer(true))
+    expect(result.current[2]).toBe(true)
+    expect(result.current[0]).toBe(true)
+    rerender(null)
+    expect(result.current[2]).toBe(false)
+    expect(result.current[0]).toBe(false)
+  })
   it('starts each account off and restores only that account choice', async () => {
     localStorage.setItem('quire-ui:keep-on-server', 'on')
     const a = library(), b = library(), report = vi.fn()

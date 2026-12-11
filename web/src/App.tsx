@@ -265,7 +265,7 @@ function Workspace({
     report,
     syncEnabled,
   )
-  const [keepNew, setKeepNew] = useHostingConsent(replica, report)
+  const [keepNew, setKeepNew, consentReady] = useHostingConsent(replica, report)
   const [reviewLocation, setReviewLocation] = useState<{book: string; locator: string}>()
   const [reviewDetailsFirst, setReviewDetailsFirst] = useState(true)
   const [reviewDetailsReady, setReviewDetailsReady] = useState(false)
@@ -488,6 +488,13 @@ function Workspace({
   useEffect(() => {
     const previous = previousRoute.current
     previousRoute.current = route
+    if (previous.view === 'book' && previous.id && route.view === 'library') {
+      const row = main.current?.querySelector<HTMLButtonElement>(`[data-book-key="${CSS.escape(previous.id)}"]`)
+      if (row) {
+        row.focus()
+        return
+      }
+    }
     if (
       (previous.view !== route.view || previous.id !== route.id) &&
       route.view !== 'read' &&
@@ -1369,7 +1376,7 @@ function Workspace({
                 }}
               />
               {hosting && (
-                <ServerBooks t={t} lang={lang} request={hosting} keep={keepNew} onKeepChange={(on) => void setKeepNew(on)} />
+                <ServerBooks t={t} lang={lang} request={hosting} consentReady={consentReady} keep={keepNew} onKeepChange={(on) => void setKeepNew(on)} />
               )}
             </>
           ),
@@ -1390,6 +1397,7 @@ function Workspace({
           </p>
         )}
         <Shelf
+          returnBook={previousRoute.current.view === 'book' ? previousRoute.current.id : undefined}
           replica={replica}
           prepare={async (b) => b.hosted_book_id && hosting ? fromLibrary(b) : download(b)}
           ready={!!replica && account.status !== 'loading'}

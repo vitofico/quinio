@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { crc32, deflateSync } from 'node:zlib'
 import { strToU8, zipSync } from 'fflate'
 
@@ -17,8 +17,7 @@ const bookCount = 1500
 const passageCount = 5000
 const budgets = { coldShelfMs: 1500, shelfSearchMs: 500, passageSearchMs: 900, scrollP95Ms: 55, firstChapterMs: 3500, epubHeapDeltaMiB: 150 }
 
-test('cold shelf, long-shelf scrolling and search on a 1,500-book, 5,000-passage replica', async ({ page: seed, context, browserName }) => {
-  test.skip(browserName !== 'chromium', 'Desktop Chromium provides the reference timing environment.')
+async function seedShelf(seed: Page, bookCount: number, passageCount: number) {
   await seed.goto('/quire/')
   await expect(seed.getByRole('button', { name: 'Import EPUB' })).toBeEnabled()
   await seed.evaluate(async ({ bookCount, passageCount }) => {
@@ -53,7 +52,55 @@ test('cold shelf, long-shelf scrolling and search on a 1,500-book, 5,000-passage
     await completed
     db.close()
   }, { bookCount, passageCount })
+}
 
+test('a 10,000-book shelf reaches every page and returns keyboard focus to the selected book', async ({page: seed, context, browserName}) => {
+  test.skip(browserName !== 'chromium', 'Chromium provides the reference scale environment.')
+  await seedShelf(seed, 10000, 0)
+  const page = await context.newPage()
+  await seed.close()
+  await page.setViewportSize({width: 390, height: 844})
+  await page.goto('/quire/')
+  const entries = page.locator('.book-entry')
+  const pages = page.getByRole('combobox', {name: 'Library pages'}).first()
+  await expect(entries).toHaveCount(250)
+  await expect(pages.locator('option')).toHaveCount(40)
+  await page.getByRole('button', {name: 'Next page'}).first().press('Enter')
+  await expect(entries.first()).toBeFocused()
+  await expect(pages).toHaveValue('250')
+  await pages.focus()
+  // macOS opens a system popup with the arrow keys. Exercise the same
+  // sequence of committed changes there without relying on native menus.
+  for (const [key, offset] of [['ArrowDown', '500'], ['ArrowDown', '750'], ['ArrowUp', '500']]) {
+    if (process.platform === 'darwin') await pages.selectOption(offset)
+    else await page.keyboard.press(key)
+    await expect(pages).toHaveValue(offset)
+    await expect(pages).toBeFocused()
+  }
+  await pages.selectOption('9750')
+  await expect(pages).toBeFocused()
+  await expect(page.getByRole('button', {name: 'Next page'}).first()).toBeDisabled()
+  const key = await entries.last().getAttribute('data-book-key')
+  await entries.last().press('Enter')
+  await expect(page).toHaveURL(/#\/book\//)
+  await page.goBack()
+  await expect(pages).toHaveValue('9750')
+  await expect(entries.last()).toHaveAttribute('data-book-key', key!)
+  await expect(entries.last()).toBeFocused()
+  const search = page.getByRole('searchbox', {name: 'Search books'})
+  await search.fill('Bench volume 0000')
+  await expect(entries).toHaveCount(1)
+  await expect(entries.first()).toContainText('Bench volume 0000')
+  await search.clear()
+  await expect(pages).toHaveValue('0')
+  await page.getByRole('navigation', {name: 'Library pages'}).first().getByRole('button', {name: 'Show all'}).click()
+  await expect(entries).toHaveCount(10000, {timeout: 20000})
+  expect(await entries.evaluateAll(nodes => new Set(nodes.map(n => n.getAttribute('data-book-key'))).size)).toBe(10000)
+})
+
+test('cold shelf, long-shelf scrolling and search on a 1,500-book, 5,000-passage replica', async ({ page: seed, context, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Desktop Chromium provides the reference timing environment.')
+  await seedShelf(seed, bookCount, passageCount)
   const page = await context.newPage()
   await seed.close()
   const cdp = await context.newCDPSession(page)

@@ -26,5 +26,8 @@ export function useHostingConsent(storage: Replica | null, report: (message: str
       report('Quinio could not save the upload setting. Automatic uploads are off.')
     }
   }
-  return [Boolean(on), change] as const
+  // The account can be known before IndexedDB opens. Enabling the switch
+  // then would discard an early click or show the wrong saved value.
+  const ready = storage !== null && saved?.storage === storage
+  return [Boolean(on), change, ready] as const
 }

@@ -707,6 +707,10 @@ a.account-chip:hover {
 .settings {
   max-width: 46rem;
 }
+.settings dd {
+  margin-inline-start: 1rem;
+  overflow-wrap: anywhere;
+}
 .settings-index ul {
   display: flex;
   flex-wrap: wrap;

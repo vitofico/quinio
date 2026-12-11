@@ -265,10 +265,19 @@ export class Conversions {
   async checkPage(id: string, page: number, checked: boolean) {
     const item = this.find(id)
     if (!item || !item.pages?.some(p => p.page === page)) return
-    const pages = new Set(item.checkedPages ?? [])
-    if (checked) pages.add(page)
-    else pages.delete(page)
-    await this.update(id, { checkedPages: [...pages] })
+    // Review edits are independent of which tab drives the conversion.
+    // Apply just the requested toggle to the latest durable list.
+    await this.writeLocked(async () => {
+      const saved = await this.read()
+      const review = saved.find(row => row.id === id && row.stage === 'review')
+      if (!review?.pages?.some(p => p.page === page)) throw new Error('Review unavailable')
+      const pages = new Set(review.checkedPages)
+      if (checked) pages.add(page)
+      else pages.delete(page)
+      review.checkedPages = [...pages]
+      await this.deps.store.setPreference(storeKey, saved)
+      this.items = this.items.map(row => row.id === id ? { ...row, checkedPages: review.checkedPages } : row)
+    })
   }
 
   /**
@@ -315,18 +324,25 @@ export class Conversions {
 
   /** This tab's view: its own conversions as it has them, the others as saved. */
   private merge(saved: Conversion[]) {
+    const reviews = new Map(saved.filter(row => row.stage === 'review').map(row => [row.id, row.checkedPages]))
     const theirs = new Map(saved.filter((item) => !this.owned.has(item.id)).map((item) => [item.id, item]))
     const kept = this.items.flatMap((item) => this.owned.has(item.id) || item.stage === 'confirm' ? [item]
       : theirs.has(item.id) ? [theirs.get(item.id)!] : [])
+    // A background acknowledgement by the owner must retain other tabs' checks.
     return [...kept, ...[...theirs.values()].filter((item) => !kept.some((other) => other.id === item.id))]
+      .map(row => row.stage === 'review' && reviews.has(row.id)
+        ? { ...row, checkedPages: reviews.get(row.id) } : row)
   }
 
   /** Writes this tab's conversions over a fresh read, so another tab's are kept. */
   private async save() {
-    const write = async () => {
+    await this.writeLocked(async () => {
       this.items = this.merge(await this.read())
       await this.deps.store.setPreference(storeKey, this.items.filter((item) => item.stage !== 'confirm'))
-    }
+    })
+  }
+
+  private async writeLocked(write: () => Promise<void>) {
     const { locks, name } = this.deps
     await (locks && name ? locks.request(name, write) : write())
     this.deps.channel?.postMessage('saved')

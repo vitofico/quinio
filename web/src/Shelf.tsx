@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { type Replica, type ReplicaSnapshot, type ShelfBook, type Progress } from './data'
 import { ReadingLists, EditionComparison } from './ReadingLists'
 import { Icon } from './icons'
@@ -101,6 +101,7 @@ type ShelfSortOrder = typeof shelfSortOrders[number]
 type ShelfView = 'cover' | 'list'
 
 type Props = {
+  returnBook?: string
   replica?: Replica | null
   prepare?: (book: ShelfBook) => Promise<void>
   ready: boolean
@@ -124,12 +125,20 @@ type Props = {
   conversions?: ReactNode
 }
 export function Shelf({
-  ready, local, data, replica, prepare, filter, onFilterChange, sort, onSortChange, view, onViewChange,
+  ready, local, data, returnBook, replica, prepare, filter, onFilterChange, sort, onSortChange, view, onViewChange,
   loadCover, t, choose, details, read, pdf, conversions,
 }: Props) {
   const importLabel = t(pdf ? 'Import EPUB or PDF' : 'Import EPUB')
   const [search, setSearch] = useState('')
   const compact = view === 'list'
+  const grid = useRef<HTMLDivElement>(null)
+  const [windowStart, setWindowStart] = useState<{key?: string; all?: boolean}>({key: returnBook})
+  const focusFirst = useRef(false)
+  useEffect(() => {
+    if (!focusFirst.current) return
+    focusFirst.current = false
+    grid.current?.querySelector<HTMLButtonElement>('.book-entry')?.focus()
+  }, [windowStart])
   const rows = useMemo(
     () => {
       const lookup = indexProgress(data.progress)
@@ -179,6 +188,30 @@ export function Shelf({
               )
             : 0) || a.book.title.localeCompare(b.book.title),
     )
+  // Keep the entire match set available to search and bulk actions. For
+  // large collections, mount covers and their listeners only for this page.
+  const paged = matches.length > 1500 && !windowStart.all
+  const pageSize = 250
+  const anchor = paged && windowStart.key ? matches.findIndex(row => row.book.key === windowStart.key) : 0
+  const start = Math.floor(Math.max(0, anchor) / pageSize) * pageSize
+  const visible = paged ? matches.slice(start, start + pageSize) : matches
+  function goTo(offset: number) {
+    focusFirst.current = true
+    setWindowStart({key: matches[offset].book.key})
+  }
+  const pager = paged && (
+    <nav className="actions" aria-label={t('shelf.pages')}>
+      <button disabled={!start} onClick={() => goTo(start - pageSize)}>{t('Previous page')}</button>
+      <select aria-label={t('shelf.pages')} value={start} onChange={event => setWindowStart({key: matches[Number(event.target.value)].book.key})}>
+        {Array.from({length: Math.ceil(matches.length / pageSize)}, (_, index) => {
+          const offset = index * pageSize
+          return <option key={offset} value={offset}>{offset + 1}–{Math.min(offset + pageSize, matches.length)} / {matches.length}</option>
+        })}
+      </select>
+      <button disabled={start + pageSize >= matches.length} onClick={() => goTo(start + pageSize)}>{t('Next page')}</button>
+      <button onClick={() => { focusFirst.current = true; setWindowStart({all: true}) }}>{t('Show all')}</button>
+    </nav>
+  )
   return (
     <>
       <div className="heading library-heading">
@@ -203,8 +236,9 @@ export function Shelf({
       {conversions}
       {replica && ready && rows.length > 0 && (
         <ReadingLists {...{ replica, prepare, t, details, read, matches, rows, filter, search, sort }}
-          selected={collection} select={setCollection}
+          selected={collection} select={(items) => { setWindowStart({}); setCollection(items) }}
           restore={(value) => {
+            setWindowStart({})
             setSearch(value.search)
             onFilterChange(value.filter)
             onSortChange(value.sort)
@@ -268,14 +302,14 @@ export function Shelf({
                 aria-label={t('Search books')}
                 placeholder={t('Search books')}
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(e) => { setWindowStart({}); setSearch(e.target.value) }}
               />
             </label>
             <select
               className="quiet"
               aria-label={t('Sort by')}
               value={sort}
-              onChange={(e) => onSortChange(e.target.value as ShelfSortOrder)}
+              onChange={(e) => { setWindowStart({}); onSortChange(e.target.value as ShelfSortOrder) }}
             >
               {shelfSortOrders.map((s) => (
                 <option key={s} value={s}>
@@ -304,18 +338,20 @@ export function Shelf({
           </div>
           <div className="chips" role="group" aria-label={t('Show')}>
             {search.trim() && (filter !== 'All books' || collection) && (
-              <button onClick={() => { setCollection(undefined); onFilterChange('All books') }}>{t('shelf.all')}</button>
+              <button onClick={() => { setWindowStart({}); setCollection(undefined); onFilterChange('All books') }}>{t('shelf.all')}</button>
             )}
             {shelfFilters.map((s) => (
-              <button key={s} className="chip" aria-pressed={filter === s} onClick={() => onFilterChange(s)}>
+              <button key={s} className="chip" aria-pressed={filter === s} onClick={() => { setWindowStart({}); onFilterChange(s) }}>
                 {t(s === 'Unread' ? 'shelf.unread' : s)}
               </button>
             ))}
           </div>
-          <div className={'library-grid' + (compact ? ' compact' : '')}>
-            {matches.map(({ book, own, p }) => (
+          {pager}
+          <div ref={grid} className={'library-grid' + (compact ? ' compact' : '')}>
+            {visible.map(({ book, own, p }) => (
               <button
                 className="book-entry"
+                data-book-key={book.key}
                 key={book.key}
                 onClick={() => details(book.key)}
               >
@@ -333,6 +369,7 @@ export function Shelf({
               </button>
             ))}
           </div>
+          {pager}
           {!matches.length && <p className="muted">{t('No matching books')}</p>}
         </>
       )}

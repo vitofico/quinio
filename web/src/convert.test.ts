@@ -172,6 +172,19 @@ describe('conversions', () => {
     expect(server.jobs.get('job-1')!.state).toBe('acknowledged')
   })
 
+  it('keeps the saved checklist after a failed edit and allows retry', async () => {
+    const store = memoryStore([{ id: 'one', name: 'PDF', bytes: 1, stage: 'review', book: 'book',
+      pages: [{page: 1, label: null}, {page: 2, label: null}], checkedPages: [1] }])
+    const {queue} = make(fakeServer(), store)
+    await queue.loaded
+    store.setPreference.mockRejectedValueOnce(new Error('disk full'))
+    await expect(queue.checkPage('one', 2, true)).rejects.toThrow('disk full')
+    expect(queue.items[0].checkedPages).toEqual([1])
+    expect(store.saved()[0].checkedPages).toEqual([1])
+    await queue.checkPage('one', 2, true)
+    expect(store.saved()[0].checkedPages).toEqual([1, 2])
+  })
+
   it('acknowledges only after the import, and a retry downloads the same result again', async () => {
     const server = fakeServer()
     const { queue, importEpub } = await started(server)
@@ -707,6 +720,19 @@ describe('several tabs', () => {
       : {}).queue
     return { server, store, tab }
   }
+
+  it('merges concurrent review edits before either tab receives a notification', async () => {
+    const store = memoryStore([{ id: 'one', name: 'PDF', bytes: 1, stage: 'review', book: 'book',
+      pages: [{page: 1, label: null}, {page: 2, label: null}], checkedPages: [] }])
+    const options = { name: 'review-concurrent', locks: navigator.locks }
+    const a = make(fakeServer(), store, options).queue
+    const b = make(fakeServer(), store, options).queue
+    await Promise.all([a.loaded, b.loaded])
+    await Promise.all([a.checkPage('one', 1, true), b.checkPage('one', 2, true)])
+    expect(store.saved()[0].checkedPages?.sort()).toEqual([1, 2])
+    await a.checkPage('one', 1, false)
+    expect(store.saved()[0].checkedPages).toEqual([2])
+  })
 
   it('one tab drives a conversion; another shows it, keeps its own, and takes over when the first closes', async () => {
     const { server, store, tab } = tabs(true)

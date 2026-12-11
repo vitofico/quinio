@@ -1,5 +1,7 @@
 /** Stable keys keep translations independent of English copy changes. */
 export const messages: Record<string, [string, string, string, string, string]> = {
+  'review.saveFailed': ["Could not save your checklist. Try again.", "No se pudo guardar la lista. Inténtalo de nuevo.", "Impossibile salvare la lista. Riprova.", "Impossible d’enregistrer la liste. Réessayez.", "Die Prüfliste konnte nicht gespeichert werden. Versuche es erneut."],
+  'shelf.pages': ["Library pages", "Páginas de la biblioteca", "Pagine della biblioteca", "Pages de la bibliothèque", "Bibliotheksseiten"],
   'shelf.unread': ["Unread", "Sin leer", "Da leggere", "Non lus", "Ungelesen"],
   'shelf.all': ["Search all books", "Buscar en todos los libros", "Cerca in tutti i libri", "Rechercher dans tous les livres", "Alle Bücher durchsuchen"],
   'shelf.lists': ["Reading lists", "Listas de lectura", "Liste di lettura", "Listes de lecture", "Leselisten"],

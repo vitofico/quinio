@@ -246,7 +246,7 @@ export function ConversionList({ items: all, queue, limits, pick, t, onReviewOpe
                 {item.problem && inFlight(item) && item.stage !== 'waiting' && <p className="hint">{problemText(item, t)}</p>}
                 {item.detail && <p className="hint conversion-detail">{item.detail}</p>}
                 {item.stage === 'review' && <PdfConversionReview item={item} t={t}
-                  onCheck={(page, checked) => { void queue.checkPage(item.id, page, checked) }}
+                  onCheck={(page, checked) => queue.checkPage(item.id, page, checked)}
                   onOpen={onReviewOpen} />}
                 <div className="actions">
                   {item.stage === 'confirm' && !item.tooLarge && (
