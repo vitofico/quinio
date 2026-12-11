@@ -168,13 +168,17 @@ test('interactive outlines, shell text and reader palettes meet contrast thresho
     const styles = getComputedStyle(document.documentElement)
     const token = (name: string) => styles.getPropertyValue(`--${name}`).trim()
     return { theme, paper: token('paper'), card: token('card'), ink: token('ink'),
-      accent: token('accent'), muted: token('muted'), line: token('control-line') }
+      accent: token('accent'), muted: token('muted'), line: token('control-line'),
+      secondary: token('secondary-accent'), onAccent: token('on-accent'),
+      accentContainer: token('accent-container'), onAccentContainer: token('on-accent-container') }
   }), Object.values(themeFamilies).flatMap(({ light, dark }) => [light, dark]))
-  for (const { theme, paper, card, ink, muted, accent, line } of shellColors) {
+  for (const { theme, paper, card, ink, muted, accent, line, secondary, onAccent, accentContainer, onAccentContainer } of shellColors) {
     for (const bg of [paper, card]) {
-      for (const fg of [ink, muted, accent]) expect(contrast({ fg, bg }), theme).toBeGreaterThanOrEqual(4.5)
+      for (const fg of [ink, muted, accent, secondary]) expect(contrast({ fg, bg }), theme).toBeGreaterThanOrEqual(4.5)
       expect(contrast({ fg: line, bg }), theme).toBeGreaterThanOrEqual(3)
     }
+    expect(contrast({ fg: onAccent, bg: accent }), theme).toBeGreaterThanOrEqual(3)
+    expect(contrast({ fg: onAccentContainer, bg: accentContainer }), theme).toBeGreaterThanOrEqual(4.5)
   }
 
   await page.locator('input[type=file]').setInputFiles(fixture())
