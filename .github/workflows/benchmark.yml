@@ -4,6 +4,10 @@ on:
     branches: [bench/android-ci-20261211]
 permissions:
   contents: read
+# Retain downloaded dependencies, but force every Gradle task to execute
+# on the clean hosted workspace, including R8 and all test tasks.
+env:
+  GRADLE_OPTS: -Dorg.gradle.caching=false
 jobs:
   plan:
     runs-on: ubuntu-latest
