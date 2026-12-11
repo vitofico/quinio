@@ -133,10 +133,10 @@ adds no waiting time.
 
 - **From this device.** Tap **+** in the library, or open an EPUB shared from
   another app. No server is needed.
-- **From an OPDS catalog.** Browse, search, filter and download from an OPDS
-  1.x feed, such as [calibre-web] or [Kavita]. Save several catalogs under
-  **Settings → Catalogs** and switch between them while browsing; signed in
-  to a Quinio account, the list follows you to your other devices. A catalog
+- **From an OPDS catalog.** Browse and download plain EPUBs from OPDS 1.x
+  (Atom) and OPDS 2 (JSON) feeds. Search and filtering depend on the catalog.
+  Save several catalogs under **Settings → Catalogs** and switch between them
+  while browsing. When you sign in, your list follows you to other devices. A catalog
   connected on its own, without Quinio Server, keeps your reading place on
   the device only, with no sync or AI.
 - **From a free catalog.** **Open catalogs** adds a free, legal catalog of

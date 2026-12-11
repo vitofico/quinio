@@ -60,7 +60,7 @@ cp local.properties.template local.properties
 :core:model    Domain types
 :data:ai       quinio-server AI and book details client
 :data:local    Room DB, DAOs, sync outbox
-:data:opds     OPDS 1.x catalog client
+:data:opds     OPDS 1.x (Atom) and OPDS 2 (JSON) catalog client
 :data:sync     quinio-server REST client + WorkManager job
 :data:library  quinio-server library mirror, stats and PDF conversion client
 :reader        Readium navigator integration

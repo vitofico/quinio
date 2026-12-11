@@ -47,4 +47,25 @@ class CatalogCheckTest {
         val result = check.feed(AccountCredentials.OpdsOnly("https://catalog.invalid/opds"))
         assertThat(result).isEqualTo(CatalogCheck.Result.Failed(uiText(R.string.onboarding_we_couldn_t_resolve_that_hostname_check)))
     }
+
+    @Test fun `a JSON only catalog can be saved with navigation or a plain EPUB`() {
+        for (entry in listOf(
+            """"navigation":[{"title":"Newest","href":"new"}]""",
+            """"publications":[{"metadata":{"title":"Book"},"links":[{"rel":"http://opds-spec.org/acquisition","type":"application/epub+zip","href":"book.epub"}]}]""",
+        )) {
+            server.enqueue(MockResponse().setHeader("Content-Type", "application/opds+json")
+                .setBody("""{"metadata":{"title":"Books"},$entry}"""))
+            assertThat(check.feed(AccountCredentials.OpdsOnly(server.url("/json/").toString())))
+                .isInstanceOf(CatalogCheck.Result.Found::class.java)
+        }
+    }
+
+    @Test fun `a JSON catalog with only loan offers is not described as an EPUB catalog`() {
+        server.enqueue(MockResponse().setHeader("Content-Type", "application/opds+json").setBody("""
+            {"metadata":{"title":"Loans"},"publications":[{"metadata":{"title":"Loan"},"links":[
+              {"rel":"http://opds-spec.org/acquisition/borrow","type":"application/epub+zip","href":"loan.epub"}]}]}
+        """.trimIndent()))
+        assertThat(check.feed(AccountCredentials.OpdsOnly(server.url("/json/").toString())))
+            .isInstanceOf(CatalogCheck.Result.Failed::class.java)
+    }
 }

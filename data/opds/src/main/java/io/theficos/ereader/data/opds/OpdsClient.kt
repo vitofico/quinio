@@ -34,7 +34,9 @@ class OpdsClient(
             return@withContext gutenbergFallback.feed(url)
                 ?: throw IllegalArgumentException("Invalid Gutenberg snapshot query")
         }
-        val response = okHttp.newCall(Request.Builder().url(url).get().build()).execute()
+        val response = okHttp.newCall(Request.Builder().url(url)
+            .header("Accept", OPDS_ACCEPT)
+            .get().build()).execute()
         response.use {
             if (!it.isSuccessful) {
                 val failure = OpdsHttpException(it.code, "OPDS fetch ${it.code} for ${redactUrl(absoluteUrl)}")
@@ -50,6 +52,19 @@ class OpdsClient(
             }
             val bytes = it.body!!.bytes()
             val responseUrl = it.request.url.toString()
+            val mediaType = it.header("Content-Type").orEmpty().substringBefore(';').trim().lowercase()
+            if (mediaType in setOf("application/opds+json", "application/opds-publication+json", "application/json") ||
+                looksLikeJsonObject(bytes)
+            ) {
+                val jsonFeed = parseOpds2(bytes, it.request.url)
+                return@withContext jsonFeed.copy(
+                    publications = dedupeByDownloadHref(jsonFeed.publications.map { book ->
+                        book.copy(webUrl = book.webUrl ?: deriveCalibreWebDetailUrl(book.epubDownloadHref),
+                            calibreBookId = extractCalibreBookId(book.epubDownloadHref))
+                    }),
+                    latestHref = jsonFeed.latestHref ?: jsonFeed.navigation.firstOrNull { link -> isLatestByAddress(link.href) }?.href,
+                )
+            }
             val baseUrl = AbsoluteUrl(responseUrl)
                 ?: error("Not an absolute URL: ${redactUrl(responseUrl)}")
             val parsed = OPDS1Parser.parse(bytes, baseUrl)
@@ -419,9 +434,15 @@ class OpdsClient(
 
     private fun applyTemplate(template: String, query: String): String {
         val encoded = URLEncoder.encode(query, "UTF-8")
-        // OpenSearch optional parameters use a trailing "?" — clear them; substitute searchTerms.
-        return OPTIONAL_PARAM.replace(template) { "" }
+        val uriEncoded = encoded.replace("+", "%20")
+        val expanded = QUERY_TEMPLATE.replace(template) { match ->
+            val field = match.groupValues[2].split(',').firstOrNull { it == "query" || it == "searchTerms" }
+            if (field == null) "" else "${match.groupValues[1]}$field=$uriEncoded"
+        }.replace("{query}", uriEncoded)
             .replace("{searchTerms}", encoded)
+            .replace("{searchTerms?}", encoded)
+        // Clear optional OpenSearch variables after preserving optional searchTerms.
+        return OPTIONAL_PARAM.replace(expanded, "")
     }
 
     private fun absolutize(base: String, href: String): String {
@@ -434,6 +455,7 @@ class OpdsClient(
     private companion object {
         private const val OPDS_NAMESPACE = "http://opds-spec.org/2010/catalog"
         private const val XML_NAMESPACE = "http://www.w3.org/XML/1998/namespace"
+        private val QUERY_TEMPLATE = Regex("""\{([?&])([^}]+)\}""")
         private val OPTIONAL_PARAM = Regex("""\{[^{}]+\?\}""")
         private val HTML_TAG = Regex("""<[^>]+>""")
         private val WHITESPACE_RUN = Regex("""\s+""")

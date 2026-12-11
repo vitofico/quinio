@@ -765,3 +765,21 @@ and `discussion`, under the existing `ai_enabled` master switch. Older preferenc
 rows inherit the historical broad opt-in. Omitting `permissions` in a preference
 update preserves the reader's saved choices. Revocation is rechecked before
 queued model work starts; it cannot retract work already sent to a provider.
+
+To reproduce the bounded process-coordination measurement without PostgreSQL,
+Docker, network traffic or a provider, run from the repository root:
+
+```sh
+PYTHONPATH=server server/.venv/bin/python server/scripts/probe_ai_processes.py --output /tmp/quinio-ai-process-probe.json
+```
+
+The probe runs the production insight-generation, daily-admission and refund
+methods, replacing identity/cache/audit storage with an explicitly synthetic
+file ledger. Four concurrent identical requests in one process make one fake
+provider call and one daily reservation. Two processes make two calls and two
+reservations for one saved result. A handled provider exception refunds its
+reservation. Terminating a process after reservation leaves that charge behind;
+a successful retry takes a second reservation. The ledger models cache
+uniqueness; it does not validate PostgreSQL transactions or constraints. Profile
+refresh, monthly accounting, transport, aliases and provider-side cancellation
+remain outside this measurement. Keep the documented single-process default.

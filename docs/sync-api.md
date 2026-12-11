@@ -143,6 +143,10 @@ the operator migrates. Plan cutover within the two-minor-release window.
 | `POST` | `/sync/v1/documents/alias` | yes | Reconcile a hash-keyed record with a newly-known metadata-id (planned) |
 | `POST` | `/sync/v1/bookmarks` | yes | Push bookmark create/delete (planned) |
 | `GET` | `/sync/v1/bookmarks` | yes | Pull bookmark deltas (planned) |
+| `GET`, `PUT` | `/library/v1/pause/{content_hash}` | yes | Read or change one opt-in pause bookmark |
+| `GET`, `PUT` | `/library/v1/assistant-access` | yes | Review or change the reader's assistant sharing preferences |
+| `GET`, `PUT`, `DELETE` | `/library/v1/reading-activity` | yes | Page through, upload or clear recorded reading activity |
+| `POST` | `/library/v1/reading-activity/remove` | yes | Forget selected sessions |
 | `POST` | `/library/v1/sync` | yes | Push-model bulk upsert + tombstone batch (Phase 0; wire field `identity_hash`) |
 | `PUT` | `/library/v1/items` | yes | Upsert one library item (mode-gated on `QUINIO_SERVER_PROGRESS_ENABLED`) |
 | `GET` | `/library/v1/items` | yes | List items, optional `since=<ISO>` cursor with tombstones |
@@ -267,6 +271,25 @@ Response:
 already has an equal or newer timestamp. `server_client_updated_at` reflects
 the stored progress timestamp.
 
+### Reading activity and sharing preferences
+
+For a conditional activity read, pass `changes=true` and optionally
+`known_revision`. An unchanged first page has `unchanged=true`. Keep local
+sessions and still upload unsent changes. Otherwise apply `cleared_before`
+and first-page `removed` IDs, follow `next` with `after` until exhausted,
+then store the first page's revision. To forget selected sessions, post
+`{"ids":["session-id"]}` to the removal endpoint. Removed IDs cannot be
+restored by an offline replay.
+
+Pause sharing is per edition. Read the current `revision` and send it as
+`expected_revision` together with `bookmark` containing `locator`, `note` and
+`passage`. A null bookmark records a deletion. A stale write returns
+`409 pause_conflict` with the current state so the client can offer a choice.
+
+The assistant access endpoint returns `grants` and `reviewed`. PUT accepts
+the three boolean fields `library`, `excerpts` and `comments` directly.
+Preferences apply across the reader's connected assistants.
+
 ### `GET /sync/v1/progress`
 
 Pull the authenticated user's full progress snapshot. `since` remains a
@@ -274,6 +297,14 @@ required ISO 8601 parameter for existing clients, but does not filter rows.
 An offline device may upload progress whose client timestamp predates a
 previous pull, and an in-flight write may commit after that pull's SELECT.
 Returning the snapshot ensures the next pull can see both kinds of update.
+
+Clients can opt into incremental pulls by adding `cursor=start` to the initial
+request. Save the returned `next_cursor` for that account only after applying
+all rows locally. Send that value as `cursor` on the next pull and continue
+supplying `since`. The server orders changes by revision independently of
+device time. On `409 progress_cursor_reset_required`, request a fresh snapshot
+with `cursor=start`. If an older server omits `next_cursor`, keep using full
+snapshots.
 
 ```http
 GET /sync/v1/progress?since=2026-05-07T09:14:32Z
@@ -947,7 +978,7 @@ The server then:
   other than `identity` (`502 catalog_compressed`). The body is relayed as
   the raw bytes received, never decoded, so the caps below count what
   crosses the wire.
-- reads feeds and covers (Atom, XML, OpenSearch, AVIF, WebP, PNG, JPEG, GIF)
+- reads feeds and covers (Atom, OPDS 2 JSON, XML, OpenSearch, AVIF, WebP, PNG, JPEG, GIF)
   whole, up to 5 MB, and treats anything else as a download, up to 200 MB.
   The caps count the bytes received, whatever `Content-Length` says. A
   download the catalog frames by `Content-Length` is streamed as it arrives,
