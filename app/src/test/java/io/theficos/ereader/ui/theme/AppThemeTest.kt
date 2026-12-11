@@ -73,6 +73,7 @@ class AppThemeTest {
                 listOf(
                     "onSurface" to (colors.onSurface to surface),
                     "onSurfaceVariant" to (colors.onSurfaceVariant to surface),
+                    "section label" to (colors.secondary to surface),
                 )
             } + surfaces.map { "primary as text" to (colors.primary to it) }
 
@@ -88,7 +89,7 @@ class AppThemeTest {
         Palette.entries.forEach { palette ->
             val colors = palette.colors
             val strongestInk = colors.primary.copy(alpha = CURVES_BACKGROUND_ALPHA).compositeOver(colors.background)
-            listOf(colors.onBackground, colors.onSurfaceVariant, colors.primary).forEach { text ->
+            listOf(colors.onBackground, colors.onSurfaceVariant, colors.primary, colors.secondary).forEach { text ->
                 assertWithMessage("$palette text over artwork").that(contrastRatio(text, strongestInk)).isAtLeast(4.5)
             }
         }

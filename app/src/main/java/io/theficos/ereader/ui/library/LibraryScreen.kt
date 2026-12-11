@@ -479,8 +479,8 @@ fun LibraryScreen(
                         if (row.finishedAt != null) {
                             Surface(
                                 shape = CircleShape,
-                                color = MaterialTheme.colorScheme.tertiaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
                                     .padding(6.dp)
