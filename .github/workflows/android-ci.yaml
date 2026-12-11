@@ -188,6 +188,9 @@ jobs:
           GRADLE_BUILD_ACTION_CACHE_KEY_JOB: build
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          # The optimized build determines elapsed time. Save its cache without
+          # starting another Gradle daemon solely to prune stale entries.
+          cache-cleanup: ${{ matrix.task == 'release' && 'never' || 'on-success' }}
       - name: Assemble debug APKs
         if: matrix.task == 'debug'
         run: ./gradlew :app:clean assembleDebug --stacktrace
@@ -338,13 +341,14 @@ jobs:
     needs: [plan, guards, verify]
     if: "!cancelled()"
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     permissions:
       contents: write
       actions: write
-    outputs:
-      version: ${{ needs.plan.outputs.version }}
-      released: ${{ steps.push.outputs.released }}
+    concurrency:
+      # Serialize main signing with manual repairs for the same version.
+      group: quinio-release-${{ github.ref == 'refs/heads/main' && format('v{0}', needs.plan.outputs.version) || github.run_id }}
+      cancel-in-progress: false
     steps:
       - name: Confirm all checks completed
         env:
@@ -421,69 +425,54 @@ jobs:
           gh workflow run android-ci.yaml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"
           echo "::notice::main moved on while this run built it, so this run released nothing and started a fresh android-ci run to build and release the new tip."
 
-  # Sign exactly the bytes from the checked commit. The manual recovery
-  # workflow remains available if a runner fails after the atomic push.
-  release:
-    needs: [plan, verify, build]
-    if: github.ref == 'refs/heads/main' && needs.build.outputs.released == 'true'
-    runs-on: ubuntu-latest
-    # Same reasoning as the build job: cap the run well under GitHub's 6-hour
-    # maximum-execution ceiling so a hung Gradle task fails instead of idling.
-    timeout-minutes: 30
-    permissions:
-      contents: write
-    concurrency:
-      group: quinio-release-v${{ needs.build.outputs.version }}
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
-        with:
-          ref: v${{ needs.build.outputs.version }}
-          fetch-depth: 0
-          fetch-tags: true
       - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5
+        if: steps.push.outputs.released == 'true'
         with:
           distribution: temurin
           java-version: "21"
       - name: Check preinstalled Android SDK
+        if: steps.push.outputs.released == 'true'
         id: sdk
         run: |
           if [[ -x "$ANDROID_HOME/platform-tools/adb" && -f "$ANDROID_HOME/platforms/android-35/android.jar" && -x "$ANDROID_HOME/build-tools/34.0.0/apksigner" ]]; then
             echo 'ready=true' >> "$GITHUB_OUTPUT"
           fi
       - uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699 # v4
-        if: steps.sdk.outputs.ready != 'true'
+        if: steps.push.outputs.released == 'true' && steps.sdk.outputs.ready != 'true'
         with:
           packages: "platform-tools platforms;android-35 build-tools;34.0.0"
       - name: Verify tagged source
+        if: steps.push.outputs.released == 'true'
         env:
-          TAG: v${{ needs.build.outputs.version }}
+          TAG: v${{ needs.plan.outputs.version }}
           EXPECTED: ${{ needs.plan.outputs.commit }}
         run: |
           test "$(git rev-parse HEAD)" = "$EXPECTED"
+          test "$(git ls-remote --refs origin "refs/tags/$TAG" | cut -f1)" = "$EXPECTED"
           python3 scripts/android-release.py --tag "$TAG"
       - name: Reuse an existing immutable APK
+        if: steps.push.outputs.released == 'true'
         id: existing
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: v${{ needs.build.outputs.version }}
+          TAG: v${{ needs.plan.outputs.version }}
         run: |
           python3 scripts/publish-release.py --repo "$GITHUB_REPOSITORY" --tag "$TAG" \
             --fetch-existing app-release.apk --destination app/build/outputs/apk/release/app-release.apk >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: steps.existing.outputs.existing != 'true'
+        if: steps.push.outputs.released == 'true' && steps.existing.outputs.existing != 'true'
         with:
           name: unsigned-${{ needs.plan.outputs.commit }}
           path: ${{ runner.temp }}/candidate
       - name: Verify unsigned APK digest
-        if: steps.existing.outputs.existing != 'true'
+        if: steps.push.outputs.released == 'true' && steps.existing.outputs.existing != 'true'
         env:
           EXPECTED: ${{ needs.verify.outputs.digest }}
         run: |
           cd "$RUNNER_TEMP/candidate"
           printf '%s  app-release-unsigned.apk\n' "$EXPECTED" | sha256sum --strict -c -
       - name: Sign the checked APK
-        if: steps.existing.outputs.existing != 'true'
+        if: steps.push.outputs.released == 'true' && steps.existing.outputs.existing != 'true'
         env:
           KEYSTORE_B64: ${{ secrets.QUIRE_RELEASE_KEYSTORE_B64 }}
           STORE_PASSWORD: ${{ secrets.QUIRE_RELEASE_KEYSTORE_PASSWORD }}
@@ -504,17 +493,19 @@ jobs:
             --out app/build/outputs/apk/release/app-release.apk \
             "$RUNNER_TEMP/candidate/app-release-unsigned.apk"
       - name: Verify APK and record its source identity
+        if: steps.push.outputs.released == 'true'
         env:
-          TAG: v${{ needs.build.outputs.version }}
+          TAG: v${{ needs.plan.outputs.version }}
         run: |
           python3 scripts/android-release.py --tag "$TAG" \
             --apk app/build/outputs/apk/release/app-release.apk \
             --build-tools "$ANDROID_HOME/build-tools/34.0.0" \
             --certificate-sha256 scripts/release-certificate-sha256.txt
       - name: Publish missing immutable release assets
+        if: steps.push.outputs.released == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: v${{ needs.build.outputs.version }}
+          TAG: v${{ needs.plan.outputs.version }}
         run: |
           latest=$(python3 scripts/android-release.py --is-latest "$TAG")
           python3 scripts/publish-release.py --repo "$GITHUB_REPOSITORY" --tag "$TAG" --latest "$latest" \

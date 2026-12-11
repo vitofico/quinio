@@ -5,10 +5,11 @@ Push-driven. Pushes to `main` that touch Android-relevant paths
 files, or the workflow itself) trigger `android-ci.yaml`. The `plan`
 job bumps `VERSION_NAME` in `gradle.properties` to the next CalVer
 (`YYYY.MM.DD.<run>`) and `VERSION_CODE` to one above its current
-value, or to `yyMMdd*1000` on a new day. Each Gradle job recreates that exact bot commit and checks its SHA.
+value, or to `yyMMdd*1000` on a new day. Each Gradle job recreates
+that exact bot commit and checks its SHA.
 The debug and optimized release builds, unit tests and lint run in parallel.
 After all checks pass, `build` pushes the commit and tag atomically.
-The `release` job verifies the tag, commit and unsigned APK digest, signs
+It verifies the remote tag, commit and unsigned APK digest, signs
 the optimized APK with apksigner and verifies it before publication.
 
 Server-only PRs (everything under `server/**`) **do not cut a release**
