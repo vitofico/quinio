@@ -7,11 +7,18 @@ if [[ "$GITHUB_REF" == refs/heads/main ]]; then
   day=${timestamp%%T*}
   name="${day//-/.}.$GITHUB_RUN_NUMBER"
   code=$(python3 scripts/android-release.py --next-version-code "$day")
-  sed -i "s/^VERSION_NAME=.*/VERSION_NAME=$name/;s/^VERSION_CODE=.*/VERSION_CODE=$code/" gradle.properties
+  updated=$(mktemp)
+  sed "s/^VERSION_NAME=.*/VERSION_NAME=$name/;s/^VERSION_CODE=.*/VERSION_CODE=$code/" gradle.properties > "$updated"
+  cat "$updated" > gradle.properties
+  rm -f "$updated"
   git add gradle.properties
   export GIT_AUTHOR_DATE="$timestamp" GIT_COMMITTER_DATE="$timestamp"
   git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
     commit -m ":bookmark: chore: release v$name"
-  git tag "v$name"
+  # A retry after a successful atomic push may already see this tag.
+  # The source check below accepts only a tag pointing to this exact commit.
+  if ! git show-ref --verify --quiet "refs/tags/v$name"; then
+    git tag "v$name"
+  fi
   python3 scripts/android-release.py --tag "v$name"
 fi
