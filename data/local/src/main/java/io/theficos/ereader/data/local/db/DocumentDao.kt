@@ -103,18 +103,15 @@ interface DocumentDao {
         scope: String = "",
     ): Flow<List<DocumentEntity>>
 
-    @Query("""
-        DELETE FROM documents WHERE id = :id AND EXISTS (
-            SELECT 1 FROM progress p WHERE p.documentId = :id AND p.ownerScope = :owner
-            AND p.updatedAt = :resetAt AND p.locator = '' AND p.percent = 0
-            AND p.finishedAt IS NULL AND p.abandonedAt IS NULL
-            AND ((:localOnly AND :owner = '') OR p.syncedAt >= p.localUpdatedAt)
-        ) AND NOT EXISTS (SELECT 1 FROM progress other WHERE other.documentId = :id AND other.ownerScope != :owner)
-    """)
-    suspend fun deleteAfterReset(id: Long, owner: String, resetAt: Long, localOnly: Boolean): Int
-
+    /** All deletion paths share the ownership checks in this one atomic statement. */
     @Query("""
         DELETE FROM documents WHERE id = :id AND localPath = :path
+        AND (:resetAt IS NULL OR EXISTS (
+            SELECT 1 FROM progress r WHERE r.documentId = :id AND r.ownerScope = :scope
+            AND r.updatedAt = :resetAt AND r.locator = '' AND r.percent = 0
+            AND r.finishedAt IS NULL AND r.abandonedAt IS NULL
+            AND ((:localOnly AND :scope = '') OR r.syncedAt >= r.localUpdatedAt)
+        ))
         AND NOT EXISTS (SELECT 1 FROM progress p WHERE p.documentId = :id
             AND (p.ownerScope != :scope OR (p.localUpdatedAt > p.syncedAt AND :scope != '')))
         AND NOT EXISTS (SELECT 1 FROM highlights h WHERE h.contentHash = documents.contentHash
@@ -122,7 +119,10 @@ interface DocumentDao {
         AND NOT EXISTS (SELECT 1 FROM memory_bookmarks m WHERE m.contentHash = documents.contentHash AND m.accountKey != :memoryKey)
         AND NOT EXISTS (SELECT 1 FROM library_sync_state s WHERE s.contentHash = documents.contentHash AND s.ownerScope != :scope)
     """)
-    suspend fun deleteForOwner(id: Long, path: String, scope: String, memoryKey: String): Int
+    suspend fun deleteForOwner(
+        id: Long, path: String, scope: String, memoryKey: String,
+        resetAt: Long? = null, localOnly: Boolean = false,
+    ): Int
 
     @Query("DELETE FROM documents WHERE id = :id")
     suspend fun deleteById(id: Long): Int

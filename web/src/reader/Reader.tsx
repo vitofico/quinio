@@ -758,8 +758,8 @@ export default function Reader({
 
   async function storeNamed(rows: NamedBookmark[]) {
     setBusy(true)
-    try { await readerStorage.setBookmark('positions:' + bookId, rows); setBookmarks(rows) }
-    catch { setNotice(t('Could not save bookmark')) }
+    try { await readerStorage.setBookmark('positions:' + bookId, rows); setBookmarks(rows); return true }
+    catch { setNotice(t('Could not save bookmark')); return false }
     finally { setBusy(false) }
   }
   async function saveNamedBookmark() {
@@ -767,8 +767,8 @@ export default function Reader({
     const range = warm.current ?? viewportRange(active.doc)
     const base = baseLocator(active.doc)
     const exact = range ? await captureRange(active.doc, base, range, range.toString(), true) : undefined
-    await storeNamed([...bookmarks, {id: crypto.randomUUID(), name: bookmarkName.trim(), locator: JSON.stringify(exact ?? base)}])
-    setBookmarkName('')
+    const saved = await storeNamed([...bookmarks, {id: crypto.randomUUID(), name: bookmarkName.trim(), locator: JSON.stringify(exact ?? base)}])
+    if (saved) setBookmarkName('')
   }
   async function relinkPassage() {
     if (!relinking || !active || result < 0 || !onEditHighlight) return

@@ -62,16 +62,22 @@ class DocumentRepository(
         dao.findByDownloadUrl(url)?.toDomain()
 
     /** Delete only an unchanged local copy with no pending or other-reader state. */
-    suspend fun delete(document: Document): Boolean {
-        if (dao.deleteForOwner(document.id, document.localPath, removalScope(), memoryScope()) != 1) return false
-        runCatching { File(document.localPath).delete() }
-        document.coverPath?.let { path -> runCatching { File(path).delete() } }
-        return true
-    }
+    suspend fun delete(document: Document): Boolean =
+        deleteIfUnchanged(document, removalScope(), resetAt = null, localOnly = false)
 
     /** Delete only the acknowledged reset snapshot, never another reader's or a newer position. */
-    suspend fun deleteAfterReset(document: Document, owner: String, resetAt: Long, localOnly: Boolean = false): Boolean {
-        if (dao.deleteAfterReset(document.id, owner, resetAt, localOnly) != 1) return false
+    suspend fun deleteAfterReset(
+        document: Document, owner: String, resetAt: Long, localOnly: Boolean = false,
+    ): Boolean = deleteIfUnchanged(document, owner, resetAt, localOnly)
+
+    private suspend fun deleteIfUnchanged(
+        document: Document, owner: String, resetAt: Long?, localOnly: Boolean,
+    ): Boolean {
+        val key = memoryScope()
+        if (owner != removalScope()) return false
+        if (dao.deleteForOwner(document.id, document.localPath, owner, key, resetAt, localOnly) != 1) {
+            return false
+        }
         runCatching { File(document.localPath).delete() }
         document.coverPath?.let { path -> runCatching { File(path).delete() } }
         return true

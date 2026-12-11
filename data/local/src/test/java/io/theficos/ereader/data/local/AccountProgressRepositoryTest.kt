@@ -29,7 +29,7 @@ class AccountProgressRepositoryTest {
         db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), EReaderDatabase::class.java)
             .allowMainThreadQueries().build().also { it.openHelper.writableDatabase }
         repository = ProgressRepository(db.progressDao(), { owner.value }, owner)
-        documents = DocumentRepository(db.documentDao(), owner)
+        documents = DocumentRepository(db.documentDao(), owner, removalScope = { owner.value })
         id = db.documentDao().insert(DocumentEntity(metadataId = null, contentHash = "hash", title = "Book", author = null,
             downloadUrl = "", localPath = "", coverPath = null, downloadedAt = 0))
     }
@@ -66,6 +66,16 @@ class AccountProgressRepositoryTest {
         assertThat(db.readingSessionDao().observeBookProgress("A").first()).hasSize(1)
         owner.value = "B"
         assertThat(repository.observeAll().first().getValue(id).locator).isEqualTo("B")
+    }
+
+    @Test fun `acknowledged restart preserves another owners library membership without progress`() = runTest {
+        val doc = requireNotNull(documents.findById(id))
+        val (scope, time) = repository.resetForDocument(id, 10)
+        db.progressDao().markSyncedIfUnchanged(requireNotNull(db.progressDao().findByDocument(id, scope)))
+        db.librarySyncStateDao().put(io.theficos.ereader.data.local.db.LibrarySyncState("B", "hash"))
+        assertThat(db.progressDao().ownedBy("B")).isEmpty()
+        assertThat(documents.deleteAfterReset(doc, scope, time)).isFalse()
+        assertThat(documents.findById(id)).isNotNull()
     }
 
     @Test fun `acknowledged reset deletion is conditional and never deletes another owners progress`() = runTest {

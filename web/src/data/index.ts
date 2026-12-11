@@ -53,7 +53,13 @@ const historyKey = (id: string) => 'highlight-history:' + id
 const historyLifetime = 30 * 24 * 60 * 60 * 1000
 async function rememberComment(store: GetStore, previous: Highlight | undefined, incoming: Highlight) {
   const settings = store('settings'), key = historyKey(incoming.id)
-  if (incoming.deleted_at != null) { await result(settings.delete(key)); return }
+  if (incoming.deleted_at != null) {
+    await result(settings.delete(key))
+    const undoKey = 'bookmark:relinks:' + incoming.document.content_hash
+    const undo: Record<string, string> | undefined = await result(settings.get(undoKey))
+    if (undo?.[incoming.id]) { delete undo[incoming.id]; await result(settings.put(undo, undoKey)) }
+    return
+  }
   if (!previous || previous.deleted_at != null || !previous.comment?.trim() || previous.comment === incoming.comment) return
   const now = Date.now()
   const history: CommentVersion[] = await result(settings.get(key)) ?? []
