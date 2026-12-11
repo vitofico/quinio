@@ -789,9 +789,9 @@ export default function Reader({
       </li>
     })}
   </ol>
-  const colourControl = <label>{t('Colour')} <select value={colour} onChange={event => setColour(event.target.value as ReaderColour)}>
+  const colourSelect = <select aria-label={t('Colour')} value={colour} onChange={event => setColour(event.target.value as ReaderColour)}>
     {colours.map(item => <option key={item} value={item}>{option(item)}</option>)}
-  </select></label>
+  </select>
   const tools: [Panel, IconName, string][] = [
     ['contents', 'contents', 'Contents'], ['find', 'search', 'Find'], ['passages', 'passages', 'Passages'],
     ['type', 'type', 'Appearance'], ['pause', 'pause', 'Pause & return'],
@@ -875,7 +875,7 @@ export default function Reader({
             <blockquote>{item.text}</blockquote>
             {item.comment && <p>{item.comment}</p>}
             {editing === item.id ? <div className="qr-fields">
-              {colourControl}
+              <label>{t('Colour')} {colourSelect}</label>
               <label>{t('Comment')} <textarea value={comment} onChange={event => setComment(event.target.value)} maxLength={4000} /></label>
               <div className="qr-actions">
                 <button type="button" disabled={busy} onClick={() => void updatePassage(item)}>{t('Save')}</button>
@@ -898,25 +898,40 @@ export default function Reader({
       </aside>}
     </div>
     {(notice || external || (selected && editing === null)) &&
-      <div className={`qr-overlay${selected?.low ? ' qr-above' : ''}`}>
+      <div className={`qr-overlay${selected?.low ? ' qr-above' : ''}${selected && editing === null ? ' qr-selection-overlay' : ''}`}>
       {notice && <p className="qr-notice" role="status">{notice} <button type="button" aria-label={t('Dismiss')} onClick={() => setNotice('')}>×</button></p>}
       {external && <div className="qr-notice">
         <a href={external} target="_blank" rel="noopener noreferrer">{t('Open external link')} · {new URL(external).hostname}</a>
         <button type="button" onClick={() => setExternal(null)}>{t('Cancel')}</button>
       </div>}
-      {selected && editing === null && <div className="qr-selection qr-fields" role="group" aria-label={t('Selected text')}>
-        <div className="qr-actions">
-          {colourControl}
-          <button type="button" className="primary" disabled={busy} onClick={() => void addHighlight()}>{t('Save highlight')}</button>
-          <button type="button" onClick={() => void copyQuote(selected.quote)}>{t('Copy quote')}</button>
-          <button type="button" aria-label={t('Dismiss')} onClick={() => {
+      {selected && editing === null && <form className="qr-selection" role="group" aria-label={t('Selected text')} onSubmit={event => {
+        event.preventDefault()
+        void addHighlight()
+      }}>
+        <div className="qr-selection-actions">
+          <div className="qr-selection-colour" data-colour={colour}>
+            {colourSelect}
+          </div>
+          <button type="submit" className="primary" aria-label={t('Save highlight')} disabled={busy}>
+            <span className="qr-selection-save-full">{t('Save highlight')}</span>
+            <span className="qr-selection-save-short">{t('Save')}</span>
+          </button>
+          <button type="button" className="qr-selection-copy" aria-label={t('Copy quote')} title={t('Copy quote')}
+            onClick={() => void copyQuote(selected.quote)}><Icon name="copy" /><span>{t('Copy quote')}</span></button>
+          <button type="button" className="qr-selection-dismiss" aria-label={t('Dismiss')} title={t('Dismiss')} onClick={() => {
             active?.doc.getSelection()?.removeAllRanges()
             setSelected(null)
             frame.current?.focus()
-          }}>×</button>
+          }}><Icon name="close" /></button>
         </div>
-        <label>{t('Comment')} <input value={comment} onChange={event => setComment(event.target.value)} maxLength={4000} /></label>
-      </div>}
+        <label className="qr-selection-comment">
+          {t('Comment')}
+          <span className="qr-selection-field">
+            <input value={comment} onChange={event => setComment(event.target.value)} maxLength={4000} enterKeyHint="done" />
+            <kbd aria-hidden="true">↵</kbd>
+          </span>
+        </label>
+      </form>}
     </div>}
     <footer className="qr-bar qr-footer">
       {history.current.length > 0 && <button type="button" className="qr-return" title={t('Back to previous position')} onClick={backFromLink}>{t('Back to previous position')}</button>}

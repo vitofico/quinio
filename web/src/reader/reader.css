@@ -60,9 +60,131 @@
    sit on the side away from the selection. */
 .qr-overlay { grid-area: 2 / 1; align-self: end; z-index: 2; min-width: 0; background: var(--qr-panel); border-top: 1px solid var(--qr-border); }
 .qr-overlay.qr-above { align-self: start; border-top: 0; border-bottom: 1px solid var(--qr-border); }
-.qr-selection { padding: .65rem .8rem; }
-.qr-selection .qr-actions label { display: flex; align-items: center; }
-.qr-selection > label { grid-template-columns: auto minmax(0, 1fr); align-items: center; }
+.qr-overlay.qr-selection-overlay {
+  display: grid;
+  gap: .5rem;
+  justify-self: center;
+  width: min(36rem, calc(100% - 1rem));
+  margin-block: .5rem;
+  border: 0;
+  background: none;
+}
+.qr-selection, .qr-selection-overlay .qr-notice {
+  background: var(--qr-panel);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-pop);
+}
+.qr-selection {
+  min-width: 0;
+  padding: .625rem .75rem .75rem;
+}
+.qr-selection-actions {
+  display: flex;
+  align-items: center;
+  gap: .375rem;
+}
+.qr-selection-colour {
+  --swatch: #f2d168;
+  position: relative;
+  margin-inline-end: auto;
+}
+.qr-selection-colour[data-colour="PINK"] { --swatch: #e99cb5; }
+.qr-selection-colour[data-colour="GREEN"] { --swatch: #88c796; }
+.qr-selection-colour::before, .qr-selection-colour::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  pointer-events: none;
+}
+.qr-selection-colour::before {
+  inset-inline-start: .65rem;
+  translate: 0 -50%;
+  width: .875rem;
+  height: .875rem;
+  border-radius: 50%;
+  border: 1px solid #0004;
+  background: var(--swatch);
+}
+.qr-selection-colour::after {
+  inset-inline-end: .75rem;
+  width: .4rem;
+  height: .4rem;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-70%) rotate(45deg);
+}
+.qr-selection-actions :is(select, button) {
+  min-height: 2.75rem;
+  border-radius: var(--radius-control);
+  font-size: .875rem;
+  line-height: 1.2;
+}
+.qr-selection-actions select {
+  appearance: none;
+  padding-inline: 1.85rem 1.7rem;
+  background: var(--surface);
+  border-color: transparent;
+  cursor: pointer;
+}
+.qr-selection-actions button { padding-inline: .75rem; }
+.qr-selection-actions button.primary { font-weight: 600; }
+.qr-selection-save-short { display: none; }
+.qr-selection-actions button:not(.primary) { background: transparent; }
+.qr-selection-actions button:not(.primary):hover { background: var(--surface); }
+.qr-selection-actions .icon { width: 1.125rem; height: 1.125rem; flex: none; }
+.qr-selection-actions button.qr-selection-dismiss { width: 2.75rem; padding: 0; flex: none; color: var(--muted); }
+.qr-selection-comment {
+  display: grid;
+  gap: .25rem;
+  margin-top: .625rem;
+  padding-top: .5rem;
+  border-top: 1px solid var(--qr-border);
+  color: var(--muted);
+  font-size: .8125rem;
+  font-weight: 600;
+}
+.qr-selection-field { position: relative; }
+.qr-selection-field input {
+  width: 100%;
+  color: var(--qr-ink);
+  font-size: 1rem;
+  font-weight: 400;
+  border-color: var(--control-line);
+  background: var(--surface);
+}
+.qr-reader .qr-selection-field input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
+}
+.qr-selection-field kbd {
+  display: none;
+  position: absolute;
+  inset-inline-end: .625rem;
+  top: 50%;
+  translate: 0 -50%;
+  padding: 0 .35rem;
+  border: 1px solid var(--qr-border);
+  border-radius: .3rem;
+  background: var(--qr-panel);
+  pointer-events: none;
+}
+@media (pointer: fine) {
+  .qr-selection-field input { padding-inline-end: 2.5rem; }
+  .qr-selection-field:focus-within kbd { display: block; }
+}
+@media (max-width: 34rem) {
+  .qr-selection-actions button.qr-selection-copy { width: 2.75rem; padding: 0; flex: none; }
+  .qr-selection-copy span { display: none; }
+}
+@media (max-width: 26rem) {
+  .qr-selection { padding-inline: .625rem; }
+  .qr-selection-actions { flex-wrap: wrap; gap: .25rem; }
+  .qr-selection-actions select { padding-inline: 1.75rem 1.5rem; }
+  .qr-selection-save-full { display: none; }
+  .qr-selection-save-short { display: inline; }
+  .qr-selection-actions button.primary { padding-inline: .5rem; }
+  .qr-selection-actions button:is(.qr-selection-copy, .qr-selection-dismiss) { width: 2.5rem; }
+}
 .qr-footer { grid-row: 3; border-top: 1px solid var(--qr-border); border-bottom: 0; flex-wrap: nowrap; }
 /* One line at the height of the page buttons, so the footer never grows and shrinks the page. */
 .qr-reader .qr-return { flex: 0 1 auto; min-width: 0; min-height: 2.5rem; padding-block: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
