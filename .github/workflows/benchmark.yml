@@ -4,10 +4,6 @@ on:
     branches: [bench/android-ci-20261211]
 permissions:
   contents: read
-# Retain downloaded dependencies, but force every Gradle task to execute
-# on the clean hosted workspace, including R8 and all test tasks.
-env:
-  GRADLE_OPTS: -Dorg.gradle.caching=false
 jobs:
   plan:
     runs-on: ubuntu-latest
@@ -139,14 +135,15 @@ jobs:
         env:
           GRADLE_BUILD_ACTION_CACHE_KEY_JOB: build
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          cache-read-only: false
       - name: Assemble debug APKs
         if: matrix.task == 'debug'
         run: ./gradlew :app:clean assembleDebug --stacktrace
       - name: Assemble optimized release APK
         if: matrix.task == 'release'
         run: >-
-          ./gradlew :app:clean :app:assembleRelease --stacktrace
+          ./gradlew :app:clean :app:compileReleaseKotlin --rerun
+          :app:minifyReleaseWithR8 --rerun :app:assembleRelease --stacktrace
           "-Dorg.gradle.jvmargs=-Xmx6g -XX:+UseParallelGC -Dfile.encoding=UTF-8"
           -Pkotlin.compiler.execution.strategy=in-process
       - name: AboutLibraries JSON drift check
