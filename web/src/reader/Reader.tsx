@@ -3,7 +3,7 @@ import type { Replica } from '../data'
 import type { Epub } from '../books/epub'
 import { aligned, captureRange, chapterProgress, currentPage, displayRange, pageCount, parseLocator, readAnchor, resolveRange, showElement, showPage, startOf, viewportRange, type Locator } from './anchors'
 import { chapterShell, readerSandbox, jumpFragment, mountChapter, chapterSearchText } from './publication'
-import { chapterStyles, pageLayouts, palettes, sanitizePreferences, type PauseBookmark, type ReaderPreferences } from './preferences'
+import { chapterStyles, pageLayouts, paletteNames, palettes, sanitizePreferences, type PauseBookmark, type ReaderPreferences } from './preferences'
 import { findMatches, matchRange, searchableText } from './search'
 import { loadReaderFonts } from './fonts'
 import { readerStrings } from './strings'
@@ -847,7 +847,7 @@ export default function Reader({
             {Object.entries(pageLayouts).map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
           </select></label>}
           <label>{t('Palette')} <select value={preferences.palette} onChange={event => changePreferences({palette: event.target.value as ReaderPreferences['palette']})}>
-            {Object.keys(palettes).map(item => <option key={item} value={item}>{option(item)}</option>)}
+            {Object.entries(paletteNames).map(([item, label]) => <option key={item} value={item}>{t(label)}</option>)}
           </select></label>
           <label>{t('Font')} <select value={preferences.font} onChange={event => changePreferences({font: event.target.value as ReaderPreferences['font']})}>
             <option value="serif">{t('Serif')}</option><option value="sans">{t('Sans serif')}</option><option value="mono">{t('Monospace')}</option><option value="publisher">{t('Publisher font')}</option>

@@ -561,7 +561,7 @@ const labels: Record<string, [string, string, string, string]> = {
   'Show': ["Mostrar", "Mostra", "Afficher", "Anzeigen"],
   'About': ["Acerca de", "Informazioni", "À propos", "Über"],
   'Paper': ["Papel", "Carta", "Papier", "Papier"],
-  'Sage': ["Salvia", "Salvia", "Sauge", "Salbei"],
+  'Midnight Light': ["Medianoche claro", "Mezzanotte chiaro", "Minuit clair", "Mitternacht hell"],
   'Ink': ["Tinta", "Inchiostro", "Encre", "Tinte"],
   'Midnight': ["Medianoche", "Mezzanotte", "Minuit", "Mitternacht"],
   'Your books, and your place in them.': ["Tus libros, y por dónde vas en ellos.", "I tuoi libri, e il punto in cui sei arrivato.", "Vos livres, et où vous en êtes.", "Deine Bücher, und wo du gerade bist."],

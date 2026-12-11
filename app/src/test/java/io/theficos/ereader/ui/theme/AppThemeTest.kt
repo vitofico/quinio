@@ -13,8 +13,8 @@ import org.junit.Test
 
 class AppThemeTest {
     @Test fun `system mode follows the system between the light and the dark palette`() {
-        val theme = AppTheme(light = Palette.SAGE, dark = Palette.MIDNIGHT)
-        assertThat(theme.palette(systemDark = false)).isEqualTo(Palette.SAGE)
+        val theme = AppTheme(light = Palette.MIDNIGHT_LIGHT, dark = Palette.MIDNIGHT)
+        assertThat(theme.palette(systemDark = false)).isEqualTo(Palette.MIDNIGHT_LIGHT)
         assertThat(theme.palette(systemDark = true)).isEqualTo(Palette.MIDNIGHT)
         assertThat(theme.isDark(systemDark = false)).isFalse()
         assertThat(theme.isDark(systemDark = true)).isTrue()
@@ -22,9 +22,9 @@ class AppThemeTest {
 
     @Test fun `light and dark modes ignore the system`() {
         listOf(false, true).forEach { systemDark ->
-            val light = AppTheme(mode = ThemeMode.LIGHT, light = Palette.SAGE)
+            val light = AppTheme(mode = ThemeMode.LIGHT, light = Palette.MIDNIGHT_LIGHT)
             val dark = AppTheme(mode = ThemeMode.DARK, dark = Palette.MIDNIGHT)
-            assertThat(light.palette(systemDark)).isEqualTo(Palette.SAGE)
+            assertThat(light.palette(systemDark)).isEqualTo(Palette.MIDNIGHT_LIGHT)
             assertThat(light.isDark(systemDark)).isFalse()
             assertThat(dark.palette(systemDark)).isEqualTo(Palette.MIDNIGHT)
             assertThat(dark.isDark(systemDark)).isTrue()
@@ -45,10 +45,10 @@ class AppThemeTest {
     }
 
     @Test fun `the reader's chrome takes the page colour and the palette of its brightness`() {
-        val theme = AppTheme(light = Palette.SAGE, dark = Palette.MIDNIGHT)
+        val theme = AppTheme(light = Palette.MIDNIGHT_LIGHT, dark = Palette.MIDNIGHT)
         ReaderTheme.entries.forEach { page ->
             val colors = theme.readerColors(page)
-            val palette = if (page.isDark) Palette.MIDNIGHT else Palette.SAGE
+            val palette = if (page.isDark) Palette.MIDNIGHT else Palette.MIDNIGHT_LIGHT
             assertWithMessage("$page surface").that(colors.surface).isEqualTo(Color(page.pageBackground))
             assertWithMessage("$page background").that(colors.background).isEqualTo(Color(page.pageBackground))
             assertWithMessage("$page primary").that(colors.primary).isEqualTo(palette.colors.primary)

@@ -6,7 +6,7 @@
  * already has the theme: a change here belongs there too.
  */
 export type ThemeMode = 'system' | 'light' | 'dark'
-export const lightThemes = ['malachite-light', 'paper', 'sage'] as const
+export const lightThemes = ['malachite-light', 'paper', 'midnight-light'] as const
 export const darkThemes = ['malachite-dark', 'ink', 'midnight'] as const
 export type LightTheme = (typeof lightThemes)[number]
 export type DarkTheme = (typeof darkThemes)[number]
@@ -21,7 +21,7 @@ export const themeModes: ThemeMode[] = ['system', 'light', 'dark']
 export const defaultTheme: ThemeChoice = { mode: 'system', light: 'malachite-light', dark: 'malachite-dark' }
 export const themeNames: Record<Theme, string> = {
   'malachite-light': 'Malachite', 'malachite-dark': 'Malachite',
-  paper: 'Paper', sage: 'Sage', ink: 'Ink', midnight: 'Midnight',
+  paper: 'Paper', 'midnight-light': 'Midnight Light', ink: 'Ink', midnight: 'Midnight',
 }
 
 export const backgroundStyles = ['original', 'curves', 'plain'] as const
@@ -48,13 +48,14 @@ const pick = <T extends string>(value: string | null, options: readonly T[], fal
 export function readThemeChoice(read: (key: string) => string | null): ThemeChoice {
   const legacy = read('theme')?.toLowerCase() ?? null
   const fromLegacy: ThemeChoice = legacy === 'paper' || legacy === 'sage'
-    ? { ...legacyDefault, mode: 'light', light: legacy }
+    ? { ...legacyDefault, mode: 'light', light: legacy === 'sage' ? 'midnight-light' : legacy }
     : legacy === 'ink' || legacy === 'midnight'
       ? { ...legacyDefault, mode: 'dark', dark: legacy }
       : legacy === 'system' ? legacyDefault : defaultTheme
+  const savedLight = read('theme-light')
   return {
     mode: pick(read('theme-mode'), themeModes, fromLegacy.mode),
-    light: pick(read('theme-light'), lightThemes, fromLegacy.light),
+    light: pick(savedLight === 'sage' ? 'midnight-light' : savedLight, lightThemes, fromLegacy.light),
     dark: pick(read('theme-dark'), darkThemes, fromLegacy.dark),
   }
 }

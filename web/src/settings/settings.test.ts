@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { readBackgroundStyle, readThemeChoice, resolveTheme } from './theme'
 import { settingsLabels } from './labels'
 import { removableDownloads } from './Storage'
+import { palettes, sanitizePreferences } from '../reader/preferences'
 
 const from = (values: Record<string, string>) => (key: string) => values[key] ?? null
 
@@ -16,25 +17,32 @@ describe('app theme', () => {
       .toEqual(['original', 'plain', 'original', 'curves', 'plain', 'original'])
   })
 
-  it('keeps the one theme the earlier picker stored', () => {
-    expect(readThemeChoice(from({ theme: 'Sage' }))).toEqual({ mode: 'light', light: 'sage', dark: 'ink' })
+  it('maps the earlier picker values to current appearance', () => {
+    expect(readThemeChoice(from({ theme: 'Sage' }))).toEqual({ mode: 'light', light: 'midnight-light', dark: 'ink' })
     expect(readThemeChoice(from({ theme: 'Midnight' }))).toEqual({ mode: 'dark', light: 'paper', dark: 'midnight' })
     expect(readThemeChoice(from({ theme: 'System' }))).toEqual({ mode: 'system', light: 'paper', dark: 'ink' })
   })
 
   it('prefers the stored choice, and ignores values it does not know', () => {
     expect(readThemeChoice(from({ theme: 'Ink', 'theme-mode': 'system', 'theme-light': 'sage', 'theme-dark': 'midnight' })))
-      .toEqual({ mode: 'system', light: 'sage', dark: 'midnight' })
+      .toEqual({ mode: 'system', light: 'midnight-light', dark: 'midnight' })
     expect(readThemeChoice(from({ 'theme-mode': 'sepia', 'theme-light': 'ink', 'theme-dark': 'paper' })))
       .toEqual({ mode: 'system', light: 'malachite-light', dark: 'malachite-dark' })
   })
 
   it('in System follows the device with the chosen light and dark theme', () => {
-    const choice = { mode: 'system', light: 'sage', dark: 'midnight' } as const
-    expect(resolveTheme(choice, false)).toBe('sage')
+    const choice = { mode: 'system', light: 'midnight-light', dark: 'midnight' } as const
+    expect(resolveTheme(choice, false)).toBe('midnight-light')
     expect(resolveTheme(choice, true)).toBe('midnight')
-    expect(resolveTheme({ ...choice, mode: 'light' }, true)).toBe('sage')
+    expect(resolveTheme({ ...choice, mode: 'light' }, true)).toBe('midnight-light')
     expect(resolveTheme({ ...choice, mode: 'dark' }, false)).toBe('midnight')
+  })
+})
+
+it('opens a saved Sage reading palette in Midnight Light', () => {
+  expect(palettes).not.toHaveProperty('sage')
+  expect(sanitizePreferences({ palette: 'sage', size: 23 })).toMatchObject({
+    palette: 'midnight-light', size: 23,
   })
 })
 

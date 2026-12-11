@@ -1,4 +1,8 @@
-export type Palette = 'paper' | 'sage' | 'ink' | 'midnight'
+export type Palette = 'paper' | 'midnight-light' | 'ink' | 'midnight'
+
+export const paletteNames: Record<Palette, string> = {
+  paper: 'Paper', 'midnight-light': 'Midnight Light', ink: 'Ink', midnight: 'Midnight',
+}
 export type Font = 'serif' | 'sans' | 'mono' | 'publisher'
 
 export interface ReaderPreferences {
@@ -14,7 +18,7 @@ export const pageLayouts = {auto: 'Automatic', single: 'Single page'} as const
 export const defaults: ReaderPreferences = {palette: 'paper', font: 'serif', size: 19, spacing: 1.65, margin: 32, layout: 'auto'}
 export const palettes: Record<Palette, {background: string; text: string; link: string}> = {
   paper: {background: '#f9f5ea', text: '#302820', link: '#72502a'},
-  sage: {background: '#e8ecde', text: '#233528', link: '#2d5a4b'},
+  'midnight-light': {background: '#f0f4fa', text: '#19283b', link: '#355b91'},
   ink: {background: '#242420', text: '#e6dfd1', link: '#d8b98b'},
   midnight: {background: '#161c2b', text: '#dce6f5', link: '#a1c7e8'},
 }
@@ -31,9 +35,12 @@ export function shellPalette(): Palette {
   return theme && Object.hasOwn(palettes, theme) ? theme as Palette : defaults.palette
 }
 
-export function sanitizePreferences(value: Partial<ReaderPreferences> | undefined): ReaderPreferences {
+type StoredReaderPreferences = Omit<Partial<ReaderPreferences>, 'palette'> & {palette?: string}
+
+export function sanitizePreferences(value: StoredReaderPreferences | undefined): ReaderPreferences {
+  const palette = value?.palette === 'sage' ? 'midnight-light' : value?.palette
   return {
-    palette: value?.palette && Object.hasOwn(palettes, value.palette) ? value.palette : shellPalette(),
+    palette: palette && Object.hasOwn(palettes, palette) ? palette as Palette : shellPalette(),
     font: value?.font && Object.hasOwn(fonts, value.font) ? value.font : defaults.font,
     size: bounded(value?.size, 14, 36, defaults.size),
     spacing: bounded(value?.spacing, 1.2, 2.4, defaults.spacing),

@@ -27,7 +27,7 @@ const strings: Record<string, string[]> = {
   "Automatic layout shows two pages when there is room.": ["Das automatische Layout zeigt bei genügend Platz zwei Seiten.", "El diseño automático muestra dos páginas si hay espacio.", "La disposition automatique affiche deux pages si l’espace le permet.", "La disposizione automatica mostra due pagine quando c’è spazio."],
   "Palette": ["Farbpalette", "Paleta", "Palette", "Tavolozza"],
   "Paper": ["Papier", "Papel", "Papier", "Carta"],
-  "Sage": ["Salbei", "Salvia", "Sauge", "Salvia"],
+  "Midnight Light": ["Mitternacht hell", "Medianoche claro", "Minuit clair", "Mezzanotte chiaro"],
   "Ink": ["Tinte", "Tinta", "Encre", "Inchiostro"],
   "Midnight": ["Mitternacht", "Medianoche", "Minuit", "Mezzanotte"],
   "Font": ["Schriftart", "Fuente", "Police", "Carattere"],

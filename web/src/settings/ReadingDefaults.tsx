@@ -1,7 +1,7 @@
 import { useEffect, useState, type CSSProperties } from 'react'
 import type { Replica } from '../data'
 import {
-  fonts, pageLayouts, palettes, sanitizePreferences, type Font, type Palette, type ReaderPreferences,
+  fonts, pageLayouts, paletteNames, palettes, sanitizePreferences, type Font, type Palette, type ReaderPreferences,
 } from '../reader/preferences'
 import { readerStrings } from '../reader/strings'
 import { Setting, type Translate } from './Settings'
@@ -87,8 +87,8 @@ export function ReadingDefaults({ store, unavailable, lang, t }: {
         {({ id, describedBy }) => (
           <select id={id} aria-describedby={describedBy} value={prefs.palette}
             onChange={(event) => change({ palette: event.target.value as Palette })}>
-            {(Object.keys(palettes) as Palette[]).map((name) => (
-              <option key={name} value={name}>{reader(name[0].toUpperCase() + name.slice(1))}</option>
+            {Object.entries(paletteNames).map(([name, label]) => (
+              <option key={name} value={name}>{reader(label)}</option>
             ))}
           </select>
         )}

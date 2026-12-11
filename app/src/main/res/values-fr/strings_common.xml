@@ -228,7 +228,7 @@
     <string name="common_system_default">"Par défaut du système"</string>
     <string name="common_light">"Clair"</string>
     <string name="common_dark">"Sombre"</string>
-    <string name="common_sage">"Sauge"</string>
+    <string name="palette_midnight_light">"Minuit clair"</string>
     <string name="common_midnight">"Minuit"</string>
     <string name="tone_neutral">"Neutre"</string>
     <string name="tone_enthusiastic">"Enthousiaste"</string>

@@ -226,7 +226,7 @@
     <string name="common_system_default">"Systemstandard"</string>
     <string name="common_light">"Hell"</string>
     <string name="common_dark">"Dunkel"</string>
-    <string name="common_sage">"Salbei"</string>
+    <string name="palette_midnight_light">"Mitternacht hell"</string>
     <string name="common_midnight">"Mitternacht"</string>
     <string name="tone_neutral">"Neutral"</string>
     <string name="tone_enthusiastic">"Begeistert"</string>
