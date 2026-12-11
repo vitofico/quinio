@@ -4,6 +4,8 @@ on:
     branches: [bench/android-ci-20261211]
 permissions:
   contents: read
+env:
+  GRADLE_OPTS: -Dorg.gradle.caching=false
 jobs:
   plan:
     runs-on: ubuntu-latest
@@ -135,7 +137,7 @@ jobs:
         env:
           GRADLE_BUILD_ACTION_CACHE_KEY_JOB: build
         with:
-          cache-read-only: false
+          cache-read-only: true
           # The optimized build determines elapsed time. Save its cache without
           # starting another Gradle daemon solely to prune stale entries.
           cache-cleanup: ${{ matrix.task == 'release' && 'never' || 'on-success' }}
@@ -144,9 +146,7 @@ jobs:
         run: ./gradlew :app:clean assembleDebug --stacktrace
       - name: Assemble optimized release APK
         if: matrix.task == 'release'
-        run: >-
-          ./gradlew :app:clean :app:compileReleaseKotlin --rerun
-          :app:minifyReleaseWithR8 --rerun :app:assembleRelease --stacktrace
+        run: ./gradlew :app:clean :app:assembleRelease --stacktrace
       - name: AboutLibraries JSON drift check
         if: matrix.task == 'lint'
         run: |
