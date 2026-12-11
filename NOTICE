@@ -13,9 +13,10 @@ This product includes software developed by:
 
 The reader bundles the following fonts, unmodified, under the SIL Open
 Font License 1.1. They were taken from google/fonts at commit
-23e54b51ddffbc7713c583748e3bd86f62b1fa4a and renamed only to drop the
-brackets from the variable fonts' file names; each license text ships
-beside them in reader/src/main/assets/fonts/ as OFL-<family>.txt.
+23e54b51ddffbc7713c583748e3bd86f62b1fa4a. The file names omit the
+variable axes. Except for Lora.ttf, the reader uses WOFF2 compression
+(FontTools 4.69.1, Brotli 1.2.1) with no subsetting or metadata edits.
+Each license ships in reader/src/main/assets/fonts/ as OFL-<family>.txt.
   - Lora 3.008, Copyright 2011 The Lora Project Authors, with Reserved
     Font Name "Lora". Lora.ttf, Lora-Italic.ttf from
     https://github.com/google/fonts/tree/23e54b51ddffbc7713c583748e3bd86f62b1fa4a/ofl/lora
