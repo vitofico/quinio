@@ -136,6 +136,9 @@ jobs:
           GRADLE_BUILD_ACTION_CACHE_KEY_JOB: build
         with:
           cache-read-only: false
+          # The optimized build determines elapsed time. Save its cache without
+          # starting another Gradle daemon solely to prune stale entries.
+          cache-cleanup: ${{ matrix.task == 'release' && 'never' || 'on-success' }}
       - name: Assemble debug APKs
         if: matrix.task == 'debug'
         run: ./gradlew :app:clean assembleDebug --stacktrace
@@ -144,8 +147,6 @@ jobs:
         run: >-
           ./gradlew :app:clean :app:compileReleaseKotlin --rerun
           :app:minifyReleaseWithR8 --rerun :app:assembleRelease --stacktrace
-          "-Dorg.gradle.jvmargs=-Xmx6g -XX:+UseParallelGC -Dfile.encoding=UTF-8"
-          -Pkotlin.compiler.execution.strategy=in-process
       - name: AboutLibraries JSON drift check
         if: matrix.task == 'lint'
         run: |
@@ -290,9 +291,7 @@ jobs:
     needs: [plan, guards, verify]
     if: "!cancelled()"
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    outputs:
-      version: ${{ needs.plan.outputs.version }}
+    timeout-minutes: 30
     steps:
       - name: Confirm all checks completed
         env:
@@ -320,23 +319,6 @@ jobs:
         run: |
           GITHUB_REF=refs/heads/main bash scripts/ci-version "$BUILD_TIMESTAMP"
           test "$(git rev-parse HEAD)" = "$EXPECTED"
-  release:
-    needs: [plan, verify, build]
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
-        with:
-          ref: ${{ needs.plan.outputs.source }}
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Recreate the planned commit
-        env:
-          BUILD_TIMESTAMP: ${{ needs.plan.outputs.timestamp }}
-          EXPECTED: ${{ needs.plan.outputs.commit }}
-        run: |
-          GITHUB_REF=refs/heads/main bash scripts/ci-version "$BUILD_TIMESTAMP"
-          test "$(git rev-parse HEAD)" = "$EXPECTED"
       - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5
         with:
           distribution: temurin
@@ -353,7 +335,7 @@ jobs:
           packages: "platform-tools platforms;android-35 build-tools;34.0.0"
       - name: Verify tagged source
         env:
-          TAG: v${{ needs.build.outputs.version }}
+          TAG: v${{ needs.plan.outputs.version }}
           EXPECTED: ${{ needs.plan.outputs.commit }}
         run: |
           test "$(git rev-parse HEAD)" = "$EXPECTED"
@@ -384,7 +366,7 @@ jobs:
             "$RUNNER_TEMP/candidate/app-release-unsigned.apk"
       - name: Verify APK and record its source identity
         env:
-          TAG: v${{ needs.build.outputs.version }}
+          TAG: v${{ needs.plan.outputs.version }}
         run: |
           python3 scripts/android-release.py --tag "$TAG" \
             --apk app/build/outputs/apk/release/app-release.apk \
