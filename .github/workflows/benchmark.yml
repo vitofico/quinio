@@ -145,7 +145,10 @@ jobs:
         run: ./gradlew :app:clean assembleDebug --stacktrace
       - name: Assemble optimized release APK
         if: matrix.task == 'release'
-        run: ./gradlew :app:clean :app:assembleRelease --stacktrace
+        run: >-
+          ./gradlew :app:clean :app:assembleRelease --stacktrace
+          "-Dorg.gradle.jvmargs=-Xmx6g -XX:+UseParallelGC -Dfile.encoding=UTF-8"
+          -Pkotlin.compiler.execution.strategy=in-process
       - name: AboutLibraries JSON drift check
         if: matrix.task == 'lint'
         run: |
