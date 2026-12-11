@@ -4,8 +4,6 @@ on:
     branches: [bench/android-ci-20261211]
 permissions:
   contents: read
-env:
-  GRADLE_OPTS: -Dorg.gradle.caching=false
 jobs:
   plan:
     runs-on: ubuntu-latest
@@ -137,7 +135,7 @@ jobs:
         env:
           GRADLE_BUILD_ACTION_CACHE_KEY_JOB: build
         with:
-          cache-read-only: true
+          cache-read-only: false
           # The optimized build determines elapsed time. Save its cache without
           # starting another Gradle daemon solely to prune stale entries.
           cache-cleanup: ${{ matrix.task == 'release' && 'never' || 'on-success' }}
