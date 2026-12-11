@@ -46,7 +46,7 @@ enum class Palette(@StringRes val label: Int, val isDark: Boolean) {
 
 /**
  * The app's appearance: a [mode], and the palette to use when it resolves to light and when it
- * resolves to dark, so someone following the system can have Midnight Light by day and Midnight by night.
+ * resolves to dark, so someone following the system can have Daybreak by day and Midnight by night.
  * App chrome only; the page colours of a book are the reader's own preference.
  */
 data class AppTheme(

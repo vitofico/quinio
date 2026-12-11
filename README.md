@@ -85,7 +85,7 @@ Quinio Web needs a Quinio Server: see [Run your own server](#run-your-own-server
 
 - **Make it yours.** Tap the page and open **Aa** for the font, size,
   spacing, margins and page theme. **Settings → Appearance** sets the app
-  itself: system, light or dark, the Malachite, Paper, Midnight Light, Ink or Midnight palette,
+  itself: system, light or dark, the Malachite, Paper, Daybreak, Ink or Midnight palette,
   and an ink **Artwork** or **Plain** background.
 - **Keep a useful shelf.** Search, sort, continue reading, and hide finished
   or abandoned books. Tap a book's info icon, or long-press it, for its

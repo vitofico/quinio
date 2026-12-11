@@ -1,7 +1,7 @@
 export type Palette = 'paper' | 'midnight-light' | 'ink' | 'midnight'
 
 export const paletteNames: Record<Palette, string> = {
-  paper: 'Paper', 'midnight-light': 'Midnight Light', ink: 'Ink', midnight: 'Midnight',
+  paper: 'Paper', 'midnight-light': 'Daybreak', ink: 'Ink', midnight: 'Midnight',
 }
 export type Font = 'serif' | 'sans' | 'mono' | 'publisher'
 

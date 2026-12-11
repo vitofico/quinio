@@ -21,7 +21,7 @@ export const themeModes: ThemeMode[] = ['system', 'light', 'dark']
 export const defaultTheme: ThemeChoice = { mode: 'system', light: 'malachite-light', dark: 'malachite-dark' }
 export const themeNames: Record<Theme, string> = {
   'malachite-light': 'Malachite', 'malachite-dark': 'Malachite',
-  paper: 'Paper', 'midnight-light': 'Midnight Light', ink: 'Ink', midnight: 'Midnight',
+  paper: 'Paper', 'midnight-light': 'Daybreak', ink: 'Ink', midnight: 'Midnight',
 }
 
 export const backgroundStyles = ['original', 'curves', 'plain'] as const
