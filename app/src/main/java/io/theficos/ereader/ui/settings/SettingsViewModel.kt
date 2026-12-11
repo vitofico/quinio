@@ -30,6 +30,8 @@ import io.theficos.ereader.ui.onboarding.requestPairingCode
 import io.theficos.ereader.ui.theme.AppTheme
 import io.theficos.ereader.ui.theme.AppThemePreferencesStore
 import io.theficos.ereader.ui.theme.BackgroundStyle
+import io.theficos.ereader.ui.theme.ThemeFamily
+import io.theficos.ereader.ui.theme.ThemeMode
 import io.theficos.ereader.ui.uiText
 import io.theficos.quire.R
 import java.io.File
@@ -302,7 +304,13 @@ class SettingsViewModel(
         store.signOut(keepCatalogs)
     }
 
-    fun setAppTheme(theme: AppTheme) { appThemeStore.update(theme) }
+    fun setAppThemeFamily(family: ThemeFamily) {
+        appThemeStore.update(appTheme.value.copy(family = family))
+    }
+
+    fun setAppThemeMode(mode: ThemeMode) {
+        appThemeStore.update(appTheme.value.copy(mode = mode))
+    }
     fun setFontScale(value: Double) { readerStore.update { it.copy(fontScale = value.coerceIn(0.5, 2.0)) } }
     fun setTheme(theme: ReaderTheme) { readerStore.update { it.copy(theme = theme) } }
     fun setFontFamily(family: ReaderFontFamily) { readerStore.update { it.copy(fontFamily = family) } }

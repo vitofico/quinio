@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { readBackgroundStyle, readThemeChoice, resolveTheme } from './theme'
+import { readBackgroundStyle, readThemeChoice, resolveTheme, themeFamilies } from './theme'
 import { settingsLabels } from './labels'
 import { removableDownloads } from './Storage'
 import { palettes, sanitizePreferences } from '../reader/preferences'
@@ -7,8 +7,8 @@ import { palettes, sanitizePreferences } from '../reader/preferences'
 const from = (values: Record<string, string>) => (key: string) => values[key] ?? null
 
 describe('app theme', () => {
-  it('starts on System, with Malachite in both modes and the original artwork', () => {
-    expect(readThemeChoice(from({}))).toEqual({ mode: 'system', light: 'malachite-light', dark: 'malachite-dark' })
+  it('starts on System with Paper / Ink and the original artwork', () => {
+    expect(readThemeChoice(from({}))).toEqual({ mode: 'system', family: 'paper-ink' })
     expect(readBackgroundStyle(null)).toBe('original')
   })
 
@@ -18,24 +18,39 @@ describe('app theme', () => {
   })
 
   it('maps the earlier picker values to current appearance', () => {
-    expect(readThemeChoice(from({ theme: 'Sage' }))).toEqual({ mode: 'light', light: 'midnight-light', dark: 'ink' })
-    expect(readThemeChoice(from({ theme: 'Midnight' }))).toEqual({ mode: 'dark', light: 'paper', dark: 'midnight' })
-    expect(readThemeChoice(from({ theme: 'System' }))).toEqual({ mode: 'system', light: 'paper', dark: 'ink' })
+    expect(readThemeChoice(from({ theme: 'Sage' }))).toEqual({ mode: 'light', family: 'aegean' })
+    expect(readThemeChoice(from({ theme: 'Midnight' }))).toEqual({ mode: 'dark', family: 'aegean' })
+    expect(readThemeChoice(from({ theme: 'Midnight', 'theme-light': 'paper' })))
+      .toEqual({ mode: 'dark', family: 'aegean' })
+    expect(readThemeChoice(from({ theme: 'System' }))).toEqual({ mode: 'system', family: 'paper-ink' })
   })
 
-  it('prefers the stored choice, and ignores values it does not know', () => {
-    expect(readThemeChoice(from({ theme: 'Ink', 'theme-mode': 'system', 'theme-light': 'sage', 'theme-dark': 'midnight' })))
-      .toEqual({ mode: 'system', light: 'midnight-light', dark: 'midnight' })
-    expect(readThemeChoice(from({ 'theme-mode': 'sepia', 'theme-light': 'ink', 'theme-dark': 'paper' })))
-      .toEqual({ mode: 'system', light: 'malachite-light', dark: 'malachite-dark' })
+  it('keeps the fixed mode of a mixed pair and replaces retired palettes with Aegean', () => {
+    const mixed = { 'theme-light': 'paper', 'theme-dark': 'midnight' }
+    expect(readThemeChoice(from({ ...mixed, 'theme-mode': 'light' }))).toEqual({ mode: 'light', family: 'paper-ink' })
+    expect(readThemeChoice(from({ ...mixed, 'theme-mode': 'dark' }))).toEqual({ mode: 'dark', family: 'aegean' })
+    expect(readThemeChoice(from({ ...mixed, 'theme-mode': 'system' }))).toEqual({ mode: 'system', family: 'aegean' })
+    expect(readThemeChoice(from({ 'theme-light': 'midnight-light', 'theme-mode': 'light' })))
+      .toEqual({ mode: 'light', family: 'aegean' })
+    expect(readThemeChoice(from({ 'theme-light': 'malachite-light', 'theme-dark': 'malachite-dark' })))
+      .toEqual({ mode: 'system', family: 'malachite' })
   })
 
-  it('in System follows the device with the chosen light and dark theme', () => {
-    const choice = { mode: 'system', light: 'midnight-light', dark: 'midnight' } as const
-    expect(resolveTheme(choice, false)).toBe('midnight-light')
-    expect(resolveTheme(choice, true)).toBe('midnight')
-    expect(resolveTheme({ ...choice, mode: 'light' }, true)).toBe('midnight-light')
-    expect(resolveTheme({ ...choice, mode: 'dark' }, false)).toBe('midnight')
+  it('prefers the stored family and ignores invalid values', () => {
+    expect(readThemeChoice(from({ 'theme-family': 'malachite', 'theme-mode': 'dark', 'theme-dark': 'midnight' })))
+      .toEqual({ mode: 'dark', family: 'malachite' })
+    expect(readThemeChoice(from({ 'theme-family': 'toString', 'theme-mode': 'sepia', 'theme-light': 'ink', 'theme-dark': 'paper' })))
+      .toEqual({ mode: 'system', family: 'paper-ink' })
+  })
+
+  it('uses the right variant for all families and modes', () => {
+    for (const [family, { light, dark }] of Object.entries(themeFamilies)) {
+      const choice = { mode: 'system', family: family as keyof typeof themeFamilies } as const
+      expect(resolveTheme(choice, false)).toBe(light)
+      expect(resolveTheme(choice, true)).toBe(dark)
+      expect(resolveTheme({ ...choice, mode: 'light' }, true)).toBe(light)
+      expect(resolveTheme({ ...choice, mode: 'dark' }, false)).toBe(dark)
+    }
   })
 })
 

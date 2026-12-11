@@ -31,7 +31,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/assets/readme-library-midnight.webp"><img src="docs/assets/readme-library-midnight.webp" alt="Quinio’s library in Midnight with a Plain background" width="260"></a>
+  <a href="docs/assets/readme-library-midnight.webp"><img src="docs/assets/readme-library-midnight.webp" alt="Quinio’s library with a dark theme and a Plain background" width="260"></a>
   &nbsp;&nbsp;
   <a href="docs/assets/readme-reader.png"><img src="docs/assets/readme-reader.png" alt="Reading a real Sherlock Holmes EPUB in Quinio, with the reader's separate page styling" width="260"></a>
 </p>
@@ -85,8 +85,8 @@ Quinio Web needs a Quinio Server: see [Run your own server](#run-your-own-server
 
 - **Make it yours.** Tap the page and open **Aa** for the font, size,
   spacing, margins and page theme. **Settings → Appearance** sets the app
-  itself: system, light or dark, the Malachite, Paper, Daybreak, Ink or Midnight palette,
-  and an ink **Artwork** or **Plain** background.
+  itself. Choose **Paper / Ink**, **Malachite**, or **Aegean**, then set
+  **System**, **Light**, or **Dark** mode and pick a background.
 - **Keep a useful shelf.** Search, sort, continue reading, and hide finished
   or abandoned books. Tap a book's info icon, or long-press it, for its
   description, series, publisher, subjects, ISBN, progress and file size.

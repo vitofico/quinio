@@ -1,3 +1,4 @@
+import { themeFamilies } from '../src/settings/theme'
 import { expect, test } from '@playwright/test'
 import { strToU8, zipSync } from 'fflate'
 import { waitForSavedChapter } from './local-replica'
@@ -162,13 +163,13 @@ test('interactive outlines, shell text and reader palettes meet contrast thresho
     return (levels[0] + .05) / (levels[1] + .05)
   }
 
-  const shellColors = await page.evaluate(() => ['paper', 'midnight-light', 'ink', 'midnight'].map(theme => {
+  const shellColors = await page.evaluate((variants) => variants.map(theme => {
     document.documentElement.dataset.theme = theme
     const styles = getComputedStyle(document.documentElement)
     const token = (name: string) => styles.getPropertyValue(`--${name}`).trim()
     return { theme, paper: token('paper'), card: token('card'), ink: token('ink'),
       accent: token('accent'), muted: token('muted'), line: token('control-line') }
-  }))
+  }), Object.values(themeFamilies).flatMap(({ light, dark }) => [light, dark]))
   for (const { theme, paper, card, ink, muted, accent, line } of shellColors) {
     for (const bg of [paper, card]) {
       for (const fg of [ink, muted, accent]) expect(contrast({ fg, bg }), theme).toBeGreaterThanOrEqual(4.5)

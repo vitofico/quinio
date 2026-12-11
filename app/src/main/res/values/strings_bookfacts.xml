@@ -1,13 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="appearance_theme">"Theme"</string>
+    <string name="palette_aegean">"Aegean"</string>
+    <string name="appearance_theme_pair" translatable="false">"%1$s / %2$s"</string>
     <string name="palette_malachite">"Malachite"</string>
     <string name="palette_paper">"Paper"</string>
     <string name="palette_ink">"Ink"</string>
     <string name="reader_type_and_theme">"Type and theme"</string>
     <string name="reader_page_theme">"Page theme"</string>
     <string name="appearance_mode">"Mode"</string>
-    <string name="appearance_light_theme">"Light theme"</string>
-    <string name="appearance_dark_theme">"Dark theme"</string>
     <string name="common_book_details">"Book details"</string>
     <string name="common_less">"Less"</string>
     <string name="common_ai_insights">"AI insights"</string>

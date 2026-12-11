@@ -1,7 +1,7 @@
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import {
-  backgroundNames, backgroundStyles, darkThemes, lightThemes, themeModes, themeNames,
-  type BackgroundStyle, type ThemeChoice, type Theme,
+  backgroundNames, backgroundStyles, isDarkMode, themeFamilies, themeModes,
+  type BackgroundStyle, type ThemeChoice, type ThemeFamily,
 } from './theme'
 
 export type Translate = (label: string) => string
@@ -126,37 +126,41 @@ export function SwitchSetting({ label, description, checked, disabled, onChange 
 
 const modeNames = { system: 'System', light: 'Light', dark: 'Dark' }
 
-/** Mode, then the light and the dark palette, each shown as a small page of itself. */
-export function ThemePicker({ choice, onChange, t }: {
+/** Each theme previews its effective variant. Mode leaves the selected theme in place. */
+export function ThemePicker({ choice, deviceDark, onChange, t }: {
   choice: ThemeChoice
+  deviceDark: boolean
   onChange: (choice: ThemeChoice) => void
   t: Translate
 }) {
-  const option = (theme: Theme, group: 'light' | 'dark') => (
-    <label key={theme} className="theme-option">
-      <span className="theme-page" data-preview={theme} aria-hidden="true">
-        <span className="theme-page-title">Aa</span>
-        <span className="theme-page-line" />
-        <span className="theme-page-line short" />
-        <span className="theme-page-button" />
-      </span>
-      <span className="choice">
-        <input
-          type="radio"
-          name={'theme-' + group}
-          value={theme}
-          checked={choice[group] === theme}
-          onChange={() => onChange({ ...choice, [group]: theme })}
-        />
-        {t(themeNames[theme])}
-      </span>
-    </label>
-  )
+  const brightness = isDarkMode(choice.mode, deviceDark) ? 'dark' : 'light'
   return (
     <>
+      <ChoiceGroup legend={t('Theme')} className="theme-options">
+        {(Object.keys(themeFamilies) as ThemeFamily[]).map((family) => (
+          <label key={family} className="theme-option">
+            <span className="theme-page" data-preview={themeFamilies[family][brightness]} aria-hidden="true">
+              <span className="theme-page-title">Aa</span>
+              <span className="theme-page-line" />
+              <span className="theme-page-line short" />
+              <span className="theme-page-button" />
+            </span>
+            <span className="choice">
+              <input
+                type="radio"
+                name="theme-family"
+                value={family}
+                checked={choice.family === family}
+                onChange={() => onChange({ ...choice, family })}
+              />
+              {themeFamilies[family].names.map(t).join(' / ')}
+            </span>
+          </label>
+        ))}
+      </ChoiceGroup>
       <ChoiceGroup
         legend={t('Mode')}
-        description={t('System uses your light or your dark theme, following your device’s setting.')}
+        description={t('System follows your device’s appearance.')}
         className="choices"
       >
         {themeModes.map((mode) => (
@@ -171,14 +175,6 @@ export function ThemePicker({ choice, onChange, t }: {
             {t(modeNames[mode])}
           </label>
         ))}
-      </ChoiceGroup>
-      <ChoiceGroup legend={t('Light theme')} description={t('Used when Mode is System or Light.')}
-        disabled={choice.mode === 'dark'} className="theme-options">
-        {lightThemes.map((theme) => option(theme, 'light'))}
-      </ChoiceGroup>
-      <ChoiceGroup legend={t('Dark theme')} description={t('Used when Mode is System or Dark.')}
-        disabled={choice.mode === 'light'} className="theme-options">
-        {darkThemes.map((theme) => option(theme, 'dark'))}
       </ChoiceGroup>
     </>
   )

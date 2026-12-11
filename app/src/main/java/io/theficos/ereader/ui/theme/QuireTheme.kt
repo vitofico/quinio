@@ -27,9 +27,9 @@ enum class Palette(@StringRes val label: Int, val isDark: Boolean) {
     MALACHITE_LIGHT(R.string.palette_malachite, isDark = false),
     MALACHITE_DARK(R.string.palette_malachite, isDark = true),
     PAPER(R.string.palette_paper, isDark = false),
-    MIDNIGHT_LIGHT(R.string.palette_midnight_light, isDark = false),
     INK(R.string.palette_ink, isDark = true),
-    MIDNIGHT(R.string.common_midnight, isDark = true),
+    AEGEAN_LIGHT(R.string.palette_aegean, isDark = false),
+    AEGEAN_DARK(R.string.palette_aegean, isDark = true),
     ;
 
     val colors: ColorScheme
@@ -37,35 +37,33 @@ enum class Palette(@StringRes val label: Int, val isDark: Boolean) {
             MALACHITE_LIGHT -> MalachiteLightColors
             MALACHITE_DARK -> MalachiteDarkColors
             PAPER -> PaperColors
-            MIDNIGHT_LIGHT -> MidnightLightColors
             INK -> InkColors
-            MIDNIGHT -> MidnightColors
+            AEGEAN_LIGHT -> AegeanLightColors
+            AEGEAN_DARK -> AegeanDarkColors
         }
-
 }
 
-/**
- * The app's appearance: a [mode], and the palette to use when it resolves to light and when it
- * resolves to dark, so someone following the system can have Daybreak by day and Midnight by night.
- * App chrome only; the page colours of a book are the reader's own preference.
- */
+enum class ThemeFamily(val light: Palette, val dark: Palette) {
+    PAPER_INK(Palette.PAPER, Palette.INK),
+    MALACHITE(Palette.MALACHITE_LIGHT, Palette.MALACHITE_DARK),
+    AEGEAN(Palette.AEGEAN_LIGHT, Palette.AEGEAN_DARK),
+    ;
+
+    fun palette(dark: Boolean): Palette = if (dark) this.dark else light
+}
+
+/** App appearance. Book page colours are controlled by the reader's own preference. */
 data class AppTheme(
     val mode: ThemeMode = ThemeMode.SYSTEM,
-    val light: Palette = Palette.MALACHITE_LIGHT,
-    val dark: Palette = Palette.MALACHITE_DARK,
+    val family: ThemeFamily = ThemeFamily.PAPER_INK,
 ) {
-    init {
-        require(!light.isDark) { "light palette is dark: $light" }
-        require(dark.isDark) { "dark palette is light: $dark" }
-    }
-
     fun isDark(systemDark: Boolean): Boolean = when (mode) {
         ThemeMode.SYSTEM -> systemDark
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
     }
 
-    fun palette(systemDark: Boolean): Palette = if (isDark(systemDark)) dark else light
+    fun palette(systemDark: Boolean): Palette = family.palette(isDark(systemDark))
 
     /**
      * Colours for the reader's chrome over a [page]: the palette of the page's brightness, with
@@ -74,7 +72,7 @@ data class AppTheme(
      */
     fun readerColors(page: ReaderTheme): ColorScheme {
         val paper = Color(page.pageBackground)
-        return (if (page.isDark) dark else light).colors.copy(surface = paper, background = paper)
+        return family.palette(page.isDark).colors.copy(surface = paper, background = paper)
     }
 }
 

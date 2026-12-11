@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="appearance_theme">"Tema"</string>
+    <string name="palette_aegean">"Egeo"</string>
     <string name="palette_malachite">"Malachite"</string>
     <string name="palette_paper">"Carta"</string>
     <string name="palette_ink">"Inchiostro"</string>
     <string name="reader_type_and_theme">"Caratteri e tema"</string>
     <string name="reader_page_theme">"Tema della pagina"</string>
     <string name="appearance_mode">"Modalità"</string>
-    <string name="appearance_light_theme">"Tema chiaro"</string>
-    <string name="appearance_dark_theme">"Tema scuro"</string>
     <string name="common_book_details">"Dettagli del libro"</string>
     <string name="common_less">"Meno"</string>
     <string name="common_ai_insights">"Approfondimenti IA"</string>

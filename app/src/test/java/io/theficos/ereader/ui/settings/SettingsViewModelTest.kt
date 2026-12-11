@@ -18,7 +18,7 @@ import io.theficos.ereader.reader.ReaderPreferencesStore
 import io.theficos.ereader.ui.catalog.FakeAndroidKeyStore
 import io.theficos.ereader.ui.theme.AppTheme
 import io.theficos.ereader.ui.theme.AppThemePreferencesStore
-import io.theficos.ereader.ui.theme.Palette
+import io.theficos.ereader.ui.theme.ThemeFamily
 import io.theficos.ereader.ui.theme.ThemeMode
 import io.theficos.ereader.ui.library.LibraryPreferencesStore
 import kotlinx.coroutines.Dispatchers
@@ -144,11 +144,12 @@ class SettingsViewModelTest {
         val before = readerStore.flow.value
         val vm = newViewModel()
 
-        val midnight = AppTheme(mode = ThemeMode.DARK, dark = Palette.MIDNIGHT)
-        vm.setAppTheme(midnight)
+        val aegean = AppTheme(mode = ThemeMode.DARK, family = ThemeFamily.AEGEAN)
+        vm.setAppThemeMode(ThemeMode.DARK)
+        vm.setAppThemeFamily(ThemeFamily.AEGEAN)
 
-        assertThat(vm.appTheme.value).isEqualTo(midnight)
-        assertThat(AppThemePreferencesStore(context).flow.value).isEqualTo(midnight)
+        assertThat(vm.appTheme.value).isEqualTo(aegean)
+        assertThat(AppThemePreferencesStore(context).flow.value).isEqualTo(aegean)
         assertThat(ReaderPreferencesStore(context).flow.value).isEqualTo(before)
     }
 

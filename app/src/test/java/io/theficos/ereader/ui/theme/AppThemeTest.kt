@@ -12,43 +12,30 @@ import kotlin.math.min
 import org.junit.Test
 
 class AppThemeTest {
-    @Test fun `system mode follows the system between the light and the dark palette`() {
-        val theme = AppTheme(light = Palette.MIDNIGHT_LIGHT, dark = Palette.MIDNIGHT)
-        assertThat(theme.palette(systemDark = false)).isEqualTo(Palette.MIDNIGHT_LIGHT)
-        assertThat(theme.palette(systemDark = true)).isEqualTo(Palette.MIDNIGHT)
-        assertThat(theme.isDark(systemDark = false)).isFalse()
-        assertThat(theme.isDark(systemDark = true)).isTrue()
-    }
-
-    @Test fun `light and dark modes ignore the system`() {
-        listOf(false, true).forEach { systemDark ->
-            val light = AppTheme(mode = ThemeMode.LIGHT, light = Palette.MIDNIGHT_LIGHT)
-            val dark = AppTheme(mode = ThemeMode.DARK, dark = Palette.MIDNIGHT)
-            assertThat(light.palette(systemDark)).isEqualTo(Palette.MIDNIGHT_LIGHT)
-            assertThat(light.isDark(systemDark)).isFalse()
-            assertThat(dark.palette(systemDark)).isEqualTo(Palette.MIDNIGHT)
-            assertThat(dark.isDark(systemDark)).isTrue()
+    @Test fun `system follows the device and fixed modes preserve the family's variant`() {
+        ThemeFamily.entries.forEach { family ->
+            val system = AppTheme(family = family)
+            assertThat(system.palette(systemDark = false)).isEqualTo(family.light)
+            assertThat(system.palette(systemDark = true)).isEqualTo(family.dark)
+            listOf(false, true).forEach { deviceDark ->
+                assertThat(system.copy(mode = ThemeMode.LIGHT).palette(deviceDark)).isEqualTo(family.light)
+                assertThat(system.copy(mode = ThemeMode.DARK).palette(deviceDark)).isEqualTo(family.dark)
+            }
         }
     }
 
-    @Test fun `the defaults are Quinio's own palettes, following the system`() {
-        assertThat(AppTheme()).isEqualTo(AppTheme(ThemeMode.SYSTEM, Palette.MALACHITE_LIGHT, Palette.MALACHITE_DARK))
-        assertThat(AppTheme().light.colors.background).isEqualTo(Color(0xFFF6F1E7))
-        assertThat(AppTheme().dark.colors.background).isEqualTo(Color(0xFF292621))
-        assertThat(AppTheme().light.colors.primary).isEqualTo(Color(0xFF35674F))
-        assertThat(AppTheme().dark.colors.primary).isEqualTo(Color(0xFF8CC9A7))
-    }
-
-    @Test(expected = IllegalArgumentException::class)
-    fun `a dark palette can't be the light one`() {
-        AppTheme(light = Palette.MIDNIGHT)
+    @Test fun `the defaults are Paper and Ink following the system`() {
+        val theme = AppTheme()
+        assertThat(theme).isEqualTo(AppTheme(ThemeMode.SYSTEM, ThemeFamily.PAPER_INK))
+        assertThat(theme.palette(systemDark = false).colors.background).isEqualTo(Color(0xFFF8F4EC))
+        assertThat(theme.palette(systemDark = true).colors.background).isEqualTo(Color(0xFF1A1612))
     }
 
     @Test fun `the reader's chrome takes the page colour and the palette of its brightness`() {
-        val theme = AppTheme(light = Palette.MIDNIGHT_LIGHT, dark = Palette.MIDNIGHT)
+        val theme = AppTheme(mode = ThemeMode.DARK, family = ThemeFamily.AEGEAN)
         ReaderTheme.entries.forEach { page ->
             val colors = theme.readerColors(page)
-            val palette = if (page.isDark) Palette.MIDNIGHT else Palette.MIDNIGHT_LIGHT
+            val palette = if (page.isDark) Palette.AEGEAN_DARK else Palette.AEGEAN_LIGHT
             assertWithMessage("$page surface").that(colors.surface).isEqualTo(Color(page.pageBackground))
             assertWithMessage("$page background").that(colors.background).isEqualTo(Color(page.pageBackground))
             assertWithMessage("$page primary").that(colors.primary).isEqualTo(palette.colors.primary)

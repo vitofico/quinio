@@ -29,10 +29,10 @@ class AppThemePreferencesStoreTest {
         val store = AppThemePreferencesStore(context)
         assertThat(store.backgroundStyle.value).isEqualTo(BackgroundStyle.ORIGINAL)
         store.updateBackgroundStyle(BackgroundStyle.CURVES)
-        store.update(AppTheme(mode = ThemeMode.DARK, dark = Palette.MIDNIGHT))
+        store.update(AppTheme(mode = ThemeMode.DARK, family = ThemeFamily.AEGEAN))
         val reloaded = AppThemePreferencesStore(context)
         assertThat(reloaded.backgroundStyle.value).isEqualTo(BackgroundStyle.CURVES)
-        assertThat(reloaded.flow.value.dark).isEqualTo(Palette.MIDNIGHT)
+        assertThat(reloaded.flow.value.family).isEqualTo(ThemeFamily.AEGEAN)
         reloaded.updateBackgroundStyle(BackgroundStyle.PLAIN)
         assertThat(reloaded.flow.value.mode).isEqualTo(ThemeMode.DARK)
         assertThat(AppThemePreferencesStore(context).backgroundStyle.value).isEqualTo(BackgroundStyle.PLAIN)
@@ -45,13 +45,13 @@ class AppThemePreferencesStoreTest {
         }
     }
 
-    @Test fun `a fresh install follows the system with Quinio's palettes`() {
+    @Test fun `a fresh install follows the system with Paper and Ink`() {
         assertThat(AppThemePreferencesStore(context).flow.value).isEqualTo(AppTheme())
     }
 
     @Test fun `a change applies immediately and survives a reload`() {
         val store = AppThemePreferencesStore(context)
-        val theme = AppTheme(mode = ThemeMode.DARK, light = Palette.MIDNIGHT_LIGHT, dark = Palette.MIDNIGHT)
+        val theme = AppTheme(mode = ThemeMode.DARK, family = ThemeFamily.AEGEAN)
         store.update(theme)
         assertThat(store.flow.value).isEqualTo(theme)
         assertThat(AppThemePreferencesStore(context).flow.value).isEqualTo(theme)
@@ -101,13 +101,13 @@ class AppThemePreferencesStoreTest {
         failingContext.syncLaunchNightMode(ThemeMode.DARK)
     }
 
-    @Test fun `each old single choice migrates to the current palettes`() {
+    @Test fun `each old single choice migrates to a theme and mode`() {
         mapOf(
-            "SYSTEM" to AppTheme(light = Palette.PAPER, dark = Palette.INK),
-            "LIGHT" to AppTheme(mode = ThemeMode.LIGHT, light = Palette.PAPER, dark = Palette.INK),
-            "DARK" to AppTheme(mode = ThemeMode.DARK, light = Palette.PAPER, dark = Palette.INK),
-            "SAGE" to AppTheme(mode = ThemeMode.LIGHT, light = Palette.MIDNIGHT_LIGHT, dark = Palette.INK),
-            "MIDNIGHT" to AppTheme(mode = ThemeMode.DARK, light = Palette.PAPER, dark = Palette.MIDNIGHT),
+            "SYSTEM" to AppTheme(),
+            "LIGHT" to AppTheme(mode = ThemeMode.LIGHT),
+            "DARK" to AppTheme(mode = ThemeMode.DARK),
+            "SAGE" to AppTheme(mode = ThemeMode.LIGHT, family = ThemeFamily.AEGEAN),
+            "MIDNIGHT" to AppTheme(mode = ThemeMode.DARK, family = ThemeFamily.AEGEAN),
             "UNKNOWN_THEME" to AppTheme(),
         ).forEach { (legacy, expected) ->
             prefs.edit().clear().putString("theme", legacy).commit()
@@ -118,16 +118,39 @@ class AppThemePreferencesStoreTest {
         }
     }
 
-    @Test fun `stored light and dark palettes stay selected when mode changes`() {
+    @Test fun `a legacy mixed pair retains the palette used by its mode`() {
+        mapOf(
+            ThemeMode.SYSTEM to ThemeFamily.AEGEAN,
+            ThemeMode.LIGHT to ThemeFamily.PAPER_INK,
+            ThemeMode.DARK to ThemeFamily.AEGEAN,
+        ).forEach { (mode, family) ->
+            prefs.edit().clear()
+                .putString("mode", mode.name)
+                .putString("light", "PAPER")
+                .putString("dark", "MIDNIGHT")
+                .commit()
+            val store = AppThemePreferencesStore(context)
+            assertWithMessage(mode.name).that(store.flow.value).isEqualTo(AppTheme(mode, family))
+            assertThat(prefs.contains("light")).isFalse()
+            assertThat(prefs.contains("dark")).isFalse()
+            store.update(store.flow.value.copy(mode = ThemeMode.DARK))
+            assertThat(AppThemePreferencesStore(context).flow.value).isEqualTo(AppTheme(ThemeMode.DARK, family))
+        }
+    }
+
+    @Test fun `a saved Malachite pair stays selected after migration`() {
         prefs.edit()
             .putString("mode", "SYSTEM")
-            .putString("light", "PAPER")
-            .putString("dark", "MIDNIGHT")
+            .putString("light", "MALACHITE_LIGHT")
+            .putString("dark", "MALACHITE_DARK")
             .commit()
-        val store = AppThemePreferencesStore(context)
-        store.update(store.flow.value.copy(mode = ThemeMode.DARK))
+        assertThat(AppThemePreferencesStore(context).flow.value).isEqualTo(AppTheme(family = ThemeFamily.MALACHITE))
+    }
+
+    @Test fun `a legacy active palette survives a partially migrated pair`() {
+        prefs.edit().putString("theme", "MIDNIGHT").putString("light", "PAPER").commit()
         assertThat(AppThemePreferencesStore(context).flow.value)
-            .isEqualTo(AppTheme(mode = ThemeMode.DARK, light = Palette.PAPER, dark = Palette.MIDNIGHT))
+            .isEqualTo(AppTheme(mode = ThemeMode.DARK, family = ThemeFamily.AEGEAN))
     }
 
     @Test fun `unknown or mismatched saved values fall back one by one`() {
@@ -138,12 +161,12 @@ class AppThemePreferencesStoreTest {
             .commit()
         assertThat(AppThemePreferencesStore(context).flow.value).isEqualTo(AppTheme())
 
-        prefs.edit()
+        prefs.edit().clear()
             .putString("mode", "DARK")
             .putString("light", "SAGE")
             .putString("dark", "NOPE")
             .commit()
         assertThat(AppThemePreferencesStore(context).flow.value)
-            .isEqualTo(AppTheme(mode = ThemeMode.DARK, light = Palette.MIDNIGHT_LIGHT))
+            .isEqualTo(AppTheme(mode = ThemeMode.DARK, family = ThemeFamily.AEGEAN))
     }
 }
