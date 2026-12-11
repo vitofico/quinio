@@ -19,6 +19,8 @@ data class ReadingActivityPage(
     @SerialName("cleared_before") val clearedBefore: Long,
     val sessions: List<ReadingActivity>,
     val next: String?,
+    val removed: List<String> = emptyList(),
+    val revision: Long? = null,
 )
 
 @Serializable

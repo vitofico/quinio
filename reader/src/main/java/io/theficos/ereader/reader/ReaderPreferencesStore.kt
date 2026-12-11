@@ -9,6 +9,10 @@ class ReaderPreferencesStore(context: Context) {
     private val prefs = context.applicationContext
         .getSharedPreferences("reader_prefs", Context.MODE_PRIVATE)
 
+    val pauseSharingPreferences = context.applicationContext.getSharedPreferences("pause_sharing", Context.MODE_PRIVATE)
+    val savedPlaces = ReaderPlacesStore(context.applicationContext.getSharedPreferences("reader_places", Context.MODE_PRIVATE))
+    val editionTypography = EditionTypographyStore(context.applicationContext.getSharedPreferences("edition_typography", Context.MODE_PRIVATE))
+
     private val _flow = MutableStateFlow(load())
     val flow: StateFlow<ReaderPreferences> = _flow.asStateFlow()
 

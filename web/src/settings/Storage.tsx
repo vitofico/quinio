@@ -142,10 +142,11 @@ export function StorageSettings({ t, hosted, downloads, removable, removeDownloa
 }
 
 /** Keeping new books on the server, and how much of the account's space they use. */
-export function ServerBooks({ t, lang, request, keep, onKeepChange }: {
+export function ServerBooks({ t, lang, request, consentReady, keep, onKeepChange }: {
   t: Translate
   lang: string
   request: DiscoveryRequest
+  consentReady: boolean
   keep: boolean
   onKeepChange: (on: boolean) => void
 }) {
@@ -161,6 +162,7 @@ export function ServerBooks({ t, lang, request, keep, onKeepChange }: {
         label={t('Keep new books on the server')}
         description={t('Books you add from a file or convert from a PDF are also kept on your Quinio server, so your other devices can download them. Books from a catalog are not, as they can be downloaded again from there.')}
         checked={keep}
+        disabled={!consentReady}
         onChange={onKeepChange}
       />
       {space && (

@@ -784,3 +784,71 @@ async def test_top_themes_user_scoped(app_under_test, unique_user, session_facto
         r_bob = await c.get("/library/v1/stats", headers=_basic("bob", "bobpass"))
     assert [t["theme"] for t in r_alice.json()["top_themes"]] == ["mystery"]
     assert r_bob.json()["top_themes"] == []
+
+
+@pytest.mark.requires_ai
+async def test_profile_and_public_counts_share_status_and_author_rules(
+    app_under_test,
+    unique_user,
+    session,
+):
+    from quinio_server.core.ai.service import _compute_reader_stats
+
+    user, _ = unique_user
+    headers = _basic(*unique_user)
+    when = datetime.now(UTC).isoformat()
+    transport = ASGITransport(app=app_under_test)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        # An unrelated progress document prevents relying on matching PK sequences.
+        response = await client.post(
+            "/sync/v1/progress",
+            headers=headers,
+            json=_progress_body("unmirrored-parity", 0.2, False, when),
+        )
+        assert response.status_code == 200, response.text
+        for index, name in enumerate(("finished", "reading", "abandoned", "unread", "deleted")):
+            response = await client.put(
+                "/library/v1/items",
+                headers=headers,
+                json=_put_body(
+                    content_hash=name, metadata_id=f"parity-{index}", authors=["Writer", "Writer"]
+                ),
+            )
+            assert response.status_code == 200, response.text
+        for name, percent, finished in (
+            ("finished", 1.0, True),
+            ("reading", 1.0, False),
+            ("deleted", 1.0, True),
+        ):
+            response = await client.post(
+                "/sync/v1/progress",
+                headers=headers,
+                json=_progress_body(name, percent, finished, when),
+            )
+            assert response.status_code == 200, response.text
+        response = await client.post(
+            "/sync/v1/progress",
+            headers=headers,
+            json=_abandon_body("abandoned", 0.6, when),
+        )
+        assert response.status_code == 200, response.text
+        response = await client.request(
+            "DELETE",
+            "/library/v1/items",
+            headers=headers,
+            json={"item": {"content_hash": "deleted"}},
+        )
+        assert response.status_code == 200, response.text
+        response = await client.get("/library/v1/stats", headers=headers)
+        assert response.status_code == 200, response.text
+        public = response.json()
+    profile = await _compute_reader_stats(session, user)
+    for key, expected in (
+        ("total_books", 4),
+        ("finished_count", 1),
+        ("in_progress_count", 1),
+        ("abandoned_count", 1),
+    ):
+        assert public[key] == expected == getattr(profile, key)
+    assert public["top_authors"] == [{"name": "Writer", "count": 4}]
+    assert [author.model_dump() for author in profile.most_read_authors] == public["top_authors"]

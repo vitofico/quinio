@@ -4,6 +4,7 @@ import type { DiscoveryRequest, DiscussLimits } from './discovery/api'
 import { interpolate } from './discovery/translation'
 import { Discussion } from './Discussion'
 import { passagesOf } from './discuss'
+import { notebook, passageSearch } from './notebook'
 import { Icon } from './icons'
 
 type Props = {
@@ -32,6 +33,10 @@ function byBook(list: Highlight[]) {
 
 export function Passages({ passages, books, t, open, report, discuss }: Props) {
   const [query, setQuery] = useState('')
+  const [includeNotes, setIncludeNotes] = useState(true)
+  const [includeLocations, setIncludeLocations] = useState(true)
+  const searchPassage = useRef(passageSearch()).current
+  passages = passages.filter(item => item.deleted_at == null)
   const [selecting, setSelecting] = useState(false)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [discussing, setDiscussing] = useState<Highlight[]>()
@@ -42,8 +47,6 @@ export function Passages({ passages, books, t, open, report, discuss }: Props) {
   useEffect(() => {
     // AI settings gone (an error, the opt-in withdrawn): leave selection and close the panel.
     if (available) return
-    setSelecting(false)
-    setSelected(new Set())
     setDiscussing(undefined)
   }, [available])
   useEffect(() => {
@@ -54,13 +57,9 @@ export function Passages({ passages, books, t, open, report, discuss }: Props) {
   // Only highlights that still exist and have text count: one deleted elsewhere drops out.
   const chosen = passages.filter((h) => selected.has(h.id) && selectable(h))
   const max = discuss?.limits.max_highlights ?? 0
-  const full = chosen.length >= max
-  const filtered = passages.filter((h) =>
-    [h.text, h.comment, h.book_title, h.book_author]
-      .join(' ')
-      .toLocaleLowerCase()
-      .includes(query.toLocaleLowerCase()),
-  )
+  const tooMany = !!discuss && chosen.length > max
+  const normalizedQuery = query.toLocaleLowerCase()
+  const filtered = passages.filter(item => searchPassage(item, normalizedQuery))
   const groups = byBook(filtered)
   const toggle = (id: string) =>
     setSelected((current) => {
@@ -68,7 +67,15 @@ export function Passages({ passages, books, t, open, report, discuss }: Props) {
       if (!next.delete(id)) next.add(id)
       return next
     })
-  const checking = !!discuss && selecting && !discussing
+  const checking = selecting && !discussing
+  function exportNotes(rows: Highlight[], format: 'json' | 'md') {
+    const url = URL.createObjectURL(new Blob([notebook(rows, format, includeNotes, includeLocations)], {type: format === 'json' ? 'application/json' : 'text/markdown;charset=utf-8'}))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'quinio-notebook.' + format
+    link.click()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
   const list = (
     <div>
       <h1>{t('Highlights')}</h1>
@@ -84,7 +91,7 @@ export function Passages({ passages, books, t, open, report, discuss }: Props) {
               onChange={(e) => setQuery(e.target.value)}
             />
           </label>
-          {discuss && !selecting && (
+          {!selecting && (
             <button onClick={() => setSelecting(true)}>{t('Select')}</button>
           )}
         </div>
@@ -97,22 +104,32 @@ export function Passages({ passages, books, t, open, report, discuss }: Props) {
           <p>{t('Select text while reading and choose Save highlight. Your passages and notes collect here.')}</p>
         </section>
       )}
+      {passages.length > 0 && <details>
+        <summary>{t('Export notebook')}</summary>
+        <p>{t('Exports the selected passages, or the current search results.')}</p>
+        <label><input type="checkbox" checked={includeNotes} onChange={event => setIncludeNotes(event.target.checked)} />{t('Include private comments')}</label>
+        <label><input type="checkbox" checked={includeLocations} onChange={event => setIncludeLocations(event.target.checked)} />{t('Include locations')}</label>
+        <div className="actions">
+          <button onClick={() => exportNotes(checking ? chosen : filtered, 'md')} disabled={checking && !chosen.length}>{t('Export Markdown')}</button>
+          <button onClick={() => exportNotes(checking ? chosen : filtered, 'json')} disabled={checking && !chosen.length}>{t('Export JSON')}</button>
+        </div>
+      </details>}
       {/* The live region stays in place; only its text changes. */}
       <div className={checking ? 'tools select-bar' : undefined}>
         <span role="status">
           {checking && interpolate(t, 'Selected: {count}', { count: chosen.length })}
-          {checking && full && <><br />{interpolate(t, 'You can select up to {max} passages.', { max })}</>}
+          {checking && tooMany && <><br />{interpolate(t, 'Discussion accepts up to {max} passages.', { max })}</>}
         </span>
         {checking && (<>
-          <button
+          {discuss && <button
             ref={opener}
             className="primary"
-            disabled={!chosen.length}
+            disabled={!chosen.length || tooMany}
             // Numbered in the order shown, across books.
             onClick={() => chosen.length && setDiscussing(byBook(chosen).flat())}
           >
             {t('Think it through')}
-          </button>
+          </button>}
           <button
             className="ghost"
             onClick={() => {
@@ -130,6 +147,7 @@ export function Passages({ passages, books, t, open, report, discuss }: Props) {
         const source = [first.book_title, first.book_author].filter(Boolean).join(', ')
         return (
           <section className="quote-group" key={first.document.content_hash}>
+            <button className="ghost" aria-label={t('Export this book') + ': ' + (first.book_title || book?.title || '')} onClick={() => exportNotes(group, 'md')}>{t('Export this book')}</button>
             <h2>
               {first.book_title || book?.title}
               {first.book_author && <small>{first.book_author}</small>}
@@ -141,7 +159,6 @@ export function Passages({ passages, books, t, open, report, discuss }: Props) {
                     <input
                       type="checkbox"
                       checked={selected.has(h.id)}
-                      disabled={full && !selected.has(h.id)}
                       aria-label={interpolate(t, 'Select: {passage}', { passage: excerpt(h.text) })}
                       onChange={() => toggle(h.id)}
                     />

@@ -615,3 +615,70 @@ async def test_a_quiet_upload_is_dropped(service, app, folder, session, monkeypa
         assert (await job(client, auth, job_id))["state"] == "created"
         assert list(folder.incoming.iterdir()) == []
         assert (await upload(client, auth, job_id)).status_code == 202
+
+
+async def test_publication_replays_after_database_rollback(
+    service, app, folder, session, monkeypatch
+):
+    async with service() as client:
+        heartbeat(folder)
+        auth = await bearer(app)
+        key = await queued(client, auth)
+        claim(folder, key)
+        await sweep(app)
+        publish(folder, key)
+        reconcile = convert._reconcile_safely
+
+        def rollback(*args):
+            reconcile(*args)
+            raise RuntimeError("rollback result acceptance")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(convert, "_reconcile_safely", rollback)
+            with pytest.raises(RuntimeError, match="rollback result acceptance"):
+                await sweep(app)
+        assert (await job(client, auth, key))["state"] == "running"
+        assert folder.source(UUID(key)).exists()
+        assert (folder.done / name(key, 1)).exists()
+        await sweep(app)
+        assert (await job(client, auth, key))["state"] == "ready"
+        assert folder.result(UUID(key)).read_bytes() == EPUB
+
+
+async def test_global_capacity_released_by_cancel(service, app, folder, session):
+    async with service(convert_max_active_global=1) as client:
+        heartbeat(folder)
+        first = await bearer(app, "first@example.test")
+        second = await bearer(app, "second@example.test")
+        key = await queued(client, first)
+        response = await create(client, second)
+        assert response.status_code == 429
+        assert response.json()["detail"] == "converter_capacity_reached"
+        assert response.headers["Retry-After"] == "60"
+        assert (await client.post(f"{JOBS}/{key}/cancel", headers=first)).status_code == 200
+        assert (await create(client, second)).status_code == 201
+
+
+async def test_failed_cancel_cleanup_keeps_global_reservation(
+    service, app, folder, session, monkeypatch
+):
+    async with service(convert_max_active_global=1) as client:
+        heartbeat(folder)
+        first = await bearer(app, "first@example.test")
+        second = await bearer(app, "second@example.test")
+        key = await queued(client, first)
+
+        def fail_cleanup(self, job_id):
+            raise OSError("temporary storage failure")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(convert.Folder, "forget", fail_cleanup)
+            with pytest.raises(OSError, match="temporary storage failure"):
+                await client.post(f"{JOBS}/{key}/cancel", headers=first)
+        assert folder.source(UUID(key)).exists()
+        refused = await create(client, second)
+        assert refused.status_code == 429
+        assert refused.json()["detail"] == "converter_capacity_reached"
+        await sweep(app)
+        assert not folder.source(UUID(key)).exists()
+        assert (await create(client, second)).status_code == 201

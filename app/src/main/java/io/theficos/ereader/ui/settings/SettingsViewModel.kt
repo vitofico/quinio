@@ -10,7 +10,6 @@ import io.theficos.ereader.data.ai.AiHealthResponse
 import io.theficos.ereader.data.ai.AiPreferences
 import io.theficos.ereader.data.ai.AiRepository
 import io.theficos.ereader.data.ai.InsightSyncRepository
-import io.theficos.ereader.data.local.DocumentRepository
 import io.theficos.ereader.data.local.db.InsightDao
 import io.theficos.ereader.data.local.db.SyncStateDao
 import io.theficos.ereader.data.opds.normalizeCatalogUrl
@@ -90,7 +89,6 @@ class SettingsViewModel(
     private val store: CalibreCredentialStore,
     private val readerStore: ReaderPreferencesStore,
     private val syncStateDao: SyncStateDao,
-    private val documentRepo: DocumentRepository,
     private val booksDir: File,
     private val aiRepository: AiRepository,
     private val appThemeStore: AppThemePreferencesStore,
@@ -102,8 +100,110 @@ class SettingsViewModel(
     /** True while found book details are stored, so their switch shows even with AI off. */
     hasStoredDetails: Flow<Boolean> = flowOf(false),
     private val readingStats: ReadingStatsRepository? = null,
+    private val storageBudget: DownloadStorageBudget? = null,
+    private val restoreDownload: suspend (Long) -> Boolean = { false },
+    private val loadGuestPreview: suspend () -> GuestImportPreview? = { null },
+    private val importGuestData: suspend (GuestImportPreview, GuestImportChoices) -> Unit = { _, _ -> },
 ) : ViewModel() {
     val account = store.accountFlow
+    private val _storageBudget = MutableStateFlow(StorageBudgetUiState())
+    val storage: StateFlow<StorageBudgetUiState> = _storageBudget.asStateFlow()
+
+    fun previewStorage() {
+        val budget = storageBudget ?: return
+        if (_storageBudget.value.busy) return
+        viewModelScope.launch {
+            _storageBudget.value = StorageBudgetUiState(busy = true)
+            try { _storageBudget.value = StorageBudgetUiState(preview = budget.preview()) }
+            catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                _storageBudget.value = StorageBudgetUiState(failed = true)
+            }
+        }
+    }
+    fun dismissStorage() { if (!_storageBudget.value.busy) _storageBudget.value = StorageBudgetUiState() }
+    fun reclaimStorage(ids: Set<Long>) {
+        val preview = _storageBudget.value.preview ?: return
+        val budget = storageBudget ?: return
+        if (_storageBudget.value.busy) return
+        viewModelScope.launch {
+            _storageBudget.value = StorageBudgetUiState(preview, busy = true)
+            try {
+                val result = budget.reclaim(preview, ids)
+                _storageBudget.value = StorageBudgetUiState(budget.preview(), reclaimed = result)
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                _storageBudget.value = StorageBudgetUiState(preview, failed = true)
+            }
+        }
+    }
+    fun restoreStorageBook(id: Long) {
+        val before = _storageBudget.value
+        if (before.busy) return
+        viewModelScope.launch {
+            _storageBudget.value = before.copy(busy = true)
+            try {
+                check(restoreDownload(id))
+                _storageBudget.value = StorageBudgetUiState(storageBudget?.preview())
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                _storageBudget.value = before.copy(failed = true)
+            }
+        }
+    }
+    fun exportStorageBook(id: Long, uri: android.net.Uri, resolver: android.content.ContentResolver) {
+        val before = _storageBudget.value
+        val book = before.preview?.books?.find { it.id == id } ?: return
+        if (before.busy) return
+        viewModelScope.launch {
+            _storageBudget.value = before.copy(busy = true)
+            try {
+                withContext(Dispatchers.IO) {
+                    val source = File(book.path)
+                    check(source.canonicalFile.parentFile == booksDir.canonicalFile)
+                    check(!java.nio.file.Files.isSymbolicLink(source.toPath()))
+                    source.inputStream().use { input -> checkNotNull(resolver.openOutputStream(uri)).use { input.copyTo(it) } }
+                }
+                _storageBudget.value = before
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                _storageBudget.value = before.copy(failed = true)
+            }
+        }
+    }
+
+    private val _guestImport = MutableStateFlow(GuestImportUiState())
+    val guestImport: StateFlow<GuestImportUiState> = _guestImport.asStateFlow()
+
+    fun previewGuestImport() {
+        if (_guestImport.value.busy) return
+        viewModelScope.launch {
+            _guestImport.value = GuestImportUiState(busy = true)
+            try {
+                _guestImport.value = GuestImportUiState(preview = loadGuestPreview())
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                _guestImport.value = GuestImportUiState(failed = true)
+            }
+        }
+    }
+
+    fun dismissGuestImport() { if (!_guestImport.value.busy) _guestImport.value = GuestImportUiState() }
+
+    fun importGuest(choices: GuestImportChoices) {
+        val preview = _guestImport.value.preview ?: return
+        if (_guestImport.value.busy) return
+        viewModelScope.launch {
+            _guestImport.value = GuestImportUiState(preview, busy = true)
+            try {
+                importGuestData(preview, choices)
+                _guestImport.value = GuestImportUiState()
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                _guestImport.value = GuestImportUiState(preview, failed = true)
+            }
+        }
+    }
 
     /** "Record reading statistics"; null where statistics are not available. */
     val recordReadingStats: StateFlow<Boolean>? = readingStats?.recording
@@ -230,6 +330,8 @@ class SettingsViewModel(
             var previous = initialAccount
             account.collect { current ->
                 if (current == previous) return@collect
+                _guestImport.value = GuestImportUiState()
+                _storageBudget.value = StorageBudgetUiState()
                 val previousSession = previous?.quireSession()
                 previous = current
                 _calibre.value = loadInitialCalibre(current)
@@ -330,12 +432,6 @@ class SettingsViewModel(
             syncStateDao.clearAll()
             _sync.value = _sync.value.copy(lastSyncedAtMs = null)
             syncEnqueuer(context)
-        }
-    }
-
-    fun removeAllBooks() {
-        viewModelScope.launch {
-            documentRepo.deleteAll(booksDir)
         }
     }
 

@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { AssistantAccess } from './AssistantAccess'
 import { allowsBasic, allowsNative, pendingOnDevice, type AccountState } from './useAccount'
 
 type Props = {
@@ -124,8 +125,16 @@ export function AccountSettings({ account, pending, sync, clear, t = label => la
           {pending > 0 && !active.remembered && !discard ? t('Sync pending changes') : t('Sign out')}
         </button>
         {active.identity?.backend === 'native' && active.request &&
-          <button type="button" disabled={busy} onClick={() => void account.exportAccount()}>{t('Export account data')}</button>}
+          <>
+            <button type="button" disabled={busy} onClick={() => void account.exportAccount()}>{t('account.portable')}</button>
+            <details>
+              <summary>{t('account.full')}</summary>
+              <p>{t('account.warning')}</p>
+              <button type="button" disabled={busy} onClick={() => void account.exportAccount(true)}>{t('Export account data')}</button>
+            </details>
+          </>}
       </div>
+      {active.request && !active.offline && (active.capabilities?.progress_metadata_sync ?? bootstrap?.sync) && <AssistantAccess key={active.namespace} request={active.request} t={t} />}
       {bootstrap?.accountManagement && <p><a href={bootstrap.accountManagement}>{t('Manage account and devices')}</a></p>}
     </> : <>
       <p>{active.mode === 'local' ? t('Local library') : t('Catalog library')}. {t('Changes are stored in this browser.')}</p>

@@ -8,6 +8,9 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface HighlightDao {
+    @Query("SELECT * FROM highlights WHERE deletedAt IS NULL AND ownerScope = :ownerScope ORDER BY updatedAt DESC, id")
+    fun observeNotebook(ownerScope: String): Flow<List<HighlightEntity>>
+
     // A UUID collision must never replace an existing annotation or revive its tombstone.
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(highlight: HighlightEntity)

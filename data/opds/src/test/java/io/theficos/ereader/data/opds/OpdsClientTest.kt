@@ -112,6 +112,32 @@ class OpdsClientTest {
         assertThat(feed.nextHref).isEqualTo(server.url("/books/list?lang=it&page=2").toString())
     }
 
+    @Test fun `redirected feeds resolve all relative links at their final location`() = runTest {
+        val atom = resource("/opds/catalog-feed.xml")
+            .replace("href=\"/opds/", "href=\"")
+            .replace("href=\"/book/", "href=\"book/")
+            .replace("<entry>", """
+                <link rel="next" href="page2"/>
+                <link rel="search" href="find?q={searchTerms}" type="application/atom+xml"/>
+                <entry>
+            """.trimIndent())
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) = when (request.path) {
+                "/start" -> MockResponse().setResponseCode(302).setHeader("Location", "/shelf/new/")
+                "/shelf/new/" -> MockResponse().setHeader("Content-Type", "application/atom+xml").setBody(atom)
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+        val feed = client.fetch(server.url("/start").toString())
+        val book = feed.publications.single()
+        fun finalUrl(path: String) = server.url("/shelf/new/$path").toString()
+        assertThat(book.epubDownloadHref).isEqualTo(finalUrl("download/42/epub"))
+        assertThat(book.coverUrl).isEqualTo(finalUrl("cover/42"))
+        assertThat(book.webUrl).isEqualTo(finalUrl("book/42"))
+        assertThat(feed.nextHref).isEqualTo(finalUrl("page2"))
+        assertThat(client.resolveSearchUrl(feed.searchLink!!, "fiction")).isEqualTo(finalUrl("find?q=fiction"))
+    }
+
     @Test fun `fetch acquisition feed returns publications with epub links`() = runTest {
         val feed = client.fetch(server.url("/opds/new").toString())
         assertThat(feed.publications).hasSize(1)

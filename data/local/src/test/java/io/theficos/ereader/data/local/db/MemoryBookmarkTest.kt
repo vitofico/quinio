@@ -36,39 +36,41 @@ class MemoryBookmarkTest {
             colour = "YELLOW", bookTitle = "Book", bookAuthor = null, createdAt = 30, updatedAt = 40,
             ownerScope = "owner", syncedAt = 40)
         db.highlightDao().insert(highlight)
-        val bookmark = MemoryBookmark(id, "owner", "{locator}", "Why does she avoid this?", "Nearby text", 50)
+        val bookmark = MemoryBookmark("one", "owner", "{locator}", "Why does she avoid this?", "Nearby text", 50)
         db.memoryBookmarkDao().save(bookmark)
         db.close(); db = open()
-        assertThat(db.memoryBookmarkDao().observe(id, "owner").first()).isEqualTo(bookmark)
+        assertThat(db.memoryBookmarkDao().observe("one", "owner").first()).isEqualTo(bookmark)
         assertThat(db.progressDao().findByDocument(id)).isEqualTo(before)
         assertThat(db.progressDao().dirty()).isEmpty()
         assertThat(db.highlightDao().findById("highlight", "owner")).isEqualTo(highlight)
         assertThat(db.highlightSyncDao().dirty("owner")).isEmpty()
         db.highlightDao().setColour("highlight", "GREEN", 50, "owner")
-        assertThat(db.memoryBookmarkDao().observe(id, "owner").first()).isEqualTo(bookmark)
+        assertThat(db.memoryBookmarkDao().observe("one", "owner").first()).isEqualTo(bookmark)
         assertThat(db.highlightSyncDao().dirty("owner").single().colour).isEqualTo("GREEN")
     }
 
     @Test fun `books accounts edits and removals are isolated and corrupt locators remain recoverable`() = runTest {
         val one = document("one"); val two = document("two")
-        val a = MemoryBookmark(one, "a", "not valid JSON", "Keep me", "passage", 10)
+        val a = MemoryBookmark("one", "a", "not valid JSON", "Keep me", "passage", 10)
         val b = a.copy(accountKey = "b", note = "Other account")
-        val c = a.copy(documentId = two, note = "Other book")
+        val c = a.copy(contentHash = "two", note = "Other book")
         listOf(a, b, c).forEach { db.memoryBookmarkDao().save(it) }
-        assertThat(db.memoryBookmarkDao().observe(one, "a").first()).isEqualTo(a)
+        assertThat(db.memoryBookmarkDao().observe("one", "a").first()).isEqualTo(a)
         db.memoryBookmarkDao().save(a.copy(note = "Edited", updatedAt = 11))
-        assertThat(db.memoryBookmarkDao().observe(one, "a").first()?.locator).isEqualTo("not valid JSON")
-        db.memoryBookmarkDao().remove(one, "a")
-        assertThat(db.memoryBookmarkDao().observe(one, "a").first()).isNull()
-        assertThat(db.memoryBookmarkDao().observe(one, "b").first()).isEqualTo(b)
-        assertThat(db.memoryBookmarkDao().observe(two, "a").first()).isEqualTo(c)
+        assertThat(db.memoryBookmarkDao().observe("one", "a").first()?.locator).isEqualTo("not valid JSON")
+        db.memoryBookmarkDao().remove("one", "a")
+        assertThat(db.memoryBookmarkDao().observe("one", "a").first()).isNull()
+        assertThat(db.memoryBookmarkDao().observe("one", "b").first()).isEqualTo(b)
+        assertThat(db.memoryBookmarkDao().observe("two", "a").first()).isEqualTo(c)
     }
 
-    @Test fun `removing book cascades bookmarks for every account`() = runTest {
+    @Test fun `removing and reimporting a book preserves bookmarks for every account`() = runTest {
         val id = document("one")
-        listOf("a", "b").forEach { db.memoryBookmarkDao().save(MemoryBookmark(id, it, "x", "note", "text", 1)) }
+        listOf("a", "b").forEach { db.memoryBookmarkDao().save(MemoryBookmark("one", it, "x", "note", "text", 1)) }
         db.openHelper.writableDatabase.execSQL("DELETE FROM documents WHERE id = ?", arrayOf(id))
-        assertThat(db.memoryBookmarkDao().observe(id, "a").first()).isNull()
-        assertThat(db.memoryBookmarkDao().observe(id, "b").first()).isNull()
+        assertThat(db.memoryBookmarkDao().observe("one", "a").first()?.note).isEqualTo("note")
+        val replacement = document("one")
+        assertThat(replacement).isNotEqualTo(id)
+        assertThat(db.memoryBookmarkDao().observe("one", "b").first()?.note).isEqualTo("note")
     }
 }

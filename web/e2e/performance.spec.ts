@@ -1,4 +1,7 @@
-import { expect, test } from '@playwright/test'
+import { execFile } from 'node:child_process'
+import { writeFile } from 'node:fs/promises'
+import { promisify } from 'node:util'
+import { expect, test, type Page } from '@playwright/test'
 import { crc32, deflateSync } from 'node:zlib'
 import { strToU8, zipSync } from 'fflate'
 
@@ -15,8 +18,7 @@ const bookCount = 1500
 const passageCount = 5000
 const budgets = { coldShelfMs: 1500, shelfSearchMs: 500, passageSearchMs: 900, scrollP95Ms: 55, firstChapterMs: 3500, epubHeapDeltaMiB: 150 }
 
-test('cold shelf, long-shelf scrolling and search on a 1,500-book, 5,000-passage replica', async ({ page: seed, context, browserName }) => {
-  test.skip(browserName !== 'chromium', 'Desktop Chromium provides the reference timing environment.')
+async function seedShelf(seed: Page, bookCount: number, passageCount: number) {
   await seed.goto('/quire/')
   await expect(seed.getByRole('button', { name: 'Import EPUB' })).toBeEnabled()
   await seed.evaluate(async ({ bookCount, passageCount }) => {
@@ -51,7 +53,55 @@ test('cold shelf, long-shelf scrolling and search on a 1,500-book, 5,000-passage
     await completed
     db.close()
   }, { bookCount, passageCount })
+}
 
+test('a 10,000-book shelf reaches every page and returns keyboard focus to the selected book', async ({page: seed, context, browserName}) => {
+  test.skip(browserName !== 'chromium', 'Chromium provides the reference scale environment.')
+  await seedShelf(seed, 10000, 0)
+  const page = await context.newPage()
+  await seed.close()
+  await page.setViewportSize({width: 390, height: 844})
+  await page.goto('/quire/')
+  const entries = page.locator('.book-entry')
+  const pages = page.getByRole('combobox', {name: 'Library pages'}).first()
+  await expect(entries).toHaveCount(250)
+  await expect(pages.locator('option')).toHaveCount(40)
+  await page.getByRole('button', {name: 'Next page'}).first().press('Enter')
+  await expect(entries.first()).toBeFocused()
+  await expect(pages).toHaveValue('250')
+  await pages.focus()
+  // macOS opens a system popup with the arrow keys. Exercise the same
+  // sequence of committed changes there without relying on native menus.
+  for (const [key, offset] of [['ArrowDown', '500'], ['ArrowDown', '750'], ['ArrowUp', '500']]) {
+    if (process.platform === 'darwin') await pages.selectOption(offset)
+    else await page.keyboard.press(key)
+    await expect(pages).toHaveValue(offset)
+    await expect(pages).toBeFocused()
+  }
+  await pages.selectOption('9750')
+  await expect(pages).toBeFocused()
+  await expect(page.getByRole('button', {name: 'Next page'}).first()).toBeDisabled()
+  const key = await entries.last().getAttribute('data-book-key')
+  await entries.last().press('Enter')
+  await expect(page).toHaveURL(/#\/book\//)
+  await page.goBack()
+  await expect(pages).toHaveValue('9750')
+  await expect(entries.last()).toHaveAttribute('data-book-key', key!)
+  await expect(entries.last()).toBeFocused()
+  const search = page.getByRole('searchbox', {name: 'Search books'})
+  await search.fill('Bench volume 0000')
+  await expect(entries).toHaveCount(1)
+  await expect(entries.first()).toContainText('Bench volume 0000')
+  await search.clear()
+  await expect(pages).toHaveValue('0')
+  await page.getByRole('navigation', {name: 'Library pages'}).first().getByRole('button', {name: 'Show all'}).click()
+  await expect(entries).toHaveCount(10000, {timeout: 20000})
+  expect(await entries.evaluateAll(nodes => new Set(nodes.map(n => n.getAttribute('data-book-key'))).size)).toBe(10000)
+})
+
+test('cold shelf, long-shelf scrolling and search on a 1,500-book, 5,000-passage replica', async ({ page: seed, context, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Desktop Chromium provides the reference timing environment.')
+  await seedShelf(seed, bookCount, passageCount)
   const page = await context.newPage()
   await seed.close()
   const cdp = await context.newCDPSession(page)
@@ -138,28 +188,68 @@ function largeEpub() {
   return Buffer.from(zipSync(parts, { level: 0 }))
 }
 
-test('opens the first illustrated chapter of a 32 MiB EPUB within time and heap budgets', async ({ context, page, browserName }) => {
-  test.skip(browserName !== 'chromium', 'The reference memory check uses Chromium DevTools.')
+test('opens the first illustrated chapter of a 32 MiB EPUB within time and heap budgets', async ({ context, page, browserName }, testInfo) => {
+  test.skip(browserName !== 'chromium' || process.platform === 'win32', 'The reference memory check uses Chromium DevTools and POSIX process RSS.')
   const epub = largeEpub()
   expect(epub.byteLength).toBeGreaterThan(32 * 1024 * 1024)
   await page.goto('/quire/')
-  await page.locator('input[type=file]').setInputFiles({ name: 'large-benchmark.epub', mimeType: 'application/epub+zip', buffer: epub })
-  await expect(page.getByRole('heading', { name: 'Large benchmark edition' })).toBeVisible()
-  const session = await context.newCDPSession(page)
-  const used = async () => {
-    await session.send('HeapProfiler.collectGarbage')
-    const heap = await session.send('Runtime.getHeapUsage') as { usedSize: number; backingStorageSize: number }
-    return heap.usedSize + heap.backingStorageSize
+  // Buffer uploads via the automation protocol add hundreds of MiB to
+  // Chromium RSS. Use the same on-disk input as a real file picker.
+  const path = testInfo.outputPath('large-benchmark.epub')
+  await writeFile(path, epub)
+  const browserSession = await context.browser()!.newBrowserCDPSession()
+  const run = promisify(execFile)
+  const processRss = async () => {
+    const info = await browserSession.send('SystemInfo.getProcessInfo')
+    const ids = [...new Set(info.processInfo.map(item => item.id))]
+    const {stdout} = await run('ps', ['-o', 'rss=', '-p', ids.join(',')], {encoding: 'utf8'})
+    return stdout.trim().split(/\s+/).reduce((sum, value) => sum + Number(value) * 1024, 0)
   }
-  const baseline = await used()
-  const start = await page.evaluate(() => performance.now())
-  await page.getByRole('button', { name: 'Read', exact: true }).click()
-  const chapter = page.frameLocator('.qr-frame')
-  await expect(chapter.getByRole('heading', { name: 'Bench chapter 1' })).toBeVisible()
-  await chapter.getByRole('img', { name: 'Scanned test page' }).evaluate(image => (image as HTMLImageElement).decode())
-  const firstChapterMs = await page.evaluate(value => performance.now() - value, start)
-  const epubHeapDeltaMiB = (await used() - baseline) / (1024 * 1024)
-  console.log('Quinio EPUB benchmark', JSON.stringify({ epubMiB: epub.length / (1024 * 1024), firstChapterMs, epubHeapDeltaMiB }))
-  expect(firstChapterMs).toBeLessThan(budgets.firstChapterMs)
-  expect(epubHeapDeltaMiB).toBeLessThan(budgets.epubHeapDeltaMiB)
+  const initialRss = await processRss()
+  const rssSamples: Promise<number>[] = []
+  let rssError: unknown
+  const monitor = setInterval(() => rssSamples.push(processRss().catch(error => { rssError ??= error; return initialRss })), 100)
+  try {
+    await page.locator('input[type=file]').setInputFiles(path)
+    await expect(page.getByRole('heading', { name: 'Large benchmark edition' })).toBeVisible()
+    const session = await context.newCDPSession(page)
+    const used = async () => {
+      await session.send('HeapProfiler.collectGarbage')
+      const heap = await session.send('Runtime.getHeapUsage') as { usedSize: number; backingStorageSize: number }
+      return heap.usedSize + heap.backingStorageSize
+    }
+    const baseline = await used()
+    const beforeRead = await processRss()
+    const readIndex = rssSamples.length
+    const start = await page.evaluate(() => performance.now())
+    await page.getByRole('button', { name: 'Read', exact: true }).click()
+    const chapter = page.frameLocator('.qr-frame')
+    await expect(chapter.getByRole('heading', { name: 'Bench chapter 1' })).toBeVisible()
+    await chapter.getByRole('img', { name: 'Scanned test page' }).evaluate(image => (image as HTMLImageElement).decode())
+    const firstChapterMs = await page.evaluate(value => performance.now() - value, start)
+    const epubHeapDeltaMiB = (await used() - baseline) / (1024 * 1024)
+    await context.setOffline(true)
+    await page.getByRole('button', {name: 'Contents', exact: true}).click()
+    await page.getByRole('button', {name: 'Chapter 32', exact: true}).click()
+    await expect(chapter.getByRole('heading', {name: 'Bench chapter 32'})).toBeVisible()
+    await chapter.getByRole('img', {name: 'Scanned test page'}).evaluate(image => (image as HTMLImageElement).decode())
+    clearInterval(monitor)
+    const samples = await Promise.all(rssSamples)
+    const importPeak = Math.max(initialRss, beforeRead, ...samples.slice(0, readIndex))
+    const readerPeak = Math.max(beforeRead, await processRss(), ...samples.slice(readIndex))
+    const peakRss = Math.max(importPeak, readerPeak)
+    if (rssError) throw rssError
+    await page.getByRole('button', {name: 'Close book', exact: true}).click()
+    await used()
+    const retainedRss = await processRss()
+    console.log('Quinio EPUB benchmark', JSON.stringify({ epubMiB: epub.length / (1024 * 1024), firstChapterMs, epubHeapDeltaMiB,
+      importPeakDeltaMiB: (importPeak - initialRss) / 1048576,
+      readerPeakDeltaMiB: (readerPeak - beforeRead) / 1048576,
+      peakBrowserProcessRssDeltaMiB: (peakRss - initialRss) / 1048576,
+      afterCloseBrowserProcessRssDeltaMiB: (retainedRss - initialRss) / 1048576,
+      rssSamples: rssSamples.length,
+    }))
+    expect(firstChapterMs).toBeLessThan(budgets.firstChapterMs)
+    expect(epubHeapDeltaMiB).toBeLessThan(budgets.epubHeapDeltaMiB)
+  } finally { clearInterval(monitor); await Promise.allSettled(rssSamples); await browserSession.detach() }
 })

@@ -25,7 +25,8 @@ import io.theficos.ereader.data.library.convert.ConversionRepository
 import io.theficos.ereader.data.library.convert.ConversionScheduler
 import io.theficos.ereader.data.library.convert.ConvertClient
 import io.theficos.ereader.data.library.convert.ImportOutcome
-import io.theficos.ereader.data.library.sync.CredentialsProvider
+import io.theficos.ereader.data.library.sync.LibraryMirrorSynchronizer
+import io.theficos.ereader.data.library.sync.LibraryMirrorSession
 import io.theficos.ereader.data.library.sync.LibraryMirrorPushDependencies
 import io.theficos.ereader.data.library.sync.LibraryMirrorPushScheduler
 import io.theficos.ereader.data.local.DocumentRepository
@@ -72,6 +73,10 @@ import io.theficos.ereader.ui.library.LibraryPreferencesStore
 import io.theficos.ereader.ui.onboarding.ConnectServerViewModel
 import io.theficos.ereader.ui.onboarding.WelcomePreferencesStore
 import io.theficos.ereader.ui.reader.memoryAccountKey
+import io.theficos.ereader.ui.settings.DownloadStorageBudget
+import io.theficos.ereader.ui.settings.StorageOwner
+import io.theficos.ereader.ui.settings.GuestImportPreview
+import io.theficos.ereader.ui.settings.GuestImportChoices
 import io.theficos.ereader.ui.settings.WhatsNewPreferencesStore
 import io.theficos.ereader.ui.stats.LibraryStatsCache
 import io.theficos.ereader.ui.stats.ReadingStatsRepository
@@ -86,6 +91,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.callbackFlow
@@ -96,7 +102,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 
 /**
@@ -172,8 +180,12 @@ class AppContainer internal constructor(context: Context, private val db: EReade
     )
 
     val memoryBookmarkDao = db.memoryBookmarkDao()
-    val documentRepository = DocumentRepository(db.documentDao())
-    val progressRepository = ProgressRepository(db.progressDao())
+    private val progressScopes = credentialStore.accountFlow.map { it.highlightScope() }.distinctUntilChanged()
+    val documentRepository = DocumentRepository(db.documentDao(), progressScopes,
+        removalScope = { credentialStore.getAccount().highlightScope() },
+        memoryScope = { credentialStore.getAccount()?.let { memoryAccountKey(it.baseUrl, it.subject) } ?: DEVICE_MEMORY_KEY })
+    val progressRepository = ProgressRepository(db.progressDao(),
+        scopeProvider = { credentialStore.getAccount().highlightScope() }, scopeFlow = progressScopes)
     val highlightRepository = HighlightRepository(
         db.highlightDao(),
         scopeProvider = { credentialStore.getAccount().highlightScope() },
@@ -208,6 +220,7 @@ class AppContainer internal constructor(context: Context, private val db: EReade
         documentRepo = documentRepository,
         syncState = syncStateDao,
         highlights = highlightSyncer,
+        sessionProvider = { credentialStore.getAccount().highlightSession() },
     )
 
     /** The language the app is shown in: the device's when Quire has it, else English. */
@@ -296,6 +309,7 @@ class AppContainer internal constructor(context: Context, private val db: EReade
         prefs = appContext.getSharedPreferences("reading_stats", Context.MODE_PRIVATE),
         scope = appScope,
         owner = readingStatsOwner,
+        progressScopes = progressScopes,
     )
 
     val readingActivitySync = ReadingActivitySync(
@@ -309,11 +323,77 @@ class AppContainer internal constructor(context: Context, private val db: EReade
         scope = appScope,
     )
 
-    val libraryUploader: LibraryUploader = LibraryUploader(
-        client = libraryClient,
-        dao = db.documentDao(),
-        scope = libraryUploaderScope,
-    )
+    val librarySyncStates = progressScopes.flatMapLatest { owner ->
+        db.librarySyncStateDao().observe(owner).map { rows -> rows.associateBy { it.contentHash } }
+    }
+
+    private val libraryMirror = LibraryMirrorSynchronizer(db.documentDao(), db.librarySyncStateDao()) {
+        credentialStore.getAccount()?.takeIf { it.quireServerUrlOrNull() != null }?.let { account ->
+            LibraryMirrorSession(account.highlightScope(),
+                LibraryClient({ account.quireServerUrlOrNull() }, opdsHttp.quireHttpFor(account)),
+                isCurrent = { credentialStore.getAccount() == account },
+                sendCatalogIds = credentialStore.catalogRevision.value != null)
+        }
+    }
+
+    val downloadStorage = DownloadStorageBudget(db, booksDir, owner = {
+        credentialStore.getAccount()?.takeIf { it.quireServerUrlOrNull() != null }?.let { account ->
+            StorageOwner(account.highlightScope(), memoryAccountKey(account.baseUrl, account.subject),
+                credentialStore.catalogs.value.associate { it.id to it.name })
+        }
+    }, active = notificationFeatures::activeBooks)
+
+    private val downloadRestoreMutex = kotlinx.coroutines.sync.Mutex()
+    suspend fun restoreDownload(documentId: Long): Boolean = downloadRestoreMutex.withLock {
+        withContext(Dispatchers.IO) {
+            val account = credentialStore.getAccount()
+            val doc = db.documentDao().findById(documentId) ?: return@withContext false
+            if (File(doc.localPath).isFile) return@withContext true
+            val snapshot = credentialStore.catalogSession()
+            val requestedCatalog = credentialStore.catalogs.value.firstOrNull { it.id == doc.catalogId }?.catalog
+            val session = snapshot?.let { io.theficos.ereader.auth.CatalogSession(it.catalogs, requestedCatalog ?: it.active, it.account) }
+            if (!doc.downloadUrl.startsWith("http")) return@withContext false
+            val http = opdsHttp.catalogHttpFor(session)
+            val file = BookDownloader(http, booksDir).download(doc.downloadUrl, "${java.util.UUID.randomUUID()}.epub") { _, _ -> }
+            try {
+                check(credentialStore.getAccount() == account) { "Account changed during download" }
+                check(extractIdentity(file).contentHash == doc.contentHash) { "The catalog now serves another edition" }
+                if (File(doc.localPath).isFile) { file.delete(); true }
+                else if (db.documentDao().attachDownload(doc.id, doc.localPath, file.absolutePath) == 1) true
+                else { file.delete(); false }
+            } catch (error: Throwable) { file.delete(); throw error }
+        }
+    }
+
+    suspend fun guestImportPreview(): GuestImportPreview? {
+        val account = credentialStore.getAccount()?.takeIf { it.quireServerUrlOrNull() != null } ?: return null
+        val owner = account.highlightScope()
+        val preview = GuestImportPreview(owner, "${account.subject} · ${account.baseUrl.toHttpUrl().host}",
+            db.progressDao().ownedBy("").map { it.documentId },
+            db.highlightSyncDao().unowned().map { it.id },
+            db.readingSessionDao().unownedHistory().map { it.id })
+        return preview.takeIf { credentialStore.getAccount().highlightScope() == owner }
+    }
+
+    suspend fun importGuestData(preview: GuestImportPreview, choices: GuestImportChoices) {
+        val account = credentialStore.getAccount() ?: error("Account changed")
+        check(account.highlightScope() == preview.ownerScope) { "Account changed" }
+        if (choices.progress) db.progressDao().importGuest(preview.ownerScope, preview.progressDocumentIds)
+        if (choices.highlights) highlightSyncer.importGuest(preview.highlightIds, preview.ownerScope)
+        if (choices.history) account.detailsOwner()?.let { db.readingSessionDao().importHistory(preview.sessionIds, it) }
+        check(credentialStore.getAccount().highlightScope() == preview.ownerScope) { "Account changed" }
+        SyncEnqueuer.enqueue(appContext)
+        readingActivitySync.refresh()
+    }
+
+    suspend fun readdToSharedLibrary(documentId: Long) {
+        val account = credentialStore.getAccount() ?: return
+        val hash = documentRepository.findById(documentId)?.identity?.contentHash ?: return
+        db.librarySyncStateDao().requestReadd(account.highlightScope(), hash)
+        LibraryMirrorPushScheduler.enqueueAfterLibraryChange(appContext)
+    }
+
+    val libraryUploader = LibraryUploader(libraryUploaderScope, libraryMirror::runOnce)
 
     /**
      * Phase-0 / A-3: ingest pipeline for share-sheet + `+ Import` button.
@@ -344,6 +424,39 @@ class AppContainer internal constructor(context: Context, private val db: EReade
             runCatching { LibraryMirrorPushScheduler.enqueueAfterLibraryChange(appContext) }
         },
     )
+
+    /** A hosted-books screen owns one captured account until it is disposed. */
+    fun hostedBooksRepository(): io.theficos.ereader.data.library.hosted.HostedBooksRepository? {
+        val account = credentialStore.getAccount() ?: return null
+        val base = account.quireServerUrlOrNull() ?: return null
+        val session = account.highlightSession() ?: return null
+        fun current() = credentialStore.getAccount() == account
+        return io.theficos.ereader.data.library.hosted.HostedBooksRepository(
+            client = io.theficos.ereader.data.library.hosted.HostedBooksClient(base, opdsHttp.quireHttpFor(account)),
+            temporaryDirectory = File(appContext.cacheDir, "hosted-books"),
+            isCurrentAccount = ::current,
+            findByContentHash = { hash -> db.documentDao().findByContentHash(hash)?.id },
+            contentHash = { file -> io.theficos.ereader.core.identity.contentHash(file) },
+            importEpub = { file ->
+                check(current()) { "Account changed" }
+                when (val result = sideloadImporter.import(Uri.fromFile(file), appContext.getString(R.string.hosted_unnamed_book))) {
+                    is SideloadResult.Imported -> result.documentId
+                    is SideloadResult.AlreadyImported -> result.documentId
+                    is SideloadResult.Failed -> throw java.io.IOException("Hosted EPUB could not be imported")
+                }
+            },
+            restoreProgress = { hash ->
+                check(current()) { "Account changed" }
+                when (val result = syncClient.pullProgress(session, java.time.Instant.EPOCH.toString())) {
+                    is io.theficos.ereader.data.sync.SyncResult.Success -> {
+                        check(current()) { "Account changed" }
+                        syncOrchestrator.applyProgressItems(result.value.items.filter { it.document.contentHash == hash }, session.scope)
+                    }
+                    else -> throw java.io.IOException("Book kept; reading position could not be restored yet")
+                }
+            },
+        )
+    }
 
     /**
      * PDF to EPUB on the account's Quire server. The converted EPUB goes through [sideloadImporter]
@@ -433,6 +546,7 @@ class AppContainer internal constructor(context: Context, private val db: EReade
             ai = aiRepository,
             libraryClient = libraryClient,
             progressDao = db.progressDao(),
+            progressScope = { credentialStore.getAccount().highlightScope() },
             aiConfigFlow = aiRepository.config,
             aiEnabledFlow = aiEnabledFlow,
         )
@@ -508,15 +622,20 @@ class AppContainer internal constructor(context: Context, private val db: EReade
      * pull, or a single failed download must not abort the whole run.
      * Callers (Tasks 5/6) own when this fires.
      */
-    fun restoreInProgressUseCase(): RestoreInProgressUseCase = RestoreInProgressUseCase(
+    fun restoreInProgressUseCase(): RestoreInProgressUseCase {
+        val account = credentialStore.getAccount()
+        val session = account.highlightSession()
+        val boundLibrary = account?.let { LibraryClient({ it.quireServerUrlOrNull() }, opdsHttp.quireHttpFor(it)) }
+        fun isCurrent() = credentialStore.getAccount() == account
+        return RestoreInProgressUseCase(
         fetchLibraryItems = {
-            libraryClient.listAllItems(
+            boundLibrary?.listAllItems(
                 onTruncated = { n -> android.util.Log.w("Restore", "library mirror truncated at $n items") },
-            )
+            )?.takeIf { isCurrent() } ?: emptyList()
         },
         fetchInProgress = {
-            when (val res = syncClient.pullProgress(java.time.Instant.EPOCH.toString())) {
-                is io.theficos.ereader.data.sync.SyncResult.Success -> res.value.items
+            when (val res = session?.let { syncClient.pullProgress(it, java.time.Instant.EPOCH.toString()) }) {
+                is io.theficos.ereader.data.sync.SyncResult.Success -> res.value.items.takeIf { isCurrent() } ?: emptyList()
                 else -> emptyList() // best-effort: offline / 401 -> nothing to restore
             }
         },
@@ -527,6 +646,7 @@ class AppContainer internal constructor(context: Context, private val db: EReade
             // (viewModelScope). Move all per-book work off the main thread to
             // avoid an ANR while restoring.
             withContext(Dispatchers.IO) {
+                check(isCurrent()) { "Account changed during restore" }
                 val fileName = "${java.util.UUID.randomUUID()}.epub"
                 val file = bookDownloader.download(c.opdsHref, fileName) { _, _ -> }
                 val coverFile: java.io.File? = null
@@ -534,6 +654,7 @@ class AppContainer internal constructor(context: Context, private val db: EReade
                 // landed, delete the temp file before rethrowing so a re-run (this
                 // feature is explicitly re-runnable) doesn't accumulate orphans.
                 try {
+                    check(isCurrent()) { "Account changed during restore" }
                     val identity = extractIdentity(file)
                     if (documentRepository.findByIdentity(identity) != null) {
                         file.delete()
@@ -560,8 +681,9 @@ class AppContainer internal constructor(context: Context, private val db: EReade
                 }
             }
         },
-        applyPositions = { items -> syncOrchestrator.applyProgressItems(items) },
-    )
+        applyPositions = { items -> if (isCurrent() && session != null) syncOrchestrator.applyProgressItems(items, session.scope) },
+        )
+    }
 
     /**
      * Entry point for the "Restore in-progress books" action. Runs the whole use case
@@ -583,6 +705,7 @@ class AppContainer internal constructor(context: Context, private val db: EReade
         val previous = account.previousHighlightScopes
         if (previous.isEmpty()) return
         highlightSyncer.moveOwnership(previous, account.highlightScope())
+        syncOrchestrator.moveOwnership(previous, account.highlightScope())
         credentialStore.completeHighlightMigration(account, previous)
         SyncEnqueuer.enqueue(appContext)
     }
@@ -637,15 +760,8 @@ class AppContainer internal constructor(context: Context, private val db: EReade
         }
         // Phase 0 / A-4: wire the library-mirror push worker's DI before
         // any WorkManager run can fire. Same pattern as SyncDependencies
-        // above. The `CredentialsProvider` indirection keeps the worker
-        // testable without touching the Android KeyStore-backed store.
-        LibraryMirrorPushDependencies.holder = LibraryMirrorPushDependencies.Holder(
-            client = libraryClient,
-            dao = db.documentDao(),
-            credentials = CredentialsProvider { credentialStore.getAccount()?.quireServerUrlOrNull() != null },
-            // Only a server that syncs catalogs is new enough to take `catalog_id` in a batch.
-            sendCatalogIds = { credentialStore.catalogRevision.value != null },
-        )
+        // above. Both worker and foreground uploads share the same account-bound synchronizer.
+        LibraryMirrorPushDependencies.holder = LibraryMirrorPushDependencies.Holder(libraryMirror::runOnce)
         ConversionDependencies.holder = ConversionDependencies.Holder(conversionRepository) {
             appContext.getString(R.string.convert_notification)
         }
@@ -675,47 +791,40 @@ class AppContainer internal constructor(context: Context, private val db: EReade
             }
         }
         libraryUploaderScope.launch {
-            // Any failure, not only the database's: the catalog sync below must still start. The
-            // owner stays recorded, so the next app start tries again.
             runCatching { releaseLegacyCatalogOwner() }
                 .onFailure { android.util.Log.w("AppContainer", "Couldn't move the old catalog's highlights to the device", it) }
-            credentialStore.accountFlow.collect { account ->
+            credentialStore.accountFlow.collectLatest { account ->
+                aiRepository.forget()
+                if (account == null) return@collectLatest
                 if (account is AccountCredentials.Bearer) {
                     try {
                         migrateHighlights(account)
                     } catch (e: android.database.SQLException) {
-                        // Keep the pending migration persisted for retry on the next app start.
-                        android.util.Log.w("AppContainer", "Couldn't transfer highlight ownership", e)
+                        android.util.Log.w("AppContainer", "Couldn't transfer account ownership", e)
                     }
-                    // On app start and on every sign-in; usually an empty 304.
-                    catalogSyncRepository.pull()
                 }
-            }
-        }
-        // The AI features read the server's AI config and the reader's opt-in from here: fetch them
-        // at start and for each account, not only when Settings happens to be built. Another
-        // account starts from nothing, so the last one's never gates it, and a config that could
-        // not be fetched (offline at start) is fetched again once a network is back.
-        libraryUploaderScope.launch {
-            credentialStore.accountFlow.map { it?.detailsOwner() }.distinctUntilChanged().collectLatest { owner ->
-                aiRepository.forget()
-                if (owner == null) return@collectLatest
-                aiRepository.refresh()
-                network.map { it?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true }
-                    .distinctUntilChanged()
-                    .collect { online -> if (online && aiRepository.config.value == null) aiRepository.refresh() }
+                if (credentialStore.getAccount() != account) return@collectLatest
+                kotlinx.coroutines.coroutineScope {
+                    if (account is AccountCredentials.Bearer) launch { catalogSyncRepository.pull() }
+                    launch {
+                        aiRepository.refresh()
+                        network.map { it?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true }
+                            .distinctUntilChanged().collect { online ->
+                                if (online && aiRepository.config.value == null) aiRepository.refresh()
+                            }
+                    }
+                    account.detailsOwner()?.let { owner ->
+                        launch {
+                            val client = AiClient({ account.quireServerUrlOrNull() }, opdsHttp.quireHttpFor(account), language = appLanguage)
+                            bookCoverSync.follow(owner, client)
+                        }
+                    }
+                }
             }
         }
         // Quietly fill in missing book details and covers, once per book, while AI is on and on Wi-Fi.
         libraryUploaderScope.launch { bookDetailsRepository.followLibrary() }
         libraryUploaderScope.launch { bookDetailsRepository.followSharedCovers() }
-        libraryUploaderScope.launch {
-            credentialStore.accountFlow.collectLatest { account ->
-                val owner = account?.detailsOwner() ?: return@collectLatest
-                val client = AiClient({ account.quireServerUrlOrNull() }, opdsHttp.quireHttpFor(account), language = appLanguage)
-                bookCoverSync.follow(owner, client)
-            }
-        }
         // Discard queued promotions when either connection changes ownership.
         libraryUploaderScope.launch {
             var seen = catalogInsightScope()
@@ -791,13 +900,14 @@ class LibraryInsightsViewModelFactory(
     private val ai: AiRepository,
     private val libraryClient: LibraryClient,
     private val progressDao: ProgressDao,
+    private val progressScope: () -> String,
     private val aiConfigFlow: StateFlow<io.theficos.ereader.data.ai.AiConfig?>,
     private val aiEnabledFlow: StateFlow<Boolean>,
 ) {
     fun create() = LibraryInsightsViewModel(
         ai = ai,
         libraryClient = libraryClient,
-        progressDao = progressDao,
+        latestProgress = { progressDao.maxUpdatedAt(progressScope()) },
         aiConfigFlow = aiConfigFlow,
         aiEnabledFlow = aiEnabledFlow,
     )

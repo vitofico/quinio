@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="guest_import_confirm">"Ausgewählte Daten importieren"</string>
+    <string name="guest_import_destination">"Wähle, was zu %1$s hinzugefügt wird. Nicht ausgewählte Daten bleiben auf diesem Gerät."</string>
+    <string name="guest_import_empty">"Auf diesem Gerät gibt es keine nicht zugeordneten Lesedaten."</string>
+    <string name="guest_import_failed">"Lokale Lesedaten konnten nicht importiert werden. Prüfe dein Konto und versuche es erneut."</string>
+    <string name="guest_import_highlights">"%1$d gespeicherte Textstellen und Notizen"</string>
+    <string name="guest_import_highlights_hint">"Verschiebe diese Textstellen in dieses Konto, um Markierungen zu synchronisieren."</string>
+    <string name="guest_import_hint">"Bisheriger Lesefortschritt, Textstellen und Aktivitäten bleiben lokal, bis du sie deinem Konto hinzufügst."</string>
+    <string name="guest_import_history">"%1$d bisherige Lesesitzungen"</string>
+    <string name="guest_import_history_hint">"Beziehe sie bei aktivierter Aktivitätssynchronisierung ein. Deine Synchronisierungseinstellung bleibt unverändert."</string>
+    <string name="guest_import_keep_local">"Lokal behalten"</string>
+    <string name="guest_import_preview">"Lokale Lesedaten ansehen"</string>
+    <string name="guest_import_progress">"Fortschritt für %1$d Bücher"</string>
+    <string name="guest_import_progress_hint">"Behalte eine neuere Leseposition des Kontos bei, falls vorhanden."</string>
+    <string name="guest_import_title">"Auf diesem Gerät gespeicherte Lesedaten"</string>
+    <string name="notify_generic_new_books">"Neue Bücher verfügbar"</string>
+    <string name="notify_title_previews">"Buch- und Katalognamen anzeigen"</string>
+    <string name="notify_title_previews_hint">"Zeige Namen in Hinweisen auf dem entsperrten Gerät. Auf dem Sperrbildschirm stehen immer allgemeine Texte."</string>
+    <string name="storage_book_details">"%1$s · %2$s · Zuletzt verwendet: %3$s"</string>
+    <string name="storage_budget_failed">"Die Speicheraktion konnte nicht abgeschlossen werden. Einige Downloads wurden möglicherweise zur Sicherheit behalten. Versuche es erneut."</string>
+    <string name="storage_budget_hint">"Wähle, wie viel Speicher du freigeben möchtest. Lesedaten und eine Wiederherstellungsquelle bleiben erhalten."</string>
+    <string name="storage_budget_protection">"Nur beendete oder ungeöffnete Bücher mit gespeichertem Katalog und Eintrag in der gemeinsamen Bibliothek sind auswählbar. Fortschritt, Textstellen, Notizen und Cover bleiben auf diesem Gerät."</string>
+    <string name="storage_budget_reclaimed">"%1$s aus %2$d Downloads entfernt. Die Lesedaten bleiben erhalten."</string>
+    <string name="storage_budget_remove">"Ausgewählte Downloads entfernen"</string>
+    <string name="storage_budget_review">"Speicher prüfen"</string>
+    <string name="storage_budget_selected">"Ausgewählt: %1$s"</string>
+    <string name="storage_budget_suggest">"Älteste wiederherstellbare Downloads auswählen"</string>
+    <string name="storage_budget_target">"Freizugebender Speicher (MiB)"</string>
+    <string name="storage_budget_title">"Heruntergeladene Bücher verwalten"</string>
+    <string name="storage_export">"EPUB-Kopie speichern"</string>
+    <string name="storage_no_recovery">"Keine Wiederherstellungsquelle bekannt. Speichere eine Kopie, bevor du dieses Buch entfernst."</string>
+    <string name="storage_protected_account">"Behalten: Verbinde zuerst das Konto, dem dieses Buch gehört."</string>
+    <string name="storage_protected_active">"Behalten: Dieses Buch ist geöffnet."</string>
+    <string name="storage_protected_not_shared">"Behalten: Kein aktueller Eintrag in der gemeinsamen Bibliothek."</string>
+    <string name="storage_protected_other_reader">"Behalten: Ein anderer Leser hat ebenfalls Daten zu diesem Buch."</string>
+    <string name="storage_protected_path">"Behalten: Die Datei liegt außerhalb des verwalteten Downloadordners."</string>
+    <string name="storage_protected_pending">"Behalten: Die Lesedaten sind noch nicht vollständig synchronisiert."</string>
+    <string name="storage_protected_reading">"Behalten: Dieses Buch wird gerade gelesen."</string>
+    <string name="storage_restore_failed">"Der Download konnte nicht wiederhergestellt werden. Prüfe Kataloganmeldung und Verbindung oder importiere die ursprüngliche EPUB erneut. Versuche es später erneut."</string>
+    <string name="storage_restore_hint">"Die EPUB ist nicht auf diesem Gerät. Lade sie erneut aus dem gespeicherten Katalog herunter. Leseposition und Notizen bleiben erhalten."</string>
+    <string name="storage_restore_title">"Download wiederherstellen"</string>
+    <string name="storage_restoring">"Wird wiederhergestellt…"</string>
+    <plurals name="notify_generic_new_books_count">
+        <item quantity="one">"%1$d neues Buch in deinen gespeicherten Katalogen."</item>
+        <item quantity="other">"%1$d neue Bücher in deinen gespeicherten Katalogen."</item>
+    </plurals>
+</resources>

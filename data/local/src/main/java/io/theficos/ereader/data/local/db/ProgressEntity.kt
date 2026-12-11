@@ -1,5 +1,6 @@
 package io.theficos.ereader.data.local.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -15,11 +16,12 @@ import androidx.room.PrimaryKey
             onDelete = ForeignKey.CASCADE,
         )
     ],
-    indices = [Index("documentId", unique = true)],
+    indices = [Index(value = ["documentId", "ownerScope"], unique = true)],
 )
 data class ProgressEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val documentId: Long,
+    @ColumnInfo(defaultValue = "''") val ownerScope: String = "",
     val locator: String,
     val percent: Double,
     val updatedAt: Long,

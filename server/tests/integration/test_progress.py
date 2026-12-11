@@ -295,3 +295,30 @@ async def test_concurrent_progress_pushes_preserve_newest(app_under_test, existi
         assert len(rows) == 1
         assert rows[0]["locator"] == "position-12"
         assert rows[0]["percent"] == 0.12
+
+
+async def test_progress_cursor_returns_late_offline_edit_and_supports_snapshot_repair(
+    app_under_test, cwa_users, progress_wire_fixture
+):
+    cwa_users["reader"] = "pw"
+    path = "/sync/v1/progress"
+    params = {"since": "2030-01-01T00:00:00Z", "cursor": "start"}
+    async with AsyncClient(
+        transport=ASGITransport(app=app_under_test), base_url="http://test", auth=("reader", "pw")
+    ) as client:
+        items = progress_wire_fixture["push"]["items"]
+        assert (await client.post(path, json={"items": [items[1]]})).status_code == 200
+        initial = (await client.get(path, params=params)).json()
+        assert len(initial["items"]) == 1
+        check = {**params, "cursor": initial["next_cursor"]}
+        assert (await client.get(path, params=check)).json()["items"] == []
+        assert (await client.post(path, json={"items": [items[0]]})).status_code == 200
+        change = (await client.get(path, params=check)).json()
+        assert [x["locator"] for x in change["items"]] == [items[0]["locator"]]
+        assert change["next_cursor"] != initial["next_cursor"]
+        assert len((await client.get(path, params=params)).json()["items"]) == 2
+        legacy = (await client.get(path, params={"since": params["since"]})).json()
+        assert len(legacy["items"]) == 2 and "next_cursor" not in legacy
+        ahead = await client.get(path, params={**params, "cursor": "v1:9999999999999999999"})
+        assert ahead.status_code == 409
+        assert ahead.json()["detail"] == "progress_cursor_reset_required"

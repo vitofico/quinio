@@ -6,12 +6,10 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import io.theficos.ereader.auth.AccountCredentials
-import io.theficos.ereader.core.model.DocumentIdentity
 import io.theficos.ereader.auth.CalibreCredentialStore
 import io.theficos.ereader.auth.SavedCatalog
 import io.theficos.ereader.data.ai.AiClient
 import io.theficos.ereader.data.ai.AiRepository
-import io.theficos.ereader.data.local.DocumentRepository
 import io.theficos.ereader.data.local.db.EReaderDatabase
 import io.theficos.ereader.domain.restore.RestoreSummary
 import io.theficos.ereader.reader.ReaderPreferencesStore
@@ -46,7 +44,6 @@ import java.io.File
 class SettingsViewModelTest {
     private lateinit var context: Context
     private lateinit var db: EReaderDatabase
-    private lateinit var docs: DocumentRepository
     private lateinit var booksDir: File
     private lateinit var store: CalibreCredentialStore
     private lateinit var aiRepository: AiRepository
@@ -62,7 +59,6 @@ class SettingsViewModelTest {
         // Open now, on the test thread. Left to a Room worker, the open can deadlock
         // with tearDown's close() when the test ends first.
         db.openHelper.writableDatabase
-        docs = DocumentRepository(db.documentDao())
         booksDir = File.createTempFile("books", "").apply { delete(); mkdirs() }
         store = CalibreCredentialStore(context)
         store.clear()
@@ -93,51 +89,28 @@ class SettingsViewModelTest {
         }
     }
 
-    private fun buildVm(restoreInProgress: (suspend ((Int, Int) -> Unit) -> RestoreSummary)?): SettingsViewModel =
+    private fun buildVm(
+        restoreInProgress: (suspend ((Int, Int) -> Unit) -> RestoreSummary)?,
+        preview: suspend () -> GuestImportPreview? = { null },
+        importData: suspend (GuestImportPreview, GuestImportChoices) -> Unit = { _, _ -> },
+    ): SettingsViewModel =
         SettingsViewModel(
             store = store,
             readerStore = ReaderPreferencesStore(context),
             appThemeStore = AppThemePreferencesStore(context),
             syncStateDao = db.syncStateDao(),
-            documentRepo = docs,
             booksDir = booksDir,
             aiRepository = aiRepository,
             insightSyncRepository = null,
             insightDao = db.insightDao(),
             restoreInProgress = restoreInProgress,
             libraryPreferencesStore = LibraryPreferencesStore(context),
+            loadGuestPreview = preview,
+            importGuestData = importData,
         ).also { viewModels += it }
 
     /** A view model with no restore hook, for tests that don't exercise restore. */
     private fun newViewModel(): SettingsViewModel = buildVm(restoreInProgress = null)
-
-    @Test fun `remove all books clears the library and its files without touching siblings`() = runTest {
-        val bystander = File.createTempFile("outside-library", ".txt", booksDir.parentFile)
-        try {
-            bystander.writeText("keep")
-            val ids = (1..2).map { number ->
-                val epub = File(booksDir, "$number.epub").apply { writeText("book") }
-                docs.insert(
-                    DocumentIdentity(contentHash = "hash-$number"), "Book $number", null,
-                    "url-$number", epub.path, null, 0L,
-                )
-            }
-            val cache = File(booksDir, "covers").apply { mkdir() }
-            File(cache, "cover.png").writeText("cover")
-
-            val vm = newViewModel()
-            val scope = checkNotNull(vm.viewModelScope.coroutineContext[Job])
-            val existing = scope.children.toSet()
-            vm.removeAllBooks()
-            scope.children.filterNot { it in existing }.toList().forEach { it.join() }
-
-            ids.forEach { assertThat(docs.findById(it)).isNull() }
-            assertThat(booksDir.listFiles()).isEmpty()
-            assertThat(bystander.readText()).isEqualTo("keep")
-        } finally {
-            bystander.delete()
-        }
-    }
 
     @Test fun `app theme changes persist without changing reader preferences`() = runTest {
         val readerStore = ReaderPreferencesStore(context)
@@ -296,4 +269,37 @@ class SettingsViewModelTest {
 
     private fun catalogEntry(url: String) =
         SavedCatalog(SavedCatalog.newId(), SavedCatalog.defaultName(url), AccountCredentials.OpdsOnly(url))
+    @Test fun `guest preview transfers only explicitly selected categories`() = runTest {
+        val preview = GuestImportPreview("owner", "reader · server", listOf(1), listOf("quote"), listOf(2))
+        var received: GuestImportChoices? = null
+        val vm = buildVm(null, { preview }) { actual, choices ->
+            assertThat(actual).isEqualTo(preview)
+            received = choices
+        }
+        vm.previewGuestImport()
+        advanceUntilIdle()
+        assertThat(vm.guestImport.value.preview).isEqualTo(preview)
+        assertThat(received).isNull()
+        val selection = GuestImportChoices(progress = true, highlights = false, history = false)
+        vm.importGuest(selection)
+        advanceUntilIdle()
+        assertThat(received).isEqualTo(selection)
+        assertThat(vm.guestImport.value.preview).isNull()
+    }
+
+    @Test fun `switching accounts discards an open guest preview before confirmation`() = runTest {
+        store.saveBasicAccount("https://one.example", "one", "pw")
+        var imported = false
+        val vm = buildVm(null, { GuestImportPreview("one", "one", listOf(1), emptyList(), emptyList()) }) { _, _ -> imported = true }
+        advanceUntilIdle()
+        vm.previewGuestImport()
+        advanceUntilIdle()
+        store.saveBasicAccount("https://two.example", "two", "pw")
+        advanceUntilIdle()
+        vm.importGuest(GuestImportChoices(true, false, false))
+        advanceUntilIdle()
+        assertThat(vm.guestImport.value.preview).isNull()
+        assertThat(imported).isFalse()
+    }
+
 }

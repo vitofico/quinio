@@ -20,6 +20,11 @@ class HighlightSyncer(
         dao.moveOwnership(previousScopes, targetScope)
     }
 
+    suspend fun importGuest(ids: List<String>, scope: String) = mutex.withLock {
+        require(sessionProvider()?.scope == scope) { "Account changed during import" }
+        dao.importGuest(ids, scope)
+    }
+
     suspend fun releaseOwnership(scope: String) = mutex.withLock {
         dao.releaseOwnership(scope)
     }
@@ -42,8 +47,7 @@ class HighlightSyncer(
             val supportsComments = page.value.supportsComments
             validatePage(page.value, session.scope, cursor)
             if (!isCurrent(session)) return@withLock SyncResult.Success(Unit)
-            // Only a successful authenticated endpoint response can bind never-owned quotes.
-            dao.claimUnowned(session.scope)
+            // Guest passages stay local until the reader approves a previewed transfer.
 
             while (true) {
                 if (!isCurrent(session)) return@withLock SyncResult.Success(Unit)

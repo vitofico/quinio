@@ -30,6 +30,15 @@ class Base(DeclarativeBase):
     pass
 
 
+class AssistantAccessPreference(Base):
+    __tablename__ = "assistant_access_preferences"
+
+    user_id: Mapped[str] = mapped_column(String, primary_key=True)
+    library: Mapped[bool] = mapped_column(Boolean)
+    excerpts: Mapped[bool] = mapped_column(Boolean)
+    comments: Mapped[bool] = mapped_column(Boolean)
+
+
 class CoverSelection(Base):
     __tablename__ = "cover_selections"
 
@@ -59,6 +68,14 @@ class ReadingActivityReset(Base):
 
     user_id: Mapped[str] = mapped_column(String, primary_key=True)
     cleared_before: Mapped[int] = mapped_column(BigInteger)
+    revision: Mapped[int] = mapped_column(BigInteger, server_default="0")
+
+
+class ReadingActivityRemoval(Base):
+    __tablename__ = "reading_activity_removals"
+
+    user_id: Mapped[str] = mapped_column(String, primary_key=True)
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
 
 
 class HighlightSyncState(Base):
@@ -142,6 +159,7 @@ class Progress(Base):
         Index("ix_progress_document_client_updated_at", "document_pk", "client_updated_at"),
     )
 
+    revision: Mapped[int] = mapped_column(BigInteger, server_default="0", index=True)
     document_pk: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("documents.pk", ondelete="CASCADE"), primary_key=True
     )
@@ -220,6 +238,9 @@ class BookInsight(Base):
 
 class UserAIPreference(Base):
     __tablename__ = "user_ai_preferences"
+
+    # Null preserves the broad opt-in of clients predating task permissions.
+    permissions: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     provider_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
 

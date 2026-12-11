@@ -408,6 +408,20 @@ def _migrations_section(status: dict) -> str:
     )
 
 
+def _storage_section(status: dict) -> str:
+    rows = []
+    for feature, data in status.get("storage", {}).items():
+        label = "PDF conversion" if feature == "convert" else "Hosted books"
+        state = (
+            "disabled" if not data["enabled"] else ("degraded" if data["degraded"] else "healthy")
+        )
+        details = " · ".join(
+            f"{_e(k)}: {_e(v)}" for k, v in data.items() if k not in {"enabled", "degraded"}
+        )
+        rows.append(f"<h3>{_e(label)}: {_e(state)}</h3><p>{details}</p>")
+    return "<section><h2>File storage</h2>" + "".join(rows) + "</section>" if rows else ""
+
+
 def _catalogs_section(status: dict) -> str:
     catalogs = status["catalogs"]
     source = catalogs["key_source"]
@@ -486,6 +500,6 @@ def render_page(
         '<button class="quiet" type="submit">Apply</button></form></header>'
         f"{_warnings_section(status)}{_ai_section(status, probe, csrf_field, base_path)}"
         f"{_editable_section(status, settings_notice, csrf_field, base_path)}"
-        f"{_migrations_section(status)}{_catalogs_section(status)}{_settings_section(status)}"
+        f"{_migrations_section(status)}{_catalogs_section(status)}{_storage_section(status)}{_settings_section(status)}"
         "</main></body></html>"
     )

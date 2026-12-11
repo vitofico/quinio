@@ -2330,3 +2330,94 @@ accepts a configured `provider_id`; omitted or null preserves the selection and
 endpoints cannot share an insight accidentally. Rate limits, concurrency and
 quota guards remain shared. Migration `ai_010` adds the nullable provider choice;
 apply the normal migration wrapper before starting the updated server.
+
+### `QUINIO_SERVER_CONVERT_MAX_ACTIVE_GLOBAL`
+
+- Type: whole number, at least 1
+- Default: `100`
+
+Maximum outstanding conversion reservations across all accounts. Created,
+queued, running and unacknowledged results count; cancel or acknowledge releases
+capacity. A full worker returns `429 converter_capacity_reached` with Retry-After.
+Per-account limits still apply. This is an admission ceiling, not a disk quota.
+
+### `QUINIO_SERVER_CONVERT_MAX_RESERVED_BYTES`
+
+- Type: bytes, at least 1
+- Default: `10737418240` (10 GiB)
+
+Total reserved source plus maximum output bytes for outstanding conversions.
+Each job reserves its declared source size plus twice CONVERT_MAX_BYTES for its
+possible result. Keep separate free space for worker scratch files and backups.
+Expired reservations are recovered by the normal sweep. Raise these limits only
+after measuring worker throughput and available storage.
+
+## Retiring hosted storage and inspecting feature health
+
+With hosting disabled, account deletion removes database records immediately,
+but files remain until the hosted sweep runs again. To retire hosting permanently,
+stop all writers and run `PYTHONPATH=. python scripts/reconcile_books.py --root
+/absolute/books` from server/ with the matching database configured. This reports
+orphan counts without serving books or changing files. After verifying the volume
+and database, repeat with `--apply --confirm-root /absolute/books` to remove only
+orphan stored files; incoming uploads are untouched. Do not reconcile a restored
+volume until its matching database has been restored and checked.
+
+Hosted uploads and accepted conversion outputs fsync verified bytes and renamed
+directory entries before committing ready state. Filesystems must honor fsync;
+this does not protect against lost volumes or replace a matching backup. A physical
+power-loss drill remains necessary for each supported storage setup.
+
+The admin status page and JSON include aggregate file-feature health: worker
+presence, pending count/age, latest successful local sweep and free disk bytes.
+Failures degrade feature status without blocking reading readiness. Sweep history
+is per process and resets on restart. Conversion logs include lock wait,
+reconciliation and cleanup durations without titles or accounts.
+
+Hosted `GET /books/v1/books?limit=100` optionally returns `next_cursor`. Repeat with
+that cursor and limit; a null cursor finishes the list. Requests without limit
+retain their original response. Newer additions appear on the next fresh traversal,
+without duplicating entries in the current traversal.
+
+## A complete recovery set
+
+Stop all Quinio server/worker replicas before snapshotting. From server/, use
+`PYTHONPATH=. python scripts/service_backup.py capture --snapshot /backup/set-1
+--books-root /volume/books --keys-root /var/lib/quire --key-snapshot
+/protected-keys/set-1 --confirm-writers-stopped` with the database URL in normal
+configuration. Destinations must not exist or overlap sources. The database,
+books snapshot and recovery.json are one set; retain the key snapshot separately
+with restricted access. The manifest contains checksums, never key contents.
+
+For recovery, keep the server and its cleanup workers stopped. Verify the set
+first, restore `snapshot/database` through pg_backup.py to an explicitly empty
+database, and copy the matching books and separately protected keys snapshots to
+empty volumes. Then run `service_backup.py verify --snapshot /backup/set-1
+--books-root /restored/books --keys-root /restored/keys --confirm-writers-stopped`.
+This verifies snapshot integrity, not the contents of the live restored database
+or a successful catalog decryption/book download. It rejects missing, modified
+or extra files, including deleted books accidentally
+copied from another backup. Do not start the service or offline reconciliation
+until verification succeeds. Start isolated, open sample EPUBs and a fixture
+catalog, and confirm known deletions before reconnecting clients. A capture does
+not include converter scratch jobs; stop/drain those beforehand. This coordinated
+procedure relies on the operator's writers-stopped assertion, not an online
+filesystem/database snapshot protocol.
+
+## Previewing progress for Calibre
+
+Export your own `/sync/v1/progress` response as JSON, then run from server/:
+`python scripts/calibre_progress.py --library /path/to/Calibre --progress progress.json`.
+Close Calibre first; an active WAL is rejected to avoid a stale/incomplete view.
+The adapter opens metadata.db immutable/read-only and computes the same version-1 EPUB byte
+identity as Quinio. It does not match titles or metadata IDs: different editions
+with a shared title remain separate, and ambiguous duplicate identities are
+reported instead of assigned. Changing EPUB bytes in Calibre changes the match.
+
+Review rows/unresolved entries first. Add `--export /new/path/progress.csv` to
+produce columns `calibre_id`, `quinio_percent` (0–100), `quinio_status` and
+`quinio_updated_at`. Map these to your chosen custom columns through a Calibre
+CSV metadata importer, using the explicit Calibre ID. Reimporting the same file
+assigns the same values; the adapter never edits custom columns or EPUBs. Keep
+progress exports private and delete them when no longer needed. Version-1 identity
+is a sampled legacy content identity, not a cryptographic proof of full equality.

@@ -6,7 +6,7 @@ creates no notification channel.
 
 - **New books in your catalogs.** About every 12 hours, on any network and with the battery not
   low, Quinio opens each saved catalog's list of newest books and posts one notification per
-  catalog that has new ones ("3 new books in Library", listing the titles). Tapping it opens that
+  catalog that has new ones, using generic wording by default. Tapping it opens that
   catalog. The first check after switching on only records what is there. The list is found by
   the OPDS `http://opds-spec.org/sort/new` link, or by a navigation entry ending in `/new`
   (Calibre-Web), `/recently-added` (Kavita) or `/navcatalog/4f6e6577657374` (the calibre content
@@ -20,7 +20,7 @@ creates no notification channel.
   while at least one catalog is saved. With notifications refused or the channel blocked a run
   ends without fetching; a server error or timeout retries an hour later.
 - **Reading reminder.** A notification around a time you choose (21:00 at first), on the days
-  you choose. It names the book last opened in the reader here and opens it at your place, and it
+  you choose. It opens the book last read here at your place, and it
   stays away on a day a book was opened on this device. Only opening a book counts: marking one
   finished or abandoned does not, and a book since finished or abandoned is not named. It runs
   on WorkManager, not exact alarms, so with the phone idle (Doze, App Standby) it can come late;
@@ -40,6 +40,10 @@ creates no notification channel.
   restarts a dead process. What remains: after a force-stop Android cancels that check too, so
   the phone stays quiet until Quinio is next opened, or until the reader turns "Reading in Quinio"
   off in system settings.
+
+**Show book and catalog names** independently enables title previews while the phone
+is unlocked. It is off by default. Both kinds of alert always provide a generic public
+lock-screen version, without book or catalog names; their tap destinations stay the same.
 
 On Android 13 and later the notification permission is asked when one of the two notifying
 features is switched on. Android shows its prompt at most twice; after that the request comes

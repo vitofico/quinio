@@ -259,6 +259,9 @@ class LibrarySyncEntry(BaseModel):
     # `{"content_hash": "..."}` is interpreted as "this book exists,
     # treat metadata as unset/empty".
     status: LibrarySyncStatus = LibrarySyncStatus.PRESENT
+    # A passive device inventory must respect removal on another device.
+    # Older clients and explicit additions retain the original upsert behavior.
+    allow_reactivate: bool = True
 
     # Client-supplied freshness signal. The spec calls this out on the
     # wire. THIS IS NOT WRITTEN TO THE DATABASE in this PR (no column

@@ -198,3 +198,5 @@
   .qr-tools { justify-content: space-between; }
   .qr-bar { padding: .45rem; min-width: 0; }
 }
+.qr-search-results { padding-inline-start: 1.5rem; }
+.qr-search-results button { width: 100%; text-align: start; white-space: normal; overflow-wrap: anywhere; margin-block: .25rem; }

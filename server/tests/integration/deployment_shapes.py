@@ -13,6 +13,9 @@ _BRANCH_TABLES = {
         "library_sync_receipts",
         "reading_activity",
         "reading_activity_resets",
+        "reading_activity_removals",
+        "pause_bookmarks",
+        "assistant_access_preferences",
     },
 }
 

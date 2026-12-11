@@ -126,6 +126,8 @@ test('import from disk, read, change language, remove the download, and reopen a
     .click()
   await page.getByRole('button', { name: 'More actions' }).click()
   await page.getByRole('button', { name: 'Remove download' }).click()
+  await expect(page.getByRole('dialog')).toContainText('Quinio has no known way to download it again')
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove download', exact: true }).click()
   await expect(
     page.getByRole('button', { name: 'Open your copy' }),
   ).toBeVisible()

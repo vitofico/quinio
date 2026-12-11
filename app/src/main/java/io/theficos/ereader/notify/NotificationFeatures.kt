@@ -26,6 +26,8 @@ class NotificationFeatures(
 ) {
     private val appContext = context.applicationContext
     private var catalogWatch: Job? = null
+    private val shownReaders = mutableMapOf<String, Long>()
+    fun activeBooks(): Set<Long> = synchronized(shownReaders) { shownReaders.values.toSet() }
 
     val settings: StateFlow<NotificationSettings> = store.settings
 
@@ -39,13 +41,17 @@ class NotificationFeatures(
 
     /** A reader screen ([key], its back-stack entry) came on screen with [bookId]. */
     fun onReaderShown(key: String, bookId: Long) {
+        synchronized(shownReaders) { shownReaders[key] = bookId }
         // What the reading reminder goes by: a book actually opened here, not progress writes
         // such as marking a book finished or abandoned.
         store.lastRead = LastRead(Instant.now(), bookId)
         quiet.onReaderShown(key)
     }
 
-    fun onReaderHidden(key: String) = quiet.onReaderHidden(key)
+    fun onReaderHidden(key: String) {
+        synchronized(shownReaders) { shownReaders.remove(key) }
+        quiet.onReaderHidden(key)
+    }
 
     /** Saved catalogs the last check found no newest-books feed in. Reads a file: not on the main thread. */
     fun catalogsWithoutLatest(): Set<String> = store.catalogsWithoutLatest()
@@ -78,6 +84,8 @@ class NotificationFeatures(
         store.setReminderDays(days)
         if (store.settings.value.reminder) ReminderScheduler.reschedule(appContext, store)
     }
+
+    fun setTitlePreviews(enabled: Boolean) = store.setTitlePreviews(enabled)
 
     fun setQuietWhileReading(enabled: Boolean) = quiet.setEnabled(enabled)
 

@@ -1,4 +1,6 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useLayoutEffect } from "react";
+import { useAiOperation } from "./aiOperation";
+import { cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   catalogInsightIdentity, type AiConfig, type DiscoveryRequest, insightBundle, insightIdentity, promotePreview, rememberPreview,
@@ -110,6 +112,22 @@ describe("discovery", () => {
 });
 
 describe("AI panels", () => {
+  it("keeps the first generation started as the account changes", async () => {
+    const next = mockAccount({ enabled: true });
+    const receive = vi.fn();
+    const { rerender } = renderHook((account: DiscoveryRequest) => {
+      const { run } = useAiOperation(account, "book");
+      // Start at commit, before passive cleanup of the previous account.
+      useLayoutEffect(() => {
+        if (account === next) void run(async () => "new result", receive, {});
+      }, [account, run]);
+    }, { initialProps: mockAccount() as DiscoveryRequest });
+
+    rerender(next);
+    await waitFor(() => expect(receive).toHaveBeenCalledWith("new result"));
+    expect(receive).toHaveBeenCalledTimes(1);
+  });
+
   it("does not generate before explicit enablement and a generation action", async () => {
     const request = mockAccount();
     render(<><AiSettingsPanel request={request} /><InsightPanel request={request} identity={sample} metadata={{ title: "Sample" }} /></>);
@@ -264,7 +282,7 @@ describe("AI settings saved as they change", () => {
     const select = await screen.findByRole("combobox", { name: "Tone" });
     fireEvent.change(select, { target: { value: "casual" } });
     fireEvent.change(select, { target: { value: "scholarly" } });
-    await waitFor(() => expect(answers).toHaveLength(2));
+    await waitFor(() => expect(answers).toHaveLength(1));
   }
 
   it("keeps showing the newest change when the older one is answered first", async () => {
@@ -272,19 +290,21 @@ describe("AI settings saved as they change", () => {
     render(<AiSettingsPanel request={request} />);
     await twoChanges(request, answers);
     answers[0]();
-    await settle();
+    await waitFor(() => expect(answers).toHaveLength(2));
     expect(tone()).toBe("scholarly");
     answers[1]();
     await settle();
     expect(tone()).toBe("scholarly");
   });
 
-  it("keeps the account's shared settings on the newest change when answers come back out of order", async () => {
+  it("serializes writes and shares the final confirmed preference", async () => {
     const { request, answers, held } = slowAccount();
     const { unmount } = render(<AiSettingsPanel request={request} />);
     await twoChanges(request, answers);
-    answers[1]();
+    expect(answers).toHaveLength(1);
     answers[0]();
+    await waitFor(() => expect(answers).toHaveLength(2));
+    answers[1]();
     await settle();
     expect(held().style.tone).toBe("scholarly");
     expect(tone()).toBe("scholarly");
@@ -300,10 +320,41 @@ describe("AI settings saved as they change", () => {
     render(<AiSettingsPanel request={request} />);
     await twoChanges(request, answers);
     answers[0]();
+    await waitFor(() => expect(answers).toHaveLength(2));
     answers[1]();
     expect(await screen.findByRole("alert")).toBeTruthy();
     // The earlier change landed, so that is what shows, not the value before both.
     await waitFor(() => expect(tone()).toBe("casual"));
+  });
+
+  it("persists a rapid return to default and the latest opt-out after a delayed save", async () => {
+    let held = { ai_enabled: true, style, provider_id: "default" };
+    const answers: Array<() => void> = [];
+    const request = vi.fn<DiscoveryRequest>(async (path, init) => {
+      if (path === "/ai/v1/config") return response({configured: true, providers: [
+        {id: "medium", label: "Medium", model_id: "model"},
+      ]});
+      if (init?.method === "PUT") {
+        return new Promise(resolve => answers.push(() => {
+          held = {...held, ...JSON.parse(String(init.body))};
+          resolve(response(held));
+        }));
+      }
+      return response(held);
+    });
+    render(<AiSettingsPanel request={request} />);
+    const provider = await screen.findByRole("combobox", {name: "Provider"});
+    fireEvent.change(provider, {target: {value: "medium"}});
+    fireEvent.change(provider, {target: {value: "default"}});
+    fireEvent.click(screen.getByRole("switch", {name: "Enable AI insights and reader profiles"}));
+    expect(answers).toHaveLength(1);
+    answers[0]();
+    await waitFor(() => expect(answers).toHaveLength(2));
+    answers[1]();
+    await waitFor(() => expect(screen.queryByText("Saving AI preferences…")).toBeNull());
+    expect(held.provider_id).toBe("default");
+    expect(held.ai_enabled).toBe(false);
+    expect((provider as HTMLSelectElement).value).toBe("default");
   });
 
   it("does not turn AI on for a provider the server no longer offers", async () => {
@@ -312,5 +363,36 @@ describe("AI settings saved as they change", () => {
     const optIn = await screen.findByRole("switch", { name: "Enable AI insights and reader profiles" });
     expect((optIn as HTMLInputElement).disabled).toBe(true);
     expect(screen.getByText(/previously selected provider is no longer available/)).toBeTruthy();
+  });
+});
+
+describe('task-specific AI controls and edition evidence', () => {
+  it('saves an independent task permission without changing provider, style or the master switch', async () => {
+    let held = {ai_enabled: true, style, provider_id: 'default', permissions: {metadata: true, profile: true, discussion: true}};
+    const request = vi.fn<DiscoveryRequest>(async (path, init) => {
+      if (path === '/ai/v1/config') return response({configured: true, providers: []});
+      if (init?.method === 'PUT') held = {...held, ...JSON.parse(String(init.body))};
+      return response(held);
+    });
+    render(<AiSettingsPanel request={request} />);
+    fireEvent.click(await screen.findByRole('switch', {name: 'Reader profiles'}));
+    await waitFor(() => expect(screen.queryByText('Saving AI preferences…')).toBeNull());
+    expect(held).toEqual({ai_enabled: true, style, provider_id: 'default', permissions: {metadata: true, profile: false, discussion: true}});
+  });
+  it('sends corrected hints only for generation and explains historical source uncertainty', async () => {
+    const request = mockAccount({enabled: true});
+    render(<InsightPanel request={request} identity={sample} metadata={{title: 'Ambiguous', author: 'Hint'}} />);
+    fireEvent.click(await screen.findByText('Correct metadata for the next generation'));
+    fireEvent.change(screen.getByLabelText('Title'), {target: {value: 'Correct work'}});
+    fireEvent.change(screen.getByLabelText('Author'), {target: {value: 'Correct author'}});
+    expect(request.mock.calls.some(([path]) => path === '/ai/v1/insights/lookup')).toBe(false);
+    fireEvent.click(screen.getByRole('button', {name: 'Get insight'}));
+    await screen.findByText('An insightful introduction');
+    const lookup = request.mock.calls.find(([path]) => path === '/ai/v1/insights/lookup')!;
+    expect(JSON.parse(String(lookup[1]?.body)).bundle).toMatchObject({title: 'Correct work', author: 'Correct author'});
+    fireEvent.click(screen.getByText('Sources (1)'));
+    expect(screen.getByText('Edition and translation unverified')).toBeTruthy();
+    expect(screen.getByText('Match scope unknown')).toBeTruthy();
+    expect(screen.getByText('The server does not report your remaining allowance here. A quota refusal shows the reset time when available.')).toBeTruthy();
   });
 });

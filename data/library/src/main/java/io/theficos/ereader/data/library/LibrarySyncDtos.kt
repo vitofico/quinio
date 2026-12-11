@@ -57,6 +57,10 @@ data class LibrarySyncEntry(
     @SerialName("last_seen_at") val lastSeenAt: String? = null,
     @SerialName("metadata_id") val metadataId: String? = null,
     val title: String? = null,
+    /** Heartbeats preserve account removals; only an explicit user re-add may reactivate. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    @SerialName("allow_reactivate") val allowReactivate: Boolean? = null,
     val authors: List<String> = emptyList(),
     @SerialName("series_name") val seriesName: String? = null,
     @SerialName("series_index") val seriesIndex: Double? = null,

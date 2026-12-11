@@ -10,6 +10,8 @@ import io.theficos.ereader.data.opds.cleartextBlockedMessage
 import io.theficos.ereader.data.opds.isAcquisitionRel
 import io.theficos.ereader.data.opds.isEpubMediaType
 import io.theficos.ereader.data.opds.parseXmlOrNull
+import io.theficos.ereader.data.opds.parseOpdsJsonOrNull
+import io.theficos.ereader.data.opds.OPDS_ACCEPT
 import io.theficos.ereader.ui.UiText
 import io.theficos.ereader.ui.uiText
 import io.theficos.quire.R
@@ -77,14 +79,14 @@ class CatalogCheck(
     fun feed(catalog: AccountCredentials.OpdsOnly): Result {
         val builder = Request.Builder()
             .url(catalog.baseUrl)
-            .header("Accept", "application/atom+xml, application/xml;q=0.9, */*;q=0.8")
+            .header("Accept", OPDS_ACCEPT)
             .header("User-Agent", ServerProbe.USER_AGENT)
             .get()
         basic(catalog.username, catalog.password)?.let { builder.header("Authorization", it) }
         val request = builder.build()
         return request(request) { code, body ->
             when (code) {
-                200 -> if (isUsableOpdsFeed(body())) null else uiText(R.string.onboarding_that_url_answered_but_it_isn_t)
+                200 -> if (isUsableOpdsFeed(body(), catalog.baseUrl)) null else uiText(R.string.onboarding_that_url_answered_but_it_isn_t)
                 504 -> if (catalog.username == null && gutenbergFallback?.canBrowse(request.url) == true) null
                 else uiText(R.string.onboarding_server_error_try_again_later, code)
                 401 -> if (catalog.username == null) uiText(R.string.onboarding_this_catalog_asked_for_a_username_and)
@@ -141,11 +143,13 @@ class CatalogCheck(
         if (user == null || pass == null) null
         else "Basic " + Base64.getEncoder().encodeToString("$user:$pass".toByteArray())
 
-    private fun isUsableOpdsFeed(body: String): Boolean = runCatching {
+    private fun isUsableOpdsFeed(body: String, baseUrl: String): Boolean = runCatching {
+        val bytes = body.toByteArray()
+        parseOpdsJsonOrNull(bytes, baseUrl)?.let { return it.navigation.isNotEmpty() || it.publications.isNotEmpty() }
         // Shared hardened parser. An inline DocumentBuilderFactory with Apache feature names
         // throws on Android and would make every catalog look invalid on device while the JVM
         // tests stayed green (issue #101).
-        val doc = parseXmlOrNull(body.toByteArray()) ?: return false
+        val doc = parseXmlOrNull(bytes) ?: return false
         val root = doc.documentElement ?: return false
         if (root.localName != "feed" || root.namespaceURI != ConnectServerViewModel.ATOM_NS) return false
         val links = doc.getElementsByTagNameNS(ConnectServerViewModel.ATOM_NS, "link")

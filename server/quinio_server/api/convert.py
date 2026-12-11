@@ -180,6 +180,23 @@ async def create_job(
             wait = recent[len(recent) - settings.convert_daily_limit] - window
             retry = str(max(int(wait.total_seconds()) + 1, 1))
             raise HTTPException(429, "daily_limit_reached", headers={"Retry-After": retry})
+        # Include completed-but-unacknowledged files in the disk reservation.
+        reserved_count, reserved_bytes = (
+            await session.execute(
+                select(
+                    func.count(),
+                    func.coalesce(
+                        func.sum(ConvertJob.source_bytes + convert.result_limit(settings)), 0
+                    ),
+                ).where(convert.reservation_filter())
+            )
+        ).one()
+        if (
+            reserved_count >= settings.convert_max_active_global
+            or reserved_bytes + body.bytes + convert.result_limit(settings)
+            > settings.convert_max_reserved_bytes
+        ):
+            raise HTTPException(429, "converter_capacity_reached", headers={"Retry-After": "60"})
         if engine is None:
             raise HTTPException(503, "converter_unavailable", headers={"Retry-After": "60"})
         job = ConvertJob(
@@ -372,7 +389,14 @@ async def _finish(
             job.updated_at = convert.now()
         elif job.state not in settled:
             raise HTTPException(status.HTTP_409_CONFLICT, refusal)
+        job.summary = (job.summary or {}) | {"cleanup_pending": True}
     await asyncio.to_thread(folder.forget, job.id)
+    async with session.begin():
+        await convert.lock(session)
+        job = await _job(session, owner, job_id)
+        job.summary = {
+            key: value for key, value in (job.summary or {}).items() if key != "cleanup_pending"
+        }
     logger.info("event=convert.state job=%s attempt=%s state=%s", job.id, job.attempt, job.state)
     return _view(job)
 

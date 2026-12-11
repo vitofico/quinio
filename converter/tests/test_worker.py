@@ -518,3 +518,17 @@ def test_the_published_results_match_the_servers_fixture(monkeypatch, tmp_path):
         "the worker's result.json changed: run with QUIRE_UPDATE_FIXTURES=1 and check that "
         "the server's tests still accept it"
     )
+
+
+def test_review_pages_link_only_existing_exact_source_anchors(tmp_path):
+    epub = tmp_path / "book.epub"
+    with zipfile.ZipFile(epub, "w") as archive:
+        archive.writestr("OEBPS/ch.xhtml", '<html><p id="good">Text</p></html>')
+    report = SimpleNamespace(
+        block_pages={"OEBPS/ch.xhtml#good": [0], "OEBPS/ch.xhtml#missing": [1]},
+        affected_pages=[{"page": 0, "label": None}, {"page": 1, "label": "ii"}],
+    )
+    assert worker.review_pages(report, epub) == [
+        {"page": 1, "label": None, "href": "OEBPS/ch.xhtml#good"},
+        {"page": 2, "label": "ii"},
+    ]

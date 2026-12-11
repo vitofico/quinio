@@ -1,0 +1,12 @@
+<resources>
+    <string name="restart_copy_retained">"Restart pending. Download kept. Retry to remove it."</string>
+    <string name="restart_guard">"The downloaded copy was kept to protect other reading progress."</string>
+    <string name="local_only_book">"Only on this device"</string>
+    <string name="library_readding">"Waiting to rejoin library"</string>
+    <string name="edition_conflict">"Check this edition"</string>
+    <string name="readd_to_library">"Add back to shared library"</string>
+    <string name="batch_import">"Import books"</string>
+    <string name="batch_close">"Close"</string>
+    <string name="batch_pdf">"Confirm each PDF separately"</string>
+    <string name="batch_progress">"%1$d of %2$d"</string>
+</resources>

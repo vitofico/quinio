@@ -61,12 +61,14 @@ class ReadingActivitySync(
                         }
                         try {
                             val client = clientFor(credentials)
-                            val (cutoff, remote) = pull(client)
+                            val (cutoff, remote, removed) = pull(client)
                             if (account.value != credentials) return@withLock
                             val owned = repository.syncableHistory(owner)
+                            val removedHere = owned.filter { uploadId(it) in removed }.map { it.id }
+                            if (removedHere.isNotEmpty()) repository.removeSyncedSessions(owner, removedHere)
                             if (owned.any { it.startedAt <= cutoff }) repository.clearSyncedHistory(owner, cutoff)
                             visible = ReadingActivityState(owner, enabled = true, cutoff = cutoff, remote = remote.values.toList())
-                            val pending = owned.filter { it.startedAt > cutoff }
+                            val pending = owned.filter { it.startedAt > cutoff && uploadId(it) !in removed }
                                 .map { activity(it) }.filter { it.id !in remote }
                             for (batch in pending.chunked(100)) {
                                 client.uploadReadingActivity(ReadingActivityUpload(cutoff, batch))
@@ -87,7 +89,7 @@ class ReadingActivitySync(
         if (enable) {
             client.listReadingActivity(null)
             check(currentOwner == owner)
-            repository.assignHistory(owner)
+            // Enabling future activity does not silently transfer older device history.
         }
         preferences.edit().putBoolean(consentKey(owner), enable).apply()
         _state.value = ReadingActivityState(owner, enabled = enable)
@@ -142,18 +144,30 @@ class ReadingActivitySync(
         words = row.wordsRead,
     )
 
-    private suspend fun pull(client: LibraryClient): Pair<Long, Map<String, ReadingActivity>> {
+    private data class Snapshot(val cutoff: Long, val rows: Map<String, ReadingActivity>, val removed: Set<String>)
+
+    private suspend fun pull(client: LibraryClient): Snapshot {
         var cursor: String? = null
         var cutoff = 0L
+        var revision: Long? = null
         val rows = mutableMapOf<String, ReadingActivity>()
-        do {
+        val removed = mutableSetOf<String>()
+        val cursors = mutableSetOf<String>()
+        for (pageNumber in 0 until 1000) {
             val page = client.listReadingActivity(cursor)
-            check(cursor == null || cutoff == page.clearedBefore)
+            if (pageNumber == 0) {
+                revision = page.revision
+                removed += page.removed
+            } else {
+                check(cutoff == page.clearedBefore && revision == page.revision) { "Activity changed while paging" }
+                check(page.removed.isEmpty()) { "Unexpected activity removals page" }
+            }
             cutoff = page.clearedBefore
-            page.sessions.forEach { rows[it.id] = it }
-            cursor = page.next
-        } while (cursor != null)
-        return cutoff to rows
+            page.sessions.filter { it.id !in removed }.forEach { rows[it.id] = it }
+            cursor = page.next ?: return Snapshot(cutoff, rows, removed)
+            check(cursors.add(cursor)) { "Activity cursor did not advance" }
+        }
+        error("Activity snapshot exceeds page limit")
     }
 }
 

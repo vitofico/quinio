@@ -28,7 +28,10 @@ export type InsightMetadata = {
   series_position?: number | null;
 };
 
-type Citation = { kind: string; title: string; url?: string | null; snippet: string };
+type Citation = { kind: string; title: string; url?: string | null; snippet: string;
+  match_scope?: 'work' | 'author' | 'unknown'; match_basis?: string | null;
+  matched_authors?: string[]; edition_verified?: boolean;
+};
 
 export type Insight = {
   payload: {
@@ -81,6 +84,7 @@ export type Profile = {
 };
 
 export type Preferences = {
+  permissions?: {metadata: boolean; profile: boolean; discussion: boolean};
   ai_enabled: boolean;
   style: { language: string; tone: string };
   provider_id: string;
@@ -165,6 +169,8 @@ export function requestMessage(error: unknown): RequestMessage {
         ? { message: "AI limit reached. Resets {date}.", reset }
         : { message: "AI limit reached. Try again after the quota resets." };
     }
+    if (status === 409 && ["ai_profile_not_opted_in", "ai_discussion_not_opted_in", "ai_metadata_not_opted_in"].includes(String(detail)))
+      return {message: "Enable permission for this AI task in Settings."};
     if (status === 409 && detail === "ai_not_opted_in") return { message: "Turn on AI in Settings to use this." };
     if (status === 503 && detail === "ai_disabled") return { message: "AI is unavailable on this server." };
     if ((status === 409 && detail === "ai_provider_unavailable") || (status === 422 && detail === "ai_provider_unknown")) return { message: "The selected provider was removed. Choose another provider in Settings." };

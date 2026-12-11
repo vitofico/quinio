@@ -1,3 +1,4 @@
+import { readingSyncFixture } from './readingSyncFixture'
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -51,7 +52,7 @@ async function connect(page: Page, { books = [], copy = {}, again = {}, fetchFai
   } }))
   await page.route('**/library/v1/**', route => route.fulfill({ json: new URL(route.request().url()).pathname === '/library/v1/items'
     ? { items: books } : { processed: 1 } }))
-  await page.route('**/sync/v1/**', route => route.fulfill({ json: { items: [], next_cursor: '0', has_more: false } }))
+  await page.route('**/sync/v1/**', readingSyncFixture())
   await page.route('**/convert/v1/**', route => route.fulfill({ status: 404, json: { detail: 'Not Found' } }))
   await page.route('**/details/v1/**', route => route.fulfill({ status: 404, json: { detail: 'Not Found' } }))
   // The browser reaches the catalog itself only with a login entered by hand.
@@ -224,13 +225,13 @@ test('removing all downloads clears a catalog book, which downloads again, and k
 
   await page.goto('/quire/#/settings/storage')
   const storage = page.getByRole('region', { name: 'Storage and offline' })
-  await expect(storage.getByRole('definition').nth(1)).toHaveText('2')
+  await expect(storage.locator('dl.facts > div').filter({ hasText: 'Downloaded books' }).getByRole('definition')).toHaveText('2')
   await expect(storage.getByRole('button', { name: 'Remove all', exact: true })).toHaveAccessibleDescription(/added from a file keep theirs/)
   await storage.getByRole('button', { name: 'Remove all', exact: true }).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog).toContainText('Remove all 1 downloaded books')
   await dialog.getByRole('button', { name: 'Remove all' }).click()
-  await expect(storage.getByRole('definition').nth(1)).toHaveText('1')
+  await expect(storage.locator('dl.facts > div').filter({ hasText: 'Downloaded books' }).getByRole('definition')).toHaveText('1')
   await expect(storage.getByRole('button', { name: 'Remove all', exact: true })).toHaveCount(0)
 
   // The book from a file still opens; the catalog book downloads again.

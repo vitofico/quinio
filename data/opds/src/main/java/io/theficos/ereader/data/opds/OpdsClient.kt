@@ -34,7 +34,9 @@ class OpdsClient(
             return@withContext gutenbergFallback.feed(url)
                 ?: throw IllegalArgumentException("Invalid Gutenberg snapshot query")
         }
-        val response = okHttp.newCall(Request.Builder().url(url).get().build()).execute()
+        val response = okHttp.newCall(Request.Builder().url(url)
+            .header("Accept", OPDS_ACCEPT)
+            .get().build()).execute()
         response.use {
             if (!it.isSuccessful) {
                 val failure = OpdsHttpException(it.code, "OPDS fetch ${it.code} for ${redactUrl(absoluteUrl)}")
@@ -49,35 +51,49 @@ class OpdsClient(
                 throw failure
             }
             val bytes = it.body!!.bytes()
-            val baseUrl = AbsoluteUrl(absoluteUrl)
-                ?: error("Not an absolute URL: ${redactUrl(absoluteUrl)}")
+            val responseUrl = it.request.url.toString()
+            val mediaType = it.header("Content-Type").orEmpty().substringBefore(';').trim().lowercase()
+            if (mediaType in setOf("application/opds+json", "application/opds-publication+json", "application/json") ||
+                looksLikeJsonObject(bytes)
+            ) {
+                val jsonFeed = parseOpds2(bytes, it.request.url)
+                return@withContext jsonFeed.copy(
+                    publications = dedupeByDownloadHref(jsonFeed.publications.map { book ->
+                        book.copy(webUrl = book.webUrl ?: deriveCalibreWebDetailUrl(book.epubDownloadHref),
+                            calibreBookId = extractCalibreBookId(book.epubDownloadHref))
+                    }),
+                    latestHref = jsonFeed.latestHref ?: jsonFeed.navigation.firstOrNull { link -> isLatestByAddress(link.href) }?.href,
+                )
+            }
+            val baseUrl = AbsoluteUrl(responseUrl)
+                ?: error("Not an absolute URL: ${redactUrl(responseUrl)}")
             val parsed = OPDS1Parser.parse(bytes, baseUrl)
             val feed = parsed.feed ?: error("Parsed OPDS payload had no feed")
             // Readium silently drops links whose href contains template chars like `{searchTerms}`,
             // so we always look for rel="search" ourselves from the raw XML.
             val supplemental = parseXmlOrNull(bytes)
-            val searchLink = parseSearchLink(supplemental, absoluteUrl)
+            val searchLink = parseSearchLink(supplemental, responseUrl)
             val feedLinks = parseFeedLinks(supplemental, it.request.url)
             // Readium also drops opds:image/thumbnail links unless a sibling opds:image link
             // is present, so we pull cover hrefs from the raw XML and join by acquisition href.
-            val coversByEpubHref = parseCoverHrefs(supplemental, absoluteUrl)
+            val coversByEpubHref = parseCoverHrefs(supplemental, responseUrl)
             // The `rel=alternate type=text/html` link points at the OPDS server's web detail page
             // (e.g. calibre-web's `/book/{id}`); Readium doesn't surface it, so we read raw XML too.
-            val webUrlsByEpubHref = parseWebUrls(supplemental, absoluteUrl)
+            val webUrlsByEpubHref = parseWebUrls(supplemental, responseUrl)
             // PR7: dc:identifier per entry, used as the opds_dc_id alias hint
             // for the AI catalog-preview lookup. Readium doesn't surface DC
             // elements either.
-            val dcIdsByEpubHref = parseDcIdentifiers(supplemental, absoluteUrl)
+            val dcIdsByEpubHref = parseDcIdentifiers(supplemental, responseUrl)
             // The entry's blurb (`<summary>` / `<content>`). Readium models it
             // as publication metadata that our OpdsPublication doesn't carry,
             // and it is the only book description a reader-only account has.
-            val descriptionsByEpubHref = parseDescriptions(supplemental, absoluteUrl)
+            val descriptionsByEpubHref = parseDescriptions(supplemental, responseUrl)
             OpdsFeed(
                 title = feed.metadata.title,
                 navigation = feed.navigation.map { link ->
                     OpdsNavigationLink(
                         title = link.title.orEmpty(),
-                        href = absolutize(absoluteUrl, link.href.toString()),
+                        href = absolutize(responseUrl, link.href.toString()),
                     )
                 },
                 publications = dedupeByDownloadHref(
@@ -86,7 +102,7 @@ class OpdsClient(
                             link.rels.any { isAcquisitionRel(it) } &&
                                 isEpubMediaType(link.mediaType.toString())
                         } ?: return@mapNotNull null
-                        val absoluteEpubHref = absolutize(absoluteUrl, epubLink.href.toString())
+                        val absoluteEpubHref = absolutize(responseUrl, epubLink.href.toString())
                         OpdsPublication(
                             title = cleanEntryTitle(pub.metadata.title.orEmpty()),
                             author = pub.metadata.authors.firstOrNull()?.name,
@@ -102,7 +118,7 @@ class OpdsClient(
                     },
                 ),
                 searchLink = searchLink,
-                latestHref = parseLatestHref(supplemental, absoluteUrl),
+                latestHref = parseLatestHref(supplemental, responseUrl),
                 facets = feedLinks.mapNotNull { (link, href) ->
                     if (link.getAttribute("rel") != "http://opds-spec.org/facet") return@mapNotNull null
                     val title = link.getAttribute("title").trim().ifEmpty { return@mapNotNull null }
@@ -418,9 +434,15 @@ class OpdsClient(
 
     private fun applyTemplate(template: String, query: String): String {
         val encoded = URLEncoder.encode(query, "UTF-8")
-        // OpenSearch optional parameters use a trailing "?" — clear them; substitute searchTerms.
-        return OPTIONAL_PARAM.replace(template) { "" }
+        val uriEncoded = encoded.replace("+", "%20")
+        val expanded = QUERY_TEMPLATE.replace(template) { match ->
+            val field = match.groupValues[2].split(',').firstOrNull { it == "query" || it == "searchTerms" }
+            if (field == null) "" else "${match.groupValues[1]}$field=$uriEncoded"
+        }.replace("{query}", uriEncoded)
             .replace("{searchTerms}", encoded)
+            .replace("{searchTerms?}", encoded)
+        // Clear optional OpenSearch variables after preserving optional searchTerms.
+        return OPTIONAL_PARAM.replace(expanded, "")
     }
 
     private fun absolutize(base: String, href: String): String {
@@ -433,6 +455,7 @@ class OpdsClient(
     private companion object {
         private const val OPDS_NAMESPACE = "http://opds-spec.org/2010/catalog"
         private const val XML_NAMESPACE = "http://www.w3.org/XML/1998/namespace"
+        private val QUERY_TEMPLATE = Regex("""\{([?&])([^}]+)\}""")
         private val OPTIONAL_PARAM = Regex("""\{[^{}]+\?\}""")
         private val HTML_TAG = Regex("""<[^>]+>""")
         private val WHITESPACE_RUN = Regex("""\s+""")

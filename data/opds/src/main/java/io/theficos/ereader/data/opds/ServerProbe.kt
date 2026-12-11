@@ -155,7 +155,7 @@ class ServerProbe(
     /**
      * GET the user's URL exactly as typed, with no path synthesis.
      *
-     * Positive on (a) 200 whose body's root element is an Atom `feed`, or
+     * Positive on (a) 200 with an Atom or OPDS 2 JSON feed, or
      * (b) 401 carrying a Basic challenge, which is positive-but-needs-auth.
      *
      * Content type is deliberately NOT part of the test: Kavita serves OPDS as
@@ -168,18 +168,18 @@ class ServerProbe(
     private fun probeGenericOpds(canonicalCatalogUrl: String): ProbeOutcome {
         val url = canonicalCatalogUrl.toHttpUrlOrNull()
             ?: return ProbeOutcome.NegativeWith(ProbeError.MalformedUrl, "catalog URL build failed")
-        return runProbeRequest(canonicalCatalogUrl, url, method = "GET") { resp ->
+        return runProbeRequest(canonicalCatalogUrl, url, method = "GET", accept = OPDS_ACCEPT) { resp ->
             when (resp.code) {
                 200 -> {
                     // Cap the sniff so a huge or non-XML body can't be read
                     // into memory just to classify it.
-                    val body = resp.peekBody(SNIFF_BYTES).string()
-                    if (looksLikeAtomFeed(body)) {
+                    val body = resp.peekBody(SNIFF_BYTES).bytes()
+                    if (looksLikeAtomFeed(body) || parseOpdsJsonOrNull(body, resp.request.url.toString()) != null) {
                         ProbeOutcome.Positive
                     } else {
                         ProbeOutcome.NegativeWith(
                             ProbeError.Unexpected,
-                            "URL returned 200 but the body is not an Atom feed",
+                            "URL returned 200 but the body is not an OPDS feed",
                         )
                     }
                 }
@@ -202,29 +202,18 @@ class ServerProbe(
         }
     }
 
-    /**
-     * True when [body] is an Atom feed.
-     *
-     * Delegates to the shared hardened parser. Do NOT inline a
-     * DocumentBuilderFactory here with Apache feature names: Android refuses
-     * them and the parse silently yields false for every real feed, which is
-     * exactly the device-only failure issue #101 hit.
-     */
-    private fun looksLikeAtomFeed(body: String): Boolean =
-        looksLikeAtomFeed(body.toByteArray())
-
     private fun runProbeRequest(
         canonicalBase: String,
         url: HttpUrl,
         method: String,
+        accept: String = "*/*",
         evaluate: (Response) -> ProbeOutcome,
     ): ProbeOutcome {
         val request = Request.Builder()
             .url(url)
             .method(method, null)
             .header("User-Agent", USER_AGENT)
-            // Hint to intermediaries that this is a discovery request.
-            .header("Accept", "*/*")
+            .header("Accept", accept)
             .build()
 
         // Per-request timeout customisation. okhttp's per-call timeout
@@ -364,7 +353,7 @@ sealed class ServerProbeResult {
     data class Both(val canonicalBaseUrl: String) : ServerProbeResult()
 
     /**
-     * The URL as typed answered with an OPDS 1.x Atom feed, and neither the
+     * The URL as typed answered with an OPDS Atom or JSON feed, and neither the
      * calibre-web nor the quinio-server shape matched (issue #101).
      *
      * [canonicalCatalogUrl] is the full catalog URL, query and trailing slash

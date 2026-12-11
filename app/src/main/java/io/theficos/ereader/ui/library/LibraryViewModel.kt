@@ -11,7 +11,7 @@ import io.theficos.ereader.data.local.ProgressRepository
 import io.theficos.ereader.data.sync.SyncEnqueuer
 import io.theficos.ereader.data.sync.SyncOrchestrator
 import io.theficos.ereader.data.sync.SyncResult
-import kotlinx.coroutines.ExperimentalCoroutinesApi
+import io.theficos.ereader.data.local.db.LibrarySyncState
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -20,7 +20,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -28,12 +27,16 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 sealed interface LibraryEvent {
-    data object RestartFailed : LibraryEvent
+    data class RestartFailed(val pending: PendingRestart) : LibraryEvent
+    data object CopyKept : LibraryEvent
     data class RestoreFinished(val summary: io.theficos.ereader.domain.restore.RestoreSummary) : LibraryEvent
     data class RestoreFailed(val message: String) : LibraryEvent
 }
 
-@OptIn(ExperimentalCoroutinesApi::class)
+data class PendingRestart(
+    val document: Document, val owner: String, val timestamp: Long, val remove: Boolean,
+)
+
 class LibraryViewModel(
     private val docs: DocumentRepository,
     private val progress: ProgressRepository,
@@ -44,6 +47,9 @@ class LibraryViewModel(
     private val syncEnqueuer: (Context) -> Unit = { SyncEnqueuer.enqueue(it, expedited = true, replaceExisting = true) },
     private val credentialStore: io.theficos.ereader.auth.CalibreCredentialStore? = null,
     private val restoreInProgress: (suspend ((Int, Int) -> Unit) -> io.theficos.ereader.domain.restore.RestoreSummary)? = null,
+    private val sharedStates: Flow<Map<String, LibrarySyncState>> = flowOf(emptyMap()),
+    private val readd: suspend (Long) -> Unit = {},
+    private val serverConnected: () -> Boolean = { credentialStore?.getAccount() != null },
     /** Found and tidied details by book id, shown on the shelf over the book's own. */
     private val shownDetails: Flow<Map<Long, BookDetails>> = flowOf(emptyMap()),
 ) : ViewModel() {
@@ -83,15 +89,13 @@ class LibraryViewModel(
 
     /** Null until Room first answers, so nothing mistakes "not loaded yet" for an empty shelf. */
     private val rows: StateFlow<List<LibraryRow>?> =
-        docs.observeLibrary()
-            .flatMapLatest { docList ->
-                if (docList.isEmpty()) flowOf(emptyList())
-                else combine(docList.map { d -> progress.observe(d.id).map { d to it } }) { it.toList() }
-            }
-            .combine(shownDetails) { pairs, details ->
-                pairs.map { (d, p) ->
+        combine(docs.observeLibrary(), progress.observeAll(), shownDetails, sharedStates) {
+                documents, positions, details, states ->
+                documents.map { d ->
+                    val p = positions[d.id]
                     LibraryRow(
                         document = d,
+                        sharing = d.identity.contentHash?.let(states::get),
                         found = details[d.id],
                         percent = p?.percent ?: 0.0,
                         progressUpdatedAt = p?.updatedAt ?: 0L,
@@ -136,14 +140,19 @@ class LibraryViewModel(
             }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
-    val continueReading: StateFlow<LibraryRow?> = rows
+    fun readdToLibrary(documentId: Long) {
+        viewModelScope.launch { readd(documentId) }
+    }
+
+    val recent: StateFlow<List<LibraryRow>> = rows
         .map { list ->
             list.orEmpty()
                 // pr-δ: abandoned books never re-surface on Continue Reading.
                 .filter { it.percent > 0.0001 && it.finishedAt == null && it.abandonedAt == null }
-                .maxByOrNull { it.progressUpdatedAt }
+                .sortedByDescending { it.progressUpdatedAt }
+                .take(3)
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     /**
      * "Continue your series" candidates for the library home shelf. Reactive —
@@ -215,7 +224,7 @@ class LibraryViewModel(
     }
 
     fun delete(document: Document) {
-        viewModelScope.launch { docs.delete(document) }
+        viewModelScope.launch { if (!docs.delete(document)) _events.tryEmit(LibraryEvent.CopyKept) }
     }
 
     fun markAbandoned(document: Document) {
@@ -226,24 +235,38 @@ class LibraryViewModel(
         viewModelScope.launch { progress.unmarkAbandoned(document.id, nowMillis()) }
     }
 
-    /**
-     * Returns true on success, false on failure (a [LibraryEvent.RestartFailed]
-     * is also emitted). Suspends until the push completes; intended to be
-     * launched from a coroutine.
-     */
     suspend fun restart(document: Document, alsoDeleteFile: Boolean): Boolean {
-        progress.resetForDocument(document.id, now = nowMillis())
-        val pushed = syncOrchestrator.runOnce()
-        return when (pushed) {
-            is SyncResult.Success -> {
-                if (alsoDeleteFile) docs.delete(document)
-                true
-            }
-            else -> {
-                _events.tryEmit(LibraryEvent.RestartFailed)
-                false
-            }
+        val pinned = progress.forCurrentOwner()
+        val (owner, timestamp) = pinned.resetForDocument(document.id, nowMillis())
+        val pending = PendingRestart(document, owner, timestamp, alsoDeleteFile)
+        // A visible guest position remains private even after sign-in.
+        val local = owner.isEmpty() && (!serverConnected() || pinned.currentScope().isNotEmpty())
+        return completeRestart(pending, local)
+    }
+
+    fun retry(pending: PendingRestart) {
+        viewModelScope.launch { completeRestart(pending, local = false) }
+    }
+
+    // Retry the same reset without writing a new reset over a subsequent reading session.
+    internal suspend fun completeRestart(pending: PendingRestart, local: Boolean): Boolean {
+        val (document, owner, timestamp, remove) = pending
+        if (!local && (progress.currentScope() != owner || !serverConnected())) {
+            if (remove) _events.tryEmit(LibraryEvent.CopyKept)
+            return false
         }
+        if (!local && syncOrchestrator.runOnce() !is SyncResult.Success) {
+            _events.tryEmit(LibraryEvent.RestartFailed(pending))
+            return false
+        }
+        if (remove && ((!local && owner != progress.currentScope()) ||
+                docs.findById(document.id)?.let {
+                    it.identity == document.identity && it.localPath == document.localPath &&
+                        it.downloadedAt == document.downloadedAt
+                } != true || !docs.deleteAfterReset(document, owner, timestamp, local))) {
+            _events.tryEmit(LibraryEvent.CopyKept)
+        }
+        return true
     }
 
     /**
@@ -293,6 +316,7 @@ data class LibraryRow(
     val finishedAt: Long? = null,
     val abandonedAt: Long? = null,
     val found: BookDetails? = null,
+    val sharing: LibrarySyncState? = null,
 ) {
     val shown: Document = document.shownWith(found)
 }

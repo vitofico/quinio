@@ -72,7 +72,7 @@ test('round-trips exact repeated XHTML ranges through the Android adapter', asyn
     document.body.append(frame)
     await ready
     const doc = frame.contentDocument!
-    const makeEpub = (source: string) => ({ text: () => source, bytes: () => undefined, mediaType: () => undefined }) as unknown as Parameters<typeof mountChapter>[1]
+    const makeEpub = (source: string) => ({ metadata: { language: null }, text: () => source, bytes: () => undefined, mediaType: () => undefined }) as unknown as Parameters<typeof mountChapter>[1]
     mountChapter(doc, makeEpub(repeated), href)
     const androidLocator = { href, text: native.text, locations: { quireDomRange: JSON.stringify(native.anchor) } }
     const range = (await resolveRange(doc, androidLocator, native.text.highlight))!
@@ -117,7 +117,7 @@ test('renders local images without publication scripts or requests', async ({ pa
     const bytes = new TextEncoder().encode(`<svg xmlns="http://www.w3.org/2000/svg" width="5" height="5">
       <rect width="5" height="5"/><image href="https://reader-leak.example/svg-image" width="5" height="5"/>
       <script>parent.document.body.dataset.leak = 'svg'</script></svg>`)
-    mountChapter(doc, { text: () => content, bytes: (path: string) => path === 'images/local.svg' ? bytes : undefined,
+    mountChapter(doc, { metadata: { language: null }, text: () => content, bytes: (path: string) => path === 'images/local.svg' ? bytes : undefined,
       mediaType: () => 'image/svg+xml' } as unknown as Parameters<typeof mountChapter>[1], href)
     const image = doc.querySelector('img')!
     await image.decode()
@@ -164,6 +164,7 @@ test('sizes a fixed page and applies package-local CSS and a bundled font', asyn
     const font = Uint8Array.from(atob(contents), c => c.charCodeAt(0))
     const doc = frame.contentDocument!
     mountChapter(doc, {
+      metadata: { language: null },
       text: (path: string) => path === 'OPS/styles/main.css' ? css : chapter,
       bytes: (path: string) => path === 'OPS/styles/main.css' ? new TextEncoder().encode(css)
         : path === 'OPS/fonts/local.ttf' ? font : undefined,
@@ -326,7 +327,7 @@ test('verifies an APK-recorded repeated passage and refuses the changed edition'
     document.body.append(frame)
     await ready
     const doc = frame.contentDocument!
-    const book = (text: string) => ({ text: () => text, bytes: () => undefined, mediaType: () => undefined }) as unknown as Parameters<typeof mountChapter>[1]
+    const book = (text: string) => ({ metadata: { language: null }, text: () => text, bytes: () => undefined, mediaType: () => undefined }) as unknown as Parameters<typeof mountChapter>[1]
     mountChapter(doc, book(source), locator.href)
     const range = await resolveRange(doc, locator, quote)
     const paragraph = range?.startContainer.parentElement?.textContent

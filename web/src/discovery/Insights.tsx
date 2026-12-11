@@ -1,3 +1,4 @@
+import { AiAllowance } from "./AiAllowance";
 import { english, interpolate, type Translate } from "./translation";
 import { useEffect, useState } from "react";
 import "./discovery.css";
@@ -24,6 +25,7 @@ export function Citations({ sources, t }: { sources: Insight["sources"]; t: Tran
   return (
     <details>
       <summary>{interpolate(t, "Sources ({count})", { count: sources.length })}</summary>
+      <p>{t("Sources do not verify every statement. Edition and translation matches remain unverified unless explicitly confirmed.")}</p>
       <ul>
         {sources.map((source, index) => {
           const url = publicLink(source.url);
@@ -31,6 +33,11 @@ export function Citations({ sources, t }: { sources: Insight["sources"]; t: Tran
             <li key={index}>
               {url ? <a href={url} target="_blank" rel="noreferrer">{source.title}</a> : source.title}
               {" · "}{t(sourceKinds[source.kind] ?? source.kind)}
+              <p><span>{t(source.match_scope === 'author' ? 'Author source' : source.match_scope === 'work' ? 'Work source' : 'Match scope unknown')}</span>
+                {' · '}<span>{t(source.edition_verified ? 'Edition verified' : 'Edition and translation unverified')}</span></p>
+              {!!source.matched_authors?.length && <p>{t('Authors credited by source')}: {source.matched_authors.join(', ')}</p>}
+              {source.match_basis && <p>{t('Match basis')}: {t(({isbn_search: 'ISBN search', title_author_hint: 'Title and author search',
+                title_only: 'Title-only search', author_name: 'Author-name search'} as Record<string, string>)[source.match_basis] ?? 'Unknown')}</p>}
               {source.snippet && <p>{source.snippet}</p>}
             </li>
           );
@@ -91,15 +98,17 @@ export function InsightPanel(props: InsightPanelProps) {
 
 function EditionInsight({ request, aiAvailable, identity, metadata, t = english }: InsightPanelProps) {
   const { settings, error: settingsError, loading } = useAiState(request, aiAvailable);
-  const scope = JSON.stringify(insightIdentity(identity));
-  const { run, busy, error, ambiguous, cancel, paid, recover } = useAiOperation(request, scope);
   const [result, setResult] = useState<Insight>();
   const [message, setMessage] = useState("");
   const [feedback, setFeedback] = useState("");
-  const enabled = settings?.config.configured && settings.preferences.ai_enabled;
+  const [title, setTitle] = useState(metadata.title);
+  const [author, setAuthor] = useState(metadata.author ?? "");
+  const enabled = settings?.config.configured && settings.preferences.ai_enabled && settings.preferences.permissions?.metadata !== false;
   const unavailable = settings ? missingProvider(settings.config, settings.preferences) : false;
   const styleKey = JSON.stringify(settings?.preferences.style);
   const providerId = settings?.preferences.provider_id;
+  const scope = JSON.stringify([insightIdentity(identity), styleKey, providerId, enabled]);
+  const { run, busy, error, ambiguous, cancel, paid, recover } = useAiOperation(enabled ? request : undefined, scope);
 
   // `t` changes with the app language, which an `auto` insight is written in.
   useEffect(() => {
@@ -130,7 +139,7 @@ function EditionInsight({ request, aiAvailable, identity, metadata, t = english 
         }
       }
       const body: { identity: InsightIdentity; bundle: InsightMetadata; reason?: string } = {
-        identity: id, bundle: insightBundle(metadata),
+        identity: id, bundle: insightBundle({...metadata, title: title.trim() || metadata.title, author: author.trim()}),
       };
       if (action === "regenerate") body.reason = feedback.trim();
       return discoveryJson<Insight>(connection, `/ai/v1/insights/${action}`, jsonBody("POST", body, signal));
@@ -151,11 +160,18 @@ function EditionInsight({ request, aiAvailable, identity, metadata, t = english 
       <h3>{t("Book insights")}</h3>
       {loading && <p role="status">{t("Checking insight availability…")}</p>}
       {settingsError && <p role="alert">{translateRequestMessage(t, settingsError)} <button onClick={() => void refreshAiState(request)}>{t("Retry")}</button></p>}
-      {settings && !enabled && <p>{t(settings.config.configured ? "Enable AI in Settings to open insights." : "AI is unavailable on this server.")}</p>}
+      {settings && !enabled && <p>{t(settings.config.configured ? settings.preferences.ai_enabled ? "Enable permission for this AI task in Settings." : "Enable AI in Settings to open insights." : "AI is unavailable on this server.")}</p>}
       {enabled && unavailable && <p>{t("Select an available AI provider in Settings.")}</p>}
       {enabled && !unavailable && (
         <>
           <p>{t("Generating sends this edition’s book metadata to your configured AI service.")}</p>
+          <details>
+            <summary>{t('Correct metadata for the next generation')}</summary>
+            <label>{t('Title')}<input value={title} onChange={event => setTitle(event.target.value)} maxLength={512} /></label>
+            <label>{t('Author')}<input value={author} onChange={event => setAuthor(event.target.value)} maxLength={512} /></label>
+            <p>{t('Corrections are sent only when you generate or regenerate. They do not edit the library or change a saved result.')}</p>
+          </details>
+          <AiAllowance config={settings.config} t={t} />
           <div className="discovery-actions">
             <button disabled={busy} onClick={() => load("get")}>{t("Check saved insight")}</button>
             {!result && <button disabled={busy || ambiguous} onClick={() => load("lookup")}>{t("Get insight")}</button>}

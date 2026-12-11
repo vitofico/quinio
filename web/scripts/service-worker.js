@@ -23,28 +23,16 @@ self.addEventListener("install", (event) => {
       return [path, response];
     }));
     await Promise.all(responses.map(([path, response]) => cache.put(path, response)));
-    // Take over from the previous build at once instead of waiting for every tab to close.
-    await self.skipWaiting();
+    // The browser activates an update after existing tabs close. Editors stay intact.
   })());
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil((async () => {
-    let replaced = false;
-    for (const key of await caches.keys()) {
-      if (key.startsWith(PREFIX) && key !== CACHE) {
-        await caches.delete(key);
-        replaced = true;
-      }
-    }
+    const previous = (await caches.keys()).filter(key => key.startsWith(PREFIX) && key !== CACHE);
+    // Keep one previous public build during the transition, bounded to two caches.
+    for (const key of previous.slice(0, -1)) await caches.delete(key);
     await self.clients.claim();
-    // Open tabs still run the previous build, whose lazy chunks are gone now: reload them.
-    // Pages reload themselves too, since WebKit ignores navigate(); this covers older builds.
-    if (replaced) {
-      for (const client of await self.clients.matchAll({ type: "window" })) {
-        client.navigate(client.url).catch(() => {});
-      }
-    }
   })());
 });
 
@@ -78,3 +66,13 @@ self.addEventListener("fetch", (event) => {
     })());
   }
 });
+
+// Verify the active build, even while a newer worker is waiting.
+self.addEventListener("message", event => {
+  if (event.data?.type !== "check-offline" || !event.ports[0]) return
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE)
+    const paths = new Set((await cache.keys()).map(request => new URL(request.url).pathname))
+    event.ports[0].postMessage(PUBLIC_PATHS.every(path => paths.has(path)))
+  })().catch(() => event.ports[0].postMessage(false)))
+})

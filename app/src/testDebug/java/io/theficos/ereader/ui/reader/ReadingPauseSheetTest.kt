@@ -30,6 +30,16 @@ import com.google.common.truth.Truth.assertThat
 class ReadingPauseSheetTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun `an overlong pasted pause question stays in the draft and cannot be silently truncated on save`() {
+        compose.setContent {
+            MaterialTheme { ReadingPauseSheet(null, false, true, false, null, { _, _ -> error("must not save") }, {}, {}, {}) }
+        }
+        val pasted = "a".repeat(4001)
+        compose.onNodeWithText("Your note").performScrollTo().performTextReplacement(pasted)
+        compose.onNodeWithText(pasted).assertExists()
+        compose.onNodeWithText("Save at current location").performScrollTo().assertIsNotEnabled()
+    }
+
     @Test fun `account change clears an unsaved draft even when neither account has a bookmark`() {
         val scope = mutableStateOf("account-a")
         compose.setContent {
@@ -52,7 +62,7 @@ class ReadingPauseSheetTest {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, 1.8f)) {
                 MaterialTheme {
-                    ReadingPauseSheet(MemoryBookmark(1, "a", "loc", "My question", "Nearby passage", 1),
+                    ReadingPauseSheet(MemoryBookmark("hash", "a", "loc", "My question", "Nearby passage", 1),
                         true, true, false, StoppingPoint(2, StopBoundary.RESOURCE, 0.03),
                         { note, replace -> saved = note to replace }, { returned = true }, { removed = true }, {})
                 }
@@ -86,7 +96,7 @@ class ReadingPauseSheetTest {
     @Test fun `unopenable bookmark keeps note and offers recovery while return is disabled`() {
         compose.setContent {
             MaterialTheme {
-                ReadingPauseSheet(MemoryBookmark(1, "a", "garbage", "Do not lose me", "", 1),
+                ReadingPauseSheet(MemoryBookmark("hash", "a", "garbage", "Do not lose me", "", 1),
                     false, true, false, null, { _, _ -> }, {}, {}, {})
             }
         }

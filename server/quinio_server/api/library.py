@@ -34,7 +34,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
-from sqlalchemy import and_, case, func, literal_column, select, text
+from sqlalchemy import and_, case, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from quinio_server.api.affinity_schemas import (
@@ -62,6 +62,7 @@ from quinio_server.config import Settings, get_settings
 from quinio_server.core.affinity import score_affinity
 from quinio_server.core.auth import current_user_id
 from quinio_server.core.isbn import to_isbn13
+from quinio_server.core.library_stats import library_counts
 from quinio_server.db.models import (
     BookInsight,
     BookTheme,
@@ -451,7 +452,9 @@ def _dedupe_entries(entries: list[LibrarySyncEntry]) -> list[LibrarySyncEntry]:
         # diverging means the client emitted two conflicting truths.
         prev_payload = _entry_to_payload(prev) if prev.status is LibrarySyncStatus.PRESENT else {}
         curr_payload = _entry_to_payload(e) if e.status is LibrarySyncStatus.PRESENT else {}
-        if prev_payload != curr_payload:
+        if prev_payload != curr_payload or (
+            e.status is LibrarySyncStatus.PRESENT and e.allow_reactivate != prev.allow_reactivate
+        ):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail={
@@ -664,6 +667,9 @@ async def sync_library(
             continue
 
         if existing.deleted_at is not None:
+            if not entry.allow_reactivate:
+                skipped += 1
+                continue
             # Tombstoned → reactivate. Always counts as a write (timestamps
             # change); diff-skip doesn't apply because the deleted_at
             # transition is itself state-changing.
@@ -758,124 +764,10 @@ async def get_stats(
     session: Annotated[AsyncSession, Depends(get_session)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> LibraryStatsResponse:
-    # 1. total_books: alive library items for this user.
-    total_books = (
-        await session.scalar(
-            select(func.count())
-            .select_from(LibraryItem)
-            .where(LibraryItem.user_id == user_id, LibraryItem.deleted_at.is_(None))
-        )
-    ) or 0
-
-    # 2a. finished_count: library_items JOIN documents JOIN progress, where
-    #     finished_at IS NOT NULL. The (user_id, content_hash) join is the
-    #     only correct way to bridge — library_items.pk and documents.pk are
-    #     independent identifiers.
-    finished_count = (
-        await session.scalar(
-            select(func.count())
-            .select_from(LibraryItem)
-            .join(
-                Document,
-                and_(
-                    Document.user_id == LibraryItem.user_id,
-                    Document.content_hash == LibraryItem.content_hash,
-                ),
-            )
-            .join(Progress, Progress.document_pk == Document.pk)
-            .where(
-                LibraryItem.user_id == user_id,
-                LibraryItem.deleted_at.is_(None),
-                Progress.finished_at.is_not(None),
-            )
-        )
-    ) or 0
-
-    # 2b. in_progress_count: started but not finished AND not abandoned.
-    #     We do NOT cap at percent < 1: a book at percent=1 with finished_at
-    #     IS NULL still counts as in-progress ("not done until the device
-    #     says so"). PR-9 (Bundle 4) tightens this to require
-    #     `abandoned_at IS NULL` so the three count buckets
-    #     (`finished_count`, `in_progress_count`, `abandoned_count`) are
-    #     mutually disjoint. User-visible effect: a book marked abandoned
-    #     no longer counts as "Reading", matching the release-note framing
-    #     "Reading excludes Abandoned".
-    in_progress_count = (
-        await session.scalar(
-            select(func.count())
-            .select_from(LibraryItem)
-            .join(
-                Document,
-                and_(
-                    Document.user_id == LibraryItem.user_id,
-                    Document.content_hash == LibraryItem.content_hash,
-                ),
-            )
-            .join(Progress, Progress.document_pk == Document.pk)
-            .where(
-                LibraryItem.user_id == user_id,
-                LibraryItem.deleted_at.is_(None),
-                Progress.finished_at.is_(None),
-                Progress.abandoned_at.is_(None),
-                Progress.percent > 0,
-            )
-        )
-    ) or 0
-
-    # 2c. abandoned_count: library_items JOIN documents JOIN progress, where
-    #     abandoned_at IS NOT NULL. The XOR check constraint (PR-α migration
-    #     progress_002_abandoned_at) guarantees finished_at IS NULL for
-    #     these rows; we add the explicit predicate as belt-and-suspenders
-    #     against future relaxation of the constraint.
-    abandoned_count = (
-        await session.scalar(
-            select(func.count())
-            .select_from(LibraryItem)
-            .join(
-                Document,
-                and_(
-                    Document.user_id == LibraryItem.user_id,
-                    Document.content_hash == LibraryItem.content_hash,
-                ),
-            )
-            .join(Progress, Progress.document_pk == Document.pk)
-            .where(
-                LibraryItem.user_id == user_id,
-                LibraryItem.deleted_at.is_(None),
-                Progress.abandoned_at.is_not(None),
-                Progress.finished_at.is_(None),
-            )
-        )
-    ) or 0
-
-    # 3. top_authors: unnest the JSONB `authors` array via LATERAL and group.
-    #    `jsonb_array_elements_text` returns typed text — no quoting weirdness.
-    #    COUNT(DISTINCT LibraryItem.pk) defends against an upstream OPF
-    #    parser ever emitting the same author twice in one array (it doesn't
-    #    today, but cheaper to defend than to debug later). Secondary alpha
-    #    sort is load-bearing for deterministic tiebreaks.
-    author_col = (
-        func.jsonb_array_elements_text(LibraryItem.authors)
-        .table_valued("value")
-        .render_derived(name="author")
-    )
-    author_value = literal_column("author.value")
-    author_count = func.count(func.distinct(LibraryItem.pk))
-    author_rows = (
-        await session.execute(
-            select(author_value.label("name"), author_count.label("c"))
-            .select_from(LibraryItem)
-            .join(author_col, literal_column("true"))
-            .where(
-                LibraryItem.user_id == user_id,
-                LibraryItem.deleted_at.is_(None),
-            )
-            .group_by(author_value)
-            .order_by(author_count.desc(), author_value.asc())
-            .limit(5)
-        )
-    ).all()
-    top_authors = [TopAuthor(name=row.name, count=int(row.c)) for row in author_rows]
+    counts = await library_counts(session, user_id)
+    total_books, finished_count = counts.total_books, counts.finished_count
+    in_progress_count, abandoned_count = counts.in_progress_count, counts.abandoned_count
+    top_authors = [TopAuthor(name=author.name, count=author.count) for author in counts.top_authors]
 
     # 4. top_themes: pick-one-insight-per-book CTE, then aggregate themes.
     #    See the block comment at the top of this function for the full
@@ -967,6 +859,36 @@ async def get_stats(
     )
 
 
+def affinity_projection(user_id: str):
+    """Only fields used by ISBN ownership and the deterministic scorer."""
+    return (
+        select(
+            LibraryItem.authors,
+            LibraryItem.subjects,
+            LibraryItem.series_name,
+            LibraryItem.language,
+            LibraryItem.isbn,
+            case(
+                (Progress.finished_at.is_not(None), "finished"),
+                (Progress.abandoned_at.is_not(None), "abandoned"),
+                (Progress.percent > 0, "in_progress"),
+                else_="unread",
+            ).label("reading_status"),
+        )
+        .select_from(LibraryItem)
+        .join(
+            Document,
+            and_(
+                Document.user_id == LibraryItem.user_id,
+                Document.content_hash == LibraryItem.content_hash,
+            ),
+            isouter=True,
+        )
+        .join(Progress, Progress.document_pk == Document.pk, isouter=True)
+        .where(LibraryItem.user_id == user_id, LibraryItem.deleted_at.is_(None))
+    )
+
+
 @router.post("/affinity", response_model=AffinityResponse)
 async def affinity(
     body: AffinityRequest,
@@ -976,45 +898,26 @@ async def affinity(
     # Alive library + reading state. Progress is keyed by documents.pk (no
     # content_hash/user_id), so bridge via Document (user_id + content_hash);
     # BOTH joins OUTER so tracked-but-not-downloaded / unread items count.
-    rows = (
-        await session.execute(
-            select(LibraryItem, Progress)
-            .join(
-                Document,
-                and_(
-                    Document.user_id == LibraryItem.user_id,
-                    Document.content_hash == LibraryItem.content_hash,
-                ),
-                isouter=True,
-            )
-            .join(Progress, Progress.document_pk == Document.pk, isouter=True)
-            .where(LibraryItem.user_id == user_id, LibraryItem.deleted_at.is_(None))
-        )
-    ).all()
-
-    def _status(p) -> str:
-        if p is None:
-            return "unread"
-        if p.finished_at is not None:
-            return "finished"
-        if p.abandoned_at is not None:
-            return "abandoned"
-        if p.percent and p.percent > 0:
-            return "in_progress"
-        return "unread"
+    started = time.monotonic()
+    rows = (await session.execute(affinity_projection(user_id))).all()
 
     library = [
         {
-            "authors": list(li.authors or []),
-            "subjects": list(li.subjects or []),
-            "series_name": li.series_name,
-            "language": (li.language or "").lower()[:2] or None,
-            "status": _status(p),
-            "isbn13": to_isbn13(li.isbn),
+            "authors": list(row.authors or []),
+            "subjects": list(row.subjects or []),
+            "series_name": row.series_name,
+            "language": (row.language or "").lower()[:2] or None,
+            "status": row.reading_status,
+            "isbn13": to_isbn13(row.isbn),
         }
-        for (li, p) in rows
+        for row in rows
     ]
 
+    logger.info(
+        "event=library.affinity_projection rows=%d seconds=%.4f",
+        len(rows),
+        time.monotonic() - started,
+    )
     scanned_isbn13 = to_isbn13(body.identity.isbn or body.bundle.isbn)
     owned = None
     if scanned_isbn13:

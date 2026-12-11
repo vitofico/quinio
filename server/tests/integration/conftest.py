@@ -71,6 +71,9 @@ async def _truncate_ai_tables_between_tests(request, engine: AsyncEngine):
                 "library_sync_receipts",
                 "reading_activity",
                 "reading_activity_resets",
+                "reading_activity_removals",
+                "pause_bookmarks",
+                "assistant_access_preferences",
             ]
         )
     async with engine.begin() as conn:

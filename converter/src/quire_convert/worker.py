@@ -413,6 +413,40 @@ def _descendants(root: int) -> list[int]:
     return found
 
 
+def review_pages(report, epub: Path) -> list[dict]:
+    """Only advertise exact source-page mappings whose target exists in the EPUB."""
+    import zipfile
+
+    from lxml import etree
+
+    if not getattr(report, "block_pages", None):
+        return [page | {"page": page["page"] + 1} for page in report.affected_pages]
+    anchors = {}
+    with zipfile.ZipFile(epub) as archive:
+        identifiers = {}
+        for href, pages in report.block_pages.items():
+            path, separator, fragment = href.partition("#")
+            if not separator:
+                continue
+            if path not in identifiers:
+                try:
+                    tree = etree.fromstring(
+                        archive.read(path), etree.XMLParser(resolve_entities=False, no_network=True)
+                    )
+                    identifiers[path] = set(tree.xpath("//@id"))
+                except (KeyError, etree.XMLSyntaxError):
+                    identifiers[path] = set()
+            if fragment in identifiers[path]:
+                for page in pages:
+                    anchors.setdefault(page, href)
+    return [
+        page
+        | {"page": page["page"] + 1}
+        | ({"href": anchors[page["page"]]} if page["page"] in anchors else {})
+        for page in report.affected_pages
+    ]
+
+
 def convert_one(src: Path, out: Path, max_pages: int) -> dict[str, Any]:
     """The child's work: refuse what the server does not convert, then run the pipeline
     with the CLI's default settings, so the rendition id depends on the PDF alone."""
@@ -457,7 +491,7 @@ def convert_one(src: Path, out: Path, max_pages: int) -> dict[str, Any]:
         },
         "issue_counts": report.issue_counts,
         # The pipeline counts pages from 0; the server and its readers from 1.
-        "affected_pages": [p | {"page": p["page"] + 1} for p in report.affected_pages],
+        "affected_pages": review_pages(report, epub),
         "issues": [
             {
                 "code": i.code,

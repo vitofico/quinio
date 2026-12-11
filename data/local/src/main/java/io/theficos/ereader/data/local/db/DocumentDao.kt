@@ -27,6 +27,20 @@ interface DocumentDao {
     @Query("SELECT * FROM documents WHERE id = :id LIMIT 1")
     suspend fun findById(id: Long): DocumentEntity?
 
+    @Query("SELECT * FROM documents")
+    suspend fun allDocuments(): List<DocumentEntity>
+
+    @Query("""
+        SELECT contentHash FROM highlights WHERE ownerScope != :scope
+        UNION SELECT contentHash FROM memory_bookmarks WHERE accountKey != :memoryKey
+        UNION SELECT contentHash FROM library_sync_state WHERE ownerScope != :scope
+        UNION SELECT d.contentHash FROM documents d JOIN progress p ON p.documentId = d.id WHERE p.ownerScope != :scope
+    """)
+    suspend fun storageProtectedHashes(scope: String, memoryKey: String): List<String>
+
+    @Query("UPDATE documents SET localPath = :path WHERE id = :id AND localPath = :previousPath")
+    suspend fun attachDownload(id: Long, previousPath: String, path: String): Int
+
     @Query("SELECT * FROM documents ORDER BY downloadedAt DESC")
     fun observeAll(): Flow<List<DocumentEntity>>
 
@@ -55,6 +69,8 @@ interface DocumentDao {
             WHERE sibling.seriesName IS NOT NULL
               AND sibling.seriesName != ''
               AND sp.finishedAt IS NOT NULL
+              AND (sp.ownerScope = :scope OR (sp.ownerScope = '' AND NOT EXISTS (
+                  SELECT 1 FROM progress own WHERE own.documentId = sibling.id AND own.ownerScope = :scope)))
             GROUP BY sibling.seriesName COLLATE NOCASE
         )
         SELECT d.*
@@ -66,6 +82,8 @@ interface DocumentDao {
           AND NOT EXISTS (
               SELECT 1 FROM progress AS p
               WHERE p.documentId = d.id
+                AND (p.ownerScope = :scope OR (p.ownerScope = '' AND NOT EXISTS (
+                    SELECT 1 FROM progress own WHERE own.documentId = d.id AND own.ownerScope = :scope)))
                 AND (p.finishedAt IS NOT NULL
                      OR p.abandonedAt IS NOT NULL
                      OR p.percent >= :startedThreshold)
@@ -82,7 +100,29 @@ interface DocumentDao {
     fun observeSeriesContinuationCandidates(
         startedThreshold: Double,
         maxItems: Int,
+        scope: String = "",
     ): Flow<List<DocumentEntity>>
+
+    /** All deletion paths share the ownership checks in this one atomic statement. */
+    @Query("""
+        DELETE FROM documents WHERE id = :id AND localPath = :path
+        AND (:resetAt IS NULL OR EXISTS (
+            SELECT 1 FROM progress r WHERE r.documentId = :id AND r.ownerScope = :scope
+            AND r.updatedAt = :resetAt AND r.locator = '' AND r.percent = 0
+            AND r.finishedAt IS NULL AND r.abandonedAt IS NULL
+            AND ((:localOnly AND :scope = '') OR r.syncedAt >= r.localUpdatedAt)
+        ))
+        AND NOT EXISTS (SELECT 1 FROM progress p WHERE p.documentId = :id
+            AND (p.ownerScope != :scope OR (p.localUpdatedAt > p.syncedAt AND :scope != '')))
+        AND NOT EXISTS (SELECT 1 FROM highlights h WHERE h.contentHash = documents.contentHash
+            AND (h.ownerScope != :scope OR ((h.syncedAt IS NULL OR h.syncedAt != h.updatedAt) AND :scope != '')))
+        AND NOT EXISTS (SELECT 1 FROM memory_bookmarks m WHERE m.contentHash = documents.contentHash AND m.accountKey != :memoryKey)
+        AND NOT EXISTS (SELECT 1 FROM library_sync_state s WHERE s.contentHash = documents.contentHash AND s.ownerScope != :scope)
+    """)
+    suspend fun deleteForOwner(
+        id: Long, path: String, scope: String, memoryKey: String,
+        resetAt: Long? = null, localOnly: Boolean = false,
+    ): Int
 
     @Query("DELETE FROM documents WHERE id = :id")
     suspend fun deleteById(id: Long): Int

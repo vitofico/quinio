@@ -61,12 +61,14 @@ class ReaderHighlightsTest {
         assertThat(state.items.value.single().id).isEqualTo(saved.id)
     }
 
-    @Test fun `selection editing is scoped to highlight mode and Back can close editor before mode`() = runTest {
+    @Test fun `normal selection can create one highlight without entering repeated highlight mode`() = runTest {
         val state = ReaderHighlights(repository, backgroundScope)
         state.attach(book)
         runCurrent()
         state.select(selected)
-        assertThat(state.editor.value).isNull()
+        assertThat(state.editor.value?.text).isEqualTo("A selected passage.")
+        assertThat(state.mode.value).isFalse()
+        state.dismissEditor()
         state.enterMode()
         state.select(selected)
         assertThat(state.editor.value?.text).isEqualTo("A selected passage.")
@@ -238,6 +240,7 @@ class ReaderHighlightsTest {
         var failWrites = false
         var failLoads = false
         var insertGate: CompletableDeferred<Unit>? = null
+        override fun observeNotebook(ownerScope: String): Flow<List<HighlightEntity>> = rows.map { all -> all.filter { it.deletedAt == null && it.ownerScope == ownerScope } }
         override suspend fun insert(highlight: HighlightEntity) {
             insertGate?.await()
             if (failWrites) throw IOException("test write failure")

@@ -80,10 +80,17 @@ class HighlightSyncerTest {
         assertThat(server.awaitRequest().getHeader("Authorization")).isEqualTo("Bearer account-a-secret")
     }
 
-    @Test fun `successful endpoint claims and uploads offline rows but never another account's rows`() = runTest {
+    @Test fun `guest passages upload only after explicit import and never another accounts rows`() = runTest {
         val offline = row("")
         db.highlightDao().insert(offline)
         db.highlightDao().insert(row("other-account").copy(id = "14300000-0000-4000-8000-000000000002"))
+        server.enqueue(page())
+        val sync = syncer()
+        assertThat(sync.runOnce()).isInstanceOf(SyncResult.Success::class.java)
+        assertThat(db.highlightSyncDao().unowned()).hasSize(1)
+        assertThat(server.requestCount).isEqualTo(1)
+        server.awaitRequest()
+        sync.importGuest(listOf(offline.id), scope)
         server.enqueue(page())
         server.enqueue(ack(listOf(offline.toSyncDto())))
         server.enqueue(page(cursor = "1"))

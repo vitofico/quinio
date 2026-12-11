@@ -42,6 +42,89 @@ class ReadingStatsRepositoryTest {
         if (db.isOpen) db.close()
     }
 
+    @Test fun `opting out during a delayed checkpoint commit cannot resurrect the draft after reenable`() = runBlocking {
+        val raw = context.getSharedPreferences("delayed-stats-test", Context.MODE_PRIVATE)
+        raw.edit().clear().commit()
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val delayed = object : android.content.SharedPreferences by raw {
+            override fun edit(): android.content.SharedPreferences.Editor {
+                val delegate = raw.edit()
+                return object : android.content.SharedPreferences.Editor by delegate {
+                    var checkpoint = false
+                    override fun putString(key: String?, value: String?): android.content.SharedPreferences.Editor {
+                        checkpoint = key?.startsWith("session_draft:") == true
+                        delegate.putString(key, value)
+                        return this
+                    }
+                    override fun commit(): Boolean {
+                        if (checkpoint) {
+                            entered.countDown()
+                            check(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                        }
+                        return delegate.commit()
+                    }
+                }
+            }
+        }
+        val repo = ReadingStatsRepository(db.readingSessionDao(), delayed, scope)
+        repo.setRecording(true)
+        repo.checkpoint(book, session)
+        check(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        repo.setRecording(false)
+        repo.setRecording(true)
+        release.countDown()
+        writes()
+        assertThat(raw.all.keys.none { it.startsWith("session_draft:") }).isTrue()
+        ReadingStatsRepository(db.readingSessionDao(), raw, scope)
+        writes()
+        assertThat(db.readingSessionDao().observeAll().first()).isEmpty()
+    }
+
+    @Test fun `a checkpoint recovers exactly once without credit for time away`() = runBlocking {
+        repository.setRecording(true)
+        repository.checkpoint(book, session)
+        writes()
+        assertThat(repository.sessions.first()).isEmpty()
+        val prefs = context.getSharedPreferences("stats-test", Context.MODE_PRIVATE)
+        ReadingStatsRepository(db.readingSessionDao(), prefs, scope)
+        writes()
+        assertThat(repository.sessions.first().single().activeSeconds).isEqualTo(60)
+        ReadingStatsRepository(db.readingSessionDao(), prefs, scope)
+        writes()
+        assertThat(repository.sessions.first()).hasSize(1)
+        assertThat(prefs.all.keys.none { it.startsWith("session_draft:") }).isTrue()
+    }
+
+    @Test fun `closing a checkpointed session stores its final duration once and disabled recording drops drafts`() = runBlocking {
+        repository.setRecording(true)
+        repository.checkpoint(book, session)
+        writes()
+        repository.record(book, session.copy(endedAt = 120_000))
+        writes()
+        assertThat(repository.sessions.first().single().activeSeconds).isEqualTo(120)
+        repository.checkpoint(book.copy(key = "other"), session)
+        writes()
+        repository.setRecording(false)
+        writes()
+        repository.setRecording(true)
+        ReadingStatsRepository(db.readingSessionDao(), context.getSharedPreferences("stats-test", Context.MODE_PRIVATE), scope)
+        writes()
+        assertThat(repository.sessions.first()).hasSize(1)
+    }
+
+    @Test fun `an owner pinned sink keeps a completed session with its original account`() = runBlocking {
+        val owner = kotlinx.coroutines.flow.MutableStateFlow<String?>("a")
+        val repo = ReadingStatsRepository(db.readingSessionDao(), context.getSharedPreferences("owner-test", Context.MODE_PRIVATE), scope, owner)
+        repo.setRecording(true)
+        val pinned = repo.forCurrentOwner()
+        owner.value = "b"
+        pinned.record(book, session)
+        writes()
+        assertThat(db.readingSessionDao().forOwner("a")).hasSize(1)
+        assertThat(db.readingSessionDao().forOwner("b")).isEmpty()
+    }
+
     @Test fun `with recording off a session is dropped and no word count is made`() = runBlocking {
         repository.setRecording(false)
         var counts = 0

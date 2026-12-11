@@ -1,3 +1,4 @@
+import { recoveryAction } from './conversionRecovery'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { DiscoveryHttpError, type DiscoveryRequest, discoveryJson, jsonBody } from './discovery/api'
@@ -5,7 +6,7 @@ import { DiscoveryHttpError, type DiscoveryRequest, discoveryJson, jsonBody } fr
 /** `GET /convert/v1/capabilities`, the parts this client uses. */
 export type ConvertCapabilities = { available: boolean; max_bytes: number; max_pages: number }
 
-type Page = { page: number; label: string | null }
+export type Page = { page: number; label: string | null; href?: string }
 /** The server's job object, the parts this client uses. */
 export type ConvertJob = {
   id: string
@@ -49,6 +50,7 @@ export type Conversion = {
   detail?: string | null
   reason?: string | null
   pages?: Page[]
+  checkedPages?: number[]
   /** The imported book's key. */
   book?: string
   /** Imported, but the server has not yet been told. */
@@ -260,6 +262,24 @@ export class Conversions {
     await this.acknowledge(id)
   }
 
+  async checkPage(id: string, page: number, checked: boolean) {
+    const item = this.find(id)
+    if (!item || !item.pages?.some(p => p.page === page)) return
+    // Review edits are independent of which tab drives the conversion.
+    // Apply just the requested toggle to the latest durable list.
+    await this.writeLocked(async () => {
+      const saved = await this.read()
+      const review = saved.find(row => row.id === id && row.stage === 'review')
+      if (!review?.pages?.some(p => p.page === page)) throw new Error('Review unavailable')
+      const pages = new Set(review.checkedPages)
+      if (checked) pages.add(page)
+      else pages.delete(page)
+      review.checkedPages = [...pages]
+      await this.deps.store.setPreference(storeKey, saved)
+      this.items = this.items.map(row => row.id === id ? { ...row, checkedPages: review.checkedPages } : row)
+    })
+  }
+
   /**
    * Tries a failed conversion again: a transfer or an import that failed
    * picks the same job up; anything else starts a new job, with the file if
@@ -304,18 +324,25 @@ export class Conversions {
 
   /** This tab's view: its own conversions as it has them, the others as saved. */
   private merge(saved: Conversion[]) {
+    const reviews = new Map(saved.filter(row => row.stage === 'review').map(row => [row.id, row.checkedPages]))
     const theirs = new Map(saved.filter((item) => !this.owned.has(item.id)).map((item) => [item.id, item]))
     const kept = this.items.flatMap((item) => this.owned.has(item.id) || item.stage === 'confirm' ? [item]
       : theirs.has(item.id) ? [theirs.get(item.id)!] : [])
+    // A background acknowledgement by the owner must retain other tabs' checks.
     return [...kept, ...[...theirs.values()].filter((item) => !kept.some((other) => other.id === item.id))]
+      .map(row => row.stage === 'review' && reviews.has(row.id)
+        ? { ...row, checkedPages: reviews.get(row.id) } : row)
   }
 
   /** Writes this tab's conversions over a fresh read, so another tab's are kept. */
   private async save() {
-    const write = async () => {
+    await this.writeLocked(async () => {
       this.items = this.merge(await this.read())
       await this.deps.store.setPreference(storeKey, this.items.filter((item) => item.stage !== 'confirm'))
-    }
+    })
+  }
+
+  private async writeLocked(write: () => Promise<void>) {
     const { locks, name } = this.deps
     await (locks && name ? locks.request(name, write) : write())
     this.deps.channel?.postMessage('saved')
@@ -536,10 +563,11 @@ export class Conversions {
       case 'cancelled':
         return this.drop(id)
       case 'expired':
+        if (recoveryAction(job.state, !!item.book) === 'done') return this.update(id, { unacknowledged: false })
         return this.fail(id, 'expired', true)
       case 'acknowledged':
         // Taken already: by this page before a reload, or the result is gone.
-        if (item.book) return this.update(id, { unacknowledged: false })
+        if (recoveryAction(job.state, !!item.book) === 'done') return this.update(id, { unacknowledged: false })
         return this.fail(id, 'result_gone', true)
     }
   }

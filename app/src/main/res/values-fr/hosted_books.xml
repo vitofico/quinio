@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hosted_books_title">Livres sur votre serveur</string>
+    <string name="hosted_download_explanation">Gardez une copie vérifiée sur cet appareil pour lire hors ligne. Supprimer la copie locale conserve le livre sur le serveur.</string>
+    <string name="hosted_not_available">Ce serveur ne propose pas de livres hébergés.</string>
+    <string name="hosted_load_failed">Impossible de charger les livres du serveur. Vérifiez la connexion et réessayez.</string>
+    <string name="hosted_download_failed">Impossible de garder ce livre. Vérifiez la connexion et l’espace disponible, puis réessayez.</string>
+    <string name="hosted_refresh">Actualiser</string>
+    <string name="hosted_quota">Stockage du serveur : %1$d sur %2$d Mio utilisés</string>
+    <string name="hosted_unnamed_book">EPUB hébergé</string>
+    <string name="hosted_keep">Garder sur cet appareil</string>
+    <string name="hosted_downloading">Téléchargement…</string>
+    <string name="hosted_more">Plus de livres</string>
+    <string name="hosted_empty">Aucun EPUB hébergé n’est encore prêt.</string>
+</resources>

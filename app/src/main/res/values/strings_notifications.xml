@@ -31,4 +31,11 @@
         <item quantity="one">"%1$s and %2$d more"</item>
         <item quantity="other">"%1$s and %2$d more"</item>
     </plurals>
+    <string name="notify_title_previews">Show book and catalog names</string>
+    <string name="notify_title_previews_hint">Show names in alerts while unlocked. Lock-screen previews always use generic wording.</string>
+    <string name="notify_generic_new_books">New books available</string>
+    <plurals name="notify_generic_new_books_count">
+        <item quantity="one">%1$d new book in your saved catalogs.</item>
+        <item quantity="other">%1$d new books in your saved catalogs.</item>
+    </plurals>
 </resources>

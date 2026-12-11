@@ -7,9 +7,17 @@ import io.theficos.ereader.data.local.db.DocumentDao
 import io.theficos.ereader.data.local.db.DocumentEntity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import java.io.File
 
-class DocumentRepository(private val dao: DocumentDao) {
+class DocumentRepository(
+    private val dao: DocumentDao,
+    private val progressScopes: Flow<String> = flowOf(""),
+    private val removalScope: () -> String = { "" },
+    private val memoryScope: () -> String = { "" },
+) {
 
     fun observeLibrary(): Flow<List<Document>> =
         dao.observeAll().map { rows -> rows.map { it.toDomain() } }
@@ -22,11 +30,14 @@ class DocumentRepository(private val dao: DocumentDao) {
      * Capped at [SERIES_CONTINUATION_MAX_ITEMS]; "barely started" is governed
      * by [SERIES_CONTINUATION_STARTED_THRESHOLD] on `progress.percent`.
      */
-    fun observeSeriesContinuationCandidates(): Flow<List<Document>> =
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeSeriesContinuationCandidates(): Flow<List<Document>> = progressScopes.flatMapLatest { scope ->
         dao.observeSeriesContinuationCandidates(
             startedThreshold = SERIES_CONTINUATION_STARTED_THRESHOLD,
             maxItems = SERIES_CONTINUATION_MAX_ITEMS,
+            scope = scope,
         ).map { rows -> rows.map { it.toDomain() } }
+    }
 
     suspend fun findByIdentity(identity: DocumentIdentity): Document? {
         identity.metadataId?.let { dao.findByMetadataId(it)?.let { return it.toDomain() } }
@@ -50,26 +61,26 @@ class DocumentRepository(private val dao: DocumentDao) {
     suspend fun findByDownloadUrl(url: String): Document? =
         dao.findByDownloadUrl(url)?.toDomain()
 
-    /**
-     * Removes the row (cascade-deletes any [progress] row via FK), then best-effort
-     * deletes the local EPUB file and its cover. The DB delete is the source of
-     * truth — if a file unlink fails (e.g. already missing), the document is still
-     * gone from the library.
-     */
-    suspend fun delete(document: Document) {
-        dao.deleteById(document.id)
+    /** Delete only an unchanged local copy with no pending or other-reader state. */
+    suspend fun delete(document: Document): Boolean =
+        deleteIfUnchanged(document, removalScope(), resetAt = null, localOnly = false)
+
+    /** Delete only the acknowledged reset snapshot, never another reader's or a newer position. */
+    suspend fun deleteAfterReset(
+        document: Document, owner: String, resetAt: Long, localOnly: Boolean = false,
+    ): Boolean = deleteIfUnchanged(document, owner, resetAt, localOnly)
+
+    private suspend fun deleteIfUnchanged(
+        document: Document, owner: String, resetAt: Long?, localOnly: Boolean,
+    ): Boolean {
+        val key = memoryScope()
+        if (owner != removalScope()) return false
+        if (dao.deleteForOwner(document.id, document.localPath, owner, key, resetAt, localOnly) != 1) {
+            return false
+        }
         runCatching { File(document.localPath).delete() }
         document.coverPath?.let { path -> runCatching { File(path).delete() } }
-    }
-
-    /**
-     * Deletes every document row (cascade-deletes all progress) and best-effort
-     * removes everything inside [booksDir]. The directory itself is preserved so
-     * future downloads have a destination.
-     */
-    suspend fun deleteAll(booksDir: File) {
-        dao.deleteAll()
-        runCatching { booksDir.listFiles()?.forEach { it.deleteRecursively() } }
+        return true
     }
 
     /**

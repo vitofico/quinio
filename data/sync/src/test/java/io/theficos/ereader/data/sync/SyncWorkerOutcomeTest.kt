@@ -55,6 +55,7 @@ class SyncWorkerOutcomeTest {
                     }
                     SyncDependencies.holder = SyncDependencies.Holder(SyncOrchestrator(
                         client, db.progressDao(), DocumentRepository(db.documentDao()), db.syncStateDao(), syncer,
+                        sessionProvider = { HighlightSyncSession("", url, "Bearer fixture-token") },
                     ))
                     responses.forEach { server.enqueue(it) }
                     val worker = TestListenableWorkerBuilder<SyncWorker>(context).build()

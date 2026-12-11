@@ -1,0 +1,12 @@
+<resources>
+    <string name="restart_copy_retained">"Riavvio in sospeso. Copia conservata. Riprova per eliminarla."</string>
+    <string name="restart_guard">"Copia conservata per proteggere altri progressi."</string>
+    <string name="local_only_book">"Solo su questo dispositivo"</string>
+    <string name="library_readding">"In attesa di tornare in libreria"</string>
+    <string name="edition_conflict">"Verifica edizione"</string>
+    <string name="readd_to_library">"Riaggiungi alla libreria condivisa"</string>
+    <string name="batch_import">"Importa libri"</string>
+    <string name="batch_close">"Chiudi"</string>
+    <string name="batch_pdf">"Conferma ogni PDF separatamente"</string>
+    <string name="batch_progress">"%1$d di %2$d"</string>
+</resources>

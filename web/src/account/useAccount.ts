@@ -546,18 +546,18 @@ export function useAccount() {
         announce()
       }
     }),
-    exportAccount: () => action(async () => {
+    exportAccount: (full = false) => action(async () => {
       const { identity, request } = current.current
       if (identity?.backend !== 'native' || !request) return
       const revision = epoch.current
-      const response = await request('/auth/v1/account/export')
+      const response = await request(full ? '/auth/v1/account/export' : '/auth/v1/account/export?reading_only=true')
       if (!response.ok) throw new Error('Could not export account data.')
       const blob = await response.blob()
       if (revision !== epoch.current) throw new Error('Account locked.')
       const source = URL.createObjectURL(blob)
       const anchor = document.createElement('a')
       anchor.href = source
-      anchor.download = 'quire-account.json'
+      anchor.download = full ? 'quire-account.json' : 'quinio-reading.json'
       anchor.click()
       setTimeout(() => URL.revokeObjectURL(source), 1_000)
     }),

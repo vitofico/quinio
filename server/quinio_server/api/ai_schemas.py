@@ -302,6 +302,14 @@ class Citation(BaseModel):
     title: str
     url: str | None = None
     snippet: str = ""
+    # Retrieval usually identifies a work, not the reader's edition/translation.
+    # Old cached citations remain explicitly unknown rather than inventing provenance.
+    match_scope: Literal["work", "author", "unknown"] = "unknown"
+    match_basis: Literal["isbn_search", "title_author_hint", "title_only", "author_name"] | None = (
+        None
+    )
+    matched_authors: list[str] = Field(default_factory=list)
+    edition_verified: bool = False
 
 
 class AuthorInsight(BaseModel):
@@ -694,7 +702,17 @@ class DiscussOutput(BaseModel):
     cited: list[int]
 
 
+class AiPermissions(BaseModel):
+    """Independent optional uses. Legacy rows inherit the master opt-in."""
+
+    model_config = ConfigDict(extra="forbid")
+    metadata: bool = True
+    profile: bool = True
+    discussion: bool = True
+
+
 class PreferencesResponse(BaseModel):
+    permissions: AiPermissions = Field(default_factory=AiPermissions)
     provider_id: str = "default"
     ai_enabled: bool
     style: AiStyle
@@ -704,6 +722,7 @@ class PreferencesBody(BaseModel):
     """PUT body. Both fields optional so the app can update one without touching the other."""
 
     ai_enabled: bool | None = None
+    permissions: AiPermissions | None = None
     style: AiStyle | None = None
     provider_id: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_-]{0,31}$")
 

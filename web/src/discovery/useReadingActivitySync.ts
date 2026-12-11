@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReadingSession, Replica } from '../data'
-import { discoveryJson, isHttpStatus, jsonBody, type DiscoveryRequest } from './api'
+import { discoveryJson, jsonBody, type DiscoveryRequest } from './api'
 
 const path = '/library/v1/reading-activity'
 const preference = 'sync-reading-activity'
@@ -15,7 +15,7 @@ type Activity = {
   words?: number | null
 }
 type Cutoff = {cleared_before: number}
-type Page = Cutoff & {sessions: Activity[]; next: string | null}
+type Page = Cutoff & {revision?: number; removed?: string[]; unchanged?: boolean; sessions: Activity[]; next: string | null}
 type Snapshot = {enabled: boolean; cutoff: number; sessions: ReadingSession[]; failed?: boolean}
 const empty: Snapshot = {enabled: false, cutoff: 0, sessions: []}
 
@@ -47,18 +47,35 @@ export function mergeReadingActivity(local: ReadingSession[], remote: ReadingSes
   return [...merged.values()]
 }
 
-async function pull(request: DiscoveryRequest, signal: AbortSignal) {
+type History = {
+  revision?: number; remote: Map<string, ReadingSession>; cutoff: number; removed: string[]
+}
+
+export async function pullActivity(request: DiscoveryRequest, signal: AbortSignal, previous?: History): Promise<History> {
+  let revision: number | undefined
+  let removed: string[] = []
   const remote = new Map<string, ReadingSession>()
   let cursor: string | null = null
   let cutoff = 0
   do {
-    const page: Page = await discoveryJson(request, cursor ? `${path}?after=${encodeURIComponent(cursor)}` : path, {signal})
-    if (cursor && page.cleared_before !== cutoff) throw new Error('Reading activity changed during sync')
+    const query = new URLSearchParams({ changes: 'true' })
+    if (cursor) query.set('after', cursor)
+    else if (previous?.revision !== undefined) query.set('known_revision', String(previous.revision))
+    const page: Page = await discoveryJson(request, path + '?' + query, {signal})
+    if (page.unchanged) {
+      if (cursor || !previous || previous.revision === undefined || page.revision !== previous.revision ||
+          page.cleared_before !== previous.cutoff) throw new Error('Missing reading history snapshot')
+      return previous
+    }
+    if (cursor && (page.cleared_before !== cutoff || page.revision !== revision))
+      throw new Error('Reading activity changed during sync')
+    if (!cursor) removed = page.removed ?? []
+    revision = page.revision
     cutoff = page.cleared_before
     for (const row of page.sessions) remote.set(row.id, fromActivity(row))
     cursor = page.next
   } while (cursor)
-  return {remote, cutoff}
+  return {remote, cutoff, revision, removed}
 }
 
 export function useReadingActivitySync(storage: Replica | null | undefined, request?: DiscoveryRequest) {
@@ -76,6 +93,7 @@ export function useReadingActivitySync(storage: Replica | null | undefined, requ
     const controller = new AbortController()
     const {signal} = controller
     let running = false
+    let history: History | undefined
     const update = (get: (current: Snapshot) => Snapshot) => {
       if (!signal.aborted) setResult(previous => ({
         storage: replica, request: transport,
@@ -93,10 +111,17 @@ export function useReadingActivitySync(storage: Replica | null | undefined, requ
           return
         }
         update(previous => ({...previous, enabled}))
-        const {remote, cutoff} = await pull(transport, signal)
+        const current = await pullActivity(transport, signal, history)
         signal.throwIfAborted()
-        await replica.applyReadingActivityReset(cutoff)
-        update(() => ({enabled, cutoff, sessions: [...remote.values()]}))
+        const {remote, cutoff, removed} = current
+        if (history !== current) {
+          if (removed.length) await replica.removeReadingSessions(removed)
+          await replica.applyReadingActivityReset(cutoff)
+          history = current
+          update(() => ({enabled, cutoff, sessions: [...remote.values()]}))
+        } else {
+          update(old => old.failed ? {...old, failed: false} : old)
+        }
         const [, local] = await replica.readingStatistics()
         const pending = local.filter(row => row.startedAt > cutoff && newer(row, remote.get(row.id)))
         for (let index = 0; index < pending.length; index += 100) {
@@ -151,6 +176,19 @@ export function useReadingActivitySync(storage: Replica | null | undefined, requ
       signal.throwIfAborted()
       await storage.setPreference(preference, enabled)
       setResult(({storage, request, value: {...empty, enabled}}))
+    }),
+    remove: (ids: string[]) => change(async (replica, transport, signal) => {
+      if (!snapshot?.enabled) throw new Error('Activity sync disabled')
+      for (let i = 0; i < ids.length; i += 500) {
+        const batch = ids.slice(i, i + 500)
+        await discoveryJson<void>(transport, path + '/remove', jsonBody('POST', {ids: batch}, signal))
+        signal.throwIfAborted()
+        await replica.removeReadingSessions(batch)
+        const removed = new Set(batch)
+        setResult(old => old?.storage === replica && old.request === transport ? {
+          ...old, value: {...old.value, sessions: old.value.sessions.filter(row => !removed.has(row.id))},
+        } : old)
+      }
     }),
     clear: () => change(async (storage, request, signal) => {
       const {cleared_before: cutoff} = await discoveryJson<Cutoff>(request, path, {method: 'DELETE', signal})

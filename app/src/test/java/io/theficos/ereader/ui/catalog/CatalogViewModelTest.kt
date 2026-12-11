@@ -614,14 +614,10 @@ class CatalogViewModelTest {
      * so the cheapest honest observation of "did the mirror push happen" is
      * whether the PUT arrived.
      */
-    private fun libraryUploaderOn(scope: CoroutineScope) = LibraryUploader(
-        client = LibraryClient(
-            baseUrlProvider = { server.url("/").toString() },
-            http = OkHttpClient(),
-        ),
-        dao = db.documentDao(),
-        scope = scope,
-    )
+    private fun libraryUploaderOn(scope: CoroutineScope) = LibraryUploader(scope) {
+        libraryPuts += "POST"
+        io.theficos.ereader.data.library.UploadResult(1, 1, false)
+    }
 
     /**
      * Downloads the root feed's single publication and returns once the

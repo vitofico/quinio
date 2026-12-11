@@ -6,3 +6,5 @@ __pycache__/
 tests/fixtures/out/
 jobs/
 corpus/results/
+# Local uv environment. The worker image installs from pyproject.toml.
+uv.lock

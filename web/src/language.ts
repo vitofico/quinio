@@ -1,3 +1,6 @@
+import { messages } from './messages'
+import { notebookLabels } from './notebookLabels'
+import { integrationLabels } from './integrationLabels'
 import { discoveryLabels } from './discovery/labels'
 import { accountLabels } from './account/labels'
 import { settingsLabels } from './settings/labels'
@@ -677,6 +680,11 @@ const labels: Record<string, [string, string, string, string]> = {
   "PDF conversions": ["Conversiones de PDF", "Conversioni di PDF", "Conversions de PDF", "PDF-Umwandlungen"],
   "This PDF is {size}. This server converts PDFs up to {max}.": ["Este PDF ocupa {size}. Este servidor convierte PDF de hasta {max}.", "Questo PDF pesa {size}. Questo server converte PDF fino a {max}.", "Ce PDF fait {size}. Ce serveur convertit les PDF jusqu’à {max}.", "Dieses PDF ist {size} groß. Dieser Server wandelt PDFs bis {max} um."],
   "This server converts PDFs of up to {pages} pages.": ["Este servidor convierte PDF de hasta {pages} páginas.", "Questo server converte PDF fino a {pages} pagine.", "Ce serveur convertit les PDF jusqu’à {pages} pages.", "Dieser Server wandelt PDFs mit bis zu {pages} Seiten um."],
+  "Checked": ["Revisada", "Controllata", "Vérifiée", "Geprüft"],
+  "Mark page {page} as checked": ["Marcar la página {page} como revisada", "Segna pagina {page} come controllata", "Marquer la page {page} comme vérifiée", "Seite {page} als geprüft markieren"],
+  "Open surrounding text": ["Abrir el texto cercano", "Apri il testo circostante", "Ouvrir le texte environnant", "Umgebenden Text öffnen"],
+  "Check this page in the source PDF.": ["Revisa esta página en el PDF original.", "Controlla questa pagina nel PDF originale.", "Vérifiez cette page dans le PDF source.", "Prüfe diese Seite im ursprünglichen PDF."],
+  "The converter is full. Quinio tries again shortly.": ["El conversor está lleno. Quinio lo intentará pronto.", "Il convertitore è pieno. Quinio riprova tra poco.", "Le convertisseur est plein. Quinio réessaiera bientôt.", "Der Konverter ist ausgelastet. Quinio versucht es gleich erneut."],
   "Pages to check": ["Páginas que revisar", "Pagine da controllare", "Pages à vérifier", "Zu prüfende Seiten"],
   "Page {page}": ["Página {page}", "Pagina {page}", "Page {page}", "Seite {page}"],
   "Convert to EPUB": ["Convertir a EPUB", "Converti in EPUB", "Convertir en EPUB", "In EPUB umwandeln"],
@@ -800,6 +808,7 @@ const labels: Record<string, [string, string, string, string]> = {
     'Dieser Browser hat keine Kopie davon. Wenn kein anderes Gerät eine hat, ist die Buchdatei weg.',
   ],
 }
+export const legacyCatalogs = [labels, accountLabels, discoveryLabels, settingsLabels, integrationLabels, notebookLabels]
 export const languages = {
   en: 'English',
   es: 'Español',
@@ -815,7 +824,8 @@ export function translator(lang: string) {
   if (known) return known
   const index = ['es', 'it', 'fr', 'de'].indexOf(lang)
   const t = (english: string) =>
-    (labels[english] ?? accountLabels[english] ?? discoveryLabels[english] ?? settingsLabels[english])?.[
+    (Object.hasOwn(messages, english) ? messages[english][index + 1] : undefined) ??
+    (labels[english] ?? accountLabels[english] ?? discoveryLabels[english] ?? settingsLabels[english] ?? integrationLabels[english] ?? notebookLabels[english])?.[
       index
     ] ?? english
   translators.set(lang, t)

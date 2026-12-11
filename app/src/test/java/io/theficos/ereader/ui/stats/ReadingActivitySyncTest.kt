@@ -35,7 +35,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = Application::class)
 class ReadingActivitySyncTest {
-    @Test fun `opt in uploads legacy sessions and merges browser activity once`() = runBlocking {
+    @Test fun `sync opt in leaves guest history private until deliberate import and merges browser activity once`() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val db = Room.inMemoryDatabaseBuilder(context, EReaderDatabase::class.java).build()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -77,7 +77,13 @@ class ReadingActivitySyncTest {
                 sync.state.first { it.owner == "reader" }
                 assertThat(server.requestCount).isEqualTo(0)
                 sync.setEnabled(true)
-                val synced = sync.state.first { it.remote.any { row -> row.id == browser.id } && !it.failed }
+                sync.state.first { it.remote.any { row -> row.id == browser.id } && !it.failed }
+                assertThat(remote.values.map { it.title }).containsExactly("Web book")
+                assertThat(repository.unownedHistory()).hasSize(1)
+                sync.setEnabled(false)
+                repository.importHistory(repository.unownedHistory().map { it.id }, "reader")
+                sync.setEnabled(true)
+                val synced = sync.state.first { it.remote.any { row -> row.title == local.title } && !it.failed }
                 assertThat(remote.values.map { it.title }).containsExactly("Web book", "Phone book")
                 val uploaded = remote.values.single { it.title == local.title }
                 assertThat(uploaded.startedAt).isEqualTo(local.startedAt)
@@ -98,4 +104,73 @@ class ReadingActivitySyncTest {
             db.close()
         }
     }
+    @Test fun `selective removal deletes only matching local owner records and never uploads them again`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val db = Room.inMemoryDatabaseBuilder(context, EReaderDatabase::class.java).build()
+        db.openHelper.writableDatabase
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val server = MockWebServer()
+        val prefs = context.getSharedPreferences("activity-selective-removal", Context.MODE_PRIVATE)
+        prefs.edit().clear().putString("device", "test-device").putBoolean("consent:reader", true).commit()
+        val local = ReadingSessionEntity(bookKey = "hash", title = "Book", author = null, startedAt = 1000,
+            endedAt = 2000, utcOffsetSeconds = 0, activeSeconds = 1, progressionRead = .1, wordsRead = null, owner = "reader")
+        db.readingSessionDao().insert(local)
+        db.readingSessionDao().insert(local.copy(owner = "other"))
+        val row = db.readingSessionDao().forOwner("reader").single()
+        val removedId = java.util.UUID.nameUUIDFromBytes("test-device:${row.id}:${row.startedAt}:${row.bookKey}".toByteArray(Charsets.UTF_8)).toString()
+        var uploads = 0
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.method == "PUT") { uploads++; return MockResponse().setResponseCode(204) }
+                assertThat(request.requestUrl?.queryParameter("changes")).isEqualTo("true")
+                return MockResponse().setBody(Json.encodeToString(ReadingActivityPage.serializer(),
+                    ReadingActivityPage(0, emptyList(), null, removed = listOf(removedId), revision = 1)))
+            }
+        }
+        server.start()
+        try {
+            val account = MutableStateFlow<AccountCredentials?>(AccountCredentials.Basic(server.url("/").toString(), "reader", "pw"))
+            val repository = ReadingStatsRepository(db.readingSessionDao(),
+                context.getSharedPreferences("recording-selective-removal", Context.MODE_PRIVATE), scope, MutableStateFlow("reader"))
+            val sync = ReadingActivitySync(repository, prefs, account, { it.subject },
+                { credentials -> LibraryClient({ credentials.baseUrl }, OkHttpClient()) }, scope)
+            withTimeout(10_000) { sync.state.first { it.owner == "reader" && it.enabled && !it.failed } }
+            assertThat(db.readingSessionDao().forOwner("reader")).isEmpty()
+            assertThat(db.readingSessionDao().forOwner("other")).hasSize(1)
+            assertThat(uploads).isEqualTo(0)
+        } finally { scope.cancel(); server.shutdown(); db.close() }
+    }
+
+    @Test fun `activity revision change during paging leaves local history pending`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val db = Room.inMemoryDatabaseBuilder(context, EReaderDatabase::class.java).build()
+        db.openHelper.writableDatabase
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val server = MockWebServer()
+        val prefs = context.getSharedPreferences("activity-revision-change", Context.MODE_PRIVATE)
+        prefs.edit().clear().putBoolean("consent:reader", true).commit()
+        db.readingSessionDao().insert(ReadingSessionEntity(bookKey = "hash", title = "Book", author = null, startedAt = 1000,
+            endedAt = 2000, utcOffsetSeconds = 0, activeSeconds = 1, progressionRead = .1, wordsRead = null, owner = "reader"))
+        var uploads = 0
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.method == "PUT") { uploads++; return MockResponse().setResponseCode(204) }
+                val first = request.requestUrl?.queryParameter("after") == null
+                return MockResponse().setBody(Json.encodeToString(ReadingActivityPage.serializer(),
+                    ReadingActivityPage(0, emptyList(), if (first) "next" else null, revision = if (first) 1 else 2)))
+            }
+        }
+        server.start()
+        try {
+            val account = MutableStateFlow<AccountCredentials?>(AccountCredentials.Basic(server.url("/").toString(), "reader", "pw"))
+            val repository = ReadingStatsRepository(db.readingSessionDao(),
+                context.getSharedPreferences("recording-revision-change", Context.MODE_PRIVATE), scope, MutableStateFlow("reader"))
+            val sync = ReadingActivitySync(repository, prefs, account, { it.subject },
+                { credentials -> LibraryClient({ credentials.baseUrl }, OkHttpClient()) }, scope)
+            withTimeout(10_000) { sync.state.first { it.owner == "reader" && it.failed } }
+            assertThat(db.readingSessionDao().forOwner("reader")).hasSize(1)
+            assertThat(uploads).isEqualTo(0)
+        } finally { scope.cancel(); server.shutdown(); db.close() }
+    }
+
 }

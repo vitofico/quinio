@@ -2,7 +2,7 @@
 
 Cases covered:
 1. Default state with real migrations: wrapper upgrades backbone + ai branch,
-   DB ends at ai@head (currently `ai_014`).
+   DB ends at ai@head (currently `ai_015`).
 2. Idempotent: running twice in a row is a no-op.
 3. Synthetic branched script directory (tmp copy of migrations + an
    ai_test_011 revision chained off the current ai@head):
@@ -53,7 +53,7 @@ async def _downgrade_in_thread(cfg, target: str) -> None:
 
 
 async def test_default_state_upgrades_backbone_then_ai_branch(postgres_url: str):
-    """Fresh DB → wrapper upgrades to backbone, then to ai@head (ai_014)."""
+    """Fresh DB → wrapper upgrades to backbone, then to ai@head (ai_015)."""
 
     # Wipe DB to fresh state.
     eng = create_async_engine(postgres_url, future=True)
@@ -67,7 +67,7 @@ async def test_default_state_upgrades_backbone_then_ai_branch(postgres_url: str)
     versions = await _alembic_versions(eng)
     await eng.dispose()
     # Phase 0 branch heads:
-    #   * ai_014: the discuss kind in ai_generation_log
+    #   * ai_015: task-specific AI permissions
     #   * auth_005 — S-1 added native_users + native_sessions (always-on
     #     `auth` branch, materialized regardless of mode flags)
     #   * catalogs_001 — synced catalogs (always-on, like `auth`)
@@ -75,12 +75,12 @@ async def test_default_state_upgrades_backbone_then_ai_branch(postgres_url: str)
     #   * books_001: hosted books (always-on, like `auth`)
     #   * progress_003 — F-1 added the column to `documents` + `library_items`
     assert versions == {
-        "ai_014",
+        "ai_015",
         "auth_005",
         "books_001",
         "catalogs_001",
         "convert_001",
-        "progress_009",
+        "progress_013",
     }
 
 
@@ -95,20 +95,20 @@ async def test_idempotent_second_run(postgres_url: str):
     versions = await _alembic_versions(eng)
     await eng.dispose()
     assert versions == {
-        "ai_014",
+        "ai_015",
         "auth_005",
         "books_001",
         "catalogs_001",
         "convert_001",
-        "progress_009",
+        "progress_013",
     }
 
 
 async def test_synthetic_ai_branch_upgrades_when_enabled(postgres_url: str, tmp_path: Path):
     """Copy real migrations to tmp + add a synthetic ai_test_011 chained off
-    ai_014; verify enabled run advances to ai_test_011 (the new ai@head)."""
+    ai_015; verify enabled run advances to ai_test_011 (the new ai@head)."""
 
-    # First, ensure DB is at ai@head (real migrations include ai_001 .. ai_014).
+    # First, ensure DB is at ai@head (real migrations include ai_001 .. ai_015).
     real_cfg = _make_cfg(postgres_url)
     await _run_migrations_in_thread(real_cfg, progress_enabled=True, ai_enabled=True)
 
@@ -116,7 +116,7 @@ async def test_synthetic_ai_branch_upgrades_when_enabled(postgres_url: str, tmp_
     synth_dir = tmp_path / "migrations"
     shutil.copytree("migrations", synth_dir)
     versions_dir = synth_dir / "versions"
-    # Chain off ai_014 (the current ai@head, the discuss log kind) with
+    # Chain off ai_015 (the current ai@head, task-specific AI permissions) with
     # branch_labels=None.
     (versions_dir / "ai_test_011.py").write_text(
         textwrap.dedent(
@@ -124,7 +124,7 @@ async def test_synthetic_ai_branch_upgrades_when_enabled(postgres_url: str, tmp_
             """synthetic ai branch test migration.
 
             Revision ID: ai_test_011
-            Revises: ai_014
+            Revises: ai_015
             Create Date: 2026-05-22 00:00:00.000000
             """
 
@@ -132,7 +132,7 @@ async def test_synthetic_ai_branch_upgrades_when_enabled(postgres_url: str, tmp_
             from alembic import op
 
             revision = "ai_test_011"
-            down_revision = "ai_014"
+            down_revision = "ai_015"
             branch_labels = None
             depends_on = None
 
@@ -157,7 +157,7 @@ async def test_synthetic_ai_branch_upgrades_when_enabled(postgres_url: str, tmp_
     await eng.dispose()
 
     # Cleanup: roll back the synthetic migration so other tests aren't affected.
-    await _downgrade_in_thread(cfg, "ai_014")
+    await _downgrade_in_thread(cfg, "ai_015")
 
 
 async def test_synthetic_ai_branch_skipped_when_disabled(postgres_url: str, tmp_path: Path):
@@ -181,7 +181,7 @@ async def test_synthetic_ai_branch_skipped_when_disabled(postgres_url: str, tmp_
             from alembic import op
 
             revision = "ai_test_011"
-            down_revision = "ai_014"
+            down_revision = "ai_015"
             branch_labels = None
             depends_on = None
 
@@ -200,11 +200,11 @@ async def test_synthetic_ai_branch_skipped_when_disabled(postgres_url: str, tmp_
     eng = create_async_engine(postgres_url, future=True)
     versions = await _alembic_versions(eng)
     await eng.dispose()
-    # ai branch skipped → ai_test_011 not applied, ai_014 not applied,
+    # ai branch skipped → ai_test_011 not applied, ai_015 not applied,
     # ai_006 not applied, ai_001 not applied. The `progress` branch still
     # advanced; the always-on `auth` branch (Phase 0 / S-1) also advanced.
     assert "ai_test_011" not in versions
-    assert "ai_014" not in versions
+    assert "ai_015" not in versions
     assert "ai_007" not in versions
     assert "ai_006" not in versions
     assert "ai_005" not in versions
@@ -213,7 +213,7 @@ async def test_synthetic_ai_branch_skipped_when_disabled(postgres_url: str, tmp_
     assert "ai_001" not in versions
     # progress branch advanced (progress_enabled=True). The backbone itself
     # is no longer a head once progress_003 sits on top of 0004.
-    assert "progress_009" in versions
+    assert "progress_013" in versions
     # The always-on `auth` branch advances regardless of mode flags.
     assert "auth_005" in versions
     assert "catalogs_001" in versions

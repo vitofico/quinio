@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { DiscoveryHttpError, type DiscoveryRequest, type RequestMessage, requestMessage } from "./api";
 
 type Generation = { active: boolean; previous?: string };
@@ -14,7 +14,9 @@ export function useAiOperation(request: DiscoveryRequest | undefined, scope: str
   const [error, setError] = useState<RequestMessage>();
   const [ambiguous, setAmbiguous] = useState(false);
 
-  useEffect(() => {
+  // Finish replacing the old scope before the new controls can be clicked.
+  // A passive cleanup can otherwise detach the first operation on the new account.
+  useLayoutEffect(() => {
     setBusy(false);
     setError(undefined);
     setAmbiguous(Boolean(request && costlyRequests.get(request)?.has(scope)));

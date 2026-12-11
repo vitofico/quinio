@@ -356,4 +356,18 @@ class ServerProbeTest {
         assertThat(probe().probe(baseUrl()))
             .isInstanceOf(ServerProbeResult.Calibre::class.java)
     }
+
+    @Test fun `a JSON only OPDS address is discovered without a Calibre server`() = runTest {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = if (request.path == "/json-catalog" &&
+                request.getHeader("Accept")?.contains("application/opds+json") == true
+            ) {
+                MockResponse().setHeader("Content-Type", "application/opds+json")
+                    .setBody("""{"metadata":{"title":"Books"},"navigation":[{"title":"Newest","href":"new"}]}""")
+            } else MockResponse().setResponseCode(404)
+        }
+        val result = probe().probe(server.url("/json-catalog").toString())
+        assertThat(result).isInstanceOf(ServerProbeResult.GenericOpds::class.java)
+        assertThat((result as ServerProbeResult.GenericOpds).canonicalCatalogUrl).isEqualTo(server.url("/json-catalog").toString())
+    }
 }

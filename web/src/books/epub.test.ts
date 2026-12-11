@@ -15,8 +15,8 @@ const container = '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:conta
 const chapter = '<html xmlns="http://www.w3.org/1999/xhtml"><body><p id="target">A <em>small</em> book.</p></body></html>'
 const nav = '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol><li><a href="Text/A%20B.xhtml#target">Chapter</a></li></ol></nav></body></html>'
 
-function fixture(opf = sampleOpf, chapterText = chapter, extra: Record<string, string> = {}, items = '') {
-  const manifest = '<manifest><item id="a" href="Text/A%20B.xhtml" media-type="application/xhtml+xml"/><item id="b" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>' + items + '</manifest><spine><itemref idref="a"/></spine>'
+function fixture(opf = sampleOpf, chapterText = chapter, extra: Record<string, string> = {}, items = '', spineAttributes = '') {
+  const manifest = '<manifest><item id="a" href="Text/A%20B.xhtml" media-type="application/xhtml+xml"/><item id="b" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>' + items + '</manifest><spine ' + spineAttributes + '><itemref idref="a"/></spine>'
   const entries = {
     'mimetype': 'application/epub+zip',
     'META-INF/container.xml': container,
@@ -58,6 +58,14 @@ describe('EPUB identity', () => {
     expect(book.metadata.title).toBe('Sample')
     expect(book.text(book.spine[0].href)).toEqual(chapter)
     expect(book.toc).toEqual([{ title: 'Chapter', href: 'OPS/Text/A%20B.xhtml#target', children: [] }])
+  })
+
+  it('preserves explicit page progression independently of chapter text direction', async () => {
+    for (const direction of ['rtl', 'ltr'] as const) {
+      const epub = await openEpub(fixture(sampleOpf, chapter, {}, '', `page-progression-direction="${direction}"`).blob)
+      expect(epub.pageProgression).toBe(direction)
+    }
+    expect((await openEpub(fixture().blob)).pageProgression).toBeUndefined()
   })
 
   it('keeps the first nonblank identifier even when it normalizes to null', async () => {

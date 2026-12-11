@@ -7,6 +7,7 @@ import app.cash.turbine.Event
 import app.cash.turbine.test
 import com.google.common.truth.Truth.assertThat
 import io.theficos.ereader.core.model.Document
+import io.theficos.ereader.sideload.SideloadResult
 import io.theficos.ereader.core.model.DocumentIdentity
 import io.theficos.ereader.data.ai.BookDetails
 import io.theficos.ereader.data.ai.DetailsBook
@@ -89,6 +90,7 @@ class LibraryViewModelTest {
             progressDao = db.progressDao(),
             documentRepo = docs,
             syncState = db.syncStateDao(),
+            sessionProvider = { io.theficos.ereader.data.sync.HighlightSyncSession("", server.url("/").toString(), "Bearer test") },
         )
         vm = track(LibraryViewModel(
             docs = docs,
@@ -97,6 +99,7 @@ class LibraryViewModelTest {
             booksDir = File("/dev/null"),
             libraryPreferencesStore = LibraryPreferencesStore(ApplicationProvider.getApplicationContext()),
             nowMillis = { 999L },
+            serverConnected = { true },
         ))
     }
 
@@ -159,6 +162,29 @@ class LibraryViewModelTest {
         } finally {
             directory.deleteRecursively()
         }
+    }
+
+    @Test fun `offline guest restart removes the copy without network access`() = runTest {
+        val file = File.createTempFile("guest", ".epub").apply { writeText("x") }
+        val offline = track(LibraryViewModel(
+            docs, progress, orchestrator, file.parentFile!!,
+            LibraryPreferencesStore(ApplicationProvider.getApplicationContext()),
+        ))
+        assertThat(offline.restart(seedDoc(file), true)).isTrue()
+        assertThat(file.exists()).isFalse()
+        assertThat(server.requestCount).isEqualTo(0)
+    }
+
+    @Test fun `retry after resuming reading preserves the file and new position`() = runTest {
+        val file = File.createTempFile("resumed", ".epub").apply { writeText("x") }
+        try {
+            val doc = seedDoc(file)
+            val (owner, time) = progress.resetForDocument(doc.id, 1000)
+            progress.save(DomainProgress(doc.id, "chapter2", 0.4, 2000))
+            vm.completeRestart(PendingRestart(doc, owner, time, true), local = true)
+            assertThat(file.exists()).isTrue()
+            assertThat(progress.get(doc.id)?.locator).isEqualTo("chapter2")
+        } finally { file.delete() }
     }
 
     @Test fun `restart on success without delete writes reset progress and keeps file`() = runTest {
@@ -373,13 +399,30 @@ class LibraryViewModelTest {
         assertThat(shelf.books).isEmpty()
     }
 
-    @Test fun `finished books are excluded from continueReading`() = runTest {
-        seed("h1", "InProgress", null, percent = 0.5, updatedAt = 100L)
-        seed("h2", "Finished", null, percent = 0.99, updatedAt = 200L, finishedAt = 200L)
-        // Null until Room delivers the rows, which carry both books at once, so the
-        // first book it surfaces is the one it settles on.
-        val emission = vm.continueReading.first { it != null }
-        assertThat(emission?.document?.title).isEqualTo("InProgress")
+    @Test fun `continue reading picks three newest unfinished books in order`() = runTest {
+        seed("finished", "Finished", null, percent = 0.99, updatedAt = 500L, finishedAt = 500L)
+        seed("unopened", "Unopened", null)
+        for (i in 1..4) seed("active$i", "Book $i", null, percent = 0.5, updatedAt = i * 100L)
+        val active = vm.recent.first { it.size == 3 }
+        assertThat(active.map { it.document.title }).containsExactly("Book 4", "Book 3", "Book 2").inOrder()
+    }
+
+    @Test fun `batch keeps per-file failures, stops between books and retries only unfinished work`() = runTest {
+        val files = (1..5).map { android.net.Uri.parse("content://books/$it") }
+        val rows = mutableMapOf<android.net.Uri, ImportOutcome>()
+        val seen = mutableListOf<android.net.Uri>()
+        runBatch(files, stopped = { rows.size >= 3 }, process = { uri ->
+            seen += uri
+            if (uri == files[0]) throw java.io.IOException()
+            val result = if (uri == files[1]) SideloadResult.AlreadyImported(1, "Existing")
+                else SideloadResult.Imported(2, "New")
+            ImportOutcome(uri, "book", result)
+        }) { rows[it.uri] = it }
+        assertThat(rows[files[0]]?.result).isInstanceOf(SideloadResult.Failed::class.java)
+        assertThat(rows[files[1]]?.result).isInstanceOf(SideloadResult.AlreadyImported::class.java)
+        assertThat(rows[files[2]]?.result).isInstanceOf(SideloadResult.Imported::class.java)
+        assertThat(seen).containsExactlyElementsIn(files.take(3)).inOrder()
+        assertThat(remainingImports(files, rows)).containsExactly(files[0], files[3], files[4]).inOrder()
     }
 
     private suspend fun seedSeries(

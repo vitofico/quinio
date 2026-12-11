@@ -132,7 +132,7 @@ export function mountChapter(doc: Document, epub: Epub, href: string, loadAssets
   const body = copy(sourceBody) as HTMLElement
   const dir = sourceBody.getAttribute('dir') ?? source.documentElement.getAttribute('dir')
   if (dir === 'rtl' || dir === 'ltr') body.dir = dir
-  const language = source.documentElement.getAttribute('lang') ?? source.documentElement.getAttributeNS(XML, 'lang')
+  const language = source.documentElement.getAttribute('lang') ?? source.documentElement.getAttributeNS(XML, 'lang') ?? epub.metadata.language
   if (language && !body.lang) body.lang = language
   const stylesheet = doc.createElement('style')
   try {

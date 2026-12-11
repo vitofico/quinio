@@ -5,6 +5,8 @@ import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import org.readium.r2.shared.publication.services.search.searchServiceFactory
+import org.readium.r2.shared.publication.services.search.StringSearchService
 import org.readium.r2.shared.publication.Publication
 import org.readium.r2.shared.util.asset.AssetRetriever
 import org.readium.r2.shared.util.http.DefaultHttpClient
@@ -47,6 +49,7 @@ class ReadiumFactory(context: Context) {
                 if (!prepared) {
                     prepared = true
                     prepareDocuments(asset.file)
+                    servicesBuilder.searchServiceFactory = StringSearchService.createDefaultFactory()
                 }
             },
         )

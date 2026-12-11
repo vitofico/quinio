@@ -12,95 +12,102 @@ interface ProgressDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(progress: ProgressEntity)
 
-    @Query("SELECT * FROM progress WHERE documentId = :docId LIMIT 1")
-    suspend fun findByDocument(docId: Long): ProgressEntity?
+    @Query("SELECT * FROM progress WHERE documentId = :docId AND ownerScope = :scope LIMIT 1")
+    suspend fun findByDocument(docId: Long, scope: String = ""): ProgressEntity?
 
-    @Query("SELECT * FROM progress WHERE documentId = :docId LIMIT 1")
-    fun observeByDocument(docId: Long): Flow<ProgressEntity?>
+    @Query("SELECT * FROM progress WHERE documentId = :docId AND ownerScope IN ('', :scope) ORDER BY (ownerScope = :scope) DESC LIMIT 1")
+    suspend fun findVisible(docId: Long, scope: String): ProgressEntity?
 
-    @Query("SELECT * FROM progress WHERE localUpdatedAt > syncedAt")
-    suspend fun dirty(): List<ProgressEntity>
+    @Query("SELECT * FROM progress WHERE documentId = :docId AND ownerScope IN ('', :scope) ORDER BY (ownerScope = :scope) DESC LIMIT 1")
+    fun observeByDocument(docId: Long, scope: String = ""): Flow<ProgressEntity?>
 
-    @Query("UPDATE progress SET syncedAt = :syncedAt WHERE documentId = :documentId")
-    suspend fun markSynced(documentId: Long, syncedAt: Long)
+    /** Legacy/guest work remains visible until this account has its own position; never uploaded implicitly. */
+    @Query("SELECT p.* FROM progress p WHERE p.ownerScope = :scope OR (p.ownerScope = '' AND NOT EXISTS (SELECT 1 FROM progress own WHERE own.documentId = p.documentId AND own.ownerScope = :scope))")
+    fun observeVisible(scope: String): Flow<List<ProgressEntity>>
 
-    /** A response acknowledges only the snapshot sent, never a save made during the request. */
+    @Query("SELECT * FROM progress WHERE ownerScope = :scope AND localUpdatedAt > syncedAt")
+    suspend fun dirty(scope: String = ""): List<ProgressEntity>
+
+    @Query("SELECT * FROM progress WHERE ownerScope = :scope")
+    suspend fun ownedBy(scope: String): List<ProgressEntity>
+
+    @Query("UPDATE progress SET syncedAt = :syncedAt WHERE documentId = :documentId AND ownerScope = :scope")
+    suspend fun markSynced(documentId: Long, syncedAt: Long, scope: String = "")
+
+    /** Only the exact submitted row can be acknowledged, including an equal-clock edit. */
     @Transaction
     suspend fun markSyncedIfUnchanged(snapshot: ProgressEntity) {
-        if (findByDocument(snapshot.documentId) == snapshot) {
-            markSynced(snapshot.documentId, snapshot.localUpdatedAt)
+        if (findByDocument(snapshot.documentId, snapshot.ownerScope) == snapshot) {
+            markSynced(snapshot.documentId, snapshot.localUpdatedAt, snapshot.ownerScope)
         }
     }
 
-    /** Keep the conflict check and write atomic with respect to reader saves. */
     @Transaction
     suspend fun applyPulledIfNewer(incoming: ProgressEntity) {
-        val existing = findByDocument(incoming.documentId)
-        if (existing != null && existing.localUpdatedAt >= incoming.updatedAt) return
+        val existing = findByDocument(incoming.documentId, incoming.ownerScope)
+        if (existing != null && (existing.updatedAt > incoming.updatedAt ||
+            (existing.updatedAt == incoming.updatedAt && existing.localUpdatedAt > existing.syncedAt))) return
         upsert(incoming.copy(id = existing?.id ?: 0L))
     }
 
-    /**
-     * PR-γ: max `updatedAt` across all progress rows. Used to seed the local
-     * input-fingerprint approximation (Lock #12, coordinator §3.6). Returns
-     * null when no rows exist.
-     */
-    @Query("SELECT MAX(updatedAt) FROM progress")
-    suspend fun maxUpdatedAt(): Long?
-
-    /**
-     * Mark a row abandoned. Sets `abandonedAt`, clears `finishedAt` (terminal
-     * state invariant — coordinator §3.10), and leaves `percent` untouched
-     * so abandoning at 60% remembers 60%.
-     *
-     * Both `updatedAt` AND `localUpdatedAt` are bumped to `now`. This is
-     * load-bearing: the SyncOrchestrator pushes `progress.updatedAt` as
-     * `client_updated_at`, and the server's `push_progress` LWW guard only
-     * accepts the row when `client_updated_at` is strictly newer than the
-     * stored value. Updating only `localUpdatedAt` would make the row
-     * "dirty" locally but the server would silently reject the abandon.
-     *
-     * A book that was never opened has no row for the update to touch, so one
-     * is created first at 0% with an empty locator, the shape a restart
-     * writes; the reader opens an empty locator at the start of the book.
-     */
+    /** All local mutations advance the actual wire clock, atomically with the write. */
     @Transaction
-    suspend fun markAbandoned(documentId: Long, now: Long) {
-        insertIfAbsent(ProgressEntity(
-            documentId = documentId, locator = "", percent = 0.0,
-            updatedAt = now, localUpdatedAt = now, syncedAt = 0L,
-        ))
-        setAbandoned(documentId, now)
+    suspend fun saveLocal(incoming: ProgressEntity): ProgressEntity {
+        val existing = findByDocument(incoming.documentId, incoming.ownerScope)
+        val time = maxOf(1L, incoming.updatedAt, (existing?.updatedAt ?: -1L) + 1)
+        val saved = incoming.copy(id = existing?.id ?: 0L, updatedAt = time, localUpdatedAt = time, syncedAt = 0L)
+        upsert(saved)
+        return saved
+    }
+
+    @Query("SELECT MAX(updatedAt) FROM progress WHERE ownerScope IN ('', :scope)")
+    suspend fun maxUpdatedAt(scope: String = ""): Long?
+
+    @Transaction
+    suspend fun markAbandoned(documentId: Long, now: Long, scope: String = "") {
+        val existing = findVisible(documentId, scope)
+        saveLocal((existing ?: ProgressEntity(documentId = documentId, locator = "", percent = 0.0,
+            updatedAt = now, localUpdatedAt = now, syncedAt = 0L)).copy(
+            id = 0L, ownerScope = scope, updatedAt = now, finishedAt = null, abandonedAt = now))
+    }
+
+    @Transaction
+    suspend fun setAbandoned(documentId: Long, now: Long, scope: String = "") = markAbandoned(documentId, now, scope)
+
+    @Transaction
+    suspend fun unmarkAbandoned(documentId: Long, now: Long, scope: String = "") {
+        val existing = findVisible(documentId, scope) ?: return
+        saveLocal(existing.copy(id = 0L, ownerScope = scope, updatedAt = now, abandonedAt = null))
     }
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIfAbsent(progress: ProgressEntity)
 
-    @Query(
-        """
-        UPDATE progress
-        SET abandonedAt    = :now,
-            finishedAt     = NULL,
-            updatedAt      = :now,
-            localUpdatedAt = :now
-        WHERE documentId = :documentId
-        """
-    )
-    suspend fun setAbandoned(documentId: Long, now: Long)
+    /** Explicit guest import copies positions; signing in by itself never transfers ownership. */
+    @Transaction
+    suspend fun importGuest(scope: String) = importGuest(scope, ownedBy("").map { it.documentId })
 
-    /**
-     * Inverse of [markAbandoned]: clears `abandonedAt`. `percent` and
-     * `finishedAt` are left untouched. As above, bumps `updatedAt` AND
-     * `localUpdatedAt` to `now` so the LWW push gets through.
-     */
-    @Query(
-        """
-        UPDATE progress
-        SET abandonedAt    = NULL,
-            updatedAt      = :now,
-            localUpdatedAt = :now
-        WHERE documentId = :documentId
-        """
-    )
-    suspend fun unmarkAbandoned(documentId: Long, now: Long)
+    @Transaction
+    suspend fun importGuest(scope: String, documentIds: List<Long>) {
+        require(scope.isNotEmpty())
+        for (row in ownedBy("").filter { it.documentId in documentIds }) {
+            val existing = findByDocument(row.documentId, scope)
+            if (existing == null || row.updatedAt > existing.updatedAt) {
+                upsert(row.copy(id = existing?.id ?: 0L, ownerScope = scope, syncedAt = 0L))
+            }
+        }
+    }
+
+    @Transaction
+    suspend fun transferOwnership(previousScopes: List<String>, scope: String) {
+        require(scope.isNotEmpty())
+        for (previous in previousScopes.filter { it != scope }) {
+            for (row in ownedBy(previous)) {
+                val existing = findByDocument(row.documentId, scope)
+                if (existing == null || row.updatedAt > existing.updatedAt) {
+                    upsert(row.copy(id = existing?.id ?: 0L, ownerScope = scope, syncedAt = 0L))
+                }
+            }
+        }
+    }
 }

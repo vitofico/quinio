@@ -13,16 +13,19 @@ missing one.
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
+import json
 import logging
 import time
+from datetime import datetime
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import and_, delete, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from quinio_server.api.no_store import NoStoreRoute
@@ -30,7 +33,7 @@ from quinio_server.config import Settings, get_settings
 from quinio_server.core import books
 from quinio_server.core.auth import current_auth_user, current_user_id
 from quinio_server.core.auth_backend import AuthUser
-from quinio_server.db.models import HostedBook
+from quinio_server.db.models import HostedBook, LibraryItem
 from quinio_server.db.session import get_session
 
 logger = logging.getLogger(__name__)
@@ -269,13 +272,58 @@ def _write(fh, chunks: list[bytes]) -> None:
 
 
 @router.get("/books")
-async def list_books(owner: Owner, session: Session) -> dict:
-    rows = await session.scalars(
-        select(HostedBook)
-        .where(HostedBook.user_id == owner)
-        .order_by(HostedBook.created_at.desc(), HostedBook.id)
-    )
-    return {"books": [_view(book) for book in rows]}
+async def list_books(
+    owner: Owner,
+    session: Session,
+    limit: Annotated[int | None, Query(ge=1, le=500)] = None,
+    cursor: str | None = None,
+) -> dict:
+    query = select(HostedBook).where(HostedBook.user_id == owner)
+    if cursor:
+        if limit is None:
+            raise HTTPException(422, "cursor_requires_limit")
+        try:
+            raw = json.loads(base64.urlsafe_b64decode(cursor))
+            at, key = datetime.fromisoformat(raw[0]), UUID(raw[1])
+            if at.tzinfo is None:
+                raise ValueError("timezone required")
+        except (ValueError, TypeError, IndexError, KeyError):
+            raise HTTPException(422, "invalid_cursor") from None
+        query = query.where(
+            or_(HostedBook.created_at < at, and_(HostedBook.created_at == at, HostedBook.id > key))
+        )
+    query = query.order_by(HostedBook.created_at.desc(), HostedBook.id)
+    if limit is not None:
+        query = query.limit(limit + 1)
+    rows = list(await session.scalars(query))
+    visible = rows[:limit]
+    titles = {}
+    if limit is not None and visible:
+        titles = dict(
+            (
+                await session.execute(
+                    select(LibraryItem.content_hash, LibraryItem.title).where(
+                        LibraryItem.user_id == owner,
+                        LibraryItem.deleted_at.is_(None),
+                        LibraryItem.content_hash.in_([book.content_hash for book in visible]),
+                    )
+                )
+            ).all()
+        )
+    result = {
+        "books": [
+            _view(book) | ({"title": titles.get(book.content_hash)} if limit is not None else {})
+            for book in visible
+        ]
+    }
+    if limit is not None:
+        result["next_cursor"] = None
+        if len(rows) > limit:
+            last = rows[limit - 1]
+            result["next_cursor"] = base64.urlsafe_b64encode(
+                json.dumps([last.created_at.isoformat(), str(last.id)]).encode()
+            ).decode()
+    return result
 
 
 @router.get("/books/{book_id}/content")

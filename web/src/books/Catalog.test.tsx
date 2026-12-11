@@ -57,3 +57,24 @@ describe('catalog filters', () => {
       .toEqual([null, 'l.it', 'l.it', 'l.it Dante', 'Dante'])
   })
 })
+
+describe('catalog reading handoff', () => {
+  it('offers Read now after acquisition and restores its exact feed and selected book on return', async () => {
+    const url = 'https://catalog.example/opds'
+    const request = vi.fn(async (href: string) => href.endsWith('.epub')
+      ? new Response(new Uint8Array([80, 75, 3, 4])) : new Response(root(entry('Chosen'))))
+    const session = {}
+    const read = vi.fn()
+    const props = {url, request, session, onRead: read, onAcquire: async () => 'book-key'}
+    const {unmount} = render(<Catalog {...props} />)
+    fireEvent.click(await screen.findByRole('button', {name: 'Chosen'}))
+    fireEvent.click(screen.getByRole('button', {name: 'Download EPUB'}))
+    fireEvent.click(await screen.findByRole('link', {name: 'Read now'}))
+    expect(read).toHaveBeenCalledWith('book-key')
+    unmount()
+    render(<Catalog {...props} />)
+    await screen.findByRole('heading', {name: 'Chosen'})
+    expect(screen.getByRole('link', {name: 'Read now'}).getAttribute('href')).toBe('#/read/book-key')
+    expect(request).toHaveBeenCalledTimes(2)
+  })
+})

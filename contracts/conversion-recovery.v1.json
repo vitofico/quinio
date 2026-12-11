@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "sequences": [
+    {"name":"retry upload", "events":[["created",false,"upload"],["created",false,"upload"],["queued",false,"poll"],["running",false,"poll"],["ready",false,"import"],["ready",true,"acknowledge"],["acknowledged",true,"done"]]},
+    {"name":"lost acknowledgement", "events":[["review",false,"import"],["review",true,"acknowledge"],["review",true,"acknowledge"],["acknowledged",true,"done"]]},
+    {"name":"already imported then expired", "events":[["expired",true,"done"]]},
+    {"name":"expired before import", "events":[["expired",false,"gone"]]},
+    {"name":"cancel", "events":[["queued",false,"poll"],["cancelled",false,"cancelled"]]},
+    {"name":"retryable worker failure", "events":[["failed",false,"acknowledge_failure"],["created",false,"upload"],["ready",false,"import"],["acknowledged",true,"done"]]}
+  ]
+}

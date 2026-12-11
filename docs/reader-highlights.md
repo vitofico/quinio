@@ -53,9 +53,11 @@ together. The server retains the quotation and its exact location even when
 that book has not been downloaded on another device. Download the same edition
 to draw its highlights in the reader.
 
-Existing highlights and passages saved before configuring an account join the
-first Quinio account that successfully authenticates to the highlight endpoint.
-After that, their account binding is retained. Switching accounts or servers
+Passages saved before configuring an account remain on this device. In Settings,
+**Preview local reading data** shows their count and the destination account;
+passages, reading progress and past activity can be selected independently.
+Declining leaves them local, while newly saved account passages sync normally.
+Previously bound passages retain their original account binding. Switching accounts or servers
 shows that account's passages and does not transfer another account's highlights.
 Returning to the original account restores access to its saved passages.
 Passages saved while using a generic OPDS account remain bound to that catalog

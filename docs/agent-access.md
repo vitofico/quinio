@@ -195,3 +195,25 @@ Protocol framing and negotiation use the [official Python SDK](https://github.co
 See its [ASGI deployment guide](https://py.sdk.modelcontextprotocol.io/run/asgi/) for
 transport background. Quinio's existing-header authentication profile is documented
 above; it does not implement the [MCP OAuth authorization flow](https://modelcontextprotocol.io/specification/latest/basic/authorization).
+
+## Choose shared categories
+
+In the web app, open **Settings → Account → Connected assistant sharing**.
+Choose library metadata and reading progress, saved passage text, and your
+comments independently. Preview shows a small real example before you save.
+Reading locations are included only when both library and passage sharing are
+on. Categories you withhold are `null`; search matches only the shared
+categories. Book-list tools require library sharing. Turning all three off
+stops assistant reads while account sync and AI settings continue independently.
+
+These choices apply to all connected assistants using this reader's account;
+they do not create or alter credentials. Existing integrations retain their
+previous full access until the reader saves a choice. Older servers without
+these controls show an availability message. Revocation controls future reads;
+it cannot remove data an assistant already received.
+
+The reader's existing web transport can GET/PUT
+`/library/v1/assistant-access`. PUT supplies all three booleans (`library`,
+`excerpts`, `comments`). POST `/library/v1/assistant-access/preview` takes the
+same draft and returns a small example without saving it. These settings are
+private account data and travel with account export and deletion.

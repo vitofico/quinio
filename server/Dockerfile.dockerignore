@@ -1,9 +1,12 @@
 # Use the repository root as context for the Quire Server Dockerfile.
 **
 !web/
+!contracts/
+!contracts/conversion-recovery.v1.json
 !web/**
 !server/
 !server/pyproject.toml
+!server/uv.lock
 !server/quire_server/
 !server/quire_server/**
 !server/quinio_server/

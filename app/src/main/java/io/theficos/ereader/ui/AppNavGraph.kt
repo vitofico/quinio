@@ -1,8 +1,5 @@
 package io.theficos.ereader.ui
 
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.map
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
@@ -23,9 +20,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -41,8 +38,10 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import io.theficos.ereader.auth.AccountCredentials
 import io.theficos.ereader.di.AppContainer
 import io.theficos.ereader.di.detailsOwner
+import io.theficos.ereader.di.quireServerUrlOrNull
 import io.theficos.ereader.notify.OpenRequest
 import io.theficos.ereader.ui.bookdetail.BookDetailScreen
 import io.theficos.ereader.ui.bookdetail.BookDetailSheet
@@ -61,12 +60,11 @@ import io.theficos.ereader.ui.library.LibraryScreen
 import io.theficos.ereader.ui.library.LibraryViewModel
 import io.theficos.ereader.ui.main.MainScaffold
 import io.theficos.ereader.ui.main.Tab
-import io.theficos.ereader.ui.onboarding.CloudComingSoonScreen
-import io.theficos.ereader.auth.AccountCredentials
-import io.theficos.ereader.ui.onboarding.ConnectServerScreen
-import io.theficos.ereader.ui.onboarding.QuireSignInScreen
 import io.theficos.ereader.ui.onboarding.CatalogCheck
+import io.theficos.ereader.ui.onboarding.CloudComingSoonScreen
+import io.theficos.ereader.ui.onboarding.ConnectServerScreen
 import io.theficos.ereader.ui.onboarding.ConnectServerViewModel
+import io.theficos.ereader.ui.onboarding.QuireSignInScreen
 import io.theficos.ereader.ui.onboarding.WelcomeScreen
 import io.theficos.ereader.ui.onboarding.pickStartDestination
 import io.theficos.ereader.ui.reader.HighlightsDiscussionViewModel
@@ -76,9 +74,9 @@ import io.theficos.ereader.ui.scan.ScanResultScreen
 import io.theficos.ereader.ui.scan.ScanResultViewModel
 import io.theficos.ereader.ui.scan.ScanScreen
 import io.theficos.ereader.ui.scan.ScanViewModel
-import io.theficos.ereader.ui.settings.LicensesScreen
 import io.theficos.ereader.ui.settings.CatalogUploadQuestion
 import io.theficos.ereader.ui.settings.CatalogsViewModel
+import io.theficos.ereader.ui.settings.LicensesScreen
 import io.theficos.ereader.ui.settings.SettingsScreen
 import io.theficos.ereader.ui.settings.SettingsViewModel
 import io.theficos.ereader.ui.settings.WHATS_NEW_LATEST_ENTRY_ID
@@ -87,6 +85,9 @@ import io.theficos.ereader.ui.stats.ReadingStatsScreen
 import io.theficos.ereader.ui.stats.ReadingStatsViewModel
 import io.theficos.ereader.ui.theme.AppTheme
 import io.theficos.quire.R
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 // The contextual label belongs to the first edition of What's new.
@@ -100,6 +101,36 @@ fun AppNavGraph(
     /** Notification taps: a book to open at its place, or a catalog to browse. */
     openRequests: Flow<OpenRequest> = emptyFlow(),
 ) {
+    val recoveryScope = rememberCoroutineScope()
+    var missingDownload by remember { mutableStateOf<Long?>(null) }
+    var restoringDownload by remember { mutableStateOf(false) }
+    var restoreDownloadFailed by remember { mutableStateOf(false) }
+    val openLibraryBook: (Long) -> Unit = { id ->
+        recoveryScope.launch {
+            val document = container.documentRepository.findById(id)
+            if (document != null && kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { java.io.File(document.localPath).isFile }) nav.navigate("reader/$id")
+            else { missingDownload = id; restoreDownloadFailed = false }
+        }
+    }
+    missingDownload?.let { id ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { if (!restoringDownload) missingDownload = null },
+            title = { Text(stringResource(R.string.storage_restore_title)) },
+            text = { Text(stringResource(if (restoreDownloadFailed) R.string.storage_restore_failed else R.string.storage_restore_hint)) },
+            confirmButton = {
+                TextButton(enabled = !restoringDownload, onClick = {
+                    restoringDownload = true
+                    recoveryScope.launch {
+                        val restored = runCatching { container.restoreDownload(id) }.getOrDefault(false)
+                        restoringDownload = false
+                        if (restored) { missingDownload = null; nav.navigate("reader/$id") }
+                        else restoreDownloadFailed = true
+                    }
+                }) { Text(stringResource(if (restoringDownload) R.string.storage_restoring else if (restoreDownloadFailed) R.string.common_try_again else R.string.storage_restore_title)) }
+            },
+            dismissButton = { TextButton(enabled = !restoringDownload, onClick = { missingDownload = null }) { Text(stringResource(R.string.common_cancel)) } },
+        )
+    }
     // First-launch gating (A-2), picked once on cold launch. Recomputing it would hand the
     // NavHost a new graph when signing in after onboarding, which empties the back stack.
     val startDestination = remember {
@@ -247,6 +278,8 @@ fun AppNavGraph(
                             booksDir = container.booksDir,
                             libraryPreferencesStore = container.libraryPreferencesStore,
                             credentialStore = container.credentialStore,
+                            sharedStates = container.librarySyncStates,
+                            readd = { container.readdToSharedLibrary(it) },
                             restoreInProgress = { onProgress -> container.runRestoreInProgress(onProgress) },
                             shownDetails = container.bookDetailsRepository.shown,
                         )
@@ -285,7 +318,6 @@ fun AppNavGraph(
                             readerStore = container.readerPreferencesStore,
                             appThemeStore = container.appThemePreferencesStore,
                             syncStateDao = container.syncStateDao,
-                            documentRepo = container.documentRepository,
                             booksDir = container.booksDir,
                             aiRepository = container.aiRepository,
                             insightSyncRepository = container.insightSyncRepository,
@@ -294,21 +326,29 @@ fun AppNavGraph(
                             libraryPreferencesStore = container.libraryPreferencesStore,
                             hasStoredDetails = container.bookDetailsRepository.hasStored,
                             readingStats = container.readingStats,
+                            storageBudget = container.downloadStorage,
+                            restoreDownload = container::restoreDownload,
+                            loadGuestPreview = container::guestImportPreview,
+                            importGuestData = container::importGuestData,
                         )
                     }
                 },
             )
+            val hostedAccount by container.credentialStore.accountFlow.collectAsState()
             MainScaffold(requestedTab = pendingTab, onTabRequestHandled = { pendingTab = null }) { tab, padding ->
                 when (tab) {
                     Tab.LIBRARY -> LibraryScreen(
                         viewModel = libVm,
-                        onOpenBook = { id -> nav.navigate("reader/$id") },
+                        onOpenBook = openLibraryBook,
                         onShowDetails = { id -> nav.navigate("book/$id") },
                         onShowReadingStats = { nav.navigate("library/reading-stats") },
+                        onNotebook = { nav.navigate("library/notebook") },
                         onShowInsights = { nav.navigate("library/insights") },
                         sideloadImporter = container.sideloadImporter,
                         conversions = container.conversionRepository,
                         onShowConversions = { nav.navigate("library/conversions") },
+                        onHostedBooks = if (hostedAccount?.quireServerUrlOrNull() != null)
+                            ({ nav.navigate("library/hosted-books") }) else null,
                         contentPadding = padding,
                     )
                     Tab.CATALOG -> CatalogScreen(
@@ -338,15 +378,40 @@ fun AppNavGraph(
                 }
             }
         }
+        composable("library/notebook") {
+            val owner by container.highlightRepository.ownerScopes.collectAsState(initial = container.highlightRepository.ownerScope)
+            androidx.compose.runtime.key(owner) {
+                val notes by remember(owner) { container.highlightRepository.observeNotebook() }.collectAsState(emptyList())
+                val books by remember { container.documentRepository.observeLibrary() }.collectAsState(emptyList())
+                io.theficos.ereader.ui.reader.NotebookScreen(
+                    items = notes, ownerScope = owner,
+                    canOpen = { note -> books.any { it.identity.contentHash == note.identity.contentHash } },
+                    onOpen = { note ->
+                        books.firstOrNull { it.identity.contentHash == note.identity.contentHash }?.let { book ->
+                            nav.navigate("reader/${book.id}?highlight=${Uri.encode(note.id)}")
+                        }
+                    },
+                    onBack = { nav.popBackStack() },
+                )
+            }
+        }
         composable(
-            "reader/{docId}",
-            arguments = listOf(navArgument("docId") { type = NavType.LongType }),
+            "reader/{docId}?highlight={highlightId}",
+            arguments = listOf(
+                navArgument("docId") { type = NavType.LongType },
+                navArgument("highlightId") { type = NavType.StringType; nullable = true; defaultValue = null },
+            ),
         ) { backStack ->
             val docId = backStack.arguments!!.getLong("docId")
             val vm: ReaderViewModel = viewModel(
                 factory = viewModelFactory {
                     initializer {
                         ReaderViewModel(
+                            pauseClient = container.credentialStore.getAccount()?.let { account ->
+                                account.quireServerUrlOrNull()?.let { url ->
+                                    io.theficos.ereader.data.library.PauseClient(url, container.opdsHttp.quireHttpFor(account))
+                                }
+                            },
                             documentId = docId,
                             docs = container.documentRepository,
                             progress = container.progressRepository,
@@ -363,7 +428,7 @@ fun AppNavGraph(
                                 } ?: io.theficos.ereader.di.DEVICE_MEMORY_KEY
                             },
                             highlightRepository = container.highlightRepository,
-                            stats = container.readingStats,
+                            stats = container.readingStats.forOwner(container.credentialStore.getAccount()?.detailsOwner()),
                         )
                     }
                 },
@@ -401,7 +466,7 @@ fun AppNavGraph(
             )
             val highlightsOpened by container.whatsNewPreferencesStore.highlightsOpened.collectAsState()
             ReaderScreen(
-                viewModel = vm,
+                initialHighlightId = backStack.arguments?.getString("highlightId"),                viewModel = vm,
                 appTheme = appTheme,
                 onClose = { nav.popBackStack() },
                 highlightsAreNew = WHATS_NEW_LATEST_ENTRY_ID == HIGHLIGHTS_DISCOVERY_ENTRY_ID && !highlightsOpened,
@@ -546,6 +611,23 @@ fun AppNavGraph(
             )
             ReadingStatsScreen(viewModel = vm, onBack = { nav.popBackStack() })
         }
+        composable("library/hosted-books") {
+            val account by container.credentialStore.accountFlow.collectAsState()
+            val repository = remember(account) { container.hostedBooksRepository() }
+            androidx.compose.runtime.key(account) {
+                val books by remember { container.documentRepository.observeLibrary() }.collectAsState(emptyList())
+                if (repository != null) {
+                    io.theficos.ereader.ui.hosted.HostedBooksScreen(
+                        repository = repository,
+                        titleFor = { hash -> books.firstOrNull { it.identity.contentHash == hash }?.title },
+                        onOpen = { id -> nav.navigate("reader/$id") },
+                        onBack = { nav.popBackStack() },
+                    )
+                } else {
+                    LaunchedEffect(Unit) { nav.popBackStack() }
+                }
+            }
+        }
         composable("library/conversions") {
             val vm: ConversionsViewModel = viewModel(
                 factory = viewModelFactory { initializer { ConversionsViewModel(container.conversionRepository) } },
@@ -553,7 +635,7 @@ fun AppNavGraph(
             ConversionsScreen(
                 viewModel = vm,
                 onBack = { nav.popBackStack() },
-                onOpenBook = { id -> nav.navigate("reader/$id") },
+                onOpenBook = openLibraryBook,
             )
         }
         composable("library/insights") {

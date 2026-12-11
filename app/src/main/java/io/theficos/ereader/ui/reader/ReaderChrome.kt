@@ -77,6 +77,9 @@ fun ReaderTopBar(
     onHighlights: () -> Unit = {},
     highlightsAreNew: Boolean = false,
     onSaveEpub: (() -> Unit)? = null,
+    onNavigate: (() -> Unit)? = null,
+    onBookmarks: (() -> Unit)? = null,
+    onReadAloud: (() -> Unit)? = null,
 ) {
     var moreExpanded by remember { mutableStateOf(false) }
     AnimatedVisibility(
@@ -127,6 +130,15 @@ fun ReaderTopBar(
                         Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.common_more))
                     }
                     DropdownMenu(expanded = moreExpanded, onDismissRequest = { moreExpanded = false }) {
+                        onReadAloud?.let { open ->
+                            DropdownMenuItem(text = { Text(stringResource(R.string.reader_read_aloud)) }, onClick = { moreExpanded = false; open() })
+                        }
+                        onBookmarks?.let { open ->
+                            DropdownMenuItem(text = { Text(stringResource(R.string.reader_places)) }, onClick = { moreExpanded = false; open() })
+                        }
+                        onNavigate?.let { navigate ->
+                            DropdownMenuItem(text = { Text(stringResource(R.string.reader_navigate)) }, onClick = { moreExpanded = false; navigate() })
+                        }
                         if (onReadingPause != null) {
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.reader_pause_title)) },

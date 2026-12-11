@@ -398,7 +398,7 @@ private fun WhenYouReadCard(stats: ReadingStats, locale: Locale) {
 @Composable
 private fun wpmText(wpm: Double): String {
     val rounded = wpm.roundToInt()
-    return pluralStringResource(R.plurals.stats_words_per_minute, rounded, rounded)
+    return stringResource(R.string.reader_text_units_per_minute, rounded)
 }
 
 @Composable
@@ -427,7 +427,7 @@ private fun SpeedCard(stats: ReadingStats, locale: Locale) {
                     barHeight = 96.dp,
                 )
             }
-            Note(stringResource(R.string.stats_speed_note))
+            Note(stringResource(R.string.reader_pace_uncertainty))
         }
     }
 }

@@ -139,32 +139,41 @@ class AppContainerRestoreTest {
         db.openHelper.writableDatabase
         val previousSync = SyncDependencies.holder
         val previousLibrary = LibraryMirrorPushDependencies.holder
-        fun server(config: MockResponse) = MockWebServer().apply {
+        val releasePreferences = java.util.concurrent.CountDownLatch(1)
+        fun server(config: MockResponse, enabled: Boolean) = MockWebServer().apply {
             dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse = when (request.requestUrl?.encodedPath) {
                     "/ai/v1/config" -> config
-                    "/ai/v1/preferences" -> MockResponse().setBody("""{"ai_enabled":true}""")
+                    "/ai/v1/preferences" -> {
+                        if (!enabled) check(releasePreferences.await(15, java.util.concurrent.TimeUnit.SECONDS))
+                        MockResponse().setBody("""{"ai_enabled":$enabled}""")
+                    }
                     else -> MockResponse().setResponseCode(404)
                 }
             }
             start()
         }
-        val first = server(MockResponse().setBody("""{"configured":true,"details_supported":true}"""))
-        val second = server(MockResponse().setResponseCode(503))
+        val first = server(MockResponse().setBody("""{"configured":true,"details_supported":true}"""), enabled = true)
+        val second = server(MockResponse().setResponseCode(503), enabled = false)
         // Signed in before the app starts.
         CalibreCredentialStore(context).apply { clear() }.saveBearerAccount(first.url("/").toString().trimEnd('/'), "a@b.c", "tok")
         val container = AppContainer(context, db)
         try {
             withTimeout(10_000) { container.aiRepository.config.first { it?.detailsSupported == true } }
 
+            withTimeout(10_000) { container.aiRepository.preferences.first { it?.aiEnabled == true } }
             // Another account whose server can't answer: the first account's config no longer applies.
             container.credentialStore.saveBearerAccount(second.url("/").toString().trimEnd('/'), "d@e.f", "tok2")
             withTimeout(10_000) { container.aiRepository.config.first { it == null } }
             val asked = generateSequence { second.takeRequest(10, java.util.concurrent.TimeUnit.SECONDS) }
                 .map { it.requestUrl?.encodedPath }
             assertThat(asked.take(10).any { it == "/ai/v1/config" }).isTrue()
-            assertThat(container.aiRepository.preferences.value).isNull()
+            withTimeout(10_000) { container.aiRepository.preferences.first { it == null } }
+            releasePreferences.countDown()
+            withTimeout(10_000) { container.aiRepository.preferences.first { it?.aiEnabled == false } }
+            assertThat(container.aiRepository.config.value).isNull()
         } finally {
+            releasePreferences.countDown()
             container.libraryUploaderScope.coroutineContext[Job]?.cancelAndJoin()
             container.credentialStore.clear()
             SyncDependencies.holder = previousSync
@@ -174,4 +183,49 @@ class AppContainerRestoreTest {
             runCatching { second.shutdown() }
         }
     }
+    @Test fun `restoring evicted bytes preserves document identity and all reading data`() = runBlocking {
+        FakeAndroidKeyStore.setup()
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val db = Room.inMemoryDatabaseBuilder(context, EReaderDatabase::class.java).allowMainThreadQueries().build()
+        db.openHelper.writableDatabase
+        val previousSync = SyncDependencies.holder
+        val previousLibrary = LibraryMirrorPushDependencies.holder
+        val container = AppContainer(context, db)
+        val server = MockWebServer()
+        try {
+            val original = writeTestEpub(File(container.booksDir, "evicted.epub"), "urn:uuid:evicted", "Retained book")
+            val bytes = original.readBytes()
+            val identity = extractIdentity(original)
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse =
+                    if (request.requestUrl?.encodedPath == "/saved.epub") MockResponse().setBody(Buffer().write(bytes))
+                    else MockResponse().setResponseCode(404)
+            }
+            server.start()
+            val origin = server.url("/").toString().trimEnd('/')
+            container.credentialStore.saveBasicAccount(origin, "reader", "fixture", origin)
+            val owner = container.credentialStore.getAccount().highlightScope()
+            val id = container.documentRepository.insert(identity, "Retained book", null, "$origin/saved.epub", original.path, null, 0)
+            db.progressDao().upsert(io.theficos.ereader.data.local.db.ProgressEntity(documentId = id, ownerScope = owner,
+                locator = "retained-position", percent = .5, updatedAt = 20, localUpdatedAt = 20, syncedAt = 20))
+            db.memoryBookmarkDao().save(io.theficos.ereader.data.local.db.MemoryBookmark(requireNotNull(identity.contentHash),
+                "reader", "retained-pause", "Note", "Passage", 20))
+            check(original.delete())
+            assertThat(container.restoreDownload(id)).isTrue()
+            val restored = requireNotNull(container.documentRepository.findById(id))
+            assertThat(File(restored.localPath).readBytes()).isEqualTo(bytes)
+            assertThat(restored.identity).isEqualTo(identity)
+            assertThat(db.progressDao().findByDocument(id, owner)?.locator).isEqualTo("retained-position")
+            assertThat(db.memoryBookmarkDao().observe(requireNotNull(identity.contentHash), "reader").first()?.note).isEqualTo("Note")
+        } finally {
+            container.appScope.coroutineContext[Job]?.cancelAndJoin()
+            container.libraryUploaderScope.coroutineContext[Job]?.cancelAndJoin()
+            container.credentialStore.clear()
+            SyncDependencies.holder = previousSync
+            LibraryMirrorPushDependencies.holder = previousLibrary
+            server.shutdown()
+            db.close()
+        }
+    }
+
 }

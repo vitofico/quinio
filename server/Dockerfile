@@ -4,6 +4,7 @@ RUN npm install --global pnpm@9.15.9
 COPY web/package.json web/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY web/ ./
+COPY contracts/conversion-recovery.v1.json /app/contracts/conversion-recovery.v1.json
 COPY core/identity/src/test/resources/identity/ /app/core/identity/src/test/resources/identity/
 COPY reader/src/main/assets/ /app/reader/src/main/assets/
 COPY branding/ /app/branding/
@@ -42,13 +43,14 @@ ENV PATH="/usr/local/pg16/bin:${PATH}"
 
 # uv installs into a project venv (avoids PEP 668 on python:3.12-slim, which
 # marks the system Python as externally-managed).
-RUN pip install --no-cache-dir uv && uv venv "$VIRTUAL_ENV"
+RUN pip install --no-cache-dir uv==0.13.13
 
-# Source needs to be present so setuptools can discover the package.
-COPY server/pyproject.toml ./
+COPY server/pyproject.toml server/uv.lock ./
+RUN UV_PROJECT_ENVIRONMENT="$VIRTUAL_ENV" uv sync --locked --no-dev --no-install-project
+# The server is a source project. CLI scripts and the ASGI entrypoint use the same tree.
+ENV PYTHONPATH=/app
 COPY server/quinio_server ./quinio_server
 COPY server/quire_server ./quire_server
-RUN uv pip install "."
 
 COPY server/migrations ./migrations
 COPY server/scripts ./scripts

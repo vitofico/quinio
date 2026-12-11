@@ -1,3 +1,4 @@
+import { readingSyncFixture } from './readingSyncFixture'
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
 import { createHash } from 'node:crypto'
 import { strToU8, zipSync } from 'fflate'
@@ -21,6 +22,7 @@ const acquisition = 'https://books.example.org/opds/download/1/epub/'
 type Hosted = { id: string; content_hash: string; sha256: string; bytes: number; state: 'pending' | 'ready'; file?: Buffer }
 type Options = {
   hosting?: boolean
+  capabilitiesReady?: Promise<void>
   /** POST /books/v1/books refuses every new book with this detail. */
   refuse?: string
   /** The server's own catalog, holding the book; the account's library already lists it from there. */
@@ -31,7 +33,7 @@ type Options = {
  * One account's server, shared by every browser the test opens: its library and
  * its hosted books, answering as `server/quinio_server/api/books.py` does.
  */
-function account({ hosting = true, refuse, catalog = false }: Options = {}) {
+function account({ hosting = true, refuse, catalog = false, capabilitiesReady }: Options = {}) {
   const epub = book()
   let clock = 0, serial = 0
   const stamp = () => new Date(Date.UTC(2026, 11, 8, 10, 0, clock++)).toISOString()
@@ -72,7 +74,7 @@ function account({ hosting = true, refuse, catalog = false }: Options = {}) {
         : route.fulfill({ status: 404, headers: cors })
     })
     await context.route('**/convert/v1/**', (route) => route.fulfill({ status: 404, json: { detail: 'Not Found' } }))
-    await context.route('**/sync/v1/**', (route) => route.fulfill({ json: { items: [], next_cursor: '0', has_more: false } }))
+    await context.route('**/sync/v1/**', readingSyncFixture())
     await context.route('**/library/v1/**', (route) => {
       const request = route.request()
       const path = new URL(request.url()).pathname
@@ -96,9 +98,12 @@ function account({ hosting = true, refuse, catalog = false }: Options = {}) {
       if (method !== 'GET') expect(request.headers()['x-csrf-token']).toBe('test')
       if (!hosting) return route.fulfill({ status: 404, json: { detail: 'Not Found' } })
       const used = [...hosted.values()].reduce((sum, b) => sum + b.bytes, 0)
-      if (path === '/books/v1/capabilities') return route.fulfill({ json: {
-        max_file_bytes: 104_857_600, allowance_bytes: 1_000_000_000, used_bytes: used,
-      } })
+      if (path === '/books/v1/capabilities') {
+        await capabilitiesReady
+        return route.fulfill({ json: {
+          max_file_bytes: 104_857_600, allowance_bytes: 1_000_000_000, used_bytes: used,
+        } })
+      }
       if (path === '/books/v1/books' && method === 'POST') {
         const body = request.postDataJSON()
         const existing = [...hosted.values()].find((b) => b.content_hash === body.content_hash)
@@ -214,6 +219,13 @@ test('a server without hosted books shows none of its controls', async ({ contex
   await expect(page.getByRole('button', { name: 'Keep on the server' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Remove from the server' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Remove download' }).click()
+  const removal = page.getByRole('dialog')
+  await expect(removal).toContainText('Quinio has no known way to download it again')
+  await removal.getByRole('button', { name: 'Keep download', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Read', exact: true })).toBeVisible()
+  await more(page)
+  await page.getByRole('button', { name: 'Remove download' }).click()
+  await removal.getByRole('button', { name: 'Remove download', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Open your copy' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Download from your library' })).toHaveCount(0)
   await page.getByRole('link', { name: 'Settings', exact: true }).click()
@@ -272,9 +284,19 @@ test('a refused automatic upload says why and leaves the book to read', async ({
 })
 
 test('removing a kept book from the library removes the server copy too', async ({ context, page }) => {
-  const server = account()
+  let release!: () => void
+  const capabilitiesReady = new Promise<void>(resolve => { release = resolve })
+  const server = account({capabilitiesReady})
   await server.serve(context)
-  await keepNewBooks(page)
+  try {
+    await keepNewBooks(page)
+  } finally {
+    release()
+  }
+  await page.goto('/quire/#/settings/storage')
+  await page.reload()
+  await expect(page.getByRole('switch', { name: 'Keep new books on the server' })).toBeChecked()
+  await page.getByRole('link', { name: 'Library', exact: true }).click()
   await importBook(page, server.epub)
   await expect.poll(server.states).toEqual(['ready'])
   await more(page)

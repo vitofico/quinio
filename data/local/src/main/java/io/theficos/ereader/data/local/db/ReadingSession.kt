@@ -59,14 +59,26 @@ interface ReadingSessionDao {
     @Insert
     suspend fun insert(session: ReadingSessionEntity)
 
+    @Query("SELECT * FROM reading_sessions WHERE bookKey = :bookKey AND startedAt = :startedAt AND owner IS :owner LIMIT 1")
+    suspend fun findSession(bookKey: String, startedAt: Long, owner: String?): ReadingSessionEntity?
+
     @Query("SELECT * FROM reading_sessions ORDER BY startedAt")
     fun observeAll(): Flow<List<ReadingSessionEntity>>
 
     @Query("SELECT * FROM reading_sessions WHERE owner = :owner")
     suspend fun forOwner(owner: String): List<ReadingSessionEntity>
 
+    @Query("SELECT * FROM reading_sessions WHERE owner IS NULL")
+    suspend fun unownedHistory(): List<ReadingSessionEntity>
+
+    @Query("UPDATE reading_sessions SET owner = :owner WHERE owner IS NULL AND id IN (:ids)")
+    suspend fun importHistory(ids: List<Long>, owner: String)
+
     @Query("UPDATE reading_sessions SET owner = :owner WHERE owner IS NULL")
     suspend fun assignUnowned(owner: String)
+
+    @Query("DELETE FROM reading_sessions WHERE owner = :owner AND id IN (:ids)")
+    suspend fun deleteOwnedSessions(owner: String, ids: List<Long>)
 
     @Query("DELETE FROM reading_sessions WHERE owner = :owner AND startedAt <= :cutoff")
     suspend fun clearSyncedHistory(owner: String, cutoff: Long)
@@ -88,7 +100,9 @@ interface ReadingSessionDao {
 
     @Query(
         "SELECT d.contentHash AS bookKey, p.percent AS percent, p.finishedAt AS finishedAt, " +
-            "p.abandonedAt AS abandonedAt FROM documents d JOIN progress p ON p.documentId = d.id",
+            "p.abandonedAt AS abandonedAt FROM documents d JOIN progress p ON p.documentId = d.id " +
+            "WHERE p.ownerScope = :scope OR (p.ownerScope = '' AND NOT EXISTS " +
+            "(SELECT 1 FROM progress own WHERE own.documentId = d.id AND own.ownerScope = :scope))",
     )
-    fun observeBookProgress(): Flow<List<BookProgressRow>>
+    fun observeBookProgress(scope: String = ""): Flow<List<BookProgressRow>>
 }

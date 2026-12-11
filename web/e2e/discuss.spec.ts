@@ -110,9 +110,13 @@ test('select passages across books, ask, follow up, see an error, then leave not
   await page.getByRole('checkbox', { name: 'Select: Fear is the mind-killer.' }).check()
   await page.getByRole('checkbox', { name: 'Select: Absence of evidence is not evidence of absence.' }).check()
   await expect(page.getByText('Selected: 2')).toBeVisible()
-  // The test server allows two: the third cannot be ticked, and the counter says why.
-  await expect(page.getByText('You can select up to 2 passages.')).toBeVisible()
-  await expect(page.getByRole('checkbox', { name: 'Select: The spice must flow.' })).toBeDisabled()
+  // Notebook selection is unlimited; only the AI request observes the server's cap.
+  const third = page.getByRole('checkbox', { name: 'Select: The spice must flow.' })
+  await expect(third).toBeEnabled()
+  await third.check()
+  await expect(page.getByText('Discussion accepts up to 2 passages.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Think it through' })).toBeDisabled()
+  await third.uncheck()
 
   const opener = page.getByRole('button', { name: 'Think it through' })
   await opener.click()
@@ -209,15 +213,17 @@ test('the conversation is a full page at phone width, with everything behind it 
   await expect(page.getByRole('button', { name: 'Think it through' })).toBeFocused()
 })
 
-test('no Select without the server feature, while details still work', async ({ page }) => {
+test('notebook selection remains available without the discussion feature, while details still work', async ({ page }) => {
   const { details } = await connect(page, { discuss: false })
   await page.locator('input[type=file]').setInputFiles(book())
-  // Improve details shows once the AI settings are in: only then is a missing Select meaningful.
+  // Details remain independent of notebook export and discussion permission.
   await expect(page.getByRole('button', { name: 'Improve details' })).toBeVisible()
   await expect.poll(() => details.length).toBeGreaterThan(0)
   await page.getByRole('link', { name: 'Highlights', exact: true }).click()
   await expect(page.locator('.quote')).toHaveCount(3)
-  await expect(page.getByRole('button', { name: 'Select', exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Select', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Think it through' })).toHaveCount(0)
+  await expect(page.getByText('Export notebook', { exact: true })).toBeVisible()
 })
 
 test('Select on a server without book details, which stay hidden', async ({ page }) => {

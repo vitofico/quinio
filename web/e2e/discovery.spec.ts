@@ -39,7 +39,7 @@ test('Discover shows browser reading activity, even with AI off', async ({ page 
   await stats.getByRole('combobox', { name: 'Activity period' }).selectOption('month')
   await expect(stats.locator('.reading-chart-bars').first().locator(':scope > span')).toHaveCount(30)
   await expect(stats.getByText('By day of the week', { exact: true })).toBeVisible()
-  await expect(stats.getByText('Reader Pause Fixture', { exact: true })).toBeVisible()
+  await expect(stats.locator('.reading-chart-values').getByText('Reader Pause Fixture', { exact: true })).toBeVisible()
   expect(await stats.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
 
   await stats.getByRole('button', { name: 'Clear statistics', exact: true }).click()
@@ -71,7 +71,7 @@ test('Discover syncs existing phone and browser sessions only after opt-in', asy
   const history = [phone]
   let cutoff = 0
   const methods: string[] = []
-  await page.route('**/library/v1/reading-activity', async route => {
+  await page.route(url => url.pathname === '/library/v1/reading-activity', async route => {
     const method = route.request().method()
     methods.push(method)
     if (method === 'PUT') {
@@ -97,27 +97,27 @@ test('Discover syncs existing phone and browser sessions only after opt-in', asy
 
   const stats = page.getByRole('region', { name: 'Reading statistics', exact: true })
   const sync = stats.getByRole('checkbox', { name: 'Sync reading activity' })
-  await expect(stats.getByText('Reader Pause Fixture', { exact: true })).toBeVisible()
+  await expect(stats.locator('.reading-chart-values').getByText('Reader Pause Fixture', { exact: true })).toBeVisible()
   await expect(sync).toBeEnabled()
   await expect(sync).not.toBeChecked()
   expect(methods).toEqual([])
 
   await sync.click()
   await expect(sync).toBeChecked()
-  await expect(stats.getByText(phone.title)).toBeVisible()
+  await expect(stats.locator('.reading-chart-values').getByText(phone.title)).toBeVisible()
   await expect.poll(() => history.length).toBe(2)
   expect(history[1].title).toBe('Reader Pause Fixture')
   await page.reload()
   await expect(sync).toBeChecked()
-  await expect(stats.getByText(phone.title)).toBeVisible()
+  await expect(stats.locator('.reading-chart-values').getByText(phone.title)).toBeVisible()
   expect(history).toHaveLength(2)
 
   await stats.getByRole('button', { name: 'Clear statistics', exact: true }).click()
   const confirmation = page.getByRole('dialog')
   await expect(confirmation.getByText(/from your Quinio account/)).toBeVisible()
   await confirmation.getByRole('button', { name: 'Clear statistics', exact: true }).click()
-  await expect(stats.getByText(phone.title)).toHaveCount(0)
-  await expect(stats.getByText('Reader Pause Fixture', { exact: true })).toHaveCount(0)
+  await expect(stats.locator('.reading-chart-values').getByText(phone.title)).toHaveCount(0)
+  await expect(stats.locator('.reading-chart-values').getByText('Reader Pause Fixture', { exact: true })).toHaveCount(0)
   expect(history).toHaveLength(0)
 })
 

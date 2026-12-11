@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hosted_books_title">Bücher auf deinem Server</string>
+    <string name="hosted_download_explanation">Speichere eine geprüfte Kopie auf diesem Gerät zum Offline-Lesen. Beim Entfernen der Gerätekopie bleibt das Buch auf dem Server.</string>
+    <string name="hosted_not_available">Dieser Server bietet keine gespeicherten Bücher an.</string>
+    <string name="hosted_load_failed">Die Serverbücher konnten nicht geladen werden. Prüfe die Verbindung und versuche es erneut.</string>
+    <string name="hosted_download_failed">Das Buch konnte nicht gespeichert werden. Prüfe die Verbindung und den freien Speicher und versuche es erneut.</string>
+    <string name="hosted_refresh">Aktualisieren</string>
+    <string name="hosted_quota">Serverspeicher: %1$d von %2$d MiB belegt</string>
+    <string name="hosted_unnamed_book">EPUB auf dem Server</string>
+    <string name="hosted_keep">Auf Gerät speichern</string>
+    <string name="hosted_downloading">Wird geladen…</string>
+    <string name="hosted_more">Weitere Bücher</string>
+    <string name="hosted_empty">Es sind noch keine EPUBs auf dem Server bereit.</string>
+</resources>

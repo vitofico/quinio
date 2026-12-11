@@ -2,9 +2,9 @@ import logging
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_serializer
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from quinio_server.core.auth import current_user_id
@@ -92,6 +92,7 @@ class ProgressPullItem(BaseModel):
 class ProgressPullResponse(BaseModel):
     items: list[ProgressPullItem]
     server_time: datetime
+    next_cursor: str | None = None
 
 
 async def _resolve_or_create_document(
@@ -221,11 +222,12 @@ async def push_progress(
     return ProgressPushResponse(results=results)
 
 
-@router.get("/progress", response_model=ProgressPullResponse)
+@router.get("/progress", response_model=ProgressPullResponse, response_model_exclude_unset=True)
 async def pull_progress(
     since: Annotated[str, Query()],
     user_id: Annotated[str, Depends(current_user_id)],
     session: Annotated[AsyncSession, Depends(get_session)],
+    cursor: Annotated[str | None, Query(pattern=r"^(start|v1:[0-9]{1,19})$")] = None,
 ) -> ProgressPullResponse:
     # Accept ISO-8601 with either +HH:MM or Z; httpx/browsers encode '+' as space in query strings
     # Preserve the existing required ISO timestamp parameter, but return a
@@ -233,14 +235,29 @@ async def pull_progress(
     # and writes may commit after a previous pull's SELECT. Clients apply LWW
     # locally, so replaying unchanged progress is safe and cannot skip updates.
     datetime.fromisoformat(since.replace(" ", "+"))
-    rows = (
-        await session.execute(
-            select(Progress, Document)
+    statement = (
+        select(Progress, Document)
+        .join(Document, Document.pk == Progress.document_pk)
+        .where(Document.user_id == user_id)
+    )
+    # Every writer serializes on the owner's transaction lock before its first
+    # mutation. A revision therefore cannot overtake an uncommitted earlier
+    # position for this account. Only advance to rows in this same SELECT.
+    previous = 0
+    if cursor and cursor != "start":
+        previous = int(cursor[3:])
+        # A restore can move the database behind a cursor persisted by a device.
+        # Compare with this account rather than the global sequence, which may
+        # already have advanced due to other readers.
+        highest = await session.scalar(
+            select(func.max(Progress.revision))
             .join(Document, Document.pk == Progress.document_pk)
             .where(Document.user_id == user_id)
-            .order_by(Progress.client_updated_at)
         )
-    ).all()
+        if previous > (highest or 0):
+            raise HTTPException(409, "progress_cursor_reset_required")
+        statement = statement.where(Progress.revision > previous)
+    rows = (await session.execute(statement.order_by(Progress.client_updated_at))).all()
     items: list[ProgressPullItem] = []
     for p, d in rows:
         # Defensive read (coordinator §3.10): the DB check constraint
@@ -272,4 +289,8 @@ async def pull_progress(
             )
         )
     server_time = datetime.now().astimezone()
-    return ProgressPullResponse(items=items, server_time=server_time)
+    response = ProgressPullResponse(items=items, server_time=server_time)
+    if cursor is not None:
+        newest = max((position.revision for position, _ in rows), default=previous)
+        response.next_cursor = f"v1:{newest}"
+    return response
