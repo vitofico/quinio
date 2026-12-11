@@ -1,6 +1,7 @@
 package io.theficos.ereader.data.opds
 
 import com.google.common.truth.Truth.assertThat
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -36,8 +37,8 @@ class Opds2ClientTest {
             server.enqueue(MockResponse().setHeader("Content-Type", "application/opds+json").setBody(feed()))
             val client = OpdsClient(OkHttpClient())
             val answer = client.fetch(server.url("/start").toString())
-            assertThat(server.takeRequest().getHeader("Accept")).contains("application/opds+json")
-            assertThat(server.takeRequest().path).isEqualTo("/shelf/")
+            assertThat(requireNotNull(server.takeRequest(1, TimeUnit.SECONDS)).getHeader("Accept")).contains("application/opds+json")
+            assertThat(requireNotNull(server.takeRequest(1, TimeUnit.SECONDS)).path).isEqualTo("/shelf/")
             val book = answer.publications.single()
             assertThat(answer.title).isEqualTo("My books")
             assertThat(book.title).isEqualTo("One Book")
@@ -56,7 +57,7 @@ class Opds2ClientTest {
             val search = client.resolveSearchUrl(answer.searchLink!!, "A & B")
             assertThat(search).isEqualTo(server.url("/shelf/search?query=A%20%26%20B").toString())
             assertThat(client.fetch(search).publications.single().title).isEqualTo("One Book")
-            assertThat(server.takeRequest().path).isEqualTo("/shelf/search?query=A%20%26%20B")
+            assertThat(requireNotNull(server.takeRequest(1, TimeUnit.SECONDS)).path).isEqualTo("/shelf/search?query=A%20%26%20B")
         }
     }
 

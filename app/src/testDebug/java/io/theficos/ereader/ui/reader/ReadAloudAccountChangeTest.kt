@@ -5,7 +5,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CompletableDeferred
@@ -42,12 +43,15 @@ class ReadAloudAccountChangeTest {
                 )
             }
         }
-        compose.waitUntil { loaded == listOf("a") }
+        compose.runOnIdle { assertThat(loaded).containsExactly("a") }
         val previousEngine = ShadowTextToSpeech.getLastTextToSpeechInstance()
-        compose.onNodeWithText("Next section").performScrollTo().performClick()
-        compose.waitUntil { started.get() }
+        compose.onNodeWithText("Next section").performScrollTo().assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        compose.runOnIdle { assertThat(started.get()).isTrue() }
         compose.runOnIdle { owner.value = "b" }
-        compose.waitUntil { loaded == listOf("a", "b") && cancelled.get() }
+        compose.runOnIdle {
+            assertThat(loaded).containsExactly("a", "b").inOrder()
+            assertThat(cancelled.get()).isTrue()
+        }
         compose.onNodeWithText("Next section").performScrollTo().assertIsEnabled()
         assertThat(Shadow.extract<ShadowTextToSpeech>(previousEngine).isShutdown).isTrue()
         assertThat(ShadowTextToSpeech.getLastTextToSpeechInstance()).isNotSameInstanceAs(previousEngine)
