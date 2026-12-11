@@ -62,7 +62,7 @@ jobs:
           docker build -f server/Dockerfile -t quinio-handoff .
           docker run -d --name quinio-handoff --network host \
             -e QUINIO_SERVER_DATABASE_URL=postgresql+asyncpg://handoff:disposable-handoff@127.0.0.1:5432/handoff \
-            -e QUINIO_SERVER_AUTH_BACKEND=native -e QUINIO_SERVER_AI_ENABLED=false \
+            -e QUINIO_SERVER_WEB_NATIVE_AUTH_ENABLED=true -e QUINIO_SERVER_AUTH_BACKEND=native -e QUINIO_SERVER_AI_ENABLED=false \
             -e QUINIO_IDENTITY_PUBLIC_URL=http://127.0.0.1:8000 \
             -e QUINIO_IDENTITY_ALLOW_INSECURE_LOOPBACK=true quinio-handoff
           curl --fail --retry 60 --retry-delay 2 --retry-all-errors http://127.0.0.1:8000/readyz

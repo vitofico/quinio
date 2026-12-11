@@ -1,4 +1,6 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useLayoutEffect } from "react";
+import { useAiOperation } from "./aiOperation";
+import { cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   catalogInsightIdentity, type AiConfig, type DiscoveryRequest, insightBundle, insightIdentity, promotePreview, rememberPreview,
@@ -110,6 +112,22 @@ describe("discovery", () => {
 });
 
 describe("AI panels", () => {
+  it("keeps the first generation started as the account changes", async () => {
+    const next = mockAccount({ enabled: true });
+    const receive = vi.fn();
+    const { rerender } = renderHook((account: DiscoveryRequest) => {
+      const { run } = useAiOperation(account, "book");
+      // Start at commit, before passive cleanup of the previous account.
+      useLayoutEffect(() => {
+        if (account === next) void run(async () => "new result", receive, {});
+      }, [account, run]);
+    }, { initialProps: mockAccount() as DiscoveryRequest });
+
+    rerender(next);
+    await waitFor(() => expect(receive).toHaveBeenCalledWith("new result"));
+    expect(receive).toHaveBeenCalledTimes(1);
+  });
+
   it("does not generate before explicit enablement and a generation action", async () => {
     const request = mockAccount();
     render(<><AiSettingsPanel request={request} /><InsightPanel request={request} identity={sample} metadata={{ title: "Sample" }} /></>);

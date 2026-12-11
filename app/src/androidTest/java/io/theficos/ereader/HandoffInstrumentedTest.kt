@@ -36,6 +36,10 @@ class HandoffInstrumentedTest {
         val args = InstrumentationRegistry.getArguments()
         val context = instrumentation.targetContext
         val container = (context.applicationContext as EReaderApp).container
+        suspend fun savedPassage() = container.highlightRepository
+            .observe(container.documentRepository.observeLibrary().first().single().identity)
+            .first().single()
+
         val phase = requireNotNull(args.getString("phase"))
         if (phase == "seed") {
             container.credentialStore.saveBearerAccount(
@@ -90,14 +94,14 @@ class HandoffInstrumentedTest {
                 container.highlightRepository.create(document, captured.toJSON().toString(), requireNotNull(captured.text.highlight), HighlightColour.YELLOW, "Android offline — café 字")
             }
             container.progressRepository.save(Progress(document.id, captured.toJSON().toString(), captured.locations.totalProgression ?: 0.0, System.currentTimeMillis()))
-            assertEquals("Android offline — café 字", container.highlightRepository.observeNotebook().first().single().comment)
+            assertEquals("Android offline — café 字", savedPassage().comment)
         } else if (phase == "offline") {
             assertFalse(container.syncOrchestrator.runOnce() is SyncResult.Success)
-            assertEquals("Android offline — café 字", container.highlightRepository.observeNotebook().first().single().comment)
+            assertEquals("Android offline — café 字", savedPassage().comment)
         } else {
             assertTrue("Actual sync must succeed", container.syncOrchestrator.runOnce() is SyncResult.Success)
             if (phase == "verify") {
-                val note = container.highlightRepository.observeNotebook().first().single()
+                val note = savedPassage()
                 assertEquals("Web return — café 字", note.comment)
                 assertEquals("This original synthetic book exists only to test selection and highlighting.", note.text)
                 assertTrue(note.locator.contains("quireDomRange"))
