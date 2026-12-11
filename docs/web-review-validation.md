@@ -28,9 +28,11 @@ QUINIO_READER_BENCHMARK=1 pnpm --dir web exec vitest run src/reader/reader.bench
 
 A local synthetic 200-chapter, five-query comparison measured repeated parse work at 640 ms and the bounded cached search at 88 ms. This is a desktop/jsdom observation, not a mobile latency guarantee. A separate 30-query normalization workload measured approximately 1,020/13,001 ms at 5,000/50,000 passages before caching and 980/6,714 ms after caching. Actual browser search remains covered by the existing performance fixture.
 
-A build measured approximately 184 KB gzip for startup JavaScript and 3.17 MB for precached files before the upstream WOFF2 font change. Every offline build now emits `bundle-metrics.json`, including per-asset sizes, fonts and images, and checks startup gzip <= 210 KB and total offline files <= 4 MB. Splitting code does not reduce the full precache. Re-run the build to inspect current metrics after upstream changes.
+The production build emits `bundle-metrics.json` with sizes for each asset, including fonts and images. The release candidate measured 204,976 bytes of gzipped startup JavaScript and 2,255,463 bytes of precached files. The limits are 210,000 and 4,000,000 bytes respectively.
 
-The 32 MiB browser EPUB fixture now samples aggregate browser-process RSS during import/open and after reader close, in addition to its existing first-chapter and heap budgets. This is measurement instrumentation, not evidence that selective decompression is needed. No speculative decompression rewrite was made. Constrained-device process-memory qualification remains required before changing extraction; archive size/path/expanded-size limits remain intact.
+The shelf keeps all results mounted up to 1,500 matches. Above that, pages of 250 bound the number of cover listeners and DOM nodes. Search, sorting and bulk actions still use the full set. The 10,000-book Chromium test exercises keyboard paging, return focus, search and the option to show every book.
+
+The illustrated EPUB test uses an on-disk 32 MiB fixture. Playwright buffer uploads inflated the initial aggregate browser RSS by hundreds of MiB in local trials. The test samples process RSS separately during import and reading, decodes the final chapter offline and measures memory again after closing. RSS includes browser caches and shared pages. Use it to compare like-for-like runs. The first-chapter and heap budgets remain enforced. Hardware with constrained memory still needs separate validation.
 
 ## Real Android/browser handoff
 

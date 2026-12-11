@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { writeFile } from 'node:fs/promises'
 import { promisify } from 'node:util'
 import { expect, test, type Page } from '@playwright/test'
 import { crc32, deflateSync } from 'node:zlib'
@@ -187,11 +188,15 @@ function largeEpub() {
   return Buffer.from(zipSync(parts, { level: 0 }))
 }
 
-test('opens the first illustrated chapter of a 32 MiB EPUB within time and heap budgets', async ({ context, page, browserName }) => {
+test('opens the first illustrated chapter of a 32 MiB EPUB within time and heap budgets', async ({ context, page, browserName }, testInfo) => {
   test.skip(browserName !== 'chromium' || process.platform === 'win32', 'The reference memory check uses Chromium DevTools and POSIX process RSS.')
   const epub = largeEpub()
   expect(epub.byteLength).toBeGreaterThan(32 * 1024 * 1024)
   await page.goto('/quire/')
+  // Buffer uploads via the automation protocol add hundreds of MiB to
+  // Chromium RSS. Use the same on-disk input as a real file picker.
+  const path = testInfo.outputPath('large-benchmark.epub')
+  await writeFile(path, epub)
   const browserSession = await context.browser()!.newBrowserCDPSession()
   const run = promisify(execFile)
   const processRss = async () => {
@@ -205,34 +210,46 @@ test('opens the first illustrated chapter of a 32 MiB EPUB within time and heap 
   let rssError: unknown
   const monitor = setInterval(() => rssSamples.push(processRss().catch(error => { rssError ??= error; return initialRss })), 100)
   try {
-  await page.locator('input[type=file]').setInputFiles({ name: 'large-benchmark.epub', mimeType: 'application/epub+zip', buffer: epub })
-  await expect(page.getByRole('heading', { name: 'Large benchmark edition' })).toBeVisible()
-  const session = await context.newCDPSession(page)
-  const used = async () => {
-    await session.send('HeapProfiler.collectGarbage')
-    const heap = await session.send('Runtime.getHeapUsage') as { usedSize: number; backingStorageSize: number }
-    return heap.usedSize + heap.backingStorageSize
-  }
-  const baseline = await used()
-  const start = await page.evaluate(() => performance.now())
-  await page.getByRole('button', { name: 'Read', exact: true }).click()
-  const chapter = page.frameLocator('.qr-frame')
-  await expect(chapter.getByRole('heading', { name: 'Bench chapter 1' })).toBeVisible()
-  await chapter.getByRole('img', { name: 'Scanned test page' }).evaluate(image => (image as HTMLImageElement).decode())
-  const firstChapterMs = await page.evaluate(value => performance.now() - value, start)
-  const epubHeapDeltaMiB = (await used() - baseline) / (1024 * 1024)
-  clearInterval(monitor)
-  const peakRss = Math.max(initialRss, await processRss(), ...await Promise.all(rssSamples))
-  if (rssError) throw rssError
-  await page.getByRole('button', {name: 'Close book', exact: true}).click()
-  await used()
-  const retainedRss = await processRss()
-  console.log('Quinio EPUB benchmark', JSON.stringify({ epubMiB: epub.length / (1024 * 1024), firstChapterMs, epubHeapDeltaMiB,
-    peakBrowserProcessRssDeltaMiB: (peakRss - initialRss) / 1048576,
-    afterCloseBrowserProcessRssDeltaMiB: (retainedRss - initialRss) / 1048576,
-    rssSamples: rssSamples.length,
-  }))
-  expect(firstChapterMs).toBeLessThan(budgets.firstChapterMs)
-  expect(epubHeapDeltaMiB).toBeLessThan(budgets.epubHeapDeltaMiB)
+    await page.locator('input[type=file]').setInputFiles(path)
+    await expect(page.getByRole('heading', { name: 'Large benchmark edition' })).toBeVisible()
+    const session = await context.newCDPSession(page)
+    const used = async () => {
+      await session.send('HeapProfiler.collectGarbage')
+      const heap = await session.send('Runtime.getHeapUsage') as { usedSize: number; backingStorageSize: number }
+      return heap.usedSize + heap.backingStorageSize
+    }
+    const baseline = await used()
+    const beforeRead = await processRss()
+    const readIndex = rssSamples.length
+    const start = await page.evaluate(() => performance.now())
+    await page.getByRole('button', { name: 'Read', exact: true }).click()
+    const chapter = page.frameLocator('.qr-frame')
+    await expect(chapter.getByRole('heading', { name: 'Bench chapter 1' })).toBeVisible()
+    await chapter.getByRole('img', { name: 'Scanned test page' }).evaluate(image => (image as HTMLImageElement).decode())
+    const firstChapterMs = await page.evaluate(value => performance.now() - value, start)
+    const epubHeapDeltaMiB = (await used() - baseline) / (1024 * 1024)
+    await context.setOffline(true)
+    await page.getByRole('button', {name: 'Contents', exact: true}).click()
+    await page.getByRole('button', {name: 'Chapter 32', exact: true}).click()
+    await expect(chapter.getByRole('heading', {name: 'Bench chapter 32'})).toBeVisible()
+    await chapter.getByRole('img', {name: 'Scanned test page'}).evaluate(image => (image as HTMLImageElement).decode())
+    clearInterval(monitor)
+    const samples = await Promise.all(rssSamples)
+    const importPeak = Math.max(initialRss, beforeRead, ...samples.slice(0, readIndex))
+    const readerPeak = Math.max(beforeRead, await processRss(), ...samples.slice(readIndex))
+    const peakRss = Math.max(importPeak, readerPeak)
+    if (rssError) throw rssError
+    await page.getByRole('button', {name: 'Close book', exact: true}).click()
+    await used()
+    const retainedRss = await processRss()
+    console.log('Quinio EPUB benchmark', JSON.stringify({ epubMiB: epub.length / (1024 * 1024), firstChapterMs, epubHeapDeltaMiB,
+      importPeakDeltaMiB: (importPeak - initialRss) / 1048576,
+      readerPeakDeltaMiB: (readerPeak - beforeRead) / 1048576,
+      peakBrowserProcessRssDeltaMiB: (peakRss - initialRss) / 1048576,
+      afterCloseBrowserProcessRssDeltaMiB: (retainedRss - initialRss) / 1048576,
+      rssSamples: rssSamples.length,
+    }))
+    expect(firstChapterMs).toBeLessThan(budgets.firstChapterMs)
+    expect(epubHeapDeltaMiB).toBeLessThan(budgets.epubHeapDeltaMiB)
   } finally { clearInterval(monitor); await Promise.allSettled(rssSamples); await browserSession.detach() }
 })
