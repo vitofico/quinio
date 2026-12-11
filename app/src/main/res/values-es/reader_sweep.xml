@@ -49,4 +49,10 @@
     <string name="reader_speech_next_section">Sección siguiente</string>
     <string name="reader_speech_navigation_failed">No se pudo confirmar esta sección o una posición única de la frase. Se conserva tu posición de lectura anterior.</string>
     <string name="reader_pause_note_limit">Usa como máximo 4.000 caracteres. Se conserva tu borrador para que puedas acortarlo.</string>
+    <string name="reader_speech_current_sentence">Frase actual</string>
+    <string name="reader_speech_speaking">Leyendo esta frase</string>
+    <string name="reader_speech_sentence_paused">Frase en pausa</string>
+    <string name="reader_speech_interrupted">Reproducción en pausa tras una interrupción. Pulsa Reproducir para reanudar esta frase.</string>
+    <string name="reader_speech_offline_voice">Elegir una voz sin conexión instalada</string>
+    <string name="reader_speech_voice_choice">%1$s · Voz %2$d</string>
 </resources>

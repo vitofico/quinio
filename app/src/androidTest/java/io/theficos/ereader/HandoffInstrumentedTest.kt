@@ -1,10 +1,6 @@
 package io.theficos.ereader
 
 import android.net.Uri
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onFirst
-import androidx.compose.ui.test.performClick
 import androidx.fragment.app.Fragment
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -13,14 +9,16 @@ import io.theficos.ereader.core.model.HighlightColour
 import io.theficos.ereader.core.model.Progress
 import io.theficos.ereader.data.sync.SyncResult
 import io.theficos.ereader.reader.evaluateReaderJavascript
+import io.theficos.ereader.notify.Notifier
 import java.io.File
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.junit.Assert.*
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
@@ -29,7 +27,13 @@ import org.readium.r2.shared.publication.Locator
 /** Test-only driver; uses the installed app's Room repositories, Readium and network transport. */
 @RunWith(AndroidJUnit4::class)
 class HandoffInstrumentedTest {
-    @get:Rule val compose = createEmptyComposeRule()
+
+    private suspend fun awaitReader(stage: String, ready: suspend () -> Boolean) {
+        check(withTimeoutOrNull(45_000) {
+            while (!ready()) delay(100)
+            true
+        } == true) { "Reader did not reach $stage" }
+    }
 
     @Test fun handoff() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -57,38 +61,36 @@ class HandoffInstrumentedTest {
             val document = container.documentRepository.observeLibrary().first().single()
             var navigator: EpubNavigatorFragment? = null
             lateinit var captured: Locator
-            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-                compose.waitUntil(30_000) {
-                    runCatching { compose.onAllNodesWithText(document.title).onFirst().performClick(); true }.getOrDefault(false)
-                }
-                compose.waitUntil(30_000) {
+            val intent = Notifier.openIntent(context, "reminder") {
+                putExtra("io.theficos.quire.extra.BOOK_ID", document.id)
+            }
+            ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+                awaitReader("Readium navigator") {
                     scenario.onActivity { activity -> navigator = findNavigator(activity.supportFragmentManager.fragments) }
                     navigator != null
                 }
                 val script = context.assets.open("quire-structural-anchors.js").bufferedReader().use { it.readText() }
-                compose.waitUntil(30_000) {
-                    runBlocking {
-                        withContext(Dispatchers.Main) {
-                            val view = navigator ?: return@withContext false
-                            val href = view.currentLocator.value.href.toString()
-                            val operation = """(function() {
-                              $script
-                              const element = document.getElementById('intro');
-                              if (!element) return null;
-                              const range = document.createRange(); range.selectNodeContents(element);
-                              const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
-                              return window.quireStructuralAnchors.capture(${JSONObject.quote(href)});
-                            })()"""
-                            val raw = evaluateReaderJavascript(view, operation, href)?.value ?: return@withContext false
-                            val snapshot = runCatching { JSONObject(raw) }.getOrNull() ?: return@withContext false
-                            val anchor = snapshot.optJSONObject("anchor") ?: return@withContext false
-                            val text = snapshot.optJSONObject("text")?.let(Locator.Text::fromJSON) ?: return@withContext false
-                            val page = view.currentLocator.value
-                            captured = page.copy(text = text, locations = page.locations.copy(
-                                otherLocations = page.locations.otherLocations + ("quireDomRange" to anchor.toString()),
-                            ))
-                            true
-                        }
+                awaitReader("chapter selection") {
+                    withContext(Dispatchers.Main) {
+                        val view = navigator ?: return@withContext false
+                        val href = view.currentLocator.value.href.toString()
+                        val operation = """(function() {
+                          $script
+                          const element = document.getElementById('intro');
+                          if (!element) return null;
+                          const range = document.createRange(); range.selectNodeContents(element);
+                          const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
+                          return window.quireStructuralAnchors.capture(${JSONObject.quote(href)});
+                        })()"""
+                        val raw = evaluateReaderJavascript(view, operation, href)?.value ?: return@withContext false
+                        val snapshot = runCatching { JSONObject(raw) }.getOrNull() ?: return@withContext false
+                        val anchor = snapshot.optJSONObject("anchor") ?: return@withContext false
+                        val text = snapshot.optJSONObject("text")?.let(Locator.Text::fromJSON) ?: return@withContext false
+                        val page = view.currentLocator.value
+                        captured = page.copy(text = text, locations = page.locations.copy(
+                            otherLocations = page.locations.otherLocations + ("quireDomRange" to anchor.toString()),
+                        ))
+                        true
                     }
                 }
                 container.highlightRepository.create(document, captured.toJSON().toString(), requireNotNull(captured.text.highlight), HighlightColour.YELLOW, "Android offline — café 字")

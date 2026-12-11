@@ -18,11 +18,9 @@ def prepare(source: Path, client: Path) -> None:
     asset = '    sourceSets["androidTest"].assets.srcDir(rootProject.file("reader/src/test/resources/highlights"))'
     if asset not in contents:
         contents = contents.replace('    sourceSets["main"].assets.srcDir(rootProject.file("catalogs"))', '    sourceSets["main"].assets.srcDir(rootProject.file("catalogs"))\n' + asset)
-    if "androidTestImplementation(libs.compose.ui.test.junit4)" not in contents:
+    if "androidTestImplementation(libs.androidx.test.runner)" not in contents:
         contents = contents.replace("    testImplementation(libs.junit)", """    androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.junit)
-    androidTestImplementation(platform(libs.compose.bom))
-    androidTestImplementation(libs.compose.ui.test.junit4)
     testImplementation(libs.junit)""")
     if asset not in contents or "androidTestImplementation(libs.androidx.test.runner)" not in contents:
         raise SystemExit("Pinned client build layout changed; update the handoff adapter explicitly")

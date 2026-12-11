@@ -31,7 +31,8 @@ class HandoffPreparationTest(unittest.TestCase):
             module.prepare(source, client)
             self.assertEqual(gradle.read_text(), first)
             self.assertIn('sourceSets["androidTest"]', first)
-            self.assertIn("androidTestImplementation(libs.compose.ui.test.junit4)", first)
+            self.assertIn("androidTestImplementation(libs.androidx.test.runner)", first)
+            self.assertIn("androidTestImplementation(libs.androidx.test.junit)", first)
             self.assertEqual(production.read_text(), "pinned production source")
 
 

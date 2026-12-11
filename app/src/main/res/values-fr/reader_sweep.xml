@@ -49,4 +49,10 @@
     <string name="reader_speech_next_section">Section suivante</string>
     <string name="reader_speech_navigation_failed">Impossible de confirmer cette section ou une position unique de la phrase. Votre position de lecture existante est conservée.</string>
     <string name="reader_pause_note_limit">Utilisez au maximum 4 000 caractères. Votre brouillon est conservé pour que vous puissiez le raccourcir.</string>
+    <string name="reader_speech_current_sentence">Phrase actuelle</string>
+    <string name="reader_speech_speaking">Lecture de cette phrase</string>
+    <string name="reader_speech_sentence_paused">Phrase en pause</string>
+    <string name="reader_speech_interrupted">Lecture en pause après une interruption. Appuyez sur Lire pour reprendre cette phrase.</string>
+    <string name="reader_speech_offline_voice">Choisir une voix hors ligne installée</string>
+    <string name="reader_speech_voice_choice">%1$s · Voix %2$d</string>
 </resources>

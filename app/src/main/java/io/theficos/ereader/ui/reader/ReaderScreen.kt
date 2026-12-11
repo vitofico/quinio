@@ -412,6 +412,7 @@ private fun ReaderScreenContent(
                     }
                     if (showReadAloud) {
                         ReadAloudSheet(liveLocator?.href?.toString().orEmpty(), viewModel::chapterSpeech,
+                            accountScope = memoryScope,
                             onDismiss = { showReadAloud = false }, moveSection = viewModel::moveSpeechSection,
                             openSentence = viewModel::exploreSpokenSentence)
                     }

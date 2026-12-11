@@ -13,10 +13,17 @@ import java.util.Locale
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+internal data class SpeechVoiceChoice(val id: String, val language: String)
 internal data class ReadAloudState(
     val ready: Boolean = false, val playing: Boolean = false, val unavailable: Boolean = false,
-    val sentence: String = "", val speed: Float = 1f,
+    val sentence: String = "", val speed: Float = 1f, val speaking: Boolean = false,
+    val interrupted: Boolean = false, val voices: List<SpeechVoiceChoice> = emptyList(),
+    val selectedVoice: String? = null,
 )
+
+internal fun offlineSpeechVoices(voices: Set<android.speech.tts.Voice>, locale: Locale) = voices
+    .filter { !it.isNetworkConnectionRequired && TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features && it.locale.language == locale.language }
+    .sortedWith(compareByDescending<android.speech.tts.Voice> { it.locale == locale }.thenByDescending { it.quality }.thenBy { it.name })
 
 internal fun speechSentences(text: String, locale: Locale): List<String> {
     val iterator = BreakIterator.getSentenceInstance(locale).apply { setText(text) }
@@ -44,14 +51,15 @@ internal class ReadAloudController(context: Context) {
     private val handler = Handler(Looper.getMainLooper())
     private val audio = app.getSystemService(AudioManager::class.java)
     private val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
-    private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(attributes)
-        .setOnAudioFocusChangeListener { change -> if (change != AudioManager.AUDIOFOCUS_GAIN) pause() }.build()
     private val _state = MutableStateFlow(ReadAloudState())
     val state = _state.asStateFlow()
+    private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(attributes)
+        .setOnAudioFocusChangeListener { change -> if (change != AudioManager.AUDIOFOCUS_GAIN && _state.value.playing) interrupt() }.build()
     private var engine: TextToSpeech? = null
     private var initialized = false
     private var closed = false
     private var locale = Locale.getDefault()
+    private var sourceLoaded = false
     private var sentences = emptyList<String>()
     private var index = 0
     private var generation = 0
@@ -65,22 +73,37 @@ internal class ReadAloudController(context: Context) {
         } }
         engine?.setAudioAttributes(attributes)
         engine?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(id: String?) {}
+            override fun onStart(id: String?) { handler.post {
+                if (!closed && id == "$generation:$index" && _state.value.playing) _state.value = _state.value.copy(speaking = true)
+            } }
             override fun onDone(id: String?) { handler.post {
                 if (!closed && id == "$generation:$index" && _state.value.playing) {
+                    _state.value = _state.value.copy(speaking = false)
                     index++
                     if (index >= sentences.size) { pause(); index = 0 }
                     else speakSentence()
                 }
+            } }
+            override fun onStop(id: String?, interrupted: Boolean) { handler.post {
+                if (!closed && id == "$generation:$index" && _state.value.playing) interrupt()
             } }
             @Deprecated("Deprecated in Java")
             override fun onError(id: String?) { handler.post { if (!closed && id == "$generation:$index") { pause(); _state.value = _state.value.copy(unavailable = true) } } }
         })
     }
 
-    fun load(text: String, language: String?) {
+    fun unload() {
         pause()
+        sourceLoaded = false
+        sentences = emptyList()
+        index = 0
+        _state.value = _state.value.copy(ready = false, unavailable = false, sentence = "")
+    }
+
+    fun load(text: String, language: String?) {
+        unload()
         locale = language?.let(Locale::forLanguageTag)?.takeUnless { it.language.isBlank() } ?: Locale.getDefault()
+        sourceLoaded = true
         sentences = speechSentences(text, locale)
         index = 0
         chooseVoice()
@@ -88,23 +111,45 @@ internal class ReadAloudController(context: Context) {
 
     private fun chooseVoice() {
         if (!initialized || closed) return
-        val voice = engine?.voices?.filter { !it.isNetworkConnectionRequired && TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features && it.locale.language == locale.language }
-            ?.sortedWith(compareByDescending<android.speech.tts.Voice> { it.locale == locale }.thenBy { it.name })?.firstOrNull()
-        val selected = voice != null && engine?.setVoice(voice) == TextToSpeech.SUCCESS
-        _state.value = _state.value.copy(ready = selected && sentences.isNotEmpty(), unavailable = !selected || sentences.isEmpty(), sentence = sentences.getOrNull(index).orEmpty())
+        val choices = runCatching { offlineSpeechVoices(engine?.voices.orEmpty(), locale) }.getOrDefault(emptyList())
+        val selected = choices.firstOrNull { it.name == _state.value.selectedVoice } ?: choices.firstOrNull()
+        val accepted = selected != null && engine?.setVoice(selected) == TextToSpeech.SUCCESS
+        _state.value = _state.value.copy(
+            ready = accepted && sentences.isNotEmpty(), unavailable = !accepted || (sourceLoaded && sentences.isEmpty()),
+            sentence = sentences.getOrNull(index).orEmpty(), voices = choices.map { SpeechVoiceChoice(it.name, it.locale.toLanguageTag()) },
+            selectedVoice = selected?.name,
+        )
+    }
+
+    fun voice(id: String) {
+        if (closed || !initialized) return
+        val choice = runCatching { offlineSpeechVoices(engine?.voices.orEmpty(), locale).firstOrNull { it.name == id } }.getOrNull() ?: return
+        pause()
+        val accepted = engine?.setVoice(choice) == TextToSpeech.SUCCESS
+        _state.value = _state.value.copy(selectedVoice = if (accepted) id else null, ready = accepted && sentences.isNotEmpty(), unavailable = !accepted)
     }
 
     fun play() {
-        if (closed || !_state.value.ready || audio?.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return
-        _state.value = _state.value.copy(playing = true)
+        if (closed || !_state.value.ready || _state.value.playing) return
+        if (audio?.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            _state.value = _state.value.copy(interrupted = true)
+            return
+        }
+        _state.value = _state.value.copy(playing = true, interrupted = false)
         speakSentence()
     }
 
     fun pause() {
         generation++
-        engine?.stop()
+        runCatching { engine?.stop() }
         audio?.abandonAudioFocusRequest(focus)
-        _state.value = _state.value.copy(playing = false)
+        _state.value = _state.value.copy(playing = false, speaking = false, interrupted = false)
+    }
+
+    fun interrupt() {
+        if (!_state.value.playing) return
+        pause()
+        _state.value = _state.value.copy(interrupted = true)
     }
 
     fun speed(value: Float) {
@@ -116,12 +161,15 @@ internal class ReadAloudController(context: Context) {
 
     private fun speakSentence() {
         val sentence = sentences.getOrNull(index) ?: return
-        _state.value = _state.value.copy(sentence = sentence)
-        engine?.setSpeechRate(_state.value.speed)
-        if (engine?.speak(sentence, TextToSpeech.QUEUE_FLUSH, null, "$generation:$index") != TextToSpeech.SUCCESS) {
+        _state.value = _state.value.copy(sentence = sentence, speaking = false)
+        val result = runCatching {
+            engine?.setSpeechRate(_state.value.speed)
+            engine?.speak(sentence, TextToSpeech.QUEUE_FLUSH, null, "$generation:$index")
+        }.getOrNull()
+        if (result != TextToSpeech.SUCCESS) {
             pause(); _state.value = _state.value.copy(unavailable = true)
         }
     }
 
-    fun close() { closed = true; pause(); engine?.shutdown(); engine = null }
+    fun close() { closed = true; pause(); runCatching { engine?.shutdown() }; engine = null }
 }

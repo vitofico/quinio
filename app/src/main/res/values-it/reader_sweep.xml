@@ -49,4 +49,10 @@
     <string name="reader_speech_next_section">Sezione successiva</string>
     <string name="reader_speech_navigation_failed">Impossibile confermare questa sezione o una posizione univoca della frase. La posizione di lettura esistente è conservata.</string>
     <string name="reader_pause_note_limit">Usa al massimo 4.000 caratteri. La bozza è conservata per poterla accorciare.</string>
+    <string name="reader_speech_current_sentence">Frase attuale</string>
+    <string name="reader_speech_speaking">Lettura di questa frase</string>
+    <string name="reader_speech_sentence_paused">Frase in pausa</string>
+    <string name="reader_speech_interrupted">Riproduzione in pausa dopo un’interruzione. Tocca Riproduci per riprendere questa frase.</string>
+    <string name="reader_speech_offline_voice">Scegli una voce offline installata</string>
+    <string name="reader_speech_voice_choice">%1$s · Voce %2$d</string>
 </resources>

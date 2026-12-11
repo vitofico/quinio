@@ -49,4 +49,10 @@
     <string name="reader_speech_next_section">Nächster Abschnitt</string>
     <string name="reader_speech_navigation_failed">Dieser Abschnitt oder eine eindeutige Satzposition konnte nicht bestätigt werden. Die bisherige Leseposition bleibt erhalten.</string>
     <string name="reader_pause_note_limit">Höchstens 4.000 Zeichen verwenden. Der Entwurf bleibt zum Kürzen erhalten.</string>
+    <string name="reader_speech_current_sentence">Aktueller Satz</string>
+    <string name="reader_speech_speaking">Dieser Satz wird vorgelesen</string>
+    <string name="reader_speech_sentence_paused">Satz pausiert</string>
+    <string name="reader_speech_interrupted">Wiedergabe nach einer Unterbrechung pausiert. Zum Fortsetzen dieses Satzes auf Abspielen tippen.</string>
+    <string name="reader_speech_offline_voice">Installierte Offline-Stimme wählen</string>
+    <string name="reader_speech_voice_choice">%1$s · Stimme %2$d</string>
 </resources>
