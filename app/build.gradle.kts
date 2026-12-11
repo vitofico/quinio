@@ -98,6 +98,8 @@ android {
     defaultConfig {
         applicationId = "io.theficos.quire"
         minSdk = 26
+        // Keep dependency translations only for the languages Quinio offers.
+        resourceConfigurations += listOf("en", "de", "es", "fr", "it")
         targetSdk = 34
         versionCode = appVersionCode
         versionName = appVersionName
@@ -110,7 +112,11 @@ android {
     }
     kotlinOptions { jvmTarget = "21" }
     buildFeatures { compose = true }
-    androidResources { generateLocaleConfig = true }
+    androidResources {
+        generateLocaleConfig = true
+        // The EPUB navigator never opens Readium's separate Divina player.
+        ignoreAssetsPatterns.add("<dir>divina")
+    }
     testOptions { unitTests.isIncludeAndroidResources = true }
     // The open catalogs Quire suggests, shared with Quire Web: one file at the repository root.
     sourceSets["main"].assets.srcDir(rootProject.file("catalogs"))
@@ -146,6 +152,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            if (libs.versions.readium.get() == "3.0.0") proguardFiles("proguard-rules.pro")
             // AGP 8.3+ embeds git origin/branch/SHA into the APK by default,
             // which makes F-Droid reproducible builds fail (their checkout's
             // origin URL differs from ours). The tag itself already pins the
@@ -155,6 +162,16 @@ android {
             // all signing inputs. Never silently ship a release with a debug key.
             signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release") else null
         }
+    }
+}
+
+// Readium 3.0.0 declares Joda-Time without using it. Its only kotlin-reflect
+// call is unreachable for FileResource.close (see proguard-rules.pro).
+// On upgrade, include both by default until the new code is checked.
+if (libs.versions.readium.get() == "3.0.0") {
+    configurations.named("implementation") {
+        exclude(group = "joda-time", module = "joda-time")
+        exclude(group = "org.jetbrains.kotlin", module = "kotlin-reflect")
     }
 }
 

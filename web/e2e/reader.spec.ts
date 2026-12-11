@@ -147,7 +147,7 @@ test('renders local images without publication scripts or requests', async ({ pa
 })
 
 test('sizes a fixed page and applies package-local CSS and a bundled font', async ({page}) => {
-  const contents = readFileSync(new URL('../../reader/src/main/assets/fonts/Literata.ttf', import.meta.url)).toString('base64')
+  const contents = readFileSync(new URL('../../reader/src/main/assets/fonts/Lora.ttf', import.meta.url)).toString('base64')
   await page.goto(new URL('test-reader', base).href)
   const result = await page.evaluate(async ({ base, contents }) => {
     const { chapterShell, mountChapter, readerSandbox } = await import(new URL('test-reader-publication.js', base).href) as typeof import('../src/reader/publication')

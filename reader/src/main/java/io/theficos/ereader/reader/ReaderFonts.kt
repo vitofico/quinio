@@ -20,18 +20,18 @@ internal data class BundledFontFace(val file: String, val italic: Boolean, val w
     val path: String get() = "$READER_FONTS_DIR/$file"
 }
 
-/** An upright and an italic variable font, `<name>.ttf` and `<name>-Italic.ttf`. */
+/** WebView reads WOFF2 directly. The upright Lora is also used by native Compose as a TTF. */
 internal fun variableFaces(name: String, weights: IntRange): List<BundledFontFace> = listOf(
-    BundledFontFace("$name.ttf", italic = false, weights = weights),
-    BundledFontFace("$name-Italic.ttf", italic = true, weights = weights),
+    BundledFontFace(if (name == "Lora") "Lora.ttf" else "$name.woff2", italic = false, weights = weights),
+    BundledFontFace("$name-Italic.woff2", italic = true, weights = weights),
 )
 
 /** The four static files a family without a variable build needs. */
 internal fun staticFaces(name: String): List<BundledFontFace> = listOf(
-    BundledFontFace("$name-Regular.ttf", italic = false, weights = 400..400),
-    BundledFontFace("$name-Italic.ttf", italic = true, weights = 400..400),
-    BundledFontFace("$name-Bold.ttf", italic = false, weights = 700..700),
-    BundledFontFace("$name-BoldItalic.ttf", italic = true, weights = 700..700),
+    BundledFontFace("$name-Regular.woff2", italic = false, weights = 400..400),
+    BundledFontFace("$name-Italic.woff2", italic = true, weights = 400..400),
+    BundledFontFace("$name-Bold.woff2", italic = false, weights = 700..700),
+    BundledFontFace("$name-BoldItalic.woff2", italic = true, weights = 700..700),
 )
 
 /**
