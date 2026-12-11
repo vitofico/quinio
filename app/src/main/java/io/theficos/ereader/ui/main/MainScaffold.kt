@@ -27,6 +27,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import io.theficos.quire.R
 
 enum class Tab(@StringRes val label: Int, val icon: ImageVector) {
@@ -63,7 +64,7 @@ fun MainScaffold(
                         selected = current == tab,
                         onClick = { current = tab },
                         icon = { Icon(tab.icon, contentDescription = stringResource(tab.label)) },
-                        label = { Text(stringResource(tab.label)) },
+                        label = { Text(stringResource(tab.label), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
                             selectedTextColor = MaterialTheme.colorScheme.primary,
