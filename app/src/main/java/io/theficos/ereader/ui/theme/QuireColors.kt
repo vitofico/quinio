@@ -13,16 +13,16 @@ import androidx.compose.ui.graphics.Color
 // fields draw their border in outline, and secondary text is onSurfaceVariant. surfaceVariant is
 // never used as a container colour.
 
-/** Pale green paper with an emerald accent. */
+/** Pale green paper with emerald and amber accents. */
 internal val MalachiteLightColors = lightColorScheme(
     primary = Color(0xFF17654D),
     onPrimary = Color(0xFFF2FBF5),
     primaryContainer = Color(0xFFBEE8D3),
     onPrimaryContainer = Color(0xFF073A2A),
-    secondary = Color(0xFF365B43),
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFFD1E6D6),
-    onSecondaryContainer = Color(0xFF1F402D),
+    secondary = Color(0xFF78490F),
+    onSecondary = Color(0xFFFFF8EC),
+    secondaryContainer = Color(0xFFF4E2B8),
+    onSecondaryContainer = Color(0xFF4C320E),
     tertiary = Color(0xFF4B5950),
     onTertiary = Color.White,
     tertiaryContainer = Color(0xFFDBE8DE),
@@ -53,10 +53,10 @@ internal val MalachiteDarkColors = darkColorScheme(
     onPrimary = Color(0xFF103226),
     primaryContainer = Color(0xFF214E3B),
     onPrimaryContainer = Color(0xFFC6F2DB),
-    secondary = Color(0xFFABD2AD),
-    onSecondary = Color(0xFF183524),
-    secondaryContainer = Color(0xFF304D39),
-    onSecondaryContainer = Color(0xFFD8EED8),
+    secondary = Color(0xFFF5C572),
+    onSecondary = Color(0xFF3C2609),
+    secondaryContainer = Color(0xFF63481F),
+    onSecondaryContainer = Color(0xFFFFE5B5),
     tertiary = Color(0xFFB8CBC0),
     onTertiary = Color(0xFF263D32),
     tertiaryContainer = Color(0xFF334F42),
