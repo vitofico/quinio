@@ -260,7 +260,7 @@ Android and server validation workflows in `.github/workflows/`:
 
 - `android-ci.yaml` — fires on Android-relevant paths. Assembles debug APK,
   runs release-tooling checks, `test` and `lint`, uploads the debug APK and tags
-  `vYYYY.MM.DD.<run>` on pushes to `main`. Its release job verifies and publishes
+  `vYYYY.MM.DD.<run>` on pushes to `main`. Its final job verifies and publishes
   the signed APK, checksum and source identity record.
 - `server-ci.yaml` — fires on `server/**`. Runs `pytest` and `ruff`, plus a
   three-mode boot smoke (full / sync-only / AI-only) that verifies each mode's

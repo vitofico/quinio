@@ -2,14 +2,15 @@
 
 Push-driven. Pushes to `main` that touch Android-relevant paths
 (`app/**`, `auth/**`, `core/**`, `data/**`, `reader/**`, root Gradle
-files, or the workflow itself) trigger `android-ci.yaml`. The `build`
+files, or the workflow itself) trigger `android-ci.yaml`. The `plan`
 job bumps `VERSION_NAME` in `gradle.properties` to the next CalVer
 (`YYYY.MM.DD.<run>`) and `VERSION_CODE` to one above its current
-value, or to `yyMMdd*1000` on a new day. It commits with a `[bot]`
-author, tags `vYYYY.MM.DD.<run>`, and pushes both once the debug and
-optimized release builds, unit tests and lint pass. The `release` job then
-builds and signs a release APK from the freshly-pushed tag and attaches it
-to a GitHub Release.
+value, or to `yyMMdd*1000` on a new day. Each Gradle job recreates
+that exact bot commit and checks its SHA.
+The debug and optimized release builds, unit tests and lint run in parallel.
+After all checks pass, `build` pushes the commit and tag atomically.
+It verifies the remote tag, commit and unsigned APK digest, signs
+the optimized APK with apksigner and verifies it before publication.
 
 Server-only PRs (everything under `server/**`) **do not cut a release**
 — the path filter excludes them. A batch of stacked server PRs that
@@ -78,9 +79,9 @@ sidecars for an existing verified APK needs no private signing key.
 
 ## Cutting a release
 
-Land a commit on `main`. The `build` job's *Compute version* step picks
+Land a commit on `main`. The `plan` job's *Compute version* step picks
 the next CalVer, writes it into `gradle.properties` and commits + tags
-it locally; the job pushes both once the build, tests and lint pass.
+it locally. The `build` job pushes both once all checks pass.
 Nothing manual needed.
 
 To cut an out-of-band release, open `android-ci` in the Actions tab
@@ -124,7 +125,7 @@ release assembly to remove profiles left by older builds; CI does the same.
 
 Keep `app/build/outputs/mapping/release/mapping.txt` with
 each release's build records so obfuscated stack traces can be retraced; the
-normal release job uploads it as a CI artifact. When changing dependencies,
+optimized build job uploads it as a CI artifact. When changing dependencies,
 check the optimized APK's startup, EPUB rendering,
 login, sync and barcode scanning; unit tests alone do not exercise the
 optimized DEX. Add narrowly scoped keep rules only when a dynamic entry point
