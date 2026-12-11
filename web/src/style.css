@@ -19,6 +19,10 @@
   --muted: #6e5c45;
   --accent: #7a2e2a;
   --on-accent: #f5efe3;
+  --accent-container: #f4dcd5;
+  --on-accent-container: #3e1412;
+  --secondary-accent: #844551;
+  --swatch-panel: var(--surface);
   --line: #ded1bf;
   --control-line: #8e7d68;
   --danger: #9b2c24;
@@ -47,6 +51,9 @@
   --muted: #4b5d6a;
   --accent: #25578a;
   --on-accent: #faf7ef;
+  --accent-container: #dceaf5;
+  --on-accent-container: #14334f;
+  --secondary-accent: #a43f33;
   --line: #c1ced7;
   --control-line: #6b7f90;
   --mark: #ab4236;
@@ -63,6 +70,10 @@
   --muted: #b2a58e;
   --accent: #d88a82;
   --on-accent: #1a1612;
+  --accent-container: #5c2724;
+  --on-accent-container: #ffdad5;
+  --secondary-accent: #e6aaaf;
+  --swatch-panel: var(--card);
   --line: #3a322a;
   --control-line: #908271;
   --danger: #f0a39b;
@@ -81,33 +92,46 @@
   --control-line: #859dae;
   --accent: #9ac7e8;
   --on-accent: #15334c;
+  --accent-container: #234c70;
+  --on-accent-container: #d9eeff;
+  --secondary-accent: #f2a38e;
   --mark: #ab4236;
 }
 :root[data-theme='malachite-light'],
 [data-preview='malachite-light'] {
   color-scheme: light;
-  --paper: #f6f1e7;
-  --card: #fffbf4;
-  --surface: #eee8dc;
-  --ink: #292621;
-  --muted: #59574d;
-  --accent: #35674f;
-  --on-accent: #f6f1e7;
-  --line: #d6cdbf;
-  --control-line: #7c786b;
+  --paper: #f0f5f0;
+  --card: #e4ece4;
+  --surface: #dfe7df;
+  --ink: #172d24;
+  --muted: #42594b;
+  --accent: #17654d;
+  --on-accent: #f2fbf5;
+  --accent-container: #bee8d3;
+  --on-accent-container: #073a2a;
+  --secondary-accent: #78490f;
+  --swatch-panel: var(--card);
+  --line: #c6d3c8;
+  --control-line: #65796c;
+  --mark: #17654d;
 }
 :root[data-theme='malachite-dark'],
 [data-preview='malachite-dark'] {
   color-scheme: dark;
-  --paper: #292621;
-  --card: #322f29;
-  --surface: #3a362f;
-  --ink: #f6f1e7;
-  --muted: #c4bcae;
-  --accent: #8cc9a7;
-  --on-accent: #292621;
-  --line: #4c473d;
-  --control-line: #9e9688;
+  --paper: #17231e;
+  --card: #203229;
+  --surface: #293b32;
+  --ink: #e1f2e6;
+  --muted: #b5ccbf;
+  --accent: #93d5b6;
+  --on-accent: #103226;
+  --accent-container: #214e3b;
+  --on-accent-container: #c6f2db;
+  --secondary-accent: #f5c572;
+  --swatch-panel: var(--card);
+  --line: #495b51;
+  --control-line: #8ea79a;
+  --mark: #17654d;
   --danger: #f0a39b;
   --shadow-card: 0 0 0 1px var(--line), 0 10px 28px -18px #000c;
   --shadow-pop: 0 0 0 1px var(--line), 0 18px 40px -16px #000e;
@@ -168,7 +192,7 @@ small,
   font: 600 0.75rem/1.2 var(--body);
   letter-spacing: 0.09em;
   text-transform: uppercase;
-  color: var(--muted);
+  color: var(--secondary-accent);
   margin: 2rem 0 0.85rem;
 }
 .visually-hidden {
@@ -846,11 +870,6 @@ input.switch:checked::after {
     transition: none;
   }
 }
-.choices {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
 .choice {
   display: flex;
   align-items: center;
@@ -859,29 +878,160 @@ input.switch:checked::after {
   font-weight: 500;
   overflow-wrap: anywhere;
 }
-.choice.boxed {
-  min-height: 2.6rem;
-  padding: 0.4rem 1rem 0.4rem 0.8rem;
-  border-radius: 999px;
-  box-shadow: inset 0 0 0 1px var(--line);
-  cursor: pointer;
-}
-.choice.boxed:has(input:checked) {
-  box-shadow: inset 0 0 0 2px var(--accent);
-  font-weight: 600;
-}
 .choice:has(input:checked) {
   font-weight: 600;
 }
-/* Each theme as a tiny page of itself: its paper, a card with a heading and lines of text, and its accent. */
+.appearance-themes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 5.5rem), 1fr));
+  gap: 0.6rem;
+  max-width: 32rem;
+}
+.appearance-theme,
+.appearance-mode {
+  position: relative;
+  min-width: 0;
+  cursor: pointer;
+}
+input.appearance-radio {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+:is(.appearance-theme, .appearance-mode):has(input:focus-visible) {
+  z-index: 2;
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.appearance-theme {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  gap: 0.35rem;
+  border-radius: var(--radius-control);
+  font-size: 0.9rem;
+  text-align: center;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.appearance-theme:has(input:checked) {
+  font-weight: 600;
+}
+.theme-swatch-frame {
+  padding: 2px;
+  border: 2px solid var(--line);
+  border-radius: var(--radius-control);
+}
+.appearance-theme:has(input:checked) .theme-swatch-frame {
+  border-color: var(--ink);
+}
+.theme-swatch {
+  display: grid;
+  grid-template-columns: 3fr 2fr;
+  grid-template-rows: 1fr 0.875rem;
+  height: 4.5rem;
+  overflow: hidden;
+  border-radius: calc(var(--radius-control) - 4px);
+  forced-color-adjust: none;
+}
+.theme-swatch-primary {
+  position: relative;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.theme-swatch-surfaces {
+  background: linear-gradient(var(--paper) 50%, var(--swatch-panel) 50%);
+}
+.theme-swatch-secondary {
+  grid-column: 1 / -1;
+  background: var(--secondary-accent);
+}
+.appearance-theme:has(input:checked) .theme-swatch-primary::after,
+.appearance-mode:has(input:checked) > span::before {
+  content: '';
+  display: inline-block;
+  width: 0.38em;
+  height: 0.67em;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.appearance-theme:has(input:checked) .theme-swatch-primary::after {
+  position: absolute;
+  inset-block-start: 0.55rem;
+  inset-inline-start: 0.7rem;
+}
+.appearance-mode-group {
+  max-width: 32rem;
+  container-type: inline-size;
+}
+.appearance-modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border: 1px solid var(--control-line);
+  border-radius: 999px;
+}
+.appearance-mode {
+  display: grid;
+  place-items: center;
+  min-height: 2.65rem;
+  padding: 0.4rem 0.35rem;
+  font-size: 0.9rem;
+}
+.appearance-mode > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+}
+.appearance-mode + .appearance-mode {
+  border-inline-start: 1px solid var(--control-line);
+}
+.appearance-mode:first-child {
+  border-start-start-radius: inherit;
+  border-end-start-radius: inherit;
+}
+.appearance-mode:last-child {
+  border-start-end-radius: inherit;
+  border-end-end-radius: inherit;
+}
+.appearance-mode:has(input:checked) {
+  background: var(--accent-container);
+  color: var(--on-accent-container);
+  font-weight: 600;
+}
+@container (max-width: 17.5rem) {
+  .appearance-modes {
+    grid-template-columns: minmax(0, 1fr);
+    border-radius: var(--radius-control);
+  }
+  .appearance-mode {
+    justify-items: start;
+    padding-inline: 1rem;
+  }
+  .appearance-mode + .appearance-mode {
+    border-block-start: 1px solid var(--control-line);
+    border-inline-start: 0;
+  }
+  .appearance-mode:first-child {
+    border-start-end-radius: inherit;
+    border-end-start-radius: 0;
+  }
+  .appearance-mode:last-child {
+    border-start-end-radius: 0;
+    border-end-start-radius: inherit;
+  }
+}
+/* Background artwork previews. */
 .theme-options {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 9rem), 1fr));
   gap: 0.75rem;
 }
 .theme-option {
-  /* Resolved here, in the page's theme, before the preview inside takes its own tokens. */
-  --ring: var(--control-line);
   display: grid;
   gap: 0.55rem;
   min-width: 0;
@@ -899,51 +1049,6 @@ input.switch:checked::after {
 }
 .theme-option input:focus-visible {
   outline: none;
-}
-.theme-page {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  align-content: start;
-  gap: 0.35rem 0.5rem;
-  height: 4.75rem;
-  padding: 0.55rem 0.6rem;
-  border-radius: 6px;
-  background: var(--paper);
-  color: var(--ink);
-  /* Its own edge, and the page's control line around it, so it stands out on any theme. */
-  box-shadow: inset 0 0 0 1px var(--line), 0 0 0 1px var(--ring);
-  overflow: hidden;
-}
-.theme-page-title {
-  font: 600 1.1rem/1 var(--display);
-}
-.theme-page-button {
-  grid-row: 1;
-  grid-column: 2;
-  width: 1.6rem;
-  height: 0.8rem;
-  border-radius: 999px;
-  background: var(--accent);
-}
-.theme-page-line {
-  grid-column: 1 / -1;
-  height: 0.35rem;
-  border-radius: 3px;
-  background: var(--muted);
-  opacity: 0.7;
-}
-.theme-page-line.short {
-  width: 60%;
-  background: var(--preview-detail, var(--card));
-  opacity: 1;
-  height: 0.9rem;
-  box-shadow: inset 0 0 0 1px var(--line);
-}
-[data-preview='aegean-light'] {
-  --preview-detail: #ab4236;
-}
-[data-preview='aegean-dark'] {
-  --preview-detail: #f2a38e;
 }
 .background-preview {
   height: 4.75rem;
@@ -1473,7 +1578,7 @@ button.quiet {
   background: none;
   color: var(--accent);
 }
-label:has(> input[type='radio']) {
+label.check:has(> input[type='radio']) {
   display: flex;
   gap: 0.6rem;
   font-weight: 400;

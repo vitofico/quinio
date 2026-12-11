@@ -127,7 +127,10 @@ test('one theme stays selected in every mode and System follows the device', asy
   expect(await theme(page)).toBe('ink')
   await malachite.check()
   expect(await theme(page)).toBe('malachite-dark')
-  await aegean.check()
+  await expect(themes.locator('[data-preview=malachite-dark] .theme-swatch-primary')).toHaveCSS('background-color', 'rgb(147, 213, 182)')
+  await expect(themes.locator('[data-preview=malachite-dark] .theme-swatch-secondary')).toHaveCSS('background-color', 'rgb(245, 197, 114)')
+  await malachite.press('ArrowRight')
+  await expect(aegean).toBeChecked()
   await expect(mode.getByRole('radio', { name: 'Dark' })).toBeChecked()
   expect(await theme(page)).toBe('aegean-dark')
   await page.reload()
@@ -137,6 +140,8 @@ test('one theme stays selected in every mode and System follows the device', asy
   await mode.getByRole('radio', { name: 'Light' }).check()
   await malachite.check()
   expect(await theme(page)).toBe('malachite-light')
+  await expect(themes.locator('[data-preview=malachite-light] .theme-swatch-primary')).toHaveCSS('background-color', 'rgb(23, 101, 77)')
+  await expect(themes.locator('[data-preview=malachite-light] .theme-swatch-secondary')).toHaveCSS('background-color', 'rgb(120, 73, 15)')
   await aegean.check()
   await expect(mode.getByRole('radio', { name: 'Light' })).toBeChecked()
   expect(await theme(page)).toBe('aegean-light')
@@ -169,7 +174,12 @@ test('the first paint uses Paper / Ink or the saved theme before the app loads',
   await page.evaluate(() => localStorage.setItem('quire-ui:theme-family', 'malachite'))
   await page.reload()
   expect(await theme(page)).toBe('malachite-light')
-  await expect(page.locator('meta[name=theme-color]')).toHaveAttribute('content', '#f6f1e7')
+  await expect(page.locator('meta[name=theme-color]')).toHaveAttribute('content', '#f0f5f0')
+
+  await page.evaluate(() => localStorage.setItem('quire-ui:theme-mode', 'system'))
+  await page.reload()
+  expect(await theme(page)).toBe('malachite-dark')
+  await expect(page.locator('meta[name=theme-color]')).toHaveAttribute('content', '#17231e')
 })
 
 test('a theme kept by the earlier single picker carries over', async ({ page }) => {
@@ -227,7 +237,7 @@ for (const width of [320, 1280]) {
       await expect(page.locator('#settings-ai select')).toHaveCount(3)
       await expect(page.locator('#settings-catalogs li')).toHaveCount(3)
       await expect(page.locator('#settings-reading input[type=range]')).toHaveCount(3)
-      for (const scheme of ['paper', 'midnight']) {
+      for (const scheme of ['malachite-light', 'malachite-dark']) {
         await page.evaluate(name => { document.documentElement.dataset.theme = name }, scheme)
         const overflow = await page.evaluate(() => {
           // A visually hidden name is clipped on purpose.

@@ -136,45 +136,48 @@ export function ThemePicker({ choice, deviceDark, onChange, t }: {
   const brightness = isDarkMode(choice.mode, deviceDark) ? 'dark' : 'light'
   return (
     <>
-      <ChoiceGroup legend={t('Theme')} className="theme-options">
+      <ChoiceGroup legend={t('Theme')} className="appearance-themes">
         {(Object.keys(themeFamilies) as ThemeFamily[]).map((family) => (
-          <label key={family} className="theme-option">
-            <span className="theme-page" data-preview={themeFamilies[family][brightness]} aria-hidden="true">
-              <span className="theme-page-title">Aa</span>
-              <span className="theme-page-line" />
-              <span className="theme-page-line short" />
-              <span className="theme-page-button" />
+          <label key={family} className="appearance-theme">
+            <input
+              className="appearance-radio"
+              type="radio"
+              name="theme-family"
+              value={family}
+              checked={choice.family === family}
+              onChange={() => onChange({ ...choice, family })}
+            />
+            <span className="theme-swatch-frame" aria-hidden="true">
+              <span className="theme-swatch" data-preview={themeFamilies[family][brightness]}>
+                <span className="theme-swatch-primary" />
+                <span className="theme-swatch-surfaces" />
+                <span className="theme-swatch-secondary" />
+              </span>
             </span>
-            <span className="choice">
-              <input
-                type="radio"
-                name="theme-family"
-                value={family}
-                checked={choice.family === family}
-                onChange={() => onChange({ ...choice, family })}
-              />
-              {themeFamilies[family].names.map(t).join(' / ')}
-            </span>
+            <span>{themeFamilies[family].names.map(t).join(' / ')}</span>
           </label>
         ))}
       </ChoiceGroup>
       <ChoiceGroup
         legend={t('Mode')}
         description={t('System follows your device’s appearance.')}
-        className="choices"
+        className="appearance-mode-group"
       >
-        {themeModes.map((mode) => (
-          <label key={mode} className="choice boxed">
-            <input
-              type="radio"
-              name="theme-mode"
-              value={mode}
-              checked={choice.mode === mode}
-              onChange={() => onChange({ ...choice, mode })}
-            />
-            {t(modeNames[mode])}
-          </label>
-        ))}
+        <div className="appearance-modes">
+          {themeModes.map((mode) => (
+            <label key={mode} className="appearance-mode">
+              <input
+                className="appearance-radio"
+                type="radio"
+                name="theme-mode"
+                value={mode}
+                checked={choice.mode === mode}
+                onChange={() => onChange({ ...choice, mode })}
+              />
+              <span>{t(modeNames[mode])}</span>
+            </label>
+          ))}
+        </div>
       </ChoiceGroup>
     </>
   )
