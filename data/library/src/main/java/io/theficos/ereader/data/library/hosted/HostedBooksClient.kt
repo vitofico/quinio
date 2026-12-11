@@ -26,6 +26,7 @@ data class HostedBook(
     val bytes: Long,
     val sha256: String,
     val state: String,
+    val title: String? = null,
 )
 
 @Serializable

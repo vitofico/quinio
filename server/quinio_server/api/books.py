@@ -33,7 +33,7 @@ from quinio_server.config import Settings, get_settings
 from quinio_server.core import books
 from quinio_server.core.auth import current_auth_user, current_user_id
 from quinio_server.core.auth_backend import AuthUser
-from quinio_server.db.models import HostedBook
+from quinio_server.db.models import HostedBook, LibraryItem
 from quinio_server.db.session import get_session
 
 logger = logging.getLogger(__name__)
@@ -296,7 +296,26 @@ async def list_books(
     if limit is not None:
         query = query.limit(limit + 1)
     rows = list(await session.scalars(query))
-    result = {"books": [_view(book) for book in rows[:limit]]}
+    visible = rows[:limit]
+    titles = {}
+    if limit is not None and visible:
+        titles = dict(
+            (
+                await session.execute(
+                    select(LibraryItem.content_hash, LibraryItem.title).where(
+                        LibraryItem.user_id == owner,
+                        LibraryItem.deleted_at.is_(None),
+                        LibraryItem.content_hash.in_([book.content_hash for book in visible]),
+                    )
+                )
+            ).all()
+        )
+    result = {
+        "books": [
+            _view(book) | ({"title": titles.get(book.content_hash)} if limit is not None else {})
+            for book in visible
+        ]
+    }
     if limit is not None:
         result["next_cursor"] = None
         if len(rows) > limit:

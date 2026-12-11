@@ -4,6 +4,7 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
+import quinio_server.db.pause  # noqa: F401 — register the opt-in pause model.
 from quinio_server.config import get_settings
 from quinio_server.db.models import Base
 

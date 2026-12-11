@@ -354,7 +354,6 @@ fun SettingsScreen(
         QuireCard(modifier = Modifier.fillMaxWidth()) {
             val context = LocalContext.current
             var pendingResetSync by remember { mutableStateOf(false) }
-            var pendingRemoveAll by remember { mutableStateOf(false) }
 
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Column {
@@ -365,18 +364,6 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     TextButton(onClick = { pendingResetSync = true }) { Text(stringResource(R.string.common_reset_sync)) }
-                }
-                Column {
-                    Text(stringResource(R.string.settings_remove_all_downloaded_books), style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        stringResource(R.string.settings_delete_all_epub_files_from_this_device),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    TextButton(
-                        onClick = { pendingRemoveAll = true },
-                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                    ) { Text(stringResource(R.string.settings_remove_all_downloaded_books)) }
                 }
                 if (isConnected) {
                     Column {
@@ -416,25 +403,7 @@ fun SettingsScreen(
                     },
                 )
             }
-            if (pendingRemoveAll) {
-                AlertDialog(
-                    onDismissRequest = { pendingRemoveAll = false },
-                    title = { Text(stringResource(R.string.settings_remove_all_downloaded_books_2)) },
-                    text = { Text(stringResource(R.string.settings_delete_all_downloaded_books_from_this_device)) },
-                    confirmButton = {
-                        TextButton(
-                            onClick = {
-                                viewModel.removeAllBooks()
-                                pendingRemoveAll = false
-                            },
-                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                        ) { Text(stringResource(R.string.common_remove_all)) }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { pendingRemoveAll = false }) { Text(stringResource(R.string.common_cancel)) }
-                    },
-                )
-            }
+
         }
 
         SectionLabel(stringResource(R.string.common_ai_features))

@@ -24,7 +24,9 @@ checkout and a running production DB.
 
 ## Branches (forward-only from 0004)
 
-The current AI head is `ai_014`, admitting the `discuss` kind in
+The current AI head is `ai_015`. It adds optional per-task permissions to
+reader preferences. Existing readers inherit the previous global choice until
+they save preferences. Its parent `ai_014` admitted the `discuss` kind in
 `ai_generation_log` (one row per question about a reader's highlights,
 counts and timings only). It follows `ai_013`, adding `book_cover_art`
 (painted artwork for generated covers, one row per details record, deleted
@@ -34,7 +36,15 @@ added `book_details` (the shared table of tidied book records),
 given for a book) and the `details` kind, without rewriting any deployed
 revision.
 
-The current progress head is `progress_005`, adding an optional private comment
+The current progress head is `progress_013`, with assistant disclosure preferences.
+The preceding changes add position revisions (`012`), activity revisions and
+individual removal records (`011`), shared pause notes (`010`), cover selections
+(`009`), reading activity (`008`), catalog identity (`007`) and library receipts
+(`006`). Run the migration container before switching application traffic.
+Older images may reject a newer Alembic head at startup. Keep a verified
+private recovery point before rollout and use a compatible forward fix.
+
+The `progress_005` revision added an optional private comment
 to each highlight. Its parent `progress_004` introduced caller-scoped `highlights` plus `highlight_sync_state`. Highlights
 have no document foreign key, so removing a downloaded book preserves
 annotations. A unique `(user_id, revision)` index supports safe delta pages;
@@ -50,13 +60,13 @@ From the split point onward, every new migration belongs to exactly one branch:
 
 | Branch     | Label        | Owners | Notes                                                                                            |
 | ---------- | ------------ | ------ | ------------------------------------------------------------------------------------------------ |
-| `auth`     | `"auth"`     | shared | `auth_001` → `auth_002` → `auth_003`; always upgraded. |
+| `auth`     | `"auth"`     | shared | `auth_001` through `auth_005`; always upgraded. |
 | `catalogs` | `"catalogs"` | shared | `catalogs_001` (synced catalogs saved to an account); always upgraded. |
 | `convert`  | `"convert"`  | shared | `convert_001` (PDF conversions started from the apps); always upgraded. |
 | `books`    | `"books"`    | shared | `books_001` (EPUBs an account keeps on the server for its devices); always upgraded. |
 | `core`     | `"core"`     | shared | Reserved; no migrations yet.                                                                     |
-| `progress` | `"progress"` | sync   | `progress_001` → `progress_002` → `progress_003` → `progress_004` (private highlights) → `progress_005` (comments). Spliced from `0004`. |
-| `ai`       | `"ai"`       | AI     | `ai_001` through `ai_014`; the latest admits the `discuss` log kind. |
+| `progress` | `"progress"` | sync   | `progress_001` through `progress_013`, spliced from `0004`. |
+| `ai`       | `"ai"`       | AI     | `ai_001` through `ai_015`, including task preferences. |
 
 ### Adding the FIRST migration on a branch (splice)
 

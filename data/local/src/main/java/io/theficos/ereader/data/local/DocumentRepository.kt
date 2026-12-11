@@ -15,6 +15,8 @@ import java.io.File
 class DocumentRepository(
     private val dao: DocumentDao,
     private val progressScopes: Flow<String> = flowOf(""),
+    private val removalScope: () -> String = { "" },
+    private val memoryScope: () -> String = { "" },
 ) {
 
     fun observeLibrary(): Flow<List<Document>> =
@@ -59,34 +61,20 @@ class DocumentRepository(
     suspend fun findByDownloadUrl(url: String): Document? =
         dao.findByDownloadUrl(url)?.toDomain()
 
-    /**
-     * Removes the row (cascade-deletes any [progress] row via FK), then best-effort
-     * deletes the local EPUB file and its cover. The DB delete is the source of
-     * truth — if a file unlink fails (e.g. already missing), the document is still
-     * gone from the library.
-     */
+    /** Delete only an unchanged local copy with no pending or other-reader state. */
+    suspend fun delete(document: Document): Boolean {
+        if (dao.deleteForOwner(document.id, document.localPath, removalScope(), memoryScope()) != 1) return false
+        runCatching { File(document.localPath).delete() }
+        document.coverPath?.let { path -> runCatching { File(path).delete() } }
+        return true
+    }
+
     /** Delete only the acknowledged reset snapshot, never another reader's or a newer position. */
     suspend fun deleteAfterReset(document: Document, owner: String, resetAt: Long, localOnly: Boolean = false): Boolean {
         if (dao.deleteAfterReset(document.id, owner, resetAt, localOnly) != 1) return false
         runCatching { File(document.localPath).delete() }
         document.coverPath?.let { path -> runCatching { File(path).delete() } }
         return true
-    }
-
-    suspend fun delete(document: Document) {
-        dao.deleteById(document.id)
-        runCatching { File(document.localPath).delete() }
-        document.coverPath?.let { path -> runCatching { File(path).delete() } }
-    }
-
-    /**
-     * Deletes every document row (cascade-deletes all progress) and best-effort
-     * removes everything inside [booksDir]. The directory itself is preserved so
-     * future downloads have a destination.
-     */
-    suspend fun deleteAll(booksDir: File) {
-        dao.deleteAll()
-        runCatching { booksDir.listFiles()?.forEach { it.deleteRecursively() } }
     }
 
     /**

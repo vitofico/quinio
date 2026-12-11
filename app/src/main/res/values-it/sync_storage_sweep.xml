@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="guest_import_confirm">"Importa i dati selezionati"</string>
+    <string name="guest_import_destination">"Scegli cosa aggiungere a %1$s. I dati non selezionati restano su questo dispositivo."</string>
+    <string name="guest_import_empty">"Non ci sono dati di lettura non assegnati su questo dispositivo."</string>
+    <string name="guest_import_failed">"Impossibile importare i dati di lettura locali. Controlla il tuo account e riprova."</string>
+    <string name="guest_import_highlights">"%1$d brani e note salvati"</string>
+    <string name="guest_import_highlights_hint">"Sposta questi brani in questo account per sincronizzare le evidenziazioni."</string>
+    <string name="guest_import_hint">"I progressi, i brani e le attività precedenti restano locali finché non scegli di aggiungerli al tuo account."</string>
+    <string name="guest_import_history">"%1$d sessioni di lettura precedenti"</string>
+    <string name="guest_import_history_hint">"Includile nella sincronizzazione delle attività quando è attiva. Le impostazioni di sincronizzazione restano invariate."</string>
+    <string name="guest_import_keep_local">"Mantieni sul dispositivo"</string>
+    <string name="guest_import_preview">"Anteprima dei dati di lettura locali"</string>
+    <string name="guest_import_progress">"Progressi di %1$d libri"</string>
+    <string name="guest_import_progress_hint">"Mantieni la posizione più recente dell’account, se esiste."</string>
+    <string name="guest_import_title">"Letture salvate su questo dispositivo"</string>
+    <string name="notify_generic_new_books">"Nuovi libri disponibili"</string>
+    <string name="notify_title_previews">"Mostra i nomi di libri e cataloghi"</string>
+    <string name="notify_title_previews_hint">"Mostra i nomi negli avvisi quando il dispositivo è sbloccato. La schermata di blocco usa sempre messaggi generici."</string>
+    <string name="storage_book_details">"%1$s · %2$s · Ultimo utilizzo: %3$s"</string>
+    <string name="storage_budget_failed">"Impossibile completare l’operazione. Alcuni download potrebbero essere stati conservati per sicurezza. Riprova."</string>
+    <string name="storage_budget_hint">"Scegli quanto spazio liberare conservando i dati di lettura e una fonte per il recupero."</string>
+    <string name="storage_budget_protection">"Puoi selezionare solo libri finiti o mai aperti con un catalogo salvato e una voce nella libreria condivisa. Progressi, brani, note e copertine restano su questo dispositivo."</string>
+    <string name="storage_budget_reclaimed">"Rimossi %1$s da %2$d download. I dati di lettura sono conservati."</string>
+    <string name="storage_budget_remove">"Rimuovi i download selezionati"</string>
+    <string name="storage_budget_review">"Esamina lo spazio occupato"</string>
+    <string name="storage_budget_selected">"Selezionati: %1$s"</string>
+    <string name="storage_budget_suggest">"Seleziona i download recuperabili meno recenti"</string>
+    <string name="storage_budget_target">"Spazio da liberare (MiB)"</string>
+    <string name="storage_budget_title">"Gestisci i libri scaricati"</string>
+    <string name="storage_export">"Salva una copia EPUB"</string>
+    <string name="storage_no_recovery">"Nessuna fonte di recupero nota. Salva una copia prima di rimuovere questo libro."</string>
+    <string name="storage_protected_account">"Conservato: collega prima l’account a cui appartiene questo libro."</string>
+    <string name="storage_protected_active">"Conservato: questo libro è aperto."</string>
+    <string name="storage_protected_not_shared">"Conservato: nessuna voce attuale nella libreria condivisa."</string>
+    <string name="storage_protected_other_reader">"Conservato: anche un altro lettore ha dati per questo libro."</string>
+    <string name="storage_protected_path">"Conservato: il file è fuori dalla cartella dei download gestiti."</string>
+    <string name="storage_protected_pending">"Conservato: i dati di lettura non hanno completato la sincronizzazione."</string>
+    <string name="storage_protected_reading">"Conservato: questo libro è in lettura."</string>
+    <string name="storage_restore_failed">"Impossibile ripristinare il download. Controlla l’accesso al catalogo e la connessione oppure importa di nuovo l’EPUB originale. Riprova quando sei pronto."</string>
+    <string name="storage_restore_hint">"L’EPUB non è su questo dispositivo. Scaricalo di nuovo dal catalogo salvato. La posizione di lettura e le note sono conservate."</string>
+    <string name="storage_restore_title">"Ripristina download"</string>
+    <string name="storage_restoring">"Ripristino…"</string>
+    <plurals name="notify_generic_new_books_count">
+        <item quantity="one">"%1$d nuovo libro nei cataloghi salvati."</item>
+        <item quantity="other">"%1$d nuovi libri nei cataloghi salvati."</item>
+    </plurals>
+</resources>

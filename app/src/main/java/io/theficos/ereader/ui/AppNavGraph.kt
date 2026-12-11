@@ -1,8 +1,5 @@
 package io.theficos.ereader.ui
 
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.map
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
@@ -23,9 +20,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -41,8 +38,10 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import io.theficos.ereader.auth.AccountCredentials
 import io.theficos.ereader.di.AppContainer
 import io.theficos.ereader.di.detailsOwner
+import io.theficos.ereader.di.quireServerUrlOrNull
 import io.theficos.ereader.notify.OpenRequest
 import io.theficos.ereader.ui.bookdetail.BookDetailScreen
 import io.theficos.ereader.ui.bookdetail.BookDetailSheet
@@ -61,13 +60,11 @@ import io.theficos.ereader.ui.library.LibraryScreen
 import io.theficos.ereader.ui.library.LibraryViewModel
 import io.theficos.ereader.ui.main.MainScaffold
 import io.theficos.ereader.ui.main.Tab
-import io.theficos.ereader.ui.onboarding.CloudComingSoonScreen
-import io.theficos.ereader.di.quireServerUrlOrNull
-import io.theficos.ereader.auth.AccountCredentials
-import io.theficos.ereader.ui.onboarding.ConnectServerScreen
-import io.theficos.ereader.ui.onboarding.QuireSignInScreen
 import io.theficos.ereader.ui.onboarding.CatalogCheck
+import io.theficos.ereader.ui.onboarding.CloudComingSoonScreen
+import io.theficos.ereader.ui.onboarding.ConnectServerScreen
 import io.theficos.ereader.ui.onboarding.ConnectServerViewModel
+import io.theficos.ereader.ui.onboarding.QuireSignInScreen
 import io.theficos.ereader.ui.onboarding.WelcomeScreen
 import io.theficos.ereader.ui.onboarding.pickStartDestination
 import io.theficos.ereader.ui.reader.HighlightsDiscussionViewModel
@@ -77,9 +74,9 @@ import io.theficos.ereader.ui.scan.ScanResultScreen
 import io.theficos.ereader.ui.scan.ScanResultViewModel
 import io.theficos.ereader.ui.scan.ScanScreen
 import io.theficos.ereader.ui.scan.ScanViewModel
-import io.theficos.ereader.ui.settings.LicensesScreen
 import io.theficos.ereader.ui.settings.CatalogUploadQuestion
 import io.theficos.ereader.ui.settings.CatalogsViewModel
+import io.theficos.ereader.ui.settings.LicensesScreen
 import io.theficos.ereader.ui.settings.SettingsScreen
 import io.theficos.ereader.ui.settings.SettingsViewModel
 import io.theficos.ereader.ui.settings.WHATS_NEW_LATEST_ENTRY_ID
@@ -88,6 +85,9 @@ import io.theficos.ereader.ui.stats.ReadingStatsScreen
 import io.theficos.ereader.ui.stats.ReadingStatsViewModel
 import io.theficos.ereader.ui.theme.AppTheme
 import io.theficos.quire.R
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 // The contextual label belongs to the first edition of What's new.
@@ -318,7 +318,6 @@ fun AppNavGraph(
                             readerStore = container.readerPreferencesStore,
                             appThemeStore = container.appThemePreferencesStore,
                             syncStateDao = container.syncStateDao,
-                            documentRepo = container.documentRepository,
                             booksDir = container.booksDir,
                             aiRepository = container.aiRepository,
                             insightSyncRepository = container.insightSyncRepository,
@@ -429,7 +428,7 @@ fun AppNavGraph(
                                 } ?: io.theficos.ereader.di.DEVICE_MEMORY_KEY
                             },
                             highlightRepository = container.highlightRepository,
-                            stats = container.readingStats,
+                            stats = container.readingStats.forOwner(container.credentialStore.getAccount()?.detailsOwner()),
                         )
                     }
                 },

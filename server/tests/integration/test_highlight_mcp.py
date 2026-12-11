@@ -211,7 +211,9 @@ async def test_cancelled_sdk_call_cleans_up_request(app_under_test, monkeypatch,
 
     started, finished = asyncio.Event(), asyncio.Event()
 
-    async def blocked_read(*args):
+    async def blocked_read(*args, access):
+        # Keep the mock aligned with the real reader's explicit sharing policy.
+        assert access is not None
         started.set()
         try:
             await asyncio.Event().wait()

@@ -224,7 +224,7 @@ class LibraryViewModel(
     }
 
     fun delete(document: Document) {
-        viewModelScope.launch { docs.delete(document) }
+        viewModelScope.launch { if (!docs.delete(document)) _events.tryEmit(LibraryEvent.CopyKept) }
     }
 
     fun markAbandoned(document: Document) {

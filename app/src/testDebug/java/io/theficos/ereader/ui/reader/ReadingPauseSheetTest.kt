@@ -30,6 +30,16 @@ import com.google.common.truth.Truth.assertThat
 class ReadingPauseSheetTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun `an overlong pasted pause question stays in the draft and cannot be silently truncated on save`() {
+        compose.setContent {
+            MaterialTheme { ReadingPauseSheet(null, false, true, false, null, { _, _ -> error("must not save") }, {}, {}, {}) }
+        }
+        val pasted = "a".repeat(4001)
+        compose.onNodeWithText("Your note").performScrollTo().performTextReplacement(pasted)
+        compose.onNodeWithText(pasted).assertExists()
+        compose.onNodeWithText("Save at current location").performScrollTo().assertIsNotEnabled()
+    }
+
     @Test fun `account change clears an unsaved draft even when neither account has a bookmark`() {
         val scope = mutableStateOf("account-a")
         compose.setContent {

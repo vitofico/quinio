@@ -47,3 +47,10 @@ export function highlightAcknowledgements(entries: HighlightEdit[], response: Hi
     return {entry, winner: result.item}
   })
 }
+
+/** A successful push can be stale, so its follow-up must repair from the full snapshot. */
+export function progressPullPlan(savedCursor: string | undefined, pushed: boolean) {
+  const cursor = pushed || !savedCursor ? 'start' : savedCursor
+  const repair = '/sync/v1/progress?since=1970-01-01T00:00:00.000Z&cursor=start'
+  return {cursor, repair, path: cursor === 'start' ? repair : '/sync/v1/progress?since=1970-01-01T00:00:00.000Z&cursor=' + encodeURIComponent(cursor)}
+}

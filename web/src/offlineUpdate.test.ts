@@ -11,7 +11,7 @@ it('installs an update without replacing open editors and retains one prior publ
   clients:{claim:vi.fn(async()=>{}),matchAll:vi.fn(async()=>[{navigate}])}}
  const code=readFileSync(new URL('../scripts/service-worker.js',import.meta.url),'utf8')
   .replace('__BUILD_HASH__','new').replace('__PUBLIC_PATHS__','["/quire/index.html"]')
- runInNewContext(code,{self,URL,Request,Response,caches:{open:async()=>cache,keys:async()=>['quire-public-shell-oldest','quire-public-shell-previous','quire-public-shell-new'],delete:remove},
+ runInNewContext(code,{self,URL,Request:class extends Request {constructor(path:string,init?:RequestInit){super(new URL(path,'http://localhost'),init)}},Response,caches:{open:async()=>cache,keys:async()=>['quire-public-shell-oldest','quire-public-shell-previous','quire-public-shell-new'],delete:remove},
   fetch:async()=>new Response('shell',{headers:{'X-Quire-Public-Asset':'1'}})})
  let work!:Promise<void>
  events.get('install')!({waitUntil:value=>{work=value}});await work

@@ -113,6 +113,17 @@ interface DocumentDao {
     """)
     suspend fun deleteAfterReset(id: Long, owner: String, resetAt: Long, localOnly: Boolean): Int
 
+    @Query("""
+        DELETE FROM documents WHERE id = :id AND localPath = :path
+        AND NOT EXISTS (SELECT 1 FROM progress p WHERE p.documentId = :id
+            AND (p.ownerScope != :scope OR (p.localUpdatedAt > p.syncedAt AND :scope != '')))
+        AND NOT EXISTS (SELECT 1 FROM highlights h WHERE h.contentHash = documents.contentHash
+            AND (h.ownerScope != :scope OR ((h.syncedAt IS NULL OR h.syncedAt != h.updatedAt) AND :scope != '')))
+        AND NOT EXISTS (SELECT 1 FROM memory_bookmarks m WHERE m.contentHash = documents.contentHash AND m.accountKey != :memoryKey)
+        AND NOT EXISTS (SELECT 1 FROM library_sync_state s WHERE s.contentHash = documents.contentHash AND s.ownerScope != :scope)
+    """)
+    suspend fun deleteForOwner(id: Long, path: String, scope: String, memoryKey: String): Int
+
     @Query("DELETE FROM documents WHERE id = :id")
     suspend fun deleteById(id: Long): Int
 

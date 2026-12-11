@@ -1,6 +1,5 @@
 package io.theficos.ereader.ui.reader
 
-import io.theficos.ereader.reader.evaluateReaderJavascript
 import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -18,31 +17,32 @@ import io.theficos.ereader.reader.ReaderPreferences
 import io.theficos.ereader.reader.ReaderPreferencesStore
 import io.theficos.ereader.reader.ReadiumFactory
 import io.theficos.ereader.reader.countWords
-import io.theficos.ereader.ui.stats.ReadingStatsSink
-import io.theficos.ereader.ui.stats.StatsBook
-import io.theficos.ereader.ui.stats.statsKey
+import io.theficos.ereader.reader.evaluateReaderJavascript
 import io.theficos.ereader.reader.locatorAtPercent
 import io.theficos.ereader.reader.parsePageStartAnchor
 import io.theficos.ereader.reader.resizeAnchor
 import io.theficos.ereader.ui.UiText
+import io.theficos.ereader.ui.stats.ReadingStatsSink
+import io.theficos.ereader.ui.stats.StatsBook
+import io.theficos.ereader.ui.stats.statsKey
 import io.theficos.ereader.ui.uiText
 import io.theficos.quire.R
 import java.io.File
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Publication
@@ -262,12 +262,13 @@ class ReaderViewModel(
     internal fun chapters() = (_state.value as? ReaderUiState.Open)?.let { readerChapters(it.publication) }.orEmpty()
     fun searchBook(query: String) { (_state.value as? ReaderUiState.Open)?.let { bookSearch.search(it.publication, query) } }
 
-    fun explore(locator: Locator) {
-        if (_navigationBusy.value || suppressLocatorPublishing || highlightProgressBlocked || loadedAccount != accountKey()) return
-        val live = recreationLocator() ?: return
+    fun explore(locator: Locator): Boolean {
+        if (_navigationBusy.value || suppressLocatorPublishing || highlightProgressBlocked || loadedAccount != accountKey() || navigator == null) return false
+        val live = recreationLocator() ?: return false
         exploration.begin(live)
         _exploring.value = true
         navigateExploration(locator, returning = false)
+        return true
     }
 
     fun returnFromExploration() { exploration.origin?.let { navigateExploration(it, returning = true) } }
@@ -334,7 +335,8 @@ class ReaderViewModel(
     }
 
     suspend fun moveSpeechSection(offset: Int): Boolean {
-        if (suppressLocatorPublishing || highlightProgressBlocked || _navigationBusy.value) return false
+        if (suppressLocatorPublishing || highlightProgressBlocked || _navigationBusy.value || loadedAccount != accountKey()) return false
+        val owner = loadedAccount ?: return false
         val nav = navigator ?: return false
         val publication = (_state.value as? ReaderUiState.Open)?.publication ?: return false
         val current = nav.currentLocator.value.href.toString().substringBefore('#')
@@ -351,8 +353,11 @@ class ReaderViewModel(
             session.onJump()
             if (!navigateExplicit(nav, target)) { _navigationError.value = true; return false }
             val confirmed = withTimeoutOrNull(5_000L) {
-                while (!verifyAnchor(nav, target, preferences.value)) delay(100)
-                true
+                while (!verifyAnchor(nav, target, preferences.value)) {
+                    if (loadedAccount != owner || accountKey() != owner || navigator !== nav) return@withTimeoutOrNull false
+                    delay(100)
+                }
+                loadedAccount == owner && accountKey() == owner && navigator === nav
             } == true
             _navigationError.value = !confirmed
             return confirmed
@@ -369,8 +374,7 @@ class ReaderViewModel(
             catch (_: Exception) { return false }
         if (navigator?.currentLocator?.value?.href != current) return false
         val target = matches.singleOrNull() ?: return false
-        explore(target)
-        return true
+        return explore(target)
     }
 
     fun startHighlightMode() {
@@ -602,10 +606,10 @@ class ReaderViewModel(
     private var pauseSharing: PauseNoteSharing? = null
     private val _pauseSharingState = MutableStateFlow(PauseSharingState())
     val pauseSharingState = _pauseSharingState.asStateFlow()
-    fun sharePauseNote(enabled: Boolean) { pauseSharing?.setEnabled(enabled) }
+    fun sharePauseNote(enabled: Boolean) { if (!enabled || !_memoryBusy.value) pauseSharing?.setEnabled(enabled) }
     fun retryPauseSharing() { pauseSharing?.synchronize() }
-    fun replaceSharedPause() { pauseSharing?.synchronize(forceLocal = true) }
-    fun useSharedPause() { pauseSharing?.useRemote() }
+    fun replaceSharedPause() { if (!_memoryBusy.value) pauseSharing?.synchronize(forceLocal = true) }
+    fun useSharedPause() { if (!_memoryBusy.value) pauseSharing?.useRemote() }
 
     private fun attachPauseSharing(hash: String?, owner: String) {
         val client = pauseClient ?: return
@@ -625,8 +629,9 @@ class ReaderViewModel(
 
     /** Existing notes keep their original anchor; replacement at the live point is deliberate. */
     fun saveMemory(note: String, atCurrentPoint: Boolean = false) {
+        if (note.codePointCount(0, note.length) > 4000) { _memoryError.value = true; return }
         val dao = bookmarks ?: return
-        if (!_memoryReady.value || _memoryBusy.value) return
+        if (!_memoryReady.value || _memoryBusy.value || pauseSharing?.state?.value?.busy == true) return
         val owner = loadedAccount ?: return
         if (owner != accountKey()) return
         _memoryBusy.value = true
@@ -657,7 +662,7 @@ class ReaderViewModel(
                         .joinToString(" ").trim().take(1500)
                 check(owner == accountKey() && !highlightProgressBlocked && _jumpingHighlight.value == null)
                 dao.save(io.theficos.ereader.data.local.db.MemoryBookmark(checkNotNull(editionKey.value), owner,
-                    ProgressTracker.serialize(locator), note.trim().take(4000), passage, nowMs()))
+                    ProgressTracker.serialize(locator), note.trim(), passage, nowMs()))
             }.onFailure {
                 if (it is kotlinx.coroutines.CancellationException) throw it
                 _memoryError.value = true
@@ -667,13 +672,16 @@ class ReaderViewModel(
     }
 
     fun removeMemory() {
-        if (_memoryBusy.value) return
+        if (_memoryBusy.value || pauseSharing?.state?.value?.busy == true) return
         val owner = loadedAccount ?: return
         if (owner != accountKey()) return
+        _memoryBusy.value = true
         viewModelScope.launch {
             _memoryError.value = false
-            runCatching { editionKey.value?.let { bookmarks?.remove(it, owner) } }
-                .onFailure { _memoryError.value = true }
+            try { editionKey.value?.let { bookmarks?.remove(it, owner) } }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { _memoryError.value = true }
+            finally { _memoryBusy.value = false }
         }
     }
 

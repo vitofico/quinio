@@ -10,7 +10,6 @@ import io.theficos.ereader.data.ai.AiHealthResponse
 import io.theficos.ereader.data.ai.AiPreferences
 import io.theficos.ereader.data.ai.AiRepository
 import io.theficos.ereader.data.ai.InsightSyncRepository
-import io.theficos.ereader.data.local.DocumentRepository
 import io.theficos.ereader.data.local.db.InsightDao
 import io.theficos.ereader.data.local.db.SyncStateDao
 import io.theficos.ereader.data.opds.normalizeCatalogUrl
@@ -90,7 +89,6 @@ class SettingsViewModel(
     private val store: CalibreCredentialStore,
     private val readerStore: ReaderPreferencesStore,
     private val syncStateDao: SyncStateDao,
-    private val documentRepo: DocumentRepository,
     private val booksDir: File,
     private val aiRepository: AiRepository,
     private val appThemeStore: AppThemePreferencesStore,
@@ -434,12 +432,6 @@ class SettingsViewModel(
             syncStateDao.clearAll()
             _sync.value = _sync.value.copy(lastSyncedAtMs = null)
             syncEnqueuer(context)
-        }
-    }
-
-    fun removeAllBooks() {
-        viewModelScope.launch {
-            documentRepo.deleteAll(booksDir)
         }
     }
 

@@ -1,0 +1,41 @@
+# Web reader and notebook follow-up
+
+The reader now saves a provisional location on every deliberate turn and owns its pending refinement through one capture lifecycle. Preview jumps do not replace reading progress. OPF page progression controls physical navigation independently of text direction; package language supplies the fallback for assistive reading.
+
+Find shows chapter/context, pages its result list, flags skipped chapters and offers additional 1,000-match batches. Its edition-scoped text cache has a two-million-character bound and disappears when the reader closes. Broken passage locations can be relinked only by an explicit candidate choice; the original locator remains available through Undo. Named bookmarks are separate from the pause question.
+
+Notebook selection and Markdown/versioned JSON export work without AI or an account. Exports follow the current search or explicit selection and can omit comments and locators. Deleted passages are excluded. Comment versions remain local to the account namespace: at most five distinct older nonblank comments per passage, expiring after 30 days, purged on the next read, edit or application open. Deleting a passage erases its history. History can also be erased explicitly.
+
+Pause sharing is off by default for each account and edition. Enabling it uses `/library/v1/pause/{content_hash}`, separate from progress. The server accepts a 4,000-character note and 1,500-character excerpt; writes compare the expected revision and preserve revisioned deletion markers. Divergent local and server edits require a choice. Turning sharing off aborts/fences in-flight client work and retains the server copy; remove the shared pause while sharing is on to erase that copy. Account export and erasure include the new table. The schema migration is `progress_010`; deploy all later migrations normally. Android's adapter uses the same contract.
+
+Updates wait until controlled tabs close; no worker activation or page listener forces a reload over an editor. The offline cache retains one prior public build, bounded to two builds during the transition.
+
+## Storage and replay
+
+Snapshots reuse unchanged raw payloads only after reading durable per-store revisions in the same IndexedDB transaction. A locator write therefore does not reread unchanged notebook or cover records, including after another tab writes. The public Replica facade remains; the ordered push plan and complete acknowledgement validation live in `web/src/data/replay.ts`. Library admission remains isolated before reading mutations. Compatible progress/highlight writes batch up to 100 items or roughly 512 KB. Incomplete/mismatched acknowledgements delete no queued edits, and compare-and-acknowledge preserves newer concurrent edits.
+
+Progress cursors advance atomically with applied rows. Initial reads, pushed progress and repair use a complete snapshot; servers without cursors fall back to complete reads. Closing a namespace aborts further replay.
+
+## Measurements and checks
+
+Commands for focused verification:
+
+```sh
+pnpm --dir web exec vitest run src/reader src/notebook.test.ts src/Passages.test.tsx src/data/replica.test.ts src/data/commentHistory.test.ts src/data/replay.test.ts src/offlineUpdate.test.ts scripts/bundle-metrics.test.mjs
+pnpm --dir web exec tsc --noEmit
+QUINIO_READER_BENCHMARK=1 pnpm --dir web exec vitest run src/reader/reader.benchmark.test.ts
+```
+
+A local synthetic 200-chapter, five-query comparison measured repeated parse work at 640 ms and the bounded cached search at 88 ms. This is a desktop/jsdom observation, not a mobile latency guarantee. A separate 30-query normalization workload measured approximately 1,020/13,001 ms at 5,000/50,000 passages before caching and 980/6,714 ms after caching. Actual browser search remains covered by the existing performance fixture.
+
+A build measured approximately 184 KB gzip for startup JavaScript and 3.17 MB for precached files before the upstream WOFF2 font change. Every offline build now emits `bundle-metrics.json`, including per-asset sizes, fonts and images, and checks startup gzip <= 210 KB and total offline files <= 4 MB. Splitting code does not reduce the full precache. Re-run the build to inspect current metrics after upstream changes.
+
+The 32 MiB browser EPUB fixture now samples aggregate browser-process RSS during import/open and after reader close, in addition to its existing first-chapter and heap budgets. This is measurement instrumentation, not evidence that selective decompression is needed. No speculative decompression rewrite was made. Constrained-device process-memory qualification remains required before changing extraction; archive size/path/expanded-size limits remain intact.
+
+## Real Android/browser handoff
+
+`.github/workflows/reader-handoff.yaml` runs weekly or on explicit dispatch. It uses a disposable PostgreSQL instance, current packaged server/browser, an Android 35 emulator and both current and pinned `v2026.12.10.423` client production code. The current test-only bridge is added to the older checkout; production sources remain pinned.
+
+The bridge imports the identical synthetic EPUB, opens its actual Readium view, captures the installed structural-anchor script's result, and saves an offline annotation through production repositories. Removing `adb reverse` cuts the actual loopback transport (Wi-Fi toggles alone would not). After reconnect, the current browser imports the same archive, resolves the Android passage, changes its comment and chapter, and waits for real server state. Android is disconnected again, then reconnected to verify exact text, note and position. API replies are not mocked. The bridge bypasses the platform text-selection toolbar; ordinary reader UI suites continue covering that surface.
+
+Local static checks do not qualify the emulator lane. Before release, dispatch this workflow and require both matrix entries to pass. Retain the instrumentation logs and Playwright traces on failure; all accounts, credentials and data in this lane are disposable and must never target an operator's server.

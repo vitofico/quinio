@@ -8,6 +8,7 @@ RSS can count shared pages more than once. This does not impose worker limits.
 
 import argparse
 import json
+import os
 import platform
 import subprocess
 import sys
@@ -31,6 +32,7 @@ def tree_usage(root: int) -> tuple[int, int]:
 
 
 def benchmark(corpus: Path, out: Path) -> dict:
+    tree_usage(os.getpid())  # Fail before spawning any tools if process sampling is unavailable.
     config = tomllib.loads(corpus.read_text())
     out.mkdir(parents=True, exist_ok=True)
     results = []

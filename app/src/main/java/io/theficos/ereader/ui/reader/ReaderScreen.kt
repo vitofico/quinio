@@ -1,9 +1,5 @@
 package io.theficos.ereader.ui.reader
 
-import androidx.compose.foundation.layout.Row
-
-import androidx.compose.foundation.layout.Column
-
 import android.app.Activity
 import android.content.Context
 import android.os.Build
@@ -15,6 +11,8 @@ import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,12 +20,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -44,8 +42,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.dimensionResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -62,17 +60,17 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import io.theficos.ereader.MainActivity
-import io.theficos.ereader.data.sync.SyncEnqueuer
 import io.theficos.ereader.core.model.Highlight
-import io.theficos.ereader.reader.ReaderPreferences
-import io.theficos.ereader.reader.ReaderHighlightSession
+import io.theficos.ereader.data.sync.SyncEnqueuer
 import io.theficos.ereader.reader.ReaderHighlightNavigator
+import io.theficos.ereader.reader.ReaderHighlightSession
+import io.theficos.ereader.reader.ReaderPreferences
 import io.theficos.ereader.reader.declareReaderFonts
 import io.theficos.ereader.reader.toEpubPreferences
 import io.theficos.ereader.ui.components.QuireLoading
 import io.theficos.ereader.ui.components.rememberSaveEpubAs
-import io.theficos.ereader.ui.uiText
 import io.theficos.ereader.ui.theme.AppTheme
+import io.theficos.ereader.ui.uiText
 import io.theficos.quire.R
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -425,7 +423,7 @@ private fun ReaderScreenContent(
                     if (showNavigation) {
                         ReaderNavigationSheet(viewModel.chapters(), liveLocator, bookSearch,
                             onSearch = viewModel::searchBook, onCancelSearch = viewModel.bookSearch::cancel,
-                            onJump = { viewModel.explore(it); showNavigation = false },
+                            onJump = { if (viewModel.explore(it)) showNavigation = false },
                             onDismiss = { viewModel.bookSearch.cancel(); showNavigation = false })
                     }
                     if (showReadingPause) {

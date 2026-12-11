@@ -71,7 +71,7 @@ test('Discover syncs existing phone and browser sessions only after opt-in', asy
   const history = [phone]
   let cutoff = 0
   const methods: string[] = []
-  await page.route('**/library/v1/reading-activity', async route => {
+  await page.route(url => url.pathname === '/library/v1/reading-activity', async route => {
     const method = route.request().method()
     methods.push(method)
     if (method === 'PUT') {
@@ -104,19 +104,19 @@ test('Discover syncs existing phone and browser sessions only after opt-in', asy
 
   await sync.click()
   await expect(sync).toBeChecked()
-  await expect(stats.getByText(phone.title)).toBeVisible()
+  await expect(stats.locator('.reading-chart-values').getByText(phone.title)).toBeVisible()
   await expect.poll(() => history.length).toBe(2)
   expect(history[1].title).toBe('Reader Pause Fixture')
   await page.reload()
   await expect(sync).toBeChecked()
-  await expect(stats.getByText(phone.title)).toBeVisible()
+  await expect(stats.locator('.reading-chart-values').getByText(phone.title)).toBeVisible()
   expect(history).toHaveLength(2)
 
   await stats.getByRole('button', { name: 'Clear statistics', exact: true }).click()
   const confirmation = page.getByRole('dialog')
   await expect(confirmation.getByText(/from your Quinio account/)).toBeVisible()
   await confirmation.getByRole('button', { name: 'Clear statistics', exact: true }).click()
-  await expect(stats.getByText(phone.title)).toHaveCount(0)
+  await expect(stats.locator('.reading-chart-values').getByText(phone.title)).toHaveCount(0)
   await expect(stats.locator('.reading-chart-values').getByText('Reader Pause Fixture', { exact: true })).toHaveCount(0)
   expect(history).toHaveLength(0)
 })

@@ -80,9 +80,9 @@ fun HostedBooksScreen(
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items(books.filter { it.state == "ready" }, key = { it.id }) { book ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(titleFor(book.contentHash) ?: stringResource(R.string.hosted_unnamed_book),
+                    Text(book.title ?: titleFor(book.contentHash) ?: (stringResource(R.string.hosted_unnamed_book) + " · " + book.contentHash.take(8)),
                         modifier = Modifier.weight(1f))
-                    Button(enabled = downloading == null && !loading, onClick = {
+                    Button(enabled = capability != null && problem != R.string.hosted_not_available && downloading == null && !loading, onClick = {
                         downloading = book.id
                         download = scope.launch {
                             try { onOpen(repository.keep(book)) }

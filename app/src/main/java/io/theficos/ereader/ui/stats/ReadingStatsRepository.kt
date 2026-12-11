@@ -9,23 +9,23 @@ import io.theficos.ereader.data.local.db.BookWordCountEntity
 import io.theficos.ereader.data.local.db.ReadingSessionDao
 import io.theficos.ereader.data.local.db.ReadingSessionEntity
 import io.theficos.ereader.ui.reader.RecordedSession
+import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
-import kotlin.math.roundToLong
 
 /** The book a session belongs to: its content hash, and its title and author as they were. */
 data class StatsBook(val key: String, val title: String, val author: String?)
@@ -118,8 +118,9 @@ class ReadingStatsRepository(
             )
         }.distinctUntilChanged()
 
-    override fun forCurrentOwner(): ReadingStatsSink {
-        val account = owner.value
+    override fun forCurrentOwner(): ReadingStatsSink = forOwner(owner.value)
+
+    fun forOwner(account: String?): ReadingStatsSink {
         return object : ReadingStatsSink {
             override val recordingEnabled: StateFlow<Boolean> get() = recording
             override fun record(book: StatsBook, session: RecordedSession) = recordFor(book, session, account)

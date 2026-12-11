@@ -92,7 +92,7 @@ internal fun StorageBudgetSettings(viewModel: SettingsViewModel) {
             }
         },
         confirmButton = { TextButton(enabled = !state.busy && selected.isNotEmpty(), onClick = { viewModel.reclaimStorage(selected) }) { Text(stringResource(R.string.storage_budget_remove)) } },
-        dismissButton = { TextButton(enabled = !state.busy, onClick = viewModel::dismissStorage) { Text(stringResource(R.string.common_close)) } },
+        dismissButton = { TextButton(enabled = !state.busy, onClick = viewModel::dismissStorage) { Text(stringResource(R.string.batch_close)) } },
     )
 }
 

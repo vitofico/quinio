@@ -1,3 +1,5 @@
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { expect, test } from '@playwright/test'
 import { crc32, deflateSync } from 'node:zlib'
 import { strToU8, zipSync } from 'fflate'
@@ -139,10 +141,23 @@ function largeEpub() {
 }
 
 test('opens the first illustrated chapter of a 32 MiB EPUB within time and heap budgets', async ({ context, page, browserName }) => {
-  test.skip(browserName !== 'chromium', 'The reference memory check uses Chromium DevTools.')
+  test.skip(browserName !== 'chromium' || process.platform === 'win32', 'The reference memory check uses Chromium DevTools and POSIX process RSS.')
   const epub = largeEpub()
   expect(epub.byteLength).toBeGreaterThan(32 * 1024 * 1024)
   await page.goto('/quire/')
+  const browserSession = await context.browser()!.newBrowserCDPSession()
+  const run = promisify(execFile)
+  const processRss = async () => {
+    const info = await browserSession.send('SystemInfo.getProcessInfo')
+    const ids = [...new Set(info.processInfo.map(item => item.id))]
+    const {stdout} = await run('ps', ['-o', 'rss=', '-p', ids.join(',')], {encoding: 'utf8'})
+    return stdout.trim().split(/\s+/).reduce((sum, value) => sum + Number(value) * 1024, 0)
+  }
+  const initialRss = await processRss()
+  const rssSamples: Promise<number>[] = []
+  let rssError: unknown
+  const monitor = setInterval(() => rssSamples.push(processRss().catch(error => { rssError ??= error; return initialRss })), 100)
+  try {
   await page.locator('input[type=file]').setInputFiles({ name: 'large-benchmark.epub', mimeType: 'application/epub+zip', buffer: epub })
   await expect(page.getByRole('heading', { name: 'Large benchmark edition' })).toBeVisible()
   const session = await context.newCDPSession(page)
@@ -159,7 +174,18 @@ test('opens the first illustrated chapter of a 32 MiB EPUB within time and heap 
   await chapter.getByRole('img', { name: 'Scanned test page' }).evaluate(image => (image as HTMLImageElement).decode())
   const firstChapterMs = await page.evaluate(value => performance.now() - value, start)
   const epubHeapDeltaMiB = (await used() - baseline) / (1024 * 1024)
-  console.log('Quinio EPUB benchmark', JSON.stringify({ epubMiB: epub.length / (1024 * 1024), firstChapterMs, epubHeapDeltaMiB }))
+  clearInterval(monitor)
+  const peakRss = Math.max(initialRss, await processRss(), ...await Promise.all(rssSamples))
+  if (rssError) throw rssError
+  await page.getByRole('button', {name: 'Close book', exact: true}).click()
+  await used()
+  const retainedRss = await processRss()
+  console.log('Quinio EPUB benchmark', JSON.stringify({ epubMiB: epub.length / (1024 * 1024), firstChapterMs, epubHeapDeltaMiB,
+    peakBrowserProcessRssDeltaMiB: (peakRss - initialRss) / 1048576,
+    afterCloseBrowserProcessRssDeltaMiB: (retainedRss - initialRss) / 1048576,
+    rssSamples: rssSamples.length,
+  }))
   expect(firstChapterMs).toBeLessThan(budgets.firstChapterMs)
   expect(epubHeapDeltaMiB).toBeLessThan(budgets.epubHeapDeltaMiB)
+  } finally { clearInterval(monitor); await Promise.allSettled(rssSamples); await browserSession.detach() }
 })

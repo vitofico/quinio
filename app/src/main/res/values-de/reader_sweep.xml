@@ -48,4 +48,5 @@
     <string name="reader_speech_previous_section">Vorheriger Abschnitt</string>
     <string name="reader_speech_next_section">Nächster Abschnitt</string>
     <string name="reader_speech_navigation_failed">Dieser Abschnitt oder eine eindeutige Satzposition konnte nicht bestätigt werden. Die bisherige Leseposition bleibt erhalten.</string>
+    <string name="reader_pause_note_limit">Höchstens 4.000 Zeichen verwenden. Der Entwurf bleibt zum Kürzen erhalten.</string>
 </resources>

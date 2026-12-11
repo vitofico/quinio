@@ -3,6 +3,12 @@ on:
   schedule:
     - cron: '25 3 * * 2'
   workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/reader-handoff.yaml"
+      - "app/src/androidTest/**/HandoffInstrumentedTest.kt"
+      - "web/e2e/live/**"
+      - "scripts/*handoff*.py"
 permissions:
   contents: read
 concurrency:

@@ -134,7 +134,7 @@ export function AccountSettings({ account, pending, sync, clear, t = label => la
             </details>
           </>}
       </div>
-      {active.request && !active.offline && <AssistantAccess key={active.namespace} request={active.request} t={t} />}
+      {active.request && !active.offline && (active.capabilities?.progress_metadata_sync ?? bootstrap?.sync) && <AssistantAccess key={active.namespace} request={active.request} t={t} />}
       {bootstrap?.accountManagement && <p><a href={bootstrap.accountManagement}>{t('Manage account and devices')}</a></p>}
     </> : <>
       <p>{active.mode === 'local' ? t('Local library') : t('Catalog library')}. {t('Changes are stored in this browser.')}</p>

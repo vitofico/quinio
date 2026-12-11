@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="guest_import_confirm">"Importer les données sélectionnées"</string>
+    <string name="guest_import_destination">"Choisissez les données à ajouter à %1$s. Les autres restent sur cet appareil."</string>
+    <string name="guest_import_empty">"Aucune donnée de lecture non attribuée sur cet appareil."</string>
+    <string name="guest_import_failed">"Impossible d’importer les données de lecture locales. Vérifiez votre compte et réessayez."</string>
+    <string name="guest_import_highlights">"%1$d passages et notes enregistrés"</string>
+    <string name="guest_import_highlights_hint">"Transférez ces passages vers ce compte pour synchroniser les surlignages."</string>
+    <string name="guest_import_hint">"La progression, les passages et l’activité antérieurs restent sur cet appareil jusqu’à leur ajout à votre compte."</string>
+    <string name="guest_import_history">"%1$d sessions de lecture antérieures"</string>
+    <string name="guest_import_history_hint">"Incluez-les dans la synchronisation de l’activité lorsqu’elle est activée. Ce réglage reste inchangé."</string>
+    <string name="guest_import_keep_local">"Conserver sur cet appareil"</string>
+    <string name="guest_import_preview">"Aperçu des données de lecture locales"</string>
+    <string name="guest_import_progress">"Progression de %1$d livres"</string>
+    <string name="guest_import_progress_hint">"Conservez la position du compte si elle est plus récente."</string>
+    <string name="guest_import_title">"Lectures enregistrées sur cet appareil"</string>
+    <string name="notify_generic_new_books">"Nouveaux livres disponibles"</string>
+    <string name="notify_title_previews">"Afficher les noms des livres et catalogues"</string>
+    <string name="notify_title_previews_hint">"Affiche les noms dans les alertes quand l’appareil est déverrouillé. L’écran de verrouillage utilise toujours un texte générique."</string>
+    <string name="storage_book_details">"%1$s · %2$s · Dernière utilisation : %3$s"</string>
+    <string name="storage_budget_failed">"Impossible de terminer l’opération. Certains téléchargements ont peut-être été conservés par sécurité. Réessayez."</string>
+    <string name="storage_budget_hint">"Choisissez l’espace à libérer en conservant les données de lecture et une source de récupération."</string>
+    <string name="storage_budget_protection">"Seuls les livres terminés ou jamais ouverts avec un catalogue enregistré et une entrée dans la bibliothèque partagée peuvent être sélectionnés. La progression, les passages, les notes et les couvertures restent sur cet appareil."</string>
+    <string name="storage_budget_reclaimed">"%1$s supprimés de %2$d téléchargements. Les données de lecture sont conservées."</string>
+    <string name="storage_budget_remove">"Supprimer les téléchargements sélectionnés"</string>
+    <string name="storage_budget_review">"Examiner le stockage"</string>
+    <string name="storage_budget_selected">"Sélection : %1$s"</string>
+    <string name="storage_budget_suggest">"Sélectionner les anciens téléchargements récupérables"</string>
+    <string name="storage_budget_target">"Espace à libérer (MiB)"</string>
+    <string name="storage_budget_title">"Gérer les livres téléchargés"</string>
+    <string name="storage_export">"Enregistrer une copie EPUB"</string>
+    <string name="storage_no_recovery">"Aucune source de récupération connue. Enregistrez une copie avant de supprimer ce livre."</string>
+    <string name="storage_protected_account">"Conservé : connectez d’abord le compte auquel appartient ce livre."</string>
+    <string name="storage_protected_active">"Conservé : ce livre est ouvert."</string>
+    <string name="storage_protected_not_shared">"Conservé : aucune entrée actuelle dans la bibliothèque partagée."</string>
+    <string name="storage_protected_other_reader">"Conservé : un autre lecteur possède aussi des données pour ce livre."</string>
+    <string name="storage_protected_path">"Conservé : le fichier est hors du dossier de téléchargement géré."</string>
+    <string name="storage_protected_pending">"Conservé : la synchronisation des données de lecture n’est pas terminée."</string>
+    <string name="storage_protected_reading">"Conservé : ce livre est en cours de lecture."</string>
+    <string name="storage_restore_failed">"Impossible de restaurer le téléchargement. Vérifiez l’accès au catalogue et la connexion, ou réimportez l’EPUB d’origine. Réessayez ensuite."</string>
+    <string name="storage_restore_hint">"L’EPUB n’est pas sur cet appareil. Téléchargez-le depuis son catalogue enregistré. Votre position de lecture et vos notes sont conservées."</string>
+    <string name="storage_restore_title">"Restaurer le téléchargement"</string>
+    <string name="storage_restoring">"Restauration…"</string>
+    <plurals name="notify_generic_new_books_count">
+        <item quantity="one">"%1$d nouveau livre dans vos catalogues enregistrés."</item>
+        <item quantity="other">"%1$d nouveaux livres dans vos catalogues enregistrés."</item>
+    </plurals>
+</resources>

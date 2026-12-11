@@ -181,7 +181,9 @@ class AppContainer internal constructor(context: Context, private val db: EReade
 
     val memoryBookmarkDao = db.memoryBookmarkDao()
     private val progressScopes = credentialStore.accountFlow.map { it.highlightScope() }.distinctUntilChanged()
-    val documentRepository = DocumentRepository(db.documentDao(), progressScopes)
+    val documentRepository = DocumentRepository(db.documentDao(), progressScopes,
+        removalScope = { credentialStore.getAccount().highlightScope() },
+        memoryScope = { credentialStore.getAccount()?.let { memoryAccountKey(it.baseUrl, it.subject) } ?: DEVICE_MEMORY_KEY })
     val progressRepository = ProgressRepository(db.progressDao(),
         scopeProvider = { credentialStore.getAccount().highlightScope() }, scopeFlow = progressScopes)
     val highlightRepository = HighlightRepository(
@@ -347,7 +349,9 @@ class AppContainer internal constructor(context: Context, private val db: EReade
             val account = credentialStore.getAccount()
             val doc = db.documentDao().findById(documentId) ?: return@withContext false
             if (File(doc.localPath).isFile) return@withContext true
-            val session = credentialStore.catalogSession()
+            val snapshot = credentialStore.catalogSession()
+            val requestedCatalog = credentialStore.catalogs.value.firstOrNull { it.id == doc.catalogId }?.catalog
+            val session = snapshot?.let { io.theficos.ereader.auth.CatalogSession(it.catalogs, requestedCatalog ?: it.active, it.account) }
             if (!doc.downloadUrl.startsWith("http")) return@withContext false
             val http = opdsHttp.catalogHttpFor(session)
             val file = BookDownloader(http, booksDir).download(doc.downloadUrl, "${java.util.UUID.randomUUID()}.epub") { _, _ -> }

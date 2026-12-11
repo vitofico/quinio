@@ -48,4 +48,5 @@
     <string name="reader_speech_previous_section">Previous section</string>
     <string name="reader_speech_next_section">Next section</string>
     <string name="reader_speech_navigation_failed">This section or a unique sentence position could not be confirmed. Your existing reading position is preserved.</string>
+    <string name="reader_pause_note_limit">Use at most 4,000 characters. Your draft is kept so you can shorten it.</string>
 </resources>

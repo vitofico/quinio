@@ -1,6 +1,8 @@
 # Use the repository root as context for the Quire Server Dockerfile.
 **
 !web/
+!contracts/
+!contracts/conversion-recovery.v1.json
 !web/**
 !server/
 !server/pyproject.toml

@@ -48,4 +48,5 @@
     <string name="reader_speech_previous_section">Section précédente</string>
     <string name="reader_speech_next_section">Section suivante</string>
     <string name="reader_speech_navigation_failed">Impossible de confirmer cette section ou une position unique de la phrase. Votre position de lecture existante est conservée.</string>
+    <string name="reader_pause_note_limit">Utilisez au maximum 4 000 caractères. Votre brouillon est conservé pour que vous puissiez le raccourcir.</string>
 </resources>

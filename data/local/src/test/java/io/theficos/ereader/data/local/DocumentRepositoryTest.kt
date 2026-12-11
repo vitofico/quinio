@@ -37,37 +37,6 @@ class DocumentRepositoryTest {
 
     @After fun tearDown() = db.close()
 
-    @Test fun `deleteAll wipes documents, cascades progress, and clears books dir`() = runTest {
-        val booksDir = tmp.newFolder("books")
-        val epub1 = File(booksDir, "a.epub").apply { writeText("a") }
-        val epub2 = File(booksDir, "b.epub").apply { writeText("b") }
-
-        val id1 = db.documentDao().insert(DocumentEntity(
-            metadataId = "m1", contentHash = "h1", title = "t1", author = null,
-            downloadUrl = "u1", localPath = epub1.path, coverPath = null, downloadedAt = 0,
-        ))
-        val id2 = db.documentDao().insert(DocumentEntity(
-            metadataId = "m2", contentHash = "h2", title = "t2", author = null,
-            downloadUrl = "u2", localPath = epub2.path, coverPath = null, downloadedAt = 0,
-        ))
-        db.progressDao().upsert(ProgressEntity(
-            documentId = id1, locator = "x", percent = 0.5,
-            updatedAt = 1, localUpdatedAt = 1, syncedAt = 1,
-        ))
-        db.progressDao().upsert(ProgressEntity(
-            documentId = id2, locator = "y", percent = 0.5,
-            updatedAt = 1, localUpdatedAt = 1, syncedAt = 1,
-        ))
-
-        repo.deleteAll(booksDir)
-
-        assertThat(db.documentDao().findById(id1)).isNull()
-        assertThat(db.documentDao().findById(id2)).isNull()
-        assertThat(db.progressDao().findByDocument(id1)).isNull()
-        assertThat(db.progressDao().findByDocument(id2)).isNull()
-        assertThat(booksDir.exists()).isTrue()
-        assertThat(booksDir.listFiles()).isEmpty()
-    }
 
     @Test fun `delete removes the book's cover file along with its EPUB`() = runTest {
         val booksDir = tmp.newFolder("books")
@@ -101,16 +70,32 @@ class DocumentRepositoryTest {
         assertThat(otherCover.readText()).isEqualTo("c")
     }
 
-    @Test fun `deleteAll tolerates a missing books dir`() = runTest {
-        val missing = File(tmp.root, "does-not-exist")
-        // No throw; DB delete still applies.
-        db.documentDao().insert(DocumentEntity(
-            metadataId = "m1", contentHash = "h1", title = "t", author = null,
-            downloadUrl = "u", localPath = "p", coverPath = null, downloadedAt = 0,
-        ))
 
-        repo.deleteAll(missing)
-
-        assertThat(db.documentDao().findByMetadataId("m1")).isNull()
+    @Test fun `removal keeps another readers and pending account progress`() = runTest {
+        val epub = File(tmp.newFolder("protected"), "book.epub").apply { writeText("book") }
+        val id = db.documentDao().insert(DocumentEntity(metadataId = null, contentHash = "protected", title = "Book", author = null,
+            downloadUrl = "", localPath = epub.path, coverPath = null, downloadedAt = 0))
+        val account = DocumentRepository(db.documentDao(), removalScope = { "A" })
+        db.progressDao().upsert(ProgressEntity(documentId = id, ownerScope = "A", locator = "pending", percent = .5,
+            updatedAt = 10, localUpdatedAt = 10, syncedAt = 0))
+        assertThat(account.delete(requireNotNull(account.findById(id)))).isFalse()
+        db.progressDao().markSyncedIfUnchanged(requireNotNull(db.progressDao().findByDocument(id, "A")))
+        db.progressDao().upsert(ProgressEntity(documentId = id, ownerScope = "B", locator = "other", percent = .5,
+            updatedAt = 10, localUpdatedAt = 10, syncedAt = 0))
+        assertThat(account.delete(requireNotNull(account.findById(id)))).isFalse()
+        assertThat(epub.readText()).isEqualTo("book")
+        assertThat(db.progressDao().dirty("B").single().locator).isEqualTo("other")
     }
+
+    @Test fun `guest can explicitly remove an own offline book without server acknowledgement`() = runTest {
+        val epub = File(tmp.newFolder("guest"), "book.epub").apply { writeText("book") }
+        val id = db.documentDao().insert(DocumentEntity(metadataId = null, contentHash = "guest", title = "Book", author = null,
+            downloadUrl = "", localPath = epub.path, coverPath = null, downloadedAt = 0))
+        db.progressDao().upsert(ProgressEntity(documentId = id, locator = "guest", percent = .5,
+            updatedAt = 10, localUpdatedAt = 10, syncedAt = 0))
+        assertThat(repo.delete(requireNotNull(repo.findById(id)))).isTrue()
+        assertThat(epub.exists()).isFalse()
+        assertThat(db.progressDao().findByDocument(id)).isNull()
+    }
+
 }

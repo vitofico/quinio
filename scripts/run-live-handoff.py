@@ -44,8 +44,11 @@ def main():
     android("offline")
     command(["adb", "reverse", "tcp:8000", "tcp:8000"])
     android("push")
-    subprocess.run(["pnpm", "exec", "playwright", "test", "-c", "playwright.handoff.config.ts"], cwd=ROOT / "web", env={**os.environ, "QUINIO_LIVE_HANDOFF": "1", "QUINIO_HANDOFF_ORIGIN": ORIGIN}, check=True)
+    # Stop the client before the browser writes; no pooled connection can bypass
+    # the disconnected transport or fetch the update behind the test driver.
     command(["adb", "reverse", "--remove", "tcp:8000"])
+    command(["adb", "shell", "am", "force-stop", "io.theficos.quire.debug"])
+    subprocess.run(["pnpm", "exec", "playwright", "test", "-c", "playwright.handoff.config.ts"], cwd=ROOT / "web", env={**os.environ, "QUINIO_LIVE_HANDOFF": "1", "QUINIO_HANDOFF_ORIGIN": ORIGIN}, check=True)
     android("offline")
     command(["adb", "reverse", "tcp:8000", "tcp:8000"])
     android("verify")

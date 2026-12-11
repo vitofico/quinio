@@ -149,17 +149,26 @@ class Folder:
 
 async def sweep(factory: async_sessionmaker[AsyncSession], folder: Folder) -> None:
     """Drop records whose upload never finished, then files no record owns."""
-    async with factory() as session, session.begin():
-        stale = (
-            await session.execute(
-                delete(HostedBook)
+    while True:
+        async with factory() as session, session.begin():
+            expired = (
+                select(HostedBook.id)
                 .where(HostedBook.state == "pending", HostedBook.created_at < now() - PENDING_TTL)
-                .returning(HostedBook.user_id, HostedBook.id)
+                .order_by(HostedBook.created_at, HostedBook.id)
+                .limit(256)
             )
-        ).all()
-    for owner, book_id in stale:
-        await asyncio.to_thread(folder.forget, owner, book_id)
-        logger.info("event=books.expired book=%s", book_id)
+            stale = (
+                await session.execute(
+                    delete(HostedBook)
+                    .where(HostedBook.id.in_(expired))
+                    .returning(HostedBook.user_id, HostedBook.id)
+                )
+            ).all()
+        for owner, book_id in stale:
+            await asyncio.to_thread(folder.forget, owner, book_id)
+            logger.info("event=books.expired book=%s", book_id)
+        if len(stale) < 256:
+            break
     # A file gets its name only after its row exists, so a file listed before
     # the rows are read and missing from them has no owner.
     async for orphans in orphan_batches(factory, folder):

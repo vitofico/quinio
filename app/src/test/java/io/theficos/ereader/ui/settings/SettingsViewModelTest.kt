@@ -6,12 +6,10 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import io.theficos.ereader.auth.AccountCredentials
-import io.theficos.ereader.core.model.DocumentIdentity
 import io.theficos.ereader.auth.CalibreCredentialStore
 import io.theficos.ereader.auth.SavedCatalog
 import io.theficos.ereader.data.ai.AiClient
 import io.theficos.ereader.data.ai.AiRepository
-import io.theficos.ereader.data.local.DocumentRepository
 import io.theficos.ereader.data.local.db.EReaderDatabase
 import io.theficos.ereader.domain.restore.RestoreSummary
 import io.theficos.ereader.reader.ReaderPreferencesStore
@@ -46,7 +44,6 @@ import java.io.File
 class SettingsViewModelTest {
     private lateinit var context: Context
     private lateinit var db: EReaderDatabase
-    private lateinit var docs: DocumentRepository
     private lateinit var booksDir: File
     private lateinit var store: CalibreCredentialStore
     private lateinit var aiRepository: AiRepository
@@ -62,7 +59,6 @@ class SettingsViewModelTest {
         // Open now, on the test thread. Left to a Room worker, the open can deadlock
         // with tearDown's close() when the test ends first.
         db.openHelper.writableDatabase
-        docs = DocumentRepository(db.documentDao())
         booksDir = File.createTempFile("books", "").apply { delete(); mkdirs() }
         store = CalibreCredentialStore(context)
         store.clear()
@@ -103,7 +99,6 @@ class SettingsViewModelTest {
             readerStore = ReaderPreferencesStore(context),
             appThemeStore = AppThemePreferencesStore(context),
             syncStateDao = db.syncStateDao(),
-            documentRepo = docs,
             booksDir = booksDir,
             aiRepository = aiRepository,
             insightSyncRepository = null,
@@ -116,34 +111,6 @@ class SettingsViewModelTest {
 
     /** A view model with no restore hook, for tests that don't exercise restore. */
     private fun newViewModel(): SettingsViewModel = buildVm(restoreInProgress = null)
-
-    @Test fun `remove all books clears the library and its files without touching siblings`() = runTest {
-        val bystander = File.createTempFile("outside-library", ".txt", booksDir.parentFile)
-        try {
-            bystander.writeText("keep")
-            val ids = (1..2).map { number ->
-                val epub = File(booksDir, "$number.epub").apply { writeText("book") }
-                docs.insert(
-                    DocumentIdentity(contentHash = "hash-$number"), "Book $number", null,
-                    "url-$number", epub.path, null, 0L,
-                )
-            }
-            val cache = File(booksDir, "covers").apply { mkdir() }
-            File(cache, "cover.png").writeText("cover")
-
-            val vm = newViewModel()
-            val scope = checkNotNull(vm.viewModelScope.coroutineContext[Job])
-            val existing = scope.children.toSet()
-            vm.removeAllBooks()
-            scope.children.filterNot { it in existing }.toList().forEach { it.join() }
-
-            ids.forEach { assertThat(docs.findById(it)).isNull() }
-            assertThat(booksDir.listFiles()).isEmpty()
-            assertThat(bystander.readText()).isEqualTo("keep")
-        } finally {
-            bystander.delete()
-        }
-    }
 
     @Test fun `app theme changes persist without changing reader preferences`() = runTest {
         val readerStore = ReaderPreferencesStore(context)

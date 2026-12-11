@@ -1,5 +1,5 @@
 import { detailsSignature, rollbackDetailsFields } from './detailsHistory'
-import { pushPlan, progressAcknowledgements, highlightAcknowledgements } from './replay'
+import { pushPlan, progressPullPlan, progressAcknowledgements, highlightAcknowledgements } from './replay'
 import { clearStorage, openStorage, result, transaction, type Store } from './storage'
 import { EditionConflict, SyncError, type BookDetails, type CoverEdit, type CoverSelection, type Highlight, type LocalBook, type Progress, type ReadingRecording, type ReadingSession, type ReplicaSnapshot, type ShelfBook, type SyncTransport } from './types'
 import {
@@ -69,7 +69,22 @@ export async function openReplica(
   namespace: string, transport?: SyncTransport, options: { syncEnabled?: boolean } = {},
 ): Promise<Replica> {
   if (!namespace) throw new Error('Storage namespace is required')
-  return new Replica(namespace, await openStorage(namespace), transport, options.syncEnabled ?? Boolean(transport))
+  const db = await openStorage(namespace)
+  try {
+    await transaction(db, ['settings'], 'readwrite', async store => {
+      const request = store('settings').openCursor(IDBKeyRange.bound('highlight-history:', 'highlight-history:\uffff'))
+      let cursor = await result(request)
+      while (cursor) {
+        const history = cursor.value as CommentVersion[]
+        const live = history.filter(row => row.retained_at > Date.now() - historyLifetime)
+        if (!live.length) await result(cursor.delete())
+        else if (live.length !== history.length) await result(cursor.update(live))
+        cursor.continue()
+        cursor = await result(request)
+      }
+    })
+    return new Replica(namespace, db, transport, options.syncEnabled ?? Boolean(transport))
+  } catch (error) { db.close(); throw error }
 }
 
 export class Replica {
@@ -739,13 +754,13 @@ export class Replica {
 
     await attempt(async () => {
       const savedCursor = await this.read(['settings'], store => result<string | undefined>(store('settings').get(progressCursor)))
-      const cursor = pushedProgress.length || !savedCursor ? 'start' : savedCursor
+      const pull = progressPullPlan(savedCursor, pushedProgress.length > 0)
       let response: ProgressPull
       try {
-        response = await send<ProgressPull>(`/sync/v1/progress?since=${epoch}&cursor=${encodeURIComponent(cursor)}`)
+        response = await send<ProgressPull>(pull.path)
       } catch (error) {
-        if (cursor === 'start' || !(error instanceof SyncError) || error.code !== 'progress_cursor_reset_required') throw error
-        response = await send<ProgressPull>(`/sync/v1/progress?since=${epoch}&cursor=start`)
+        if (pull.cursor === 'start' || !(error instanceof SyncError) || error.code !== 'progress_cursor_reset_required') throw error
+        response = await send<ProgressPull>(pull.repair)
       }
       if (response.next_cursor !== undefined && !/^v1:\d{1,19}$/.test(response.next_cursor)) throw new Error('Invalid progress cursor')
       await this.write(['progress', 'queue', 'settings'], async (store) => {

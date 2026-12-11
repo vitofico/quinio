@@ -1,7 +1,6 @@
 package io.theficos.ereader.data.library.hosted
 
 import com.google.common.truth.Truth.assertThat
-import java.io.File
 import java.security.MessageDigest
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient

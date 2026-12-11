@@ -553,11 +553,16 @@ async def test_hosted_listing_cursor_and_legacy_response(service, app, folder, s
             page = await client.get(BOOKS, headers=auth, params=params)
             assert page.status_code == 200, page.text
             seen.extend(book["id"] for book in page.json()["books"])
+            if cursor is None:
+                assert (
+                    await create(client, auth, content_hash="added-during-pagination")
+                ).status_code == 201
             cursor = page.json()["next_cursor"]
             if cursor is None:
                 break
         assert seen == [book["id"] for book in legacy["books"]]
         assert len(set(seen)) == 5
+        assert len((await client.get(BOOKS, headers=auth)).json()["books"]) == 6
         invalid = await client.get(BOOKS, headers=auth, params={"limit": 2, "cursor": "bad"})
         assert invalid.status_code == 422
 
@@ -583,3 +588,36 @@ async def test_offline_reconcile_reports_and_removes_only_unowned_files(
         assert report["removed"] == 1
         assert not folder.path(owner, UUID(removed)).exists()
         assert folder.path(owner, UUID(owned)).read_bytes() == EPUB
+
+
+async def test_paged_hosted_books_show_only_the_owners_library_title(service, app, folder, session):
+    from datetime import UTC, datetime
+
+    from quinio_server.db.models import LibraryItem
+
+    async with service() as client:
+        auth = await bearer(app)
+        book_id = await hosted(client, auth, content_hash="titled-book")
+        owner = await session.scalar(
+            text("SELECT user_id FROM hosted_books WHERE id=:id"), {"id": UUID(book_id)}
+        )
+        for account, title in (
+            (owner, "This reader's book"),
+            ("other-reader", "Private other title"),
+        ):
+            session.add(
+                LibraryItem(
+                    user_id=account,
+                    content_hash="titled-book",
+                    title=title,
+                    authors=[],
+                    subjects=[],
+                    created_at=datetime.now(UTC),
+                    updated_at=datetime.now(UTC),
+                )
+            )
+        await session.commit()
+        page = await client.get(BOOKS, headers=auth, params={"limit": 100})
+        assert page.status_code == 200
+        assert page.json()["books"][0]["title"] == "This reader's book"
+        assert "Private other title" not in page.text

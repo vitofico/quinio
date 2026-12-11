@@ -19,19 +19,26 @@ const pdf = (text = 'Field notes', name = 'Field notes.pdf') => ({
   name, mimeType: 'application/pdf', buffer: Buffer.from(`%PDF-1.7\n${text}\n%%EOF\n`),
 })
 
-function convertedBook() {
-  const files = {
+function convertedBook(reviewTarget = false) {
+  const files: Record<string, Uint8Array> = {
     'mimetype': strToU8('application/epub+zip'),
     'META-INF/container.xml': strToU8('<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>'),
     'book.opf': strToU8('<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" unique-identifier="id"><metadata><dc:title>Field Notes</dc:title><dc:creator>A. Walker</dc:creator><dc:identifier id="id">urn:uuid:5a0d2b8e-1c4f-4e7a-9b11-3f0c2d6e8a91</dc:identifier><dc:language>en</dc:language></metadata><manifest><item id="one" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/></spine></package>'),
     'one.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>One</title></head><body><p id="review-target">Notes.</p></body></html>'),
+  }
+  if (reviewTarget) {
+    const opf = Buffer.from(files['book.opf']).toString()
+      .replace('</manifest>', '<item id="two" href="two.xhtml" media-type="application/xhtml+xml"/></manifest>')
+      .replace('</spine>', '<itemref idref="two"/></spine>')
+    files['book.opf'] = strToU8(opf)
+    files['two.xhtml'] = strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Two</title></head><body><p id="review-target">Surrounding text for the source figure.</p></body></html>')
   }
   return Buffer.from(zipSync(files))
 }
 
 type State = 'created' | 'queued' | 'running' | 'ready' | 'review' | 'failed' | 'cancelled' | 'acknowledged' | 'expired'
 type Job = { id: string; key: string; sha256: string; bytes: number; state: State; failure?: object; review?: object; next: State[]; hold?: boolean }
-type Options = { capability?: boolean; available?: boolean; maxBytes?: number; script?: (job: Job) => State[]; holdUpload?: boolean }
+type Options = { capability?: boolean; available?: boolean; maxBytes?: number; script?: (job: Job) => State[]; holdUpload?: boolean; reviewTarget?: boolean }
 
 /** A mocked Quinio server whose /convert/v1 moves each job one step along `script` per poll. */
 async function connect(page: Page, options: Options = {}) {
@@ -39,7 +46,7 @@ async function connect(page: Page, options: Options = {}) {
   const jobs = new Map<string, Job>()
   const calls: string[] = []
   const keys: string[] = []
-  const epub = convertedBook()
+  const epub = convertedBook(options.reviewTarget)
   const epubSha = createHash('sha256').update(epub).digest('hex')
   await page.clock.install()
   await page.addInitScript(() => { Reflect.deleteProperty(Navigator.prototype, 'serviceWorker') })
@@ -161,9 +168,9 @@ test('a PDF becomes a book: confirmed, uploaded, converted, imported once, and k
 })
 
 test('a conversion checklist survives reload and opens verified surrounding text', async ({ page }) => {
-  await connect(page, { script: job => {
+  await connect(page, { reviewTarget: true, script: job => {
     job.review = { reason: 'Check the source figure', affected_pages: [
-      { page: 12, label: 'xii', href: 'one.xhtml#review-target' },
+      { page: 12, label: 'xii', href: 'two.xhtml#review-target' },
     ], issues: [] }
     return ['review']
   } })
@@ -183,7 +190,7 @@ test('a conversion checklist survives reload and opens verified surrounding text
   await expect(checked).not.toBeChecked()
   await item.getByRole('button', { name: 'Open surrounding text', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Reader', exact: true })).toBeVisible()
-  await expect(page.frameLocator('.qr-frame').locator('body')).toContainText('Notes.')
+  await expect(page.frameLocator('.qr-frame').locator('body')).toContainText('Surrounding text for the source figure.')
 })
 
 test('failures explain themselves and offer a retry only when the server says it may work', async ({ page }) => {

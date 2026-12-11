@@ -51,6 +51,7 @@ fun ReadingPauseSheet(
     var draft by rememberSaveable(accountScope, memory?.updatedAt, memory?.contentHash, memory?.accountKey) {
         mutableStateOf(memory?.note.orEmpty())
     }
+    val noteTooLong = draft.codePointCount(0, draft.length) > 4000
     // This scrollable form needs the available viewport, particularly at large font sizes.
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
@@ -107,15 +108,17 @@ fun ReadingPauseSheet(
                 }
             }
             Text(stringResource(R.string.reader_memory_note), style = MaterialTheme.typography.bodySmall)
-            OutlinedTextField(value = draft, onValueChange = { draft = it.take(4000) },
+            OutlinedTextField(value = draft, onValueChange = { draft = it },
                 label = { Text(stringResource(R.string.reader_memory_note_label)) },
+                isError = noteTooLong,
+                supportingText = if (noteTooLong) {{ Text(stringResource(R.string.reader_pause_note_limit)) }} else null,
                 enabled = !busy, minLines = 2, maxLines = 6, modifier = Modifier.fillMaxWidth())
             if (error) Text(stringResource(R.string.reader_memory_error), color = MaterialTheme.colorScheme.error)
-            TextButton(onClick = { onSave(draft, false) }, enabled = canSave && !busy && (memory == null || canReturn)) {
+            TextButton(onClick = { onSave(draft, false) }, enabled = canSave && !busy && !noteTooLong && (memory == null || canReturn)) {
                 Text(stringResource(if (memory == null) R.string.reader_memory_save else R.string.reader_memory_edit))
             }
             if (memory != null) {
-                TextButton(onClick = { onSave(draft, true) }, enabled = canSave && !busy) {
+                TextButton(onClick = { onSave(draft, true) }, enabled = canSave && !busy && !noteTooLong) {
                     Text(stringResource(R.string.reader_memory_replace))
                 }
                 TextButton(onClick = onRemove, enabled = !busy) { Text(stringResource(R.string.reader_memory_remove)) }
