@@ -53,92 +53,54 @@ concurrency:
   group: android-ci-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+permissions:
+  contents: read
+
 jobs:
-  build:
+  plan:
     runs-on: ubuntu-latest
-    # A healthy run is ~6 minutes. Two runs (2026-07-09, 2026-07-28) hung inside
-    # `./gradlew test` and, with no ceiling of our own, were only killed by
-    # GitHub's 6-hour maximum-execution limit — burning six runner-hours and, on
-    # the second one, stranding a pushed tag with no Release (issue #93). 30
-    # minutes is generous for a cold Gradle cache and still fails fast on a hang.
-    timeout-minutes: 30
-    permissions:
-      contents: write   # to push the version-bump commit and tag
-      actions: write    # to dispatch a fresh run when main moves under this one
+    timeout-minutes: 5
     outputs:
+      source: ${{ steps.version.outputs.source }}
+      timestamp: ${{ steps.version.outputs.timestamp }}
+      commit: ${{ steps.version.outputs.commit }}
       version: ${{ steps.version.outputs.version }}
-      released: ${{ steps.push.outputs.released }}
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
         with:
+          persist-credentials: false
           # A dispatched run builds main as it stands when the run starts, not
           # when it was requested: it may have sat in the concurrency queue
           # while more commits landed. Other events build their own commit.
           ref: ${{ github.event_name == 'workflow_dispatch' && github.ref || '' }}
           fetch-depth: 0
           fetch-tags: true
-      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5
+      - name: Compute version
+        id: version
+        run: |
+          timestamp=$(date -u +%FT%TZ)
+          echo "timestamp=$timestamp" >> "$GITHUB_OUTPUT"
+          echo "source=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          bash scripts/ci-version "$timestamp"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "version=$(sed -n 's/^VERSION_NAME=//p' gradle.properties)" >> "$GITHUB_OUTPUT"
+
+  guards:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
         with:
-          distribution: temurin
-          java-version: "21"
-      - uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699 # v4
-        with:
-          packages: "platform-tools platforms;android-35 build-tools;34.0.0"
-      - uses: gradle/actions/setup-gradle@4c125117fe7c5aed11272ec4213f602f012f89f2 # v5
+          ref: ${{ needs.plan.outputs.source }}
+          fetch-depth: 0
+          persist-credentials: false
       # PRs run this in a path-filtered parallel job. Main must pass it before tagging.
       - name: Reader structural-anchor browser tests
         if: github.event_name != 'pull_request'
         uses: ./.github/actions/reader-browser
       - name: Release tooling tests
         run: python3 -m unittest discover -s scripts/tests -p 'test_*.py'
-      - id: version
-        name: Compute version
-        env:
-          # Bakes the GitHub-provided token into the origin URL so the later
-          # "Push version bump + tag" step can publish the commit and tag.
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          python3 scripts/android-release.py
-          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
-            # On main: compute the next CalVer from date + run number, write it
-            # into gradle.properties and commit + tag it LOCALLY. Nothing is
-            # pushed here — "Push version bump + tag" below does that, but only
-            # once the tests and lint have passed. Everything Gradle builds in
-            # between therefore already carries the bumped version, while a run
-            # that fails or hangs leaves origin untouched.
-            BUILD_DATE=$(date -u +%Y-%m-%d)
-            NEW_NAME="${BUILD_DATE//-/.}.${GITHUB_RUN_NUMBER}"
-            NEW_CODE=$(python3 scripts/android-release.py --next-version-code "$BUILD_DATE")
-
-            sed -i "s/^VERSION_NAME=.*/VERSION_NAME=$NEW_NAME/" gradle.properties
-            sed -i "s/^VERSION_CODE=.*/VERSION_CODE=$NEW_CODE/" gradle.properties
-
-            # Committer identity and the tokenised remote live in .git/config,
-            # which — unlike shell state — does survive into later steps, so the
-            # push step inherits both without repeating them.
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-
-            git add gradle.properties
-            git commit -m ":bookmark: chore: release v$NEW_NAME"
-            git tag -f "v$NEW_NAME"
-
-            # Hand the tag name to the push step rather than letting it derive
-            # the name a second time — a run straddling UTC midnight would
-            # otherwise push a tag that disagrees with the commit it points at.
-            echo "RELEASE_VERSION_NAME=$NEW_NAME" >> "$GITHUB_ENV"
-
-            VERSION="$NEW_NAME"
-          else
-            # On PRs / feature branches: just read the static value from
-            # gradle.properties — no bump, no tag, no commit.
-            VERSION=$(grep '^VERSION_NAME=' gradle.properties | cut -d= -f2)
-          fi
-          python3 scripts/android-release.py
-          echo "VERSION_NAME=$VERSION" >> "$GITHUB_ENV"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "Building version $VERSION"
       - name: Install ripgrep (rename guard)
         run: |
           if ! command -v rg >/dev/null; then
@@ -183,7 +145,57 @@ jobs:
             echo "::error::Rename guard found un-allowlisted OPDS_SYNC / opds-sync / opds_sync references."
             exit 1
           fi
+
+  verify:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [debug, release, unit, lint]
+    outputs:
+      digest: ${{ steps.apk.outputs.digest }}
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          ref: ${{ needs.plan.outputs.source }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Recreate the planned commit
+        env:
+          BUILD_TIMESTAMP: ${{ needs.plan.outputs.timestamp }}
+          EXPECTED: ${{ needs.plan.outputs.commit }}
+        run: |
+          bash scripts/ci-version "$BUILD_TIMESTAMP"
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Check preinstalled Android SDK
+        id: sdk
+        run: |
+          if [[ -x "$ANDROID_HOME/platform-tools/adb" && -f "$ANDROID_HOME/platforms/android-35/android.jar" && -x "$ANDROID_HOME/build-tools/34.0.0/apksigner" ]]; then
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699 # v4
+        if: steps.sdk.outputs.ready != 'true'
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;34.0.0"
+      - uses: gradle/actions/setup-gradle@4c125117fe7c5aed11272ec4213f602f012f89f2 # v5
+        env:
+          GRADLE_BUILD_ACTION_CACHE_KEY_JOB: build
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - name: Assemble debug APKs
+        if: matrix.task == 'debug'
+        run: ./gradlew :app:clean assembleDebug --stacktrace
+      - name: Assemble optimized release APK
+        if: matrix.task == 'release'
+        run: ./gradlew :app:clean :app:assembleRelease --stacktrace
       - name: AboutLibraries JSON drift check
+        if: matrix.task == 'lint'
         run: |
           set -e
           # app/src/main/res/raw/aboutlibraries.json is checked in and packaged
@@ -199,8 +211,6 @@ jobs:
             echo "::error::app/src/main/res/raw/aboutlibraries.json is stale. Regenerate: scripts/dgradle :app:exportLibraryDefinitions -PaboutLibraries.exportVariant=release -PaboutLibraries.exportPath=src/main/res/raw"
             exit 1
           fi
-      - name: Assemble debug and optimized release APKs
-        run: ./gradlew :app:clean assembleDebug :app:assembleRelease --stacktrace
       # Robolectric fetches a full Android SDK jar for each API level the tests
       # use (28 and 33) from Maven Central at test time, into ~/.m2, which the
       # Gradle cache does not cover. On 2026-09-24 one of those downloads was
@@ -212,6 +222,7 @@ jobs:
       # Instead each entry is named after the jars it holds and saved only
       # when that set grows, and the newest entry is the one restored here.
       - name: Restore Robolectric SDK jars
+        if: matrix.task == 'unit'
         id: robolectric-restore
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -219,11 +230,12 @@ jobs:
           key: robolectric-${{ github.sha }}
           restore-keys: robolectric-
       - name: Unit tests
+        if: matrix.task == 'unit'
         id: unit-tests
         # Keep the JVM modules' test tasks and skip the duplicate Android release tests.
         run: ./gradlew test -x testReleaseUnitTest --stacktrace
       - name: Summarize unit test reports
-        if: ${{ !cancelled() && steps.unit-tests.outcome != 'skipped' }}
+        if: ${{ !cancelled() && matrix.task == 'unit' && steps.unit-tests.outcome != 'skipped' }}
         run: |
           python3 - <<'PYTHON'
           from collections import Counter
@@ -267,6 +279,7 @@ jobs:
               print(summary, file=output)
           PYTHON
       - name: List Robolectric SDK jars
+        if: matrix.task == 'unit'
         id: robolectric-jars
         run: |
           dir="$HOME/.m2/repository/org/robolectric"
@@ -280,23 +293,92 @@ jobs:
           path: ~/.m2/repository/org/robolectric
           key: ${{ steps.robolectric-jars.outputs.key }}
       - name: Lint
+        if: matrix.task == 'lint'
         run: ./gradlew lint --stacktrace
-      # The bump commit and tag were created locally by "Compute version"; this
-      # is where they become public, and deliberately not one step earlier. When
-      # the push happened up front, a build that hung (2026-07-28, killed at
-      # GitHub's 6-hour ceiling) left v2026.07.28.223 on origin with no Release
-      # and no APK behind it, which is a hard stop for F-Droid's reproducible
-      # build check (issue #93). Now the tag only exists publicly if the tree it
-      # points at assembled, tested and linted clean.
+      - name: Verify the assembled source and record APK digest
+        if: matrix.task == 'release' && github.ref == 'refs/heads/main'
+        id: apk
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          EXPECTED: ${{ needs.plan.outputs.commit }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          python3 scripts/android-release.py --tag "v$VERSION"
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          echo "digest=$(sha256sum "$apk" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: matrix.task == 'release' && github.ref == 'refs/heads/main'
+        with:
+          name: unsigned-${{ needs.plan.outputs.commit }}
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          compression-level: 0
+          overwrite: true
+          retention-days: 7
+          if-no-files-found: error
+      - name: Retain release R8 mapping
+        if: matrix.task == 'release' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release-mapping-${{ needs.plan.outputs.version }}
+          overwrite: true
+          path: app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: error
+      - name: Upload debug APK
+        if: matrix.task == 'debug' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: app-debug-${{ needs.plan.outputs.version }}
+          overwrite: true
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+  # Retain the aggregate build check for branch protection. Never push from
+  # a runner that executed Gradle, browser tests or other untrusted PR code.
+  build:
+    needs: [plan, guards, verify]
+    if: "!cancelled()"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: write
+    outputs:
+      version: ${{ needs.plan.outputs.version }}
+      released: ${{ steps.push.outputs.released }}
+    steps:
+      - name: Confirm all checks completed
+        env:
+          PLAN: ${{ needs.plan.result }}
+          GUARDS: ${{ needs.guards.result }}
+          VERIFY: ${{ needs.verify.result }}
+          DIGEST: ${{ needs.verify.outputs.digest }}
+        run: |
+          test "$PLAN" = success
+          test "$GUARDS" = success
+          test "$VERIFY" = success
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            [[ "$DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          fi
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        if: github.ref == 'refs/heads/main'
+        with:
+          ref: ${{ needs.plan.outputs.source }}
+          fetch-depth: 0
+      - name: Recreate the planned commit
+        if: github.ref == 'refs/heads/main'
+        env:
+          BUILD_TIMESTAMP: ${{ needs.plan.outputs.timestamp }}
+          EXPECTED: ${{ needs.plan.outputs.commit }}
+        run: |
+          bash scripts/ci-version "$BUILD_TIMESTAMP"
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
       - name: Push version bump + tag
         id: push
         if: github.ref == 'refs/heads/main'
         env:
+          RELEASE_VERSION_NAME: ${{ needs.plan.outputs.version }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # Belt and braces: "Compute version" only exports this on main, and
-          # this step only runs on main, so an empty value means the two guards
-          # have drifted apart and we must not push a "v" tag.
           if [ -z "$RELEASE_VERSION_NAME" ]; then
             echo "::error::Version bump value missing — Compute version did not produce a bump."
             exit 1
@@ -338,25 +420,11 @@ jobs:
           fi
           gh workflow run android-ci.yaml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"
           echo "::notice::main moved on while this run built it, so this run released nothing and started a fresh android-ci run to build and release the new tip."
-      - name: Upload debug APK
-        if: steps.push.outputs.released == 'true'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: app-debug-${{ env.VERSION_NAME }}
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
 
-  # On main, once the build job's checks went green and it pushed its tag:
-  # check out that tag, build the signed release APK from it and publish a
-  # GitHub Release. A build that handed off to a fresh run pushed nothing, so
-  # this job skips and the fresh run releases instead.
-  # The tag itself is already on origin by now, so the release action only ever
-  # attaches a Release to an existing tag rather than creating one. If a runner
-  # dies in the gap between the push and this job, the tag is public with no
-  # APK — run .github/workflows/release-apk.yaml against that tag to republish
-  # without cutting a new version.
+  # Sign exactly the bytes from the checked commit. The manual recovery
+  # workflow remains available if a runner fails after the atomic push.
   release:
-    needs: build
+    needs: [plan, verify, build]
     if: github.ref == 'refs/heads/main' && needs.build.outputs.released == 'true'
     runs-on: ubuntu-latest
     # Same reasoning as the build job: cap the run well under GitHub's 6-hour
@@ -377,19 +445,23 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+      - name: Check preinstalled Android SDK
+        id: sdk
+        run: |
+          if [[ -x "$ANDROID_HOME/platform-tools/adb" && -f "$ANDROID_HOME/platforms/android-35/android.jar" && -x "$ANDROID_HOME/build-tools/34.0.0/apksigner" ]]; then
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          fi
       - uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699 # v4
+        if: steps.sdk.outputs.ready != 'true'
         with:
           packages: "platform-tools platforms;android-35 build-tools;34.0.0"
-      - uses: gradle/actions/setup-gradle@4c125117fe7c5aed11272ec4213f602f012f89f2 # v5
-        env:
-          # Both jobs share the workflow event SHA and cache context.
-          GRADLE_BUILD_ACTION_CACHE_KEY_JOB: build
-        with:
-          cache-read-only: true
       - name: Verify tagged source
         env:
           TAG: v${{ needs.build.outputs.version }}
-        run: python3 scripts/android-release.py --tag "$TAG"
+          EXPECTED: ${{ needs.plan.outputs.commit }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          python3 scripts/android-release.py --tag "$TAG"
       - name: Reuse an existing immutable APK
         id: existing
         env:
@@ -398,7 +470,19 @@ jobs:
         run: |
           python3 scripts/publish-release.py --repo "$GITHUB_REPOSITORY" --tag "$TAG" \
             --fetch-existing app-release.apk --destination app/build/outputs/apk/release/app-release.apk >> "$GITHUB_OUTPUT"
-      - name: Require signing secrets
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.existing.outputs.existing != 'true'
+        with:
+          name: unsigned-${{ needs.plan.outputs.commit }}
+          path: ${{ runner.temp }}/candidate
+      - name: Verify unsigned APK digest
+        if: steps.existing.outputs.existing != 'true'
+        env:
+          EXPECTED: ${{ needs.verify.outputs.digest }}
+        run: |
+          cd "$RUNNER_TEMP/candidate"
+          printf '%s  app-release-unsigned.apk\n' "$EXPECTED" | sha256sum --strict -c -
+      - name: Sign the checked APK
         if: steps.existing.outputs.existing != 'true'
         env:
           KEYSTORE_B64: ${{ secrets.QUIRE_RELEASE_KEYSTORE_B64 }}
@@ -413,21 +497,12 @@ jobs:
           umask 077
           printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
           test -s "$RUNNER_TEMP/release.keystore"
-      - name: Assemble release APK
-        if: steps.existing.outputs.existing != 'true'
-        env:
-          QUIRE_RELEASE_KEYSTORE: ${{ format('{0}/release.keystore', runner.temp) }}
-          QUIRE_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.QUIRE_RELEASE_KEYSTORE_PASSWORD }}
-          QUIRE_RELEASE_KEY_ALIAS: ${{ secrets.QUIRE_RELEASE_KEY_ALIAS }}
-          QUIRE_RELEASE_KEY_PASSWORD: ${{ secrets.QUIRE_RELEASE_KEY_PASSWORD }}
-        run: ./gradlew :app:clean :app:assembleRelease --stacktrace
-      - name: Retain release R8 mapping
-        if: steps.existing.outputs.existing != 'true'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: release-mapping-${{ needs.build.outputs.version }}
-          path: app/build/outputs/mapping/release/mapping.txt
-          if-no-files-found: error
+          mkdir -p app/build/outputs/apk/release
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" sign \
+            --ks "$RUNNER_TEMP/release.keystore" --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD \
+            --out app/build/outputs/apk/release/app-release.apk \
+            "$RUNNER_TEMP/candidate/app-release-unsigned.apk"
       - name: Verify APK and record its source identity
         env:
           TAG: v${{ needs.build.outputs.version }}

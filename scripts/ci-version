@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# All workers produce the same local commit even across UTC midnight.
+set -euo pipefail
+timestamp=${1:?expected a UTC timestamp}
+python3 scripts/android-release.py
+if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+  day=${timestamp%%T*}
+  name="${day//-/.}.$GITHUB_RUN_NUMBER"
+  code=$(python3 scripts/android-release.py --next-version-code "$day")
+  sed -i "s/^VERSION_NAME=.*/VERSION_NAME=$name/;s/^VERSION_CODE=.*/VERSION_CODE=$code/" gradle.properties
+  git add gradle.properties
+  export GIT_AUTHOR_DATE="$timestamp" GIT_COMMITTER_DATE="$timestamp"
+  git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+    commit -m ":bookmark: chore: release v$name"
+  git tag "v$name"
+  python3 scripts/android-release.py --tag "v$name"
+fi
