@@ -39,7 +39,7 @@ describe('app theme', () => {
   })
 })
 
-it('opens a saved Sage reading palette in Midnight Light', () => {
+it('opens a saved Sage reading palette in Daybreak', () => {
   expect(palettes).not.toHaveProperty('sage')
   expect(sanitizePreferences({ palette: 'sage', size: 23 })).toMatchObject({
     palette: 'midnight-light', size: 23,

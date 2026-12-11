@@ -125,7 +125,7 @@ test('a theme picked in settings applies at once, survives a reload, and System 
   expect(await theme(page)).toBe('malachite-dark')
   await expect(dark.getByRole('radio', { name: 'Malachite' })).toBeChecked()
   await expect(page.locator('meta[name=theme-color]')).toHaveAttribute('content', '#292621')
-  await expect(light.getByRole('radio', { name: 'Midnight Light' })).toBeDisabled()
+  await expect(light.getByRole('radio', { name: 'Daybreak' })).toBeDisabled()
   // The group says why it is off.
   await expect(light).toHaveAccessibleDescription('Used when Mode is System or Light.')
   await expect(dark).toHaveAccessibleDescription('Used when Mode is System or Dark.')
@@ -138,7 +138,7 @@ test('a theme picked in settings applies at once, survives a reload, and System 
 
   // System uses the chosen light and dark theme, and follows the device while the page is open.
   await page.getByRole('group', { name: 'Mode' }).getByRole('radio', { name: 'System' }).check()
-  await page.getByRole('group', { name: 'Light theme' }).getByRole('radio', { name: 'Midnight Light' }).check()
+  await page.getByRole('group', { name: 'Light theme' }).getByRole('radio', { name: 'Daybreak' }).check()
   expect(await theme(page)).toBe('midnight-light')
   await page.emulateMedia({ colorScheme: 'dark' })
   await expect.poll(() => theme(page)).toBe('midnight')
