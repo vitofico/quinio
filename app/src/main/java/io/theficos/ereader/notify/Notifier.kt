@@ -80,18 +80,24 @@ internal object Notifier {
     fun showNewBooks(context: Context, catalog: SavedCatalog, added: List<OpdsPublication>) {
         if (!canPost(context, CHANNEL_NEW_BOOKS) || added.isEmpty()) return
         val res = context.resources
-        val title = res.getQuantityString(R.plurals.notify_new_books_title, added.size, added.size, catalog.name)
+        val previews = NotificationPreferencesStore(context).settings.value.titlePreviews
+        val title = if (previews) res.getQuantityString(R.plurals.notify_new_books_title, added.size, added.size, catalog.name)
+            else context.getString(R.string.notify_generic_new_books)
         val first = added.first().title
-        val text = if (added.size == 1) first
-        else res.getQuantityString(R.plurals.notify_new_books_more, added.size - 1, first, added.size - 1)
+        val text = if (!previews) res.getQuantityString(R.plurals.notify_generic_new_books_count, added.size, added.size)
+            else if (added.size == 1) first
+            else res.getQuantityString(R.plurals.notify_new_books_more, added.size - 1, first, added.size - 1)
         ensureChannel(context, CHANNEL_NEW_BOOKS, R.string.notify_channel_new_books, NotificationManager.IMPORTANCE_DEFAULT)
         val builder = NotificationCompat.Builder(context, CHANNEL_NEW_BOOKS)
             .setSmallIcon(R.drawable.quire_mark)
             .setContentTitle(title)
             .setContentText(text)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(generic(context, CHANNEL_NEW_BOOKS, context.getString(R.string.notify_generic_new_books),
+                res.getQuantityString(R.plurals.notify_generic_new_books_count, added.size, added.size)))
             .setContentIntent(open(context, "catalog/${Uri.encode(catalog.id)}") { putExtra(EXTRA_CATALOG_ID, catalog.id) })
             .setAutoCancel(true)
-        if (added.size > 1) {
+        if (previews && added.size > 1) {
             // Expanded, the notification lists the titles; the count is in its title.
             builder.setStyle(
                 NotificationCompat.InboxStyle().also { style -> added.take(MAX_LISTED_TITLES).forEach { style.addLine(it.title) } },
@@ -103,18 +109,26 @@ internal object Notifier {
 
     fun showReminder(context: Context, bookId: Long?, bookTitle: String?) {
         if (!canPost(context, CHANNEL_REMINDER)) return
-        val text = bookTitle?.let { context.getString(R.string.notify_reminder_text_book, it) }
+        val previews = NotificationPreferencesStore(context).settings.value.titlePreviews
+        val text = bookTitle?.takeIf { previews }?.let { context.getString(R.string.notify_reminder_text_book, it) }
             ?: context.getString(R.string.notify_reminder_text)
         ensureChannel(context, CHANNEL_REMINDER, R.string.notify_channel_reminder, NotificationManager.IMPORTANCE_LOW)
         val notification = NotificationCompat.Builder(context, CHANNEL_REMINDER)
             .setSmallIcon(R.drawable.quire_mark)
             .setContentTitle(context.getString(R.string.notify_reminder_title))
             .setContentText(text)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(generic(context, CHANNEL_REMINDER, context.getString(R.string.notify_reminder_title),
+                context.getString(R.string.notify_reminder_text)))
             .setContentIntent(open(context, "reminder") { if (bookId != null) putExtra(EXTRA_BOOK_ID, bookId) })
             .setAutoCancel(true)
             .build()
         post(context, null, ID_REMINDER, notification)
     }
+
+    private fun generic(context: Context, channel: String, title: String, text: String) =
+        NotificationCompat.Builder(context, channel).setSmallIcon(R.drawable.quire_mark)
+            .setContentTitle(title).setContentText(text).setVisibility(NotificationCompat.VISIBILITY_PUBLIC).build()
 
     private fun post(context: Context, tag: String?, id: Int, notification: android.app.Notification) {
         try {

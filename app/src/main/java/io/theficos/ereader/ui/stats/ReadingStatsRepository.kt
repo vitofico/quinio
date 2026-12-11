@@ -18,6 +18,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONObject
 import kotlin.math.roundToLong
 
 /** The book a session belongs to: its content hash, and its title and author as they were. */
@@ -28,6 +35,10 @@ val Document.statsKey: String get() = identity.contentHash ?: "document:$id"
 
 /** What the reader hands its finished sessions to. */
 interface ReadingStatsSink {
+    val recordingEnabled: StateFlow<Boolean>? get() = null
+    fun forCurrentOwner(): ReadingStatsSink = this
+    fun checkpoint(book: StatsBook, session: RecordedSession) {}
+    suspend fun stoppingRange(bookKey: String, fraction: Double): IntRange? = null
     /** Stores [session] in the background, unless recording is off. Returns at once. */
     fun record(book: StatsBook, session: RecordedSession)
 
@@ -46,25 +57,49 @@ class ReadingStatsRepository(
     private val prefs: SharedPreferences,
     private val scope: CoroutineScope,
     private val owner: StateFlow<String?> = MutableStateFlow(null),
+    private val progressScopes: Flow<String> = flowOf(""),
 ) : ReadingStatsSink {
     private val _recording = MutableStateFlow(prefs.getBoolean(KEY_RECORDING, true))
     val recording: StateFlow<Boolean> = _recording.asStateFlow()
+    override val recordingEnabled: StateFlow<Boolean> get() = recording
+    private val sessionWrites = Mutex()
+    @Volatile private var recordingGeneration = 0L
+
+    init { recoverDrafts() }
 
     val sessions: Flow<List<ReadingSessionEntity>> = combine(dao.observeAll(), owner) { rows, account ->
         rows.filter { it.owner == null || it.owner == account }
     }.distinctUntilChanged()
     val wordCounts: Flow<List<BookWordCountEntity>> = dao.observeWordCounts()
-    val bookProgress: Flow<List<BookProgressRow>> = dao.observeBookProgress()
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val bookProgress: Flow<List<BookProgressRow>> = progressScopes.flatMapLatest { dao.observeBookProgress(it) }
 
     fun setRecording(on: Boolean) {
+        recordingGeneration++
         prefs.edit().putBoolean(KEY_RECORDING, on).apply()
         _recording.value = on
+        if (!on) {
+            val oldDrafts = prefs.all.filterKeys { it.startsWith("session_draft:") }
+            scope.launch(Dispatchers.IO) { sessionWrites.withLock {
+                val editor = prefs.edit()
+                // Clear only the old snapshots, leaving any later, newly enabled session.
+                oldDrafts.forEach { (key, value) -> if (prefs.all[key] == value) editor.remove(key) }
+                editor.commit()
+            } }
+        }
     }
 
     suspend fun clear() {
         val account = owner.value
-        runCatching { dao.clearForOwner(account) }.onFailure { failed("clear", it) }
+        sessionWrites.withLock {
+            runCatching { dao.clearForOwner(account); clearDrafts() }.onFailure { failed("clear", it) }
+        }
     }
+
+    suspend fun removeSyncedSessions(owner: String, ids: List<Long>) = sessionWrites.withLock { dao.deleteOwnedSessions(owner, ids) }
+
+    suspend fun unownedHistory(): List<ReadingSessionEntity> = dao.unownedHistory()
+    suspend fun importHistory(ids: List<Long>, owner: String) = dao.importHistory(ids, owner)
 
     suspend fun assignHistory(account: String) = dao.assignUnowned(account)
 
@@ -80,30 +115,94 @@ class ReadingStatsRepository(
                 progress = BookProgressRow(bookKey, current.percent, current.finishedAt, current.abandonedAt),
                 words = counts.firstOrNull { it.bookKey == bookKey }?.words,
                 bookSessions = all.filter { it.bookKey == bookKey },
-                overallWpm = wordsPerMinute(all),
             )
         }.distinctUntilChanged()
 
-    override fun record(book: StatsBook, session: RecordedSession) {
-        if (!_recording.value) return
+    override fun forCurrentOwner(): ReadingStatsSink {
         val account = owner.value
-        scope.launch {
-            runCatching {
-                val words = dao.wordCount(book.key)?.let { (session.progressionRead * it).roundToLong() }
-                dao.insert(ReadingSessionEntity(
-                    bookKey = book.key,
-                    title = book.title,
-                    author = book.author,
-                    startedAt = session.startedAt,
-                    endedAt = session.endedAt,
-                    utcOffsetSeconds = session.utcOffsetSeconds,
-                    activeSeconds = session.activeSeconds,
-                    progressionRead = session.progressionRead,
-                    wordsRead = words,
-                    owner = account,
-                ))
-            }.onFailure { failed("store a session", it) }
+        return object : ReadingStatsSink {
+            override val recordingEnabled: StateFlow<Boolean> get() = recording
+            override fun record(book: StatsBook, session: RecordedSession) = recordFor(book, session, account)
+            override fun checkpoint(book: StatsBook, session: RecordedSession) = checkpointFor(book, session, account)
+            override suspend fun stoppingRange(bookKey: String, fraction: Double): IntRange? {
+                if (!_recording.value || owner.value != account) return null
+                val rows = if (account == null) dao.observeAll().first().filter { it.owner == null } else dao.forOwner(account)
+                return stoppingMinutes(rows.filter { it.bookKey == bookKey }, fraction)
+            }
+            override suspend fun ensureWordCount(bookKey: String, count: suspend () -> Long?) = this@ReadingStatsRepository.ensureWordCount(bookKey, count)
         }
+    }
+
+    override fun record(book: StatsBook, session: RecordedSession) = recordFor(book, session, owner.value)
+    override fun checkpoint(book: StatsBook, session: RecordedSession) = checkpointFor(book, session, owner.value)
+
+    private fun draftKey(book: StatsBook, session: RecordedSession, account: String?) =
+        "session_draft:" + JSONObject().put("book", book.key).put("start", session.startedAt).put("owner", account ?: JSONObject.NULL)
+
+    private fun checkpointFor(book: StatsBook, session: RecordedSession, account: String?) {
+        if (!_recording.value) return
+        val generation = recordingGeneration
+        scope.launch(Dispatchers.IO) {
+            sessionWrites.withLock {
+                if (!_recording.value || generation != recordingGeneration) return@withLock
+                runCatching {
+                    val json = JSONObject().put("book", book.key).put("title", book.title).put("author", book.author ?: JSONObject.NULL)
+                        .put("owner", account ?: JSONObject.NULL).put("start", session.startedAt).put("end", session.endedAt)
+                        .put("offset", session.utcOffsetSeconds).put("read", session.progressionRead).put("generation", generation)
+                    val key = draftKey(book, session, account)
+                    check(prefs.edit().putString(key, json.toString()).commit())
+                    if (!_recording.value || generation != recordingGeneration) prefs.edit().remove(key).commit()
+                }.onFailure { failed("checkpoint a session", it) }
+            }
+        }
+    }
+
+    private fun recordFor(book: StatsBook, session: RecordedSession, account: String?) {
+        val generation = recordingGeneration
+        scope.launch(Dispatchers.IO) {
+            sessionWrites.withLock {
+                if (!_recording.value || generation != recordingGeneration) return@withLock
+                runCatching {
+                    storeClosed(book, session, account)
+                    prefs.edit().remove(draftKey(book, session, account)).commit()
+                }.onFailure { failed("store a session", it) }
+            }
+        }
+    }
+
+    private suspend fun storeClosed(book: StatsBook, session: RecordedSession, account: String?) {
+        if (dao.findSession(book.key, session.startedAt, account) != null) return
+        val words = dao.wordCount(book.key)?.let { (session.progressionRead * it).roundToLong() }
+        dao.insert(ReadingSessionEntity(
+            bookKey = book.key, title = book.title, author = book.author,
+            startedAt = session.startedAt, endedAt = session.endedAt, utcOffsetSeconds = session.utcOffsetSeconds,
+            activeSeconds = session.activeSeconds, progressionRead = session.progressionRead, wordsRead = words, owner = account,
+        ))
+    }
+
+    private fun recoverDrafts() {
+        scope.launch(Dispatchers.IO) {
+            sessionWrites.withLock {
+                if (!_recording.value) { clearDrafts(); return@withLock }
+                for ((key, value) in prefs.all.filterKeys { it.startsWith("session_draft:") }) {
+                    runCatching {
+                        val json = JSONObject(value as String)
+                        val book = StatsBook(json.getString("book"), json.getString("title"), json.optString("author").takeUnless { json.isNull("author") })
+                        val account = json.optString("owner").takeUnless { json.isNull("owner") }
+                        val session = RecordedSession(json.getLong("start"), json.getLong("end"), json.getInt("offset"), json.getDouble("read"))
+                        require(session.activeSeconds >= 30 && session.endedAt >= session.startedAt && session.progressionRead.isFinite())
+                        storeClosed(book, session, account)
+                        check(prefs.edit().remove(key).commit())
+                    }.onFailure { failed("recover a session", it) }
+                }
+            }
+        }
+    }
+
+    private fun clearDrafts() {
+        val editor = prefs.edit()
+        prefs.all.keys.filter { it.startsWith("session_draft:") }.forEach(editor::remove)
+        editor.commit()
     }
 
     override suspend fun ensureWordCount(bookKey: String, count: suspend () -> Long?) {

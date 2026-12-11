@@ -49,6 +49,11 @@ def compatible_major(database_url, tool):
     return server
 
 
+def file_checksum(archive: Path) -> str:
+    with archive.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 def backup(database_url, destination):
     major = compatible_major(database_url, "pg_dump")
     destination = Path(destination).resolve()
@@ -74,7 +79,7 @@ def backup(database_url, destination):
         "engine": "postgresql",
         "postgres_major": major,
         "created_at": datetime.now(UTC).isoformat(),
-        "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+        "sha256": file_checksum(archive),
     }
     (destination / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     (destination / "manifest.json").chmod(0o600)
@@ -103,7 +108,7 @@ def restore(database_url, source):
     if (
         manifest.get("version") != 1
         or manifest.get("engine") != "postgresql"
-        or (hashlib.sha256(archive.read_bytes()).hexdigest() != manifest.get("sha256"))
+        or (file_checksum(archive) != manifest.get("sha256"))
     ):
         raise ValueError("backup manifest mismatch")
     if compatible_major(database_url, "pg_restore") != manifest.get("postgres_major"):

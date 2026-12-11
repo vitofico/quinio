@@ -579,19 +579,23 @@ def create_app() -> FastAPI:
         # is on. The `library_items` migration lives on the `progress` alembic
         # branch, so the gate must match for the table to exist.
         from quinio_server.api.agent_highlights import router as agent_highlights_router
+        from quinio_server.api.assistant_access import router as assistant_access_router
         from quinio_server.api.cover_selections import router as cover_selections_router
         from quinio_server.api.highlights import router as highlights_router
         from quinio_server.api.library import router as library_router
+        from quinio_server.api.pause import router as pause_router
         from quinio_server.api.progress import router as progress_router
         from quinio_server.api.reading_activity import router as reading_activity_router
         from quinio_server.mcp import mount_highlight_mcp
 
+        app.include_router(pause_router, prefix="/library/v1")
         app.include_router(progress_router, prefix="/sync/v1")
         app.include_router(highlights_router, prefix="/sync/v1")
         app.include_router(library_router, prefix="/library/v1")
         app.include_router(reading_activity_router, prefix="/library/v1")
         app.include_router(cover_selections_router, prefix="/library/v1")
         app.include_router(agent_highlights_router)
+        app.include_router(assistant_access_router)
         mount_highlight_mcp(app, settings, session_factory)
 
     if settings.ai_enabled:
@@ -627,6 +631,7 @@ def create_app() -> FastAPI:
             # This is the "provider lazy-import boundary" — keeps the openai-client
             # surface (httpx wrapper today; possibly the openai SDK tomorrow) and
             # the Wikipedia/OpenLibrary clients out of sync-only deploys.
+            from quinio_server.api.ai import _require_opt_in
             from quinio_server.api.ai import router as ai_router
             from quinio_server.core.ai._compat import _resolve_prompt_version
             from quinio_server.core.ai.client import AIClient
@@ -689,6 +694,7 @@ def create_app() -> FastAPI:
                 # don't race on a single asyncpg connection.
                 session_factory=session_factory,
                 monthly_policy=hosted_policy,
+                permission_check=_require_opt_in,
             )
             app.state.ai_orchestrator = orch
             provider_orchestrators = {}

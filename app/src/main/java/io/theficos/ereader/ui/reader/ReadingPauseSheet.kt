@@ -40,8 +40,15 @@ fun ReadingPauseSheet(
     onDismiss: () -> Unit,
     busy: Boolean = false,
     accountScope: String = "device-local",
+    stoppingMinutes: IntRange? = null,
+    sharing: PauseSharingState = PauseSharingState(),
+    onShare: (Boolean) -> Unit = {},
+    onRetrySharing: () -> Unit = {},
+    onReplaceShared: () -> Unit = {},
+    onUseShared: () -> Unit = {},
 ) {
-    var draft by rememberSaveable(accountScope, memory?.updatedAt, memory?.documentId, memory?.accountKey) {
+    var showMinutes by rememberSaveable { mutableStateOf(false) }
+    var draft by rememberSaveable(accountScope, memory?.updatedAt, memory?.contentHash, memory?.accountKey) {
         mutableStateOf(memory?.note.orEmpty())
     }
     // This scrollable form needs the available viewport, particularly at large font sizes.
@@ -61,8 +68,35 @@ fun ReadingPauseSheet(
                 stringResource(label, kotlin.math.ceil(stoppingPoint.fractionOfBook * 100).toInt())
             })
             Text(stringResource(R.string.reader_stop_basis), style = MaterialTheme.typography.bodySmall)
+            if (stoppingMinutes != null) {
+                io.theficos.ereader.ui.settings.SettingsSwitchRow(
+                    title = stringResource(R.string.reader_stopping_time),
+                    description = stringResource(R.string.reader_stopping_time_detail),
+                    checked = showMinutes, onCheckedChange = { showMinutes = it },
+                )
+                if (showMinutes) Text(stringResource(R.string.reader_stopping_minutes, stoppingMinutes.first, stoppingMinutes.last))
+            }
             Text(stringResource(R.string.reader_memory_title), style = MaterialTheme.typography.titleMedium)
-            Text(stringResource(R.string.reader_memory_local), style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(if (sharing.enabled) R.string.reader_pause_shared_status else R.string.reader_memory_local), style = MaterialTheme.typography.bodySmall)
+            if (sharing.available) {
+                io.theficos.ereader.ui.settings.SettingsSwitchRow(
+                    title = stringResource(R.string.reader_pause_share),
+                    description = stringResource(R.string.reader_pause_share_detail),
+                    checked = sharing.enabled, onCheckedChange = onShare,
+                )
+                if (sharing.busy) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (sharing.failed) {
+                    Text(stringResource(R.string.reader_pause_share_failed), color = MaterialTheme.colorScheme.error)
+                    TextButton(onClick = onRetrySharing, enabled = !sharing.busy) { Text(stringResource(R.string.common_retry)) }
+                }
+                if (sharing.conflict) {
+                    Text(stringResource(R.string.reader_pause_conflict), color = MaterialTheme.colorScheme.error)
+                    Text(sharing.remote?.bookmark?.note ?: stringResource(R.string.reader_pause_shared_removed))
+                    sharing.remote?.bookmark?.passage?.takeIf { it.isNotBlank() }?.let { Text(it) }
+                    TextButton(onClick = onReplaceShared, enabled = !sharing.busy) { Text(stringResource(if (memory == null) R.string.reader_pause_delete_shared else R.string.reader_pause_replace_shared)) }
+                    TextButton(onClick = onUseShared, enabled = !sharing.busy) { Text(stringResource(if (sharing.remote?.bookmark == null) R.string.reader_pause_delete_local else R.string.reader_pause_use_shared)) }
+                }
+            }
             if (memory != null) {
                 Text(stringResource(R.string.reader_memory_saved), style = MaterialTheme.typography.labelLarge)
                 if (memory.passage.isNotBlank()) Text(memory.passage)
@@ -73,7 +107,7 @@ fun ReadingPauseSheet(
                 }
             }
             Text(stringResource(R.string.reader_memory_note), style = MaterialTheme.typography.bodySmall)
-            OutlinedTextField(value = draft, onValueChange = { draft = it.take(2000) },
+            OutlinedTextField(value = draft, onValueChange = { draft = it.take(4000) },
                 label = { Text(stringResource(R.string.reader_memory_note_label)) },
                 enabled = !busy, minLines = 2, maxLines = 6, modifier = Modifier.fillMaxWidth())
             if (error) Text(stringResource(R.string.reader_memory_error), color = MaterialTheme.colorScheme.error)

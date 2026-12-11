@@ -1,3 +1,5 @@
+import { ReadingGoals } from './ReadingGoals'
+import { ReadingHistoryRemoval } from './ReadingHistoryRemoval'
 import { useEffect, useId, useMemo, useState } from 'react'
 import type { ReadingRecording, ReadingSession, Replica } from '../data'
 import { ask } from '../ask'
@@ -103,7 +105,14 @@ export function ReadingStatisticsPanel({storage, sync, t}: {storage: Replica; sy
 
   const sessions = useMemo(() => mergeReadingActivity(local, shared?.sessions ?? [], cutoff), [local, shared?.sessions, cutoff])
   const locale = document.documentElement.lang || 'en'
-  const stats = useMemo(() => readingStatistics(sessions), [sessions])
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const refresh = () => setNow(Date.now())
+    const timer = window.setInterval(refresh, 60_000)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {clearInterval(timer); document.removeEventListener('visibilitychange', refresh)}
+  }, [])
+  const stats = useMemo(() => readingStatistics(sessions, new Date(now)), [sessions, now])
   const duration = (seconds: number) => formatDuration(seconds, locale)
   const dayCount = new Intl.NumberFormat(locale, {style: 'unit', unit: 'day'})
   const dateLabel = new Intl.DateTimeFormat(locale, period === 'year'
@@ -170,6 +179,14 @@ export function ReadingStatisticsPanel({storage, sync, t}: {storage: Replica; sy
         </dl>
       </details>
     </> : recording?.enabled && <p>{t('Open a book and read for at least 30 seconds to start seeing your activity.')}</p>}
+    <ReadingGoals storage={storage} seconds={stats.today} recording={recording?.enabled === true} t={t} />
+    {sessions.length > 0 && <ReadingHistoryRemoval sessions={sessions} account={shared?.enabled === true} disabled={sync?.busy} t={t}
+      remove={async ids => {
+        if (shared?.enabled && sync) await sync.remove(ids)
+        else await storage.removeReadingSessions(ids)
+        const [, rows] = await storage.readingStatistics()
+        setLocal(rows)
+      }} />}
     {recording && <div className="discovery-actions reading-recording">
       <label><input type="checkbox" checked={recording.enabled} disabled={busy}
         onChange={event => void update({enabled: event.target.checked})} /> {t('Record reading statistics')}</label>

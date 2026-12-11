@@ -133,12 +133,12 @@ async def test_status_reports_what_the_server_runs_with(admin_client, alice):
     assert isinstance(body["warnings"], list)
     assert body["migrations"]["missing"] == []
     assert body["migrations"]["applied"] == [
-        "ai_014",
+        "ai_015",
         "auth_005",
         "books_001",
         "catalogs_001",
         "convert_001",
-        "progress_009",
+        "progress_013",
     ]
     rows = {row["name"]: row for row in body["settings"]}
     assert rows["QUINIO_SERVER_ADMIN_USERS"] == {

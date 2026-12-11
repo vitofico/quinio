@@ -1,0 +1,12 @@
+<resources>
+    <string name="restart_copy_retained">"Reinicio pendiente. Descarga conservada. Reintenta para eliminarla."</string>
+    <string name="restart_guard">"Se conservó la copia para proteger otros avances."</string>
+    <string name="local_only_book">"Solo en este dispositivo"</string>
+    <string name="library_readding">"Pendiente de volver a la biblioteca"</string>
+    <string name="edition_conflict">"Revisa esta edición"</string>
+    <string name="readd_to_library">"Volver a añadir a la biblioteca compartida"</string>
+    <string name="batch_import">"Importar libros"</string>
+    <string name="batch_close">"Cerrar"</string>
+    <string name="batch_pdf">"Confirma cada PDF por separado"</string>
+    <string name="batch_progress">"%1$d de %2$d"</string>
+</resources>

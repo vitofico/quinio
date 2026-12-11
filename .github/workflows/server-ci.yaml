@@ -13,6 +13,7 @@ on:
       - "reader/src/main/assets/**"
       - "reader/src/test/resources/highlights/**"
       - "scripts/make-reader-pause-fixture.py"
+      - "app/src/test/resources/reader-pause.epub"
       - "branding/**"
       - "LICENSE"
       - "NOTICE"
@@ -28,6 +29,7 @@ on:
       - "reader/src/main/assets/**"
       - "reader/src/test/resources/highlights/**"
       - "scripts/make-reader-pause-fixture.py"
+      - "app/src/test/resources/reader-pause.epub"
       - "branding/**"
       - "LICENSE"
       - "NOTICE"
@@ -60,19 +62,18 @@ jobs:
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
       - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.13.13"
       - name: Set up Python
         run: uv python install 3.12
       - name: Install
-        run: |
-          uv venv
-          uv pip install -e ".[dev]"
+        run: uv sync --locked --extra dev --python 3.12
       - name: Lint
         if: matrix.mode == 'full'
-        run: uv run ruff check . && uv run ruff format --check .
-      - name: Type check Python source and tests (advisory)
+        run: uv run --no-sync ruff check . && uv run --no-sync ruff format --check .
+      - name: Check for new Python type errors
         if: matrix.mode == 'full'
-        continue-on-error: true
-        run: uv run --no-sync ty check --output-format github quire_server tests
+        run: uv run --no-sync ty check --baseline ty-baseline.json --output-format github quinio_server quire_server tests
       - name: Install ripgrep (rename guard)
         if: matrix.mode == 'full'
         run: |
@@ -124,7 +125,7 @@ jobs:
         id: pytest
         env:
           CI_MODE: ${{ matrix.mode }}
-        run: uv run pytest -v --ci-mode="$CI_MODE" --junitxml="$RUNNER_TEMP/server-junit.xml"
+        run: uv run --no-sync pytest -v --ci-mode="$CI_MODE" --junitxml="$RUNNER_TEMP/server-junit.xml"
       - name: Retain server test results
         if: ${{ !cancelled() && steps.pytest.outcome != 'skipped' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

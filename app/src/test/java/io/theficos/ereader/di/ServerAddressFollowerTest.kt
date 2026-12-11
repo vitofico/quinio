@@ -50,7 +50,7 @@ class ServerAddressFollowerTest {
         runBlocking {
             db.documentDao().insert(DocumentEntity(id = 1, metadataId = null, contentHash = "one", title = "Book",
                 author = null, downloadUrl = "", localPath = "", coverPath = null, downloadedAt = 0))
-            db.memoryBookmarkDao().save(MemoryBookmark(1, memoryAccountKey(oldUrl, account.subject), "{}", "Why?", "", 1))
+            db.memoryBookmarkDao().save(MemoryBookmark("one", memoryAccountKey(oldUrl, account.subject), "{}", "Why?", "", 1))
         }
     }
 
@@ -70,7 +70,7 @@ class ServerAddressFollowerTest {
     }
 
     private suspend fun noteAt(serverUrl: String) =
-        db.memoryBookmarkDao().observe(1, memoryAccountKey(serverUrl, account.subject)).first()?.note
+        db.memoryBookmarkDao().observe("one", memoryAccountKey(serverUrl, account.subject)).first()?.note
 
     @Test fun `moves to the canonical address with the session, highlights and notes`() = runBlocking {
         old.enqueue(me("native:7", canonicalUrl))

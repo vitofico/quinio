@@ -741,3 +741,27 @@ version 3 only ([`LICENSE`](LICENSE)). If you run a modified version as a
 network service, the AGPL requires you to offer its users the corresponding
 source. The Quinio Android app is licensed separately under Apache-2.0 (see
 the [root `LICENSE`](../LICENSE)).
+
+### AI process coordination
+
+Run an AI-enabled server with one Uvicorn worker and one replica when identical
+requests must share one provider call. The shipped container command uses one
+worker. Insight and profile request coalescing, provider concurrency and request
+rate limits are process-local; adding workers or replicas multiplies those
+allowances. PostgreSQL still coordinates the existing daily/monthly quota
+accounting, but it does not coalesce generation across processes. Promotion's
+request counter is also per process and resets at restart; promotion makes no
+provider call.
+
+Identity/profile locks are reclaimed once their holders and waiters leave, and
+promotion counters retain only the current UTC day. Do not treat those counters
+as a durable billing ledger. Before scaling AI horizontally, measure duplicate
+provider calls with two workers and a local provider fixture, including worker
+interruption. Shared generation coordination needs a separate design; holding a
+second database connection for every waiting request can exhaust the pool.
+
+AI preferences also expose independent `permissions` for `metadata`, `profile`
+and `discussion`, under the existing `ai_enabled` master switch. Older preference
+rows inherit the historical broad opt-in. Omitting `permissions` in a preference
+update preserves the reader's saved choices. Revocation is rechecked before
+queued model work starts; it cannot retract work already sent to a provider.

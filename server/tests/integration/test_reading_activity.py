@@ -83,3 +83,31 @@ async def test_activity_pages_keep_a_stable_cursor(app_under_test, cwa_users, mo
         assert page == {"cleared_before": 0, "sessions": [first], "next": "a"}
         tail = (await client.get(PATH, params={"after": page["next"]})).json()
         assert tail == {"cleared_before": 0, "sessions": [last], "next": None}
+
+
+async def test_changes_skip_idle_pages_and_selective_removal_survives_old_clients(
+    app_under_test, cwa_users
+):
+    cwa_users.update(alice="pw", bob="pw")
+    async with AsyncClient(
+        transport=ASGITransport(app=app_under_test), base_url="http://test", auth=("alice", "pw")
+    ) as c:
+        both = {"cleared_before": 0, "sessions": [SESSION, {**SESSION, "id": "second"}]}
+        assert (await c.put(PATH, json=both)).status_code == 204
+        first = (await c.get(PATH + "?changes=true")).json()
+        assert len(first["sessions"]) == 2
+        check = PATH + f"?changes=true&known_revision={first['revision']}"
+        assert (await c.put(PATH, json=both)).status_code == 204
+        idle = (await c.get(check)).json()
+        assert idle["unchanged"] and idle["sessions"] == []
+        assert (await c.post(PATH + "/remove", json={"ids": [SESSION["id"]]})).status_code == 204
+        assert (await c.put(PATH, json=both)).status_code == 204
+        edited = (await c.get(check)).json()
+        assert edited["revision"] > first["revision"]
+        assert edited["removed"] == [SESSION["id"]]
+        assert [row["id"] for row in edited["sessions"]] == ["second"]
+        assert (await c.get(PATH + "?changes=true", auth=("bob", "pw"))).json()["removed"] == []
+        assert (await c.delete(PATH)).status_code == 200
+        reset = (await c.get(PATH + f"?changes=true&known_revision={edited['revision']}")).json()
+        assert reset["revision"] > edited["revision"]
+        assert reset["sessions"] == []

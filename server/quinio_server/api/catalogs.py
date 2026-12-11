@@ -417,6 +417,8 @@ _FORWARDED_RESPONSE = ("etag", "last-modified", "accept-ranges", "content-range"
 _FEED_TYPES = frozenset(
     {
         "application/atom+xml",
+        "application/opds+json",
+        "application/opds-publication+json",
         "application/xml",
         "text/xml",
         "application/opensearchdescription+xml",

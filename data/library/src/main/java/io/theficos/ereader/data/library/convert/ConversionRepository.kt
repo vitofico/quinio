@@ -502,11 +502,11 @@ class ConversionRepository(
                 move(r.copy(problem = null), Stage.CONVERT, ms)
             }
             "ready", "review" ->
-                move(r.copy(problem = null), if (r.documentId != null) Stage.ACKNOWLEDGE else Stage.IMPORT, 0)
+                move(r.copy(problem = null), if (recoveryAction(job.state, r.documentId != null) == "acknowledge") Stage.ACKNOWLEDGE else Stage.IMPORT, 0)
             "failed" -> move(r.copy(problem = job.failure?.code ?: FAILED), Stage.ACKNOWLEDGE, 0)
             "cancelled" -> settle(r, Stage.CANCELLED)
             "acknowledged", "expired" ->
-                if (r.documentId != null) settle(r, Stage.DONE) else fail(r, row.problem ?: RESULT_GONE)
+                if (recoveryAction(job.state, r.documentId != null) == "done") settle(r, Stage.DONE) else fail(r, row.problem ?: RESULT_GONE)
             // A state this app does not know yet: keep asking.
             else -> {
                 val ms = pollDelay(row.id)
@@ -762,6 +762,7 @@ class ConversionRepository(
         const val IDEMPOTENCY_CONFLICT = "idempotency_conflict"
         const val SOURCE_TOO_LARGE = "source_too_large"
         const val TOO_MANY_ACTIVE_JOBS = "too_many_active_jobs"
+        const val CAPACITY_REACHED = "converter_capacity_reached"
         const val DAILY_LIMIT_REACHED = "daily_limit_reached"
         const val UPLOAD_IN_PROGRESS = "upload_in_progress"
         const val NOT_A_PDF = "not_a_pdf"

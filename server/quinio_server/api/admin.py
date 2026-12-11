@@ -252,6 +252,58 @@ def editable_view(runtime: RuntimeSettings) -> list[dict[str, object]]:
     return rows
 
 
+async def storage_status(app: FastAPI) -> dict:
+    """Aggregate operational data only: no accounts, filenames or titles."""
+    import shutil
+    from datetime import UTC, datetime
+
+    from quinio_server.db.models import ConvertJob, HostedBook
+
+    result = {}
+    for feature, model, pending in (
+        ("convert", ConvertJob, ("created", "queued", "running")),
+        ("books", HostedBook, ("pending",)),
+    ):
+        folder = getattr(app.state, feature + "_folder", None)
+        if folder is None:
+            result[feature] = {"enabled": False}
+            continue
+        at = datetime.now(UTC)
+        last = folder.last_sweep_at
+        status = {
+            "enabled": True,
+            "last_successful_sweep": last.isoformat() if last else None,
+            "sweep_error": folder.sweep_error,
+            "degraded": bool(folder.sweep_error)
+            or last is None
+            or (at - last).total_seconds() > (30 if feature == "convert" else 900),
+        }
+        try:
+            status["disk_free_bytes"] = (
+                await asyncio.to_thread(shutil.disk_usage, folder.root)
+            ).free
+            async with app.state.identity_factory() as session:
+                count, oldest = (
+                    await session.execute(
+                        select(func.count(), func.min(model.created_at)).where(
+                            model.state.in_(pending)
+                        )
+                    )
+                ).one()
+            status["pending_jobs"] = count
+            status["oldest_pending_age_s"] = (
+                max(0, (at - oldest).total_seconds()) if oldest else None
+            )
+            if feature == "convert":
+                status["worker_present"] = await asyncio.to_thread(folder.engine) is not None
+                status["degraded"] |= not status["worker_present"]
+        except Exception as exc:
+            status["degraded"] = True
+            status["status_error"] = type(exc).__name__
+        result[feature] = status
+    return result
+
+
 async def build_status(app: FastAPI) -> dict[str, object]:
     settings = get_settings()
     # Set whenever AI is on; the saved values live on the `ai` migration branch.
@@ -282,6 +334,7 @@ async def build_status(app: FastAPI) -> dict[str, object]:
         saved = None
 
     return {
+        "storage": await storage_status(app),
         "version": settings.version,
         "modes": _enabled_modes(settings.progress_enabled, settings.ai_enabled),
         "warnings": list(getattr(app.state, "config_warnings", [])),

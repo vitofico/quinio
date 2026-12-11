@@ -57,14 +57,7 @@ class SideloadImporterTest {
         // Real LibraryUploader is constructed with a no-op base URL, so its
         // enqueueOne fires a launch into uploaderScope that 404s harmlessly.
         // The importer only needs `enqueueOne` to not throw synchronously.
-        libraryUploader = LibraryUploader(
-            client = LibraryClient(
-                baseUrlProvider = { null },
-                http = OkHttpClient(),
-            ),
-            dao = db.documentDao(),
-            scope = uploaderScope,
-        )
+        libraryUploader = LibraryUploader(uploaderScope) { io.theficos.ereader.data.library.UploadResult(0, 0, false) }
         importer = SideloadImporter(
             documentRepository = documentRepository,
             libraryUploader = libraryUploader,

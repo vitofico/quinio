@@ -78,9 +78,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.theficos.ereader.data.library.convert.ConversionRepository
 import io.theficos.ereader.data.sync.SyncEnqueuer
-import io.theficos.ereader.sideload.SideloadFailure
 import io.theficos.ereader.sideload.SideloadImporter
-import io.theficos.ereader.sideload.SideloadResult
 import io.theficos.ereader.ui.bookdetail.shownCoverNote
 import io.theficos.ereader.ui.bookdetail.titleNote
 import io.theficos.ereader.ui.bookdetail.withNote
@@ -95,7 +93,6 @@ import io.theficos.ereader.ui.convert.ConversionsBanner
 import io.theficos.ereader.ui.convert.PDF_TYPE
 import io.theficos.ereader.ui.convert.OwnViewModels
 import io.theficos.ereader.ui.convert.PdfConvertPrompt
-import io.theficos.ereader.ui.convert.isPdf
 import io.theficos.ereader.ui.convert.showsBanner
 import io.theficos.ereader.ui.theme.BackgroundStyle
 import io.theficos.ereader.ui.theme.LocalBackgroundStyle
@@ -132,6 +129,8 @@ fun LibraryScreen(
     onShowDetails: (documentId: Long) -> Unit = {},
     onShowReadingStats: () -> Unit = {},
     onShowInsights: () -> Unit = {},
+    onNotebook: () -> Unit = {},
+    onHostedBooks: (() -> Unit)? = null,
     sideloadImporter: SideloadImporter? = null,
     conversions: ConversionRepository? = null,
     onShowConversions: () -> Unit = {},
@@ -141,7 +140,7 @@ fun LibraryScreen(
     LaunchedEffect(Unit) { SyncEnqueuer.enqueue(context, expedited = true) }
 
     val loadedShelf by viewModel.shelf.collectAsState()
-    val cont by viewModel.continueReading.collectAsState()
+    val recent by viewModel.recent.collectAsState()
     val seriesCandidates by viewModel.seriesContinuationCandidates.collectAsState()
     val showAbandoned by viewModel.showAbandoned.collectAsState()
     val showFinished by viewModel.showFinished.collectAsState()
@@ -165,7 +164,17 @@ fun LibraryScreen(
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
             val msg = when (event) {
-                LibraryEvent.RestartFailed -> context.getString(R.string.library_couldn_t_sync_restart_will_retry)
+                is LibraryEvent.RestartFailed -> {
+                    val message = if (event.pending.remove) R.string.restart_copy_retained
+                        else R.string.library_couldn_t_sync_restart_will_retry
+                    val action = snackbarHostState.showSnackbar(
+                        context.getString(message), context.getString(R.string.common_retry),
+                        duration = SnackbarDuration.Long,
+                    )
+                    if (action == SnackbarResult.ActionPerformed) viewModel.retry(event.pending)
+                    return@collect
+                }
+                LibraryEvent.CopyKept -> context.getString(R.string.restart_guard)
                 is LibraryEvent.RestoreFinished -> {
                     val s = event.summary
                     if (s.failed > 0) context.getString(R.string.restore_partial, s.downloaded, s.requested, s.failed)
@@ -177,35 +186,18 @@ fun LibraryScreen(
         }
     }
 
-    // Phase-0 / A-3: `+ Import` button. Picker launches OpenDocument with an
-    // EPUB MIME filter; result Uri is fed into the same SideloadImporter the
-    // share-sheet ImportActivity uses. Importer may be null in previews/tests
-    // — the button is suppressed in that case.
+    var batch by remember { mutableStateOf<List<Uri>>(emptyList()) }
     val importLauncher = if (sideloadImporter != null) {
-        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri != null && conversions != null &&
-                isPdf(context.contentResolver.getType(uri), SideloadImporter.queryDisplayName(context.contentResolver, uri))
-            ) {
-                pdfPicks += 1
-                pickedPdf = uri
-            } else if (uri != null) {
-                scope.launch {
-                    val displayName = SideloadImporter.queryDisplayName(context.contentResolver, uri)
-                    val result = sideloadImporter.import(uri, displayName)
-                    val msg = when (result) {
-                        is SideloadResult.Imported -> context.getString(R.string.common_imported, result.title)
-                        is SideloadResult.AlreadyImported -> context.getString(R.string.sideload_already_in_your_library, result.title)
-                        is SideloadResult.Failed -> when (result.reason) {
-                            SideloadFailure.InvalidEpub -> context.getString(R.string.common_not_a_valid_epub)
-                            SideloadFailure.UriUnreadable -> context.getString(R.string.common_couldn_t_read_the_file)
-                            SideloadFailure.IoError -> context.getString(R.string.sideload_import_failed_try_again)
-                        }
-                    }
-                    snackbarHostState.showSnackbar(msg)
-                }
-            }
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
+            batch = it.distinct()
         }
     } else null
+    if (batch.isNotEmpty() && sideloadImporter != null) {
+        ImportBatch(batch, sideloadImporter, onPdf = if (conversions == null) null else { uri ->
+            pdfPicks++
+            pickedPdf = uri
+        }, close = { batch = emptyList() })
+    }
 
     val launchPicker: (() -> Unit)? = importLauncher?.let { l ->
         { l.launch(if (conversions != null) IMPORT_MIME_FILTER + PDF_TYPE else IMPORT_MIME_FILTER) }
@@ -367,6 +359,16 @@ fun LibraryScreen(
                             expanded = moreMenuOpen,
                             onDismissRequest = { moreMenuOpen = false },
                         ) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.reader_notebook)) },
+                                onClick = { moreMenuOpen = false; onNotebook() },
+                            )
+                            onHostedBooks?.let { openHosted ->
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.hosted_books_title)) },
+                                    onClick = { moreMenuOpen = false; openHosted() },
+                                )
+                            }
                             // PR-γ: Insights ranks above Stats — Insights is the
                             // headline reader-profile surface; Stats is utility.
                             DropdownMenuItem(
@@ -401,7 +403,7 @@ fun LibraryScreen(
                     ConversionsBanner(conversionRows, onShowConversions)
                 }
             }
-            cont?.let { row ->
+            recent.forEach { row ->
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     ContinueReadingCard(row = row, onClick = { onOpenBook(row.document.id) })
                 }
@@ -514,6 +516,15 @@ fun LibraryScreen(
                             }
                         }
                     }
+                    row.sharing?.let { state ->
+                        val label = when {
+                            state.removed -> R.string.local_only_book
+                            state.readdPending -> R.string.library_readding
+                            state.conflictFingerprint != null -> R.string.edition_conflict
+                            else -> null
+                        }
+                        if (label != null) Text(stringResource(label), style = MaterialTheme.typography.labelSmall)
+                    }
                     val spokenTitle = withNote(row.shown.title, row.found?.let { titleNote(row.document, it) })
                     Text(
                         text = row.shown.title,
@@ -561,6 +572,12 @@ fun LibraryScreen(
             sheetState = sheetState,
         ) {
             Column(modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+                if (row.sharing?.removed == true) {
+                    TextButton(onClick = {
+                        menuFor = null
+                        viewModel.readdToLibrary(doc.id)
+                    }) { Text(stringResource(R.string.readd_to_library)) }
+                }
                 Text(
                     text = row.shown.title,
                     style = MaterialTheme.typography.titleMedium,

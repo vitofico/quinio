@@ -1,3 +1,4 @@
+import { parseOpds2Feed } from './opds2'
 import openCatalogList from '../../../catalogs/open-catalogs.json'
 
 const ATOM = 'http://www.w3.org/2005/Atom'
@@ -20,6 +21,7 @@ export interface OpdsPublication {
   detailHref: string | null
   metadataId: string | null
   calibreBookId: string | null
+  language?: string
 }
 
 export interface OpdsLink {
@@ -48,6 +50,7 @@ export interface OpdsFeed {
   search: OpdsSearch | null
   /** The newest-books feed linked from this one, if any. */
   latest: string | null
+  unsupportedAcquisitions?: number
 }
 
 export type CatalogRequest = (url: string, init?: RequestInit) => Promise<Response>
@@ -121,6 +124,7 @@ function hrefOf(link: Element | undefined, base: string, relayed?: string): stri
 }
 
 export function parseOpdsFeed(source: string, url: string, relayed?: string): OpdsFeed {
+  if (source.trimStart().startsWith('{')) return parseOpds2Feed(source, url, href => safeUrl(href, url, relayed)?.href ?? null)
   const root = xmlDocument(source).documentElement
   if (!['feed', 'entry'].includes(root.localName) || (root.namespaceURI && root.namespaceURI !== ATOM)) {
     throw new Error('Expected an OPDS Atom feed')
@@ -191,6 +195,8 @@ export function parseOpdsFeed(source: string, url: string, relayed?: string): Op
       detailHref: hrefOf(detail, url, relayed),
       metadataId: [DC_TERMS, DC].flatMap(namespace => Array.from(entry.getElementsByTagNameNS(namespace, 'identifier')))
         .map(identifier => identifier.textContent?.trim()).find(Boolean) ?? null,
+      language: [DC_TERMS, DC].flatMap(namespace => Array.from(entry.getElementsByTagNameNS(namespace, 'language')))
+        .map(value => value.textContent?.trim()).find(Boolean),
       calibreBookId: new URL(epubHref).pathname.match(/\/opds\/download\/(\d+)\/[^/]+\/?$/)?.[1] ?? null,
     })
   }
@@ -234,7 +240,11 @@ async function limitedBody(response: Response, limit: number): Promise<Blob> {
 const searchFallbacks = (openCatalogList.catalogs as { search?: string }[]).flatMap(catalog => catalog.search ? [catalog.search] : [])
 
 function searchHref(link: OpdsSearch, query: string): string {
-  return new URL(link.href.replace(/\{searchTerms\??\}/g, encodeURIComponent(query))
+  const template = link.href.replace(/\{([?&])([^}]+)\}/g, (_match, operator: string, variables: string) => {
+    const field = variables.split(',').find(name => name === 'query' || name === 'searchTerms')
+    return field ? `${operator}${field}=${encodeURIComponent(query)}` : ''
+  }).replace(/\{query\}/g, encodeURIComponent(query))
+  return new URL(template.replace(/\{searchTerms\??\}/g, encodeURIComponent(query))
     .replace(/\{[^{}]+\?\}/g, ''), link.base).href
 }
 
@@ -283,7 +293,7 @@ export function makeCatalogClient(options: CatalogOptions) {
   }
 
   async function feed(href = root, signal?: AbortSignal): Promise<OpdsFeed> {
-    const response = await get(href, 'application/atom+xml, application/xml, text/xml', signal)
+    const response = await get(href, 'application/opds+json, application/opds-publication+json, application/atom+xml, application/xml, text/xml', signal)
     return parseOpdsFeed(await (await limitedBody(response, MAX_FEED_SIZE)).text(), response.url || href, relayed)
   }
 
@@ -300,7 +310,7 @@ export function makeCatalogClient(options: CatalogOptions) {
   }
 
   async function search(link: OpdsSearch, query: string, signal?: AbortSignal): Promise<OpdsFeed> {
-    if (link.href.includes('{searchTerms')) return feed(searchHref(link, query), signal)
+    if (/\{(?:searchTerms|query|[?&])/.test(link.href)) return feed(searchHref(link, query), signal)
     const description = new URL(link.href, link.base).href
     let template: OpdsSearch
     try {

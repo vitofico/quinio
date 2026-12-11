@@ -110,7 +110,7 @@ class ReaderNavigationInteropTest {
     private suspend fun ready() {
         vm.load(); vm.state.first { it is ReaderUiState.Open }; vm.memoryReady.first { it }
         vm.publishLocator(origin)
-        db.memoryBookmarkDao().save(MemoryBookmark(1, "device-local", ProgressTracker.serialize(memoryPoint), "Question", "Passage", 1))
+        db.memoryBookmarkDao().save(MemoryBookmark("book", "device-local", ProgressTracker.serialize(memoryPoint), "Question", "Passage", 1))
         vm.memory.first { it != null }
         val book = (vm.state.value as ReaderUiState.Open).document
         val start = JSONObject().put("path", JSONArray(listOf(0, 0))).put("nodeType", 3).put("offset", 0)

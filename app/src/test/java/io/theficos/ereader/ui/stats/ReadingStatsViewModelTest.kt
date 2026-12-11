@@ -42,6 +42,10 @@ internal fun fixedReadingStatsRepository(
     progress: List<BookProgressRow> = emptyList(),
 ) = ReadingStatsRepository(
     dao = object : ReadingSessionDao {
+        override suspend fun deleteOwnedSessions(owner: String, ids: List<Long>) = Unit
+        override suspend fun unownedHistory(): List<ReadingSessionEntity> = sessions.filter { it.owner == null }
+        override suspend fun importHistory(ids: List<Long>, owner: String) = Unit
+        override suspend fun findSession(bookKey: String, startedAt: Long, owner: String?): ReadingSessionEntity? = null
         override suspend fun insert(session: ReadingSessionEntity) = Unit
         override fun observeAll(): Flow<List<ReadingSessionEntity>> = flowOf(sessions)
         override suspend fun forOwner(owner: String): List<ReadingSessionEntity> = sessions.filter { it.owner == owner }
@@ -52,7 +56,7 @@ internal fun fixedReadingStatsRepository(
         override suspend fun wordCount(bookKey: String): Long? = null
         override fun observeWordCounts(): Flow<List<BookWordCountEntity>> = flowOf(emptyList())
         override suspend fun saveWordCount(count: BookWordCountEntity) = Unit
-        override fun observeBookProgress(): Flow<List<BookProgressRow>> = flowOf(progress)
+        override fun observeBookProgress(scope: String): Flow<List<BookProgressRow>> = flowOf(progress)
     },
     prefs = ApplicationProvider.getApplicationContext<Application>()
         .getSharedPreferences("reading-stats-test", Context.MODE_PRIVATE),

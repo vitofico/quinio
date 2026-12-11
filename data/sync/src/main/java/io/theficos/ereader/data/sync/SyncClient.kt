@@ -36,6 +36,21 @@ class SyncClient(
         execute(req, ProgressPullResponse.serializer())
     }
 
+    suspend fun pushProgress(session: HighlightSyncSession, body: ProgressPushBody): SyncResult<ProgressPushResponse> =
+        withContext(Dispatchers.IO) {
+            val payload = json.encodeToString(ProgressPushBody.serializer(), body).toRequestBody("application/json".toMediaType())
+            execute(Request.Builder().url(session.baseUrl.trimEnd('/') + SyncApi.PATH_PROGRESS_PUSH)
+                .header("Authorization", session.authorization).post(payload).build(), ProgressPushResponse.serializer(), highlightHttp)
+        }
+
+    suspend fun pullProgress(session: HighlightSyncSession, since: String): SyncResult<ProgressPullResponse> =
+        withContext(Dispatchers.IO) {
+            val url = (session.baseUrl.trimEnd('/') + SyncApi.PATH_PROGRESS_PULL).toHttpUrl().newBuilder()
+                .addQueryParameter("since", since).build()
+            execute(Request.Builder().url(url).header("Authorization", session.authorization).build(),
+                ProgressPullResponse.serializer(), highlightHttp)
+        }
+
     // Redirects can replay a private POST body; this endpoint never follows them.
     private val highlightHttp = okHttp.newBuilder().followRedirects(false).followSslRedirects(false).build()
 

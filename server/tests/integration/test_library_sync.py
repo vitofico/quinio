@@ -360,6 +360,31 @@ async def test_sync_repeat_delete_is_idempotent_and_preserves_timestamps(
     assert snap2.json()["items"][0]["updated_at"] == first_updated
 
 
+async def test_passive_inventory_respects_removal_but_explicit_add_can_restore(
+    app_under_test, unique_user
+):
+    async with AsyncClient(
+        transport=ASGITransport(app=app_under_test),
+        base_url="http://test",
+        headers=_basic(*unique_user),
+    ) as client:
+        path = "/library/v1/sync"
+        passive = {**_entry(), "allow_reactivate": False}
+        created = await client.post(path, json={"items": [passive]})
+        assert created.json()["created"] == 1
+        await client.post(path, json={"items": [{"identity_hash": "ch-1", "status": "deleted"}]})
+        url = "/library/v1/items?since=1970-01-01T00:00:00Z"
+        before = (await client.get(url)).json()["items"]
+        assert before[0]["deleted_at"] is not None
+        report = await client.post(path, json={"items": [passive]})
+        assert report.json()["skipped"] == 1
+        ambiguous = await client.post(path, json={"items": [passive, _entry()]})
+        assert ambiguous.status_code == 422
+        assert (await client.get(url)).json()["items"] == before
+        restored = await client.post(path, json={"items": [{**passive, "allow_reactivate": True}]})
+        assert restored.json()["reactivated"] == 1
+
+
 async def test_sync_deleted_then_present_reactivates(app_under_test, unique_user):
     transport = ASGITransport(app=app_under_test)
     headers = _basic(*unique_user)

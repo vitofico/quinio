@@ -9,19 +9,19 @@ A reader can save an optional sentence or question at the current location. The
 bookmark retains the full Readium locator, plus up to 1,500 characters of nearby
 passage text when the navigator supplies it. A DOM page-start anchor is requested
 at save time when possible; otherwise the current locator is retained. Notes are
-limited to 2,000 characters. Returning uses the same explicit-jump path as other
+limited to 4,000 characters. Returning uses the same explicit-jump path as other
 reader navigation, which clears any pending resize anchor. Updating a note keeps
 its saved location; **Replace with current location** deliberately moves it.
 
-This first version keeps one memory bookmark per downloaded book and account in
+Memory bookmarks use the EPUB content hash and account as their stable key in
 the local Room database, separate from progress and its sync status. It never
 calls AI, uploads EPUB content, or synchronizes bookmarks. Account namespaces
 hash the catalog/server URL and stable subject; changing a password/token does
 not change the namespace. Signed-out local reading has a separate namespace.
 Changing account while the reader is open clears its visible bookmark and blocks
-operations until the book is reopened. Removing a book cascades all its local
-bookmark rows, including those saved under another account. Signing out alone
-does not delete them. Existing Android database backup rules still apply.
+operations until the book is reopened. Removing a download keeps its local bookmark
+rows for every account. Reimporting the same EPUB reconnects those notes even when
+its local document ID changes. Signing out also keeps them. Existing Android database backup rules still apply.
 
 Malformed or unavailable saved locations are retained along with their notes;
 return/edit-at-saved-location is disabled and recovery guidance offers copying
@@ -78,8 +78,7 @@ python3 scripts/make-reader-pause-fixture.py app/src/test/resources/reader-pause
 7. Switch accounts on the same catalog and to another catalog; the prior note
    must not appear. Return to the original account to recover its note. Rotate
    credentials without changing subject/catalog and verify it is retained.
-8. Remove the downloaded book and reimport it: its old local bookmark must be
-   gone. Database tests additionally cover malformed locators, cascade deletion,
+8. Remove the downloaded book and reimport it: its edition/account bookmark must remain available. Database tests additionally cover malformed locators, edition retention,
    restart persistence, namespace isolation and v11→v12 migration preserving progress.
 
 Automated checks live in `StoppingPointTest`, `MemoryBookmarkTest`,
@@ -220,3 +219,33 @@ recovery; explicit memory/slider navigation then remains blocked instead of
 waiting forever or committing a staged page. Late callbacks cannot release that
 guard. Transaction, bridge and combined navigation tests exercise missing and
 late callbacks through this production wait rather than only cancellable fakes.
+
+## Reader sweep: exploration, named places and optional sharing
+
+Contents and offline book search now open exploratory destinations. Their temporary
+locations pass through one publication gate alongside layout and highlight recovery;
+only **Read here** accepts a preview as reading progress. **Return** verifies the
+original visible anchor before releasing the preview guard. Named bookmarks are
+separate from the one pause question, scoped to the edition and account, and support
+rename/removal without changing the saved location.
+
+Pause questions remain device-local by default. Per-edition sharing is a separate,
+explicit choice in the pause sheet. It sends the current note and subsequent changes
+to the connected account using revision comparisons. A different shared copy is
+shown for a deliberate local/shared choice; it never silently replaces either copy.
+Offline failures preserve local edits for retry. Disabling sharing stops future
+requests and keeps the existing server copy. Notes now allow 4,000 characters to
+preserve questions received from the browser; nearby passage context allows 1,500.
+
+Optional stopping-time ranges require at least three sustained sessions in the same
+edition and at least ten minutes of evidence. Very inconsistent or unavailable
+samples produce no minutes. Percentage remains the default. These ranges are a
+coarse pilot, not a measured prediction guarantee; illustrations and sparse EPUB
+positions can still affect accuracy.
+
+The read-aloud chapter prototype uses only an installed voice declaring offline
+support. It shows the current sentence, offers speech rate and pause/resume, and
+stops on audio-focus loss, dismissal or leaving the app. Resume restarts the current
+sentence. Continuous chapter traversal, page-synchronized highlighting and background
+audio are not part of this prototype; native accessibility and airplane-mode voice
+acceptance are still required before describing it as a complete read-aloud reader.

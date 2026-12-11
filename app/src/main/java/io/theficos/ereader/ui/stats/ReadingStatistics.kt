@@ -118,7 +118,7 @@ fun readingStats(
             sessions = rows.size,
             wordsPerMinute = wordsPerMinute(rows),
             lastReadAt = latest.endedAt,
-            secondsLeft = progressByBook[key]?.let { secondsLeft(it, wordCounts[key], rows, overall) },
+            secondsLeft = progressByBook[key]?.let { secondsLeft(it, wordCounts[key], rows) },
         )
     }.sortedByDescending { it.lastReadAt }
     return ReadingStats(
@@ -209,20 +209,19 @@ internal fun wordsPerMinute(sessions: List<ReadingSessionEntity>): Double? {
 }
 
 /**
- * About how long the rest of a book takes: the words left at the book's own pace, or the
- * reader's overall pace while the book has too little reading of its own. Null for a book
+ * About how long the rest of a book takes at its own measured pace. A different book's
+ * language, illustrations and typography cannot supply this estimate. Null for a book
  * finished or put aside, without a word count, or before any pace is known.
  */
 internal fun secondsLeft(
     progress: BookProgressRow,
     words: Long?,
     bookSessions: List<ReadingSessionEntity>,
-    overallWpm: Double?,
 ): Long? {
     if (progress.finishedAt != null || progress.abandonedAt != null) return null
     if (words == null || words <= 0) return null
     val ownTime = bookSessions.filter { it.wordsRead != null }.sumOf { it.activeSeconds }
-    val pace = wordsPerMinute(bookSessions)?.takeIf { ownTime >= MIN_BOOK_PACE_SECONDS } ?: overallWpm ?: return null
+    val pace = wordsPerMinute(bookSessions)?.takeIf { ownTime >= MIN_BOOK_PACE_SECONDS } ?: return null
     val left = (1.0 - progress.percent.coerceIn(0.0, 1.0)) * words
     return (left / pace * 60).roundToLong()
 }

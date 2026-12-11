@@ -214,6 +214,10 @@ fun SettingsScreen(
             onDismissPairing = viewModel::hidePairingCode,
         )
 
+        if (account != null && account !is AccountCredentials.OpdsOnly) {
+            GuestImportSettings(viewModel)
+        }
+
         if (account is AccountCredentials.Basic) {
             // The legacy sign-in keeps its own form: this catalog is also the sync account.
             SectionLabel(stringResource(R.string.quire_account_legacy_sign_in))
@@ -345,6 +349,7 @@ fun SettingsScreen(
             }
         }
 
+        StorageBudgetSettings(viewModel)
         SectionLabel(stringResource(R.string.common_storage_sync))
         QuireCard(modifier = Modifier.fillMaxWidth()) {
             val context = LocalContext.current
@@ -1169,4 +1174,50 @@ private fun TidyDetailsSwitch(viewModel: SettingsViewModel) {
         }
         Switch(checked = tidyDetails, onCheckedChange = viewModel::setTidyDetails)
     }
+}
+
+
+@Composable
+private fun GuestImportSettings(viewModel: SettingsViewModel) {
+    val state by viewModel.guestImport.collectAsState()
+    QuireCard(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.guest_import_title), style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(R.string.guest_import_hint), style = MaterialTheme.typography.bodyMedium)
+            TextButton(onClick = viewModel::previewGuestImport, enabled = !state.busy) {
+                Text(stringResource(R.string.guest_import_preview))
+            }
+            if (state.failed && state.preview == null) Text(stringResource(R.string.guest_import_failed), color = MaterialTheme.colorScheme.error)
+        }
+    }
+    val preview = state.preview ?: return
+    var progress by remember(preview) { mutableStateOf(false) }
+    var highlights by remember(preview) { mutableStateOf(false) }
+    var history by remember(preview) { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = viewModel::dismissGuestImport,
+        title = { Text(stringResource(R.string.guest_import_preview)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(stringResource(R.string.guest_import_destination, preview.destination))
+                if (preview.progressDocumentIds.isNotEmpty()) SettingsSwitchRow(
+                    title = stringResource(R.string.guest_import_progress, preview.progressDocumentIds.size), checked = progress,
+                    onCheckedChange = { progress = it }, description = stringResource(R.string.guest_import_progress_hint))
+                if (preview.highlightIds.isNotEmpty()) SettingsSwitchRow(
+                    title = stringResource(R.string.guest_import_highlights, preview.highlightIds.size), checked = highlights,
+                    onCheckedChange = { highlights = it }, description = stringResource(R.string.guest_import_highlights_hint))
+                if (preview.sessionIds.isNotEmpty()) SettingsSwitchRow(
+                    title = stringResource(R.string.guest_import_history, preview.sessionIds.size), checked = history,
+                    onCheckedChange = { history = it }, description = stringResource(R.string.guest_import_history_hint))
+                if (preview.progressDocumentIds.isEmpty() && preview.highlightIds.isEmpty() && preview.sessionIds.isEmpty())
+                    Text(stringResource(R.string.guest_import_empty))
+                if (state.failed) Text(stringResource(R.string.guest_import_failed), color = MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { viewModel.importGuest(GuestImportChoices(progress, highlights, history)) },
+                enabled = !state.busy && (progress || highlights || history)) { Text(stringResource(R.string.guest_import_confirm)) }
+        },
+        dismissButton = { TextButton(onClick = viewModel::dismissGuestImport, enabled = !state.busy) { Text(stringResource(R.string.guest_import_keep_local)) } },
+    )
 }

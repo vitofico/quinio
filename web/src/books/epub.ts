@@ -42,6 +42,7 @@ export interface Epub {
   metadata: EpubMetadata
   spine: SpineItem[]
   toc: TocItem[]
+  pageProgression?: 'ltr' | 'rtl'
   bytes(href: string): Uint8Array | undefined
   text(href: string): string
   mediaType(href: string): string | undefined
@@ -201,6 +202,8 @@ export async function openEpub(blob: Blob): Promise<Epub> {
     types.set(href.split('#')[0], mediaType)
   }
   const spineElement = children(root, 'spine')[0]
+  const direction = spineElement?.getAttribute('page-progression-direction')
+  const pageProgression = direction === 'rtl' || direction === 'ltr' ? direction : undefined
   const spine = children(spineElement, 'itemref').map(ref => {
     const item = items.get(ref.getAttribute('idref') ?? '')
     if (!item || !['application/xhtml+xml', 'text/html'].includes(item.mediaType)) {
@@ -286,6 +289,7 @@ export async function openEpub(blob: Blob): Promise<Epub> {
     identity: { metadata_id: metadataId, content_hash: sampledContentHash(raw), identity_hash_version: 1 },
     metadata,
     spine,
+    pageProgression,
     toc,
     bytes,
     text,

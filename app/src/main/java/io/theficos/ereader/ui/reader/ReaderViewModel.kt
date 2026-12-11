@@ -39,6 +39,8 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
@@ -49,7 +51,7 @@ import org.readium.r2.shared.publication.services.positions
 class ReaderViewModel(
     private val documentId: Long,
     private val docs: DocumentRepository,
-    private val progress: ProgressRepository,
+    progress: ProgressRepository,
     private val readium: ReadiumFactory,
     private val preferencesStore: ReaderPreferencesStore,
     highlightRepository: HighlightRepository,
@@ -69,11 +71,17 @@ class ReaderViewModel(
     private val openPublication: suspend (Document) -> Publication = { doc ->
         readium.open(EpubAsset(doc.id, File(doc.localPath), doc.title))
     },
-    private val stats: ReadingStatsSink? = null,
+    stats: ReadingStatsSink? = null,
     private val countWords: suspend (Publication) -> Long? = { it.countWords() },
     /** A clock that only moves forward, for how long a session lasts. */
     elapsedMs: () -> Long = SystemClock::elapsedRealtime,
+    private val pauseClient: io.theficos.ereader.data.library.PauseClient? = null,
 ) : ViewModel() {
+
+    private val readerOwner = accountKey()
+    private val positionGate = ReadingPositionGate()
+    private val progress = progress.forCurrentOwner()
+    private val stats = stats?.forCurrentOwner()
 
     // Reading statistics. Nothing the reader composes reads from here, and nothing is written
     // until a session ends, so recording adds no work to a page turn and no recomposition.
@@ -82,6 +90,24 @@ class ReaderViewModel(
     private val session = ReadingSessionRecorder(elapsed = elapsedMs, wallNow = nowMs, emit = { recorded ->
         statsBook?.let { book -> stats?.record(book, recorded) }
     })
+
+    init {
+        viewModelScope.launch {
+            stats?.recordingEnabled?.collect { enabled ->
+                if (!enabled) session.end() else if (inForeground && statsBook != null) session.begin()
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            while (true) {
+                delay(60_000L)
+                withContext(Dispatchers.Main) { checkpointReadingSession() }
+            }
+        }
+    }
+
+    internal fun checkpointReadingSession() {
+        if (inForeground) statsBook?.let { book -> session.snapshot()?.let { stats?.checkpoint(book, it) } }
+    }
 
     /** The reader is on screen and the app in front (lifecycle start). */
     fun onReaderStarted() {
@@ -109,11 +135,14 @@ class ReaderViewModel(
     private var explicitNavigationJob: Job? = null
     private var highlightJumpGeneration = 0L
     private var closingHighlights = false
-    private var highlightProgressBlocked = false
+    private var highlightProgressBlocked: Boolean
+        get() = positionGate.held(ReadingPositionGate.Hold.HIGHLIGHT)
+        set(value) { positionGate.set(ReadingPositionGate.Hold.HIGHLIGHT, value) }
 
     init {
         viewModelScope.launch {
             highlighting.items.collect { items ->
+                attemptNotebookHighlight()
                 _jumpingHighlight.value?.let { id ->
                     if (items.none { it.id == id }) cancelHighlightJump()
                 }
@@ -144,6 +173,20 @@ class ReaderViewModel(
             _highlightPositionUncertain.value = false
         }
         highlightNavigator = next
+        attemptNotebookHighlight()
+    }
+
+    private var pendingNotebookHighlight: String? = null
+    fun queueNotebookHighlight(id: String) {
+        pendingNotebookHighlight = id
+        attemptNotebookHighlight()
+    }
+    private fun attemptNotebookHighlight() {
+        val id = pendingNotebookHighlight ?: return
+        if (highlightNavigator == null || highlighting.loading.value || highlighting.items.value.none { it.id == id }) return
+        pendingNotebookHighlight = null
+        openHighlights()
+        jumpToHighlight(id)
     }
 
     private fun cancelHighlightJump() {
@@ -206,6 +249,130 @@ class ReaderViewModel(
         }
     }
 
+    internal val bookSearch = ReaderBookSearch(viewModelScope)
+    private val exploration = ReadingExploration(positionGate)
+    private val _exploring = MutableStateFlow(false)
+    val exploring = _exploring.asStateFlow()
+    private val _navigationBusy = MutableStateFlow(false)
+    val navigationBusy = _navigationBusy.asStateFlow()
+    private val _navigationError = MutableStateFlow(false)
+    val navigationError = _navigationError.asStateFlow()
+    private var explorationJob: Job? = null
+
+    internal fun chapters() = (_state.value as? ReaderUiState.Open)?.let { readerChapters(it.publication) }.orEmpty()
+    fun searchBook(query: String) { (_state.value as? ReaderUiState.Open)?.let { bookSearch.search(it.publication, query) } }
+
+    fun explore(locator: Locator) {
+        if (_navigationBusy.value || suppressLocatorPublishing || highlightProgressBlocked || loadedAccount != accountKey()) return
+        val live = recreationLocator() ?: return
+        exploration.begin(live)
+        _exploring.value = true
+        navigateExploration(locator, returning = false)
+    }
+
+    fun returnFromExploration() { exploration.origin?.let { navigateExploration(it, returning = true) } }
+
+    fun keepExploration() {
+        if (_navigationBusy.value || _navigationError.value || suppressLocatorPublishing || highlightProgressBlocked) return
+        exploration.finish()
+        _exploring.value = false
+        _currentLocator.value?.let(::publishLocator)
+    }
+
+    private fun navigateExploration(target: Locator, returning: Boolean) {
+        if (_navigationBusy.value) return
+        val nav = navigator ?: return
+        val owner = loadedAccount
+        _navigationBusy.value = true
+        _navigationError.value = false
+        explorationJob = viewModelScope.launch {
+            try {
+                session.onJump()
+                // Readium owns standard TOC and search locators; structural highlight anchors
+                // use their separate verified transaction and must not be reinterpreted here.
+                val accepted = navigateExplicit(nav, target)
+                val success = accepted && withTimeoutOrNull(5_000L) {
+                    while (true) {
+                        val confirmed = if (!returning && !target.text.highlight.isNullOrBlank()) verifySearchTarget(nav, target)
+                            else verifyAnchor(nav, target, preferences.value)
+                        if (confirmed) break
+                        delay(100)
+                    }
+                    true
+                } == true
+                if (success && owner == accountKey() && nav === navigator) {
+                    invalidateDomAnchor()
+                    if (returning) { exploration.finish(); _exploring.value = false }
+                } else _navigationError.value = true
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { _navigationError.value = true }
+            finally { _navigationBusy.value = false }
+        }
+    }
+
+    private val _stoppingMinutes = MutableStateFlow<IntRange?>(null)
+    val stoppingMinutes = _stoppingMinutes.asStateFlow()
+    private var stoppingEstimateJob: Job? = null
+    fun estimateStoppingTime(point: StoppingPoint?) {
+        stoppingEstimateJob?.cancel()
+        _stoppingMinutes.value = null
+        val fraction = point?.fractionOfBook ?: return
+        val book = statsBook ?: return
+        stoppingEstimateJob = viewModelScope.launch {
+            _stoppingMinutes.value = stats?.stoppingRange(book.key, fraction)
+        }
+    }
+
+    suspend fun chapterSpeech(): Pair<String, String?>? {
+        val nav = navigator ?: return null
+        val publication = (_state.value as? ReaderUiState.Open)?.publication ?: return null
+        val raw = try { evaluateReaderJavascript(nav, "document.body.innerText", nav.currentLocator.value.href.toString())?.value }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { null } ?: return null
+        val text = runCatching { org.json.JSONTokener(raw).nextValue() as? String }.getOrNull()?.takeIf { it.isNotBlank() } ?: return null
+        return text to publication.metadata.languages.firstOrNull()
+    }
+
+    suspend fun moveSpeechSection(offset: Int): Boolean {
+        if (suppressLocatorPublishing || highlightProgressBlocked || _navigationBusy.value) return false
+        val nav = navigator ?: return false
+        val publication = (_state.value as? ReaderUiState.Open)?.publication ?: return false
+        val current = nav.currentLocator.value.href.toString().substringBefore('#')
+        val index = publication.readingOrder.indexOfFirst { it.href.toString().substringBefore('#') == current }
+        if (index < 0) return false
+        val link = publication.readingOrder.getOrNull(index + offset) ?: return false
+        val target = publication.locatorFromLink(link) ?: return false
+        val origin = recreationLocator() ?: return false
+        exploration.begin(origin)
+        _exploring.value = true
+        _navigationBusy.value = true
+        _navigationError.value = false
+        try {
+            session.onJump()
+            if (!navigateExplicit(nav, target)) { _navigationError.value = true; return false }
+            val confirmed = withTimeoutOrNull(5_000L) {
+                while (!verifyAnchor(nav, target, preferences.value)) delay(100)
+                true
+            } == true
+            _navigationError.value = !confirmed
+            return confirmed
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { _navigationError.value = true; return false }
+        finally { _navigationBusy.value = false }
+    }
+
+    suspend fun exploreSpokenSentence(text: String): Boolean {
+        val publication = (_state.value as? ReaderUiState.Open)?.publication ?: return false
+        val current = navigator?.currentLocator?.value?.href ?: return false
+        val matches = try { withContext(Dispatchers.Default) { findBookMatches(publication, text) }.filter { it.href == current } }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { return false }
+        if (navigator?.currentLocator?.value?.href != current) return false
+        val target = matches.singleOrNull() ?: return false
+        explore(target)
+        return true
+    }
+
     fun startHighlightMode() {
         _chromeAutoHides.value = false
         _chromeVisible.value = true
@@ -229,7 +396,38 @@ class ReaderViewModel(
 
     private var positionsJob: Job? = null
 
-    val preferences: StateFlow<ReaderPreferences> = preferencesStore.flow
+    private val editionKey = MutableStateFlow<String?>(null)
+    private val typography = preferencesStore.editionTypography
+    val preferences: StateFlow<ReaderPreferences> = kotlinx.coroutines.flow.combine(
+        preferencesStore.flow, editionKey, typography.revision,
+    ) { defaults, key, _ -> typography.effective(key, defaults) }
+        .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, preferencesStore.flow.value)
+    val editionTypographyEnabled: StateFlow<Boolean> = kotlinx.coroutines.flow.combine(editionKey, typography.revision) { key, _ ->
+        key != null && typography.enabled(key)
+    }.stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, false)
+
+    private var pendingEditionReset = false
+
+    fun setEditionTypography(enabled: Boolean) {
+        val key = editionKey.value ?: return
+        if (enabled) typography.enable(key) else {
+            // Go through the same anchor capture as any layout-affecting preference change.
+            updatePreferences(preferencesStore.flow.value, resetEdition = true)
+        }
+    }
+
+    private fun storePreferences(next: ReaderPreferences) {
+        if (pendingEditionReset) {
+            editionKey.value?.let(typography::reset)
+            pendingEditionReset = false
+            return
+        }
+        val key = editionKey.value
+        if (key != null && typography.enabled(key)) {
+            typography.update(key, preferences.value, next)
+            preferencesStore.update { it.copy(theme = next.theme, tapNavigationEnabled = next.tapNavigationEnabled, immersiveReading = next.immersiveReading) }
+        } else preferencesStore.update { next }
+    }
 
     private val _chromeVisible = MutableStateFlow(true)
     val chromeVisible: StateFlow<Boolean> = _chromeVisible.asStateFlow()
@@ -251,11 +449,12 @@ class ReaderViewModel(
         _chromeVisible.value = !_chromeVisible.value
     }
 
-    fun updatePreferences(next: ReaderPreferences) {
+    fun updatePreferences(next: ReaderPreferences, resetEdition: Boolean = false) {
+        pendingEditionReset = resetEdition
         val previous = preferences.value
         val layoutChanged = previous.copy(theme = next.theme, tapNavigationEnabled = next.tapNavigationEnabled) != next
         if (!layoutChanged) {
-            preferencesStore.update { next }
+            storePreferences(next)
             return
         }
         pendingPreferenceTarget = next
@@ -263,7 +462,7 @@ class ReaderViewModel(
         if (pendingRotationAnchor != null) {
             preferenceReflowPending = true
             pendingPreferenceTarget = null
-            preferencesStore.update { next }
+            storePreferences(next)
             return
         }
         val live = _currentLocator.value
@@ -271,7 +470,7 @@ class ReaderViewModel(
         preferenceReflowPending = pendingRotationAnchor != null
         if (live == null || pendingRotationAnchor == null) {
             pendingPreferenceTarget = null
-            preferencesStore.update { next }
+            storePreferences(next)
             return
         }
         val generation = anchorGeneration
@@ -285,6 +484,7 @@ class ReaderViewModel(
             } catch (_: Exception) { null }
             if (generation != anchorGeneration || pendingRotationAnchor == null) return@launch
             if (fresh == null) {
+                pendingEditionReset = false
                 pendingPreferenceTarget = null
                 _anchorRecovery.value = true
                 return@launch
@@ -293,7 +493,7 @@ class ReaderViewModel(
             if (fresh?.href == live.href && !fresh.text.highlight.isNullOrBlank()) domAnchor = fresh
             val target = pendingPreferenceTarget ?: next
             pendingPreferenceTarget = null
-            preferencesStore.update { target }
+            storePreferences(target)
         }
     }
 
@@ -332,7 +532,16 @@ class ReaderViewModel(
             accountChanges?.collect { owner ->
                 _memoryScope.value = owner
                 if (loadedAccount != null && loadedAccount != owner) {
+                    session.end()
+                    inForeground = false
+                    _state.value = ReaderUiState.Error(uiText(R.string.reader_account_changed))
                     loadedAccount = null
+                    explorationJob?.cancel()
+                    bookSearch.cancel()
+                    exploration.finish()
+                    pauseSharing = null
+                    _pauseSharingState.value = PauseSharingState()
+                    _exploring.value = false
                     _memoryReady.value = false
                     memoryJob?.cancel()
                     _memory.value = null
@@ -343,6 +552,75 @@ class ReaderViewModel(
                 }
             }
         }
+    }
+
+    private val _placesError = MutableStateFlow(false)
+    val placesError = _placesError.asStateFlow()
+    private val _placesBusy = MutableStateFlow(false)
+    val placesBusy = _placesBusy.asStateFlow()
+    val savedPlaces = kotlinx.coroutines.flow.combine(editionKey, _memoryScope, preferencesStore.savedPlaces.revision) { key, owner, _ ->
+        if (key == null) emptyList() else preferencesStore.savedPlaces.places(key, owner)
+    }.stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, emptyList())
+
+    fun savePlace(name: String, existing: io.theficos.ereader.reader.ReaderPlace? = null) {
+        val key = editionKey.value ?: return
+        val owner = loadedAccount ?: return
+        if (owner != accountKey() || _placesBusy.value || name.isBlank() || suppressLocatorPublishing || highlightProgressBlocked) return
+        _placesBusy.value = true
+        _placesError.value = false
+        viewModelScope.launch {
+            try {
+                val locator = existing?.locator ?: recreationLocator()?.let(ProgressTracker::serialize) ?: error("No position")
+                check(owner == accountKey())
+                withContext(Dispatchers.IO) {
+                    if (existing == null) preferencesStore.savedPlaces.save(key, owner, name, locator)
+                    else preferencesStore.savedPlaces.save(key, owner, name, locator, existing.id)
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { _placesError.value = true }
+            finally { _placesBusy.value = false }
+        }
+    }
+
+    fun removePlace(id: String) {
+        val key = editionKey.value ?: return
+        val owner = loadedAccount ?: return
+        if (owner != accountKey() || _placesBusy.value) return
+        _placesBusy.value = true
+        viewModelScope.launch {
+            try { withContext(Dispatchers.IO) { preferencesStore.savedPlaces.remove(key, owner, id) } }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { _placesError.value = true }
+            finally { _placesBusy.value = false }
+        }
+    }
+
+    fun explorePlace(place: io.theficos.ereader.reader.ReaderPlace) {
+        ProgressTracker.parseOrNull(place.locator)?.let(::explore)
+    }
+
+    private var pauseSharing: PauseNoteSharing? = null
+    private val _pauseSharingState = MutableStateFlow(PauseSharingState())
+    val pauseSharingState = _pauseSharingState.asStateFlow()
+    fun sharePauseNote(enabled: Boolean) { pauseSharing?.setEnabled(enabled) }
+    fun retryPauseSharing() { pauseSharing?.synchronize() }
+    fun replaceSharedPause() { pauseSharing?.synchronize(forceLocal = true) }
+    fun useSharedPause() { pauseSharing?.useRemote() }
+
+    private fun attachPauseSharing(hash: String?, owner: String) {
+        val client = pauseClient ?: return
+        val key = hash ?: return
+        val dao = bookmarks ?: return
+        val sharing = PauseNoteSharing(key, owner, preferencesStore.pauseSharingPreferences, viewModelScope,
+            isCurrent = { loadedAccount == owner && accountKey() == owner },
+            get = { client.get(key) }, put = { revision, bookmark -> client.put(key, revision, bookmark) },
+            applyRemote = { remote ->
+                check(loadedAccount == owner && accountKey() == owner)
+                if (remote == null) dao.remove(key, owner)
+                else dao.save(io.theficos.ereader.data.local.db.MemoryBookmark(key, owner, remote.locator, remote.note, remote.passage, nowMs()))
+            })
+        pauseSharing = sharing
+        viewModelScope.launch { sharing.state.collect { if (loadedAccount == owner && accountKey() == owner && pauseSharing === sharing) _pauseSharingState.value = it } }
     }
 
     /** Existing notes keep their original anchor; replacement at the live point is deliberate. */
@@ -378,8 +656,8 @@ class ReaderViewModel(
                     listOfNotNull(locator.text.before, locator.text.highlight, locator.text.after)
                         .joinToString(" ").trim().take(1500)
                 check(owner == accountKey() && !highlightProgressBlocked && _jumpingHighlight.value == null)
-                dao.save(io.theficos.ereader.data.local.db.MemoryBookmark(documentId, owner,
-                    ProgressTracker.serialize(locator), note.trim().take(2000), passage, nowMs()))
+                dao.save(io.theficos.ereader.data.local.db.MemoryBookmark(checkNotNull(editionKey.value), owner,
+                    ProgressTracker.serialize(locator), note.trim().take(4000), passage, nowMs()))
             }.onFailure {
                 if (it is kotlinx.coroutines.CancellationException) throw it
                 _memoryError.value = true
@@ -394,7 +672,7 @@ class ReaderViewModel(
         if (owner != accountKey()) return
         viewModelScope.launch {
             _memoryError.value = false
-            runCatching { bookmarks?.remove(documentId, owner) }
+            runCatching { editionKey.value?.let { bookmarks?.remove(it, owner) } }
                 .onFailure { _memoryError.value = true }
         }
     }
@@ -477,7 +755,7 @@ class ReaderViewModel(
             session.onJump()
             if (publishPreview) {
                 _currentLocator.value = target
-                _locatorUpdates.tryEmit(target)
+                emitReadingProgress(target)
             }
             navigateExplicit(navigator, target)
         }
@@ -492,22 +770,29 @@ class ReaderViewModel(
                 _state.value = ReaderUiState.Error(uiText(R.string.common_document_not_found))
                 return@launch
             }
+            editionKey.value = doc.identity.contentHash
             val publication = runCatching {
                 openPublication(doc)
             }.getOrElse {
                 _state.value = ReaderUiState.Error(it.message?.let(UiText::Dynamic) ?: uiText(R.string.common_failed_to_open_book))
                 return@launch
             }
-            val owner = accountKey()
+            val owner = readerOwner
+            if (owner != accountKey()) {
+                _state.value = ReaderUiState.Error(uiText(R.string.reader_account_changed))
+                return@launch
+            }
             loadedAccount = owner
             _memoryScope.value = owner
+            attachPauseSharing(doc.identity.contentHash, owner)
             memoryJob?.cancel()
             _memory.value = null
             _memoryReady.value = false
             memoryJob = viewModelScope.launch {
-                bookmarks?.observe(documentId, owner)?.collect {
+                doc.identity.contentHash?.let { bookmarks?.observe(it, owner) }?.collect {
                     if (loadedAccount == owner && accountKey() == owner) {
                         _memory.value = it
+                        pauseSharing?.localChanged(it?.let { note -> io.theficos.ereader.data.library.SharedPauseBookmark(note.locator, note.note, note.passage) })
                         _memoryReady.value = true
                     }
                 }
@@ -530,7 +815,7 @@ class ReaderViewModel(
             }
             tracker.attach(
                 documentId = doc.id,
-                locatorUpdates = locatorUpdates,
+                locatorUpdates = locatorUpdates.filter { positionGate.mayPublish },
                 lastSpineHref = lastSpineHref,
                 initialFinishedAt = savedProgress?.finishedAt,
             )
@@ -544,6 +829,10 @@ class ReaderViewModel(
                 _positions.value = computed
             }
         }
+    }
+
+    private fun emitReadingProgress(locator: Locator) {
+        if (positionGate.mayPublish) _locatorUpdates.tryEmit(locator)
     }
 
     fun publishLocator(locator: Locator) {
@@ -566,12 +855,12 @@ class ReaderViewModel(
                     reflowProgressAnchor === anchor && generation == anchorGeneration &&
                     navigator === nav && _currentLocator.value == locator) {
                     reflowProgressAnchor = null
-                    _locatorUpdates.tryEmit(locator)
+                    emitReadingProgress(locator)
                 }
             }
         } else {
             reflowProgressAnchor = null
-            _locatorUpdates.tryEmit(locator)
+            emitReadingProgress(locator)
         }
         refreshDomAnchor()
     }
@@ -616,7 +905,9 @@ class ReaderViewModel(
     private var preferenceReflowJob: Job? = null
     private var anchorGeneration: Long = 0
     private var pendingRotationAnchor: Locator? = null
-    private var suppressLocatorPublishing: Boolean = false
+    private var suppressLocatorPublishing: Boolean
+        get() = positionGate.held(ReadingPositionGate.Hold.LAYOUT)
+        set(value) { positionGate.set(ReadingPositionGate.Hold.LAYOUT, value) }
     private var viewportSize: Pair<Int, Int>? = null
     private var domAnchor: Locator? = null
     private var domAnchorGeneration = 0L
@@ -808,6 +1099,8 @@ class ReaderViewModel(
     }
 
     override fun onCleared() {
+        explorationJob?.cancel()
+        bookSearch.cancel()
         positionsJob?.cancel()
         memoryJob?.cancel()
         preferenceReflowJob?.cancel()

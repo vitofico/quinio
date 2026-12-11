@@ -87,6 +87,15 @@ class ReadingSessionRecorder(
         if (step > 0 && step <= maxStep) read += step
     }
 
+    /** A bounded closed snapshot for crash recovery; never credits time since the checkpoint. */
+    fun snapshot(): RecordedSession? {
+        if (!running) return null
+        val t = elapsed()
+        val end = if (t - lastActivity > idleCutoffMs) lastActivity + grace() else t
+        if (end - startedAt < minSessionMs) return null
+        return RecordedSession(startedAtWall, startedAtWall + end - startedAt, utcOffsetSecondsAt(startedAtWall), read)
+    }
+
     /** Background, screen off or book closed: the session ends now, or at its grace if idle. */
     fun end() {
         if (!running) return

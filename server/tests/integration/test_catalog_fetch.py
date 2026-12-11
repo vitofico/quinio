@@ -723,3 +723,16 @@ async def test_gutenberg_504_uses_snapshot_and_pinned_public_mirror(
         for endpoint in (private, other):
             failure = await client.get(endpoint, headers=auth)
             assert failure.status_code == 502 and failure.json()["status"] == 504
+
+
+@pytest.mark.parametrize("media", ["application/opds+json", "application/opds-publication+json"])
+async def test_opds_json_uses_the_feed_size_limit(client_factory, app, session, monkeypatch, media):
+    body = b'{"metadata":{"title":"Books"},"publications":[]}'
+    monkeypatch.setattr(catalogs_api, "FEED_LIMIT", len(body) - 1)
+    async with Catalog() as upstream, proxied(client_factory) as client:
+        upstream.route("/opds", body=body, headers=[("Content-Type", media)])
+        auth = await bearer(app)
+        fetch = await saved(client, auth, upstream.origin + "/opds")
+        response = await client.get(fetch, headers=auth)
+        assert response.status_code == 502
+        assert response.json() == {"detail": "catalog_too_large"}

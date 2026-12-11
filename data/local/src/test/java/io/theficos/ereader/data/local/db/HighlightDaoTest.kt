@@ -33,6 +33,16 @@ class HighlightDaoTest {
         colour = "YELLOW", bookTitle = "Title", bookAuthor = null, createdAt = 10, updatedAt = 10,
     )
 
+    @Test fun `notebook retains removed-book notes and excludes other accounts and tombstones`() = runTest {
+        dao.insert(row("mine").copy(ownerScope = "a", contentHash = "no-longer-downloaded"))
+        dao.insert(row("foreign").copy(ownerScope = "b"))
+        dao.insert(row("guest"))
+        dao.insert(row("deleted").copy(ownerScope = "a", deletedAt = 30))
+        assertThat(dao.observeNotebook("a").first().map { it.id }).containsExactly("mine")
+        assertThat(dao.observeNotebook("b").first().map { it.id }).containsExactly("foreign")
+        assertThat(dao.observeNotebook("").first().map { it.id }).containsExactly("guest")
+    }
+
     @Test fun `OR identity lookup deduplicates matching hints and excludes tombstones`() = runTest {
         dao.insert(row("both"))
         dao.insert(row("metadata-only", hash = "old-hash"))

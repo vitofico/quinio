@@ -423,3 +423,31 @@ async def test_books_library_batches_and_details(app_under_test, session):
                 "list_highlighted_books", {"cursor": books["next_cursor"]}
             )
             assert replayed.is_error and replayed.content[0].text.endswith("invalid_cursor")
+
+
+async def test_mcp_respects_reader_choices_after_connection(app_under_test, session):
+    row = highlight(text="Private excerpt", comment="Private notebook note", book_title="Book")
+    await seed(app_under_test, basic(), [row])
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app_under_test),
+        base_url="http://localhost",
+        headers={"Authorization": basic()},
+    ) as reader:
+        async with app_under_test.router.lifespan_context(app_under_test):
+            async with sdk_client(app_under_test, basic()) as (sdk, _):
+                draft = {"library": True, "excerpts": False, "comments": False}
+                response = await reader.put("/library/v1/assistant-access", json=draft)
+                assert response.status_code == 200, response.text
+                result = await sdk.call_tool("get_highlight", {"highlight_id": row["id"]})
+                assert not result.is_error
+                assert result.structured_content["text"] is None
+                assert result.structured_content["comment"] is None
+                assert result.structured_content["book_title"] == "Book"
+                result = await sdk.call_tool("search_highlights", {"q": "notebook"})
+                assert result.structured_content["items"] == []
+                response = await reader.put(
+                    "/library/v1/assistant-access", json=dict.fromkeys(draft, False)
+                )
+                assert response.status_code == 200
+                assert (await sdk.call_tool("list_library", {})).is_error
+                assert (await sdk.call_tool("get_highlight", {"highlight_id": row["id"]})).is_error

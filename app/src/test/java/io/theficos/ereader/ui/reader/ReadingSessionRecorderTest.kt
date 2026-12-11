@@ -25,6 +25,22 @@ class ReadingSessionRecorderTest {
         recorder.onPosition(to)
     }
 
+    @Test fun `checkpoint snapshots credit only elapsed foreground reading and bound an idle session`() {
+        recorder.begin()
+        assertThat(recorder.snapshot()).isNull()
+        turn(0.1, after = 60_000)
+        val first = recorder.snapshot()!!
+        assertThat(first.activeSeconds).isEqualTo(60)
+        assertThat(sessions).isEmpty()
+        advance(20 * 60_000)
+        val idle = recorder.snapshot()!!
+        assertThat(idle.activeSeconds).isAtMost(121L)
+        assertThat(idle.startedAt).isEqualTo(first.startedAt)
+        recorder.end()
+        assertThat(sessions.single()).isEqualTo(idle)
+        assertThat(recorder.snapshot()).isNull()
+    }
+
     @Test
     fun `page turns are counted and the session ends on stop`() {
         recorder.onPosition(0.10)

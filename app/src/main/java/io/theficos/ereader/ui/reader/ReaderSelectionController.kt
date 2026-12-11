@@ -20,7 +20,6 @@ internal class ReaderSelectionController(
     private val scope: CoroutineScope,
     private val navigator: () -> EpubNavigatorFragment?,
     private val captureHighlight: suspend () -> Locator?,
-    private val highlightMode: () -> Boolean,
     private val onHighlight: (Locator) -> Unit,
     private val onMessage: (Int) -> Unit,
     private val onSelectionChanged: (Boolean) -> Unit,
@@ -39,7 +38,6 @@ internal class ReaderSelectionController(
         active = mode
         menu.clear()
         menu.add(Menu.NONE, HIGHLIGHT, 0, context.getString(R.string.reader_highlight))
-            .isEnabled = highlightMode()
         menu.add(Menu.NONE, QUOTE, 1, context.getString(R.string.reader_copy_as_quote))
         menu.add(Menu.NONE, android.R.id.copy, 2, context.getString(android.R.string.copy))
         menu.add(Menu.NONE, android.R.id.selectAll, 3, context.getString(android.R.string.selectAll))
@@ -47,13 +45,7 @@ internal class ReaderSelectionController(
         return true
     }
 
-    override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
-        val item = menu.findItem(HIGHLIGHT) ?: return false
-        val enabled = highlightMode()
-        if (item.isEnabled == enabled) return false
-        item.isEnabled = enabled
-        return true
-    }
+    override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean = false
 
     override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
         if (closed) return false
@@ -63,7 +55,6 @@ internal class ReaderSelectionController(
             return true
         }
         if (item.itemId !in setOf(HIGHLIGHT, QUOTE, android.R.id.copy)) return false
-        if (item.itemId == HIGHLIGHT && !highlightMode()) return true
         capture?.cancel()
         val token = generation
         capture = scope.launch {
@@ -77,7 +68,6 @@ internal class ReaderSelectionController(
                     return@launch
                 }
                 if (item.itemId == HIGHLIGHT) {
-                    if (!highlightMode()) return@launch
                     finish(mode, nav, token)
                     onHighlight(selected ?: return@launch)
                 } else {
@@ -129,8 +119,6 @@ internal class ReaderSelectionController(
         closed = true
         dismissSelection()
     }
-
-    fun refreshMode() { active?.invalidate() }
 
     private companion object {
         const val HIGHLIGHT = 14301

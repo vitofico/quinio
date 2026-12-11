@@ -291,3 +291,40 @@ async def test_agent_router_follows_progress_mode(client_factory, session, progr
     ) as client:
         for path in [PATH, f"{PATH}/{uuid4()}"]:
             assert (await client.get(path)).status_code == (401 if progress_on else 404)
+
+
+@progress
+async def test_assistant_sharing_preview_search_and_revocation_leave_sync_usable(client):
+    row = item(
+        text="Private excerpt needle", comment="Notebook-only secret", book_title="Public Book"
+    )
+    await push(client, [row])
+    path = "/library/v1/assistant-access"
+    draft = {"library": True, "excerpts": False, "comments": False}
+    response = await client.get(path, headers=headers())
+    assert response.status_code == 200 and response.json()["reviewed"] is False
+    preview = await client.post(path + "/preview", headers=headers(), json=draft)
+    assert preview.status_code == 200, preview.text
+    sample = preview.json()["highlights"]["items"][0]
+    assert sample["text"] is None and sample["comment"] is None
+    assert sample["book_title"] == "Public Book"
+    # Reviewing a draft does not change legacy behavior.
+    assert (await listing(client))["items"][0]["comment"] == row["comment"]
+    saved = await client.put(path, headers=headers(), json=draft)
+    assert saved.status_code == 200 and saved.json()["reviewed"] is True
+    assert (await listing(client, q="Notebook-only"))["items"] == []
+    assert (await listing(client, q="excerpt needle"))["items"] == []
+    shared = (await listing(client, q="Public Book"))["items"][0]
+    assert shared["text"] is None and shared["comment"] is None
+    exact = await client.get(f"{PATH}/{row['id']}", headers=headers())
+    assert exact.status_code == 200
+    assert exact.json()["text"] is None and exact.json()["locator"] is None
+    revoked = await client.put(path, headers=headers(), json=dict.fromkeys(draft, False))
+    assert revoked.status_code == 200
+    assert (await client.get(PATH, headers=headers())).status_code == 403
+    # Sync is a separate interface; the notebook is still available to the reader.
+    pulled = await client.get("/sync/v1/highlights", headers=headers(), params={"since": 0})
+    assert pulled.status_code == 200
+    assert pulled.json()["items"][0]["comment"] == row["comment"]
+    # Another reader retains independent preferences and data behavior.
+    assert (await client.get(path, headers=headers("bob"))).json()["reviewed"] is False

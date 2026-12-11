@@ -360,6 +360,8 @@ class Settings(BaseSettings):
     # Jobs per account not yet finished, and jobs per account per rolling day.
     convert_max_active_per_owner: int = Field(2, ge=1)
     convert_daily_limit: int = Field(10, ge=1)
+    convert_max_active_global: int = Field(100, ge=1)
+    convert_max_reserved_bytes: int = Field(10 * 1024**3, ge=1)
 
     # Hosted books (`/books/v1/*`): an account keeps its own EPUBs here so its
     # other devices can open them. On only when a folder is set.

@@ -1,3 +1,4 @@
+import { readingSyncFixture } from './readingSyncFixture'
 import { expect, test, type Page } from '@playwright/test'
 import { strToU8, zipSync } from 'fflate'
 
@@ -43,7 +44,7 @@ async function signedIn(page: Page, options: { failPreferences?: boolean; listCh
     server.rows.push({ ...entry, content_hash: String(entry.identity_hash), updated_at: '2026-11-26T10:00:00Z', deleted_at: null })
     return route.fulfill({ json: { processed: 1 } })
   })
-  await page.route('**/sync/v1/**', route => route.fulfill({ json: { items: [], next_cursor: '0', has_more: false } }))
+  await page.route('**/sync/v1/**', readingSyncFixture())
   await page.route('**/ai/v1/**', async route => {
     const request = route.request()
     const path = new URL(request.url()).pathname
@@ -359,7 +360,7 @@ test('books added from a file keep their files, synced or still waiting to uploa
   await page.getByRole('region', { name: 'Account' }).getByRole('button', { name: 'Sync now' }).click()
   await expect.poll(() => server.rows.map(row => row.title)).toEqual(['Synced Fixture'])
   const storage = page.getByRole('region', { name: 'Storage and offline' })
-  await expect(storage.getByRole('definition').nth(1)).toHaveText('2')
+  await expect(storage.locator('dl.facts > div').filter({ hasText: 'Downloaded books' }).getByRole('definition')).toHaveText('2')
   // The account holds the synced book's details, not its file: neither file can come back.
   await expect(storage.getByRole('button', { name: 'Remove all', exact: true })).toHaveCount(0)
 })
@@ -370,7 +371,7 @@ test('a book imported without an account is never offered for removal', async ({
   await expect(page.getByRole('heading', { name: 'Local Fixture' })).toBeVisible()
   await page.goto('/quire/#/settings/storage')
   const storage = page.getByRole('region', { name: 'Storage and offline' })
-  await expect(storage.getByRole('definition').nth(1)).toHaveText('1')
+  await expect(storage.locator('dl.facts > div').filter({ hasText: 'Downloaded books' }).getByRole('definition')).toHaveText('1')
   await expect(storage.getByRole('button', { name: 'Remove all', exact: true })).toHaveCount(0)
 })
 

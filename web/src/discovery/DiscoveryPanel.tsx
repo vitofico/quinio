@@ -1,3 +1,4 @@
+import { WantToRead } from "./WantToRead";
 import { affinityReason } from "./affinityText";
 import { english, type Translate } from "./translation";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -45,7 +46,7 @@ export function DiscoveryPanel({ books, onOpenBook, request, aiAvailable, syncAv
   return (
     <section className="discovery-panel" aria-label={t("Discovery")}>
       <LibraryStats books={books} onOpenBook={onOpenBook} request={syncAvailable ? request : undefined} t={t} />
-      <IsbnLookup books={books} onOpenBook={onOpenBook} request={request} aiAvailable={aiAvailable} syncAvailable={syncAvailable} t={t} />
+      <IsbnLookup readingStorage={readingStorage} books={books} onOpenBook={onOpenBook} request={request} aiAvailable={aiAvailable} syncAvailable={syncAvailable} t={t} />
       {syncAvailable && <ReaderProfilePanel request={request} aiAvailable={aiAvailable} t={t} />}
       {readingStorage && <ReadingStatisticsPanel storage={readingStorage} sync={readingSync} t={t} />}
     </section>
@@ -104,7 +105,7 @@ function LibraryStats({ books, onOpenBook, request, t = english }: DiscoveryPane
   );
 }
 
-function IsbnLookup({ books, onOpenBook, request, aiAvailable, syncAvailable = true, t = english }: DiscoveryPanelProps) {
+function IsbnLookup({ readingStorage, books, onOpenBook, request, aiAvailable, syncAvailable = true, t = english }: DiscoveryPanelProps) {
   const [input, setInput] = useState("");
   const [scanning, setScanning] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -190,6 +191,7 @@ function IsbnLookup({ books, onOpenBook, request, aiAvailable, syncAvailable = t
       {busy && <p role="status">{t("Looking up edition…")}</p>}
       {message && <p role="status">{t(message)}</p>}
       {error && <p role="alert">{t(error)}</p>}
+      {readingStorage && <WantToRead storage={readingStorage} metadata={metadata} books={books} onOpenBook={onOpenBook} t={t} />}
       {metadata && isbn && (
         <article>
           <img className="discovery-cover" src={`https://covers.openlibrary.org/b/isbn/${isbn}-M.jpg?default=false`} alt="" referrerPolicy="no-referrer" onError={(event) => { event.currentTarget.hidden = true; }} key={isbn} />

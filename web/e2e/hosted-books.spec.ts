@@ -1,3 +1,4 @@
+import { readingSyncFixture } from './readingSyncFixture'
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
 import { createHash } from 'node:crypto'
 import { strToU8, zipSync } from 'fflate'
@@ -72,7 +73,7 @@ function account({ hosting = true, refuse, catalog = false }: Options = {}) {
         : route.fulfill({ status: 404, headers: cors })
     })
     await context.route('**/convert/v1/**', (route) => route.fulfill({ status: 404, json: { detail: 'Not Found' } }))
-    await context.route('**/sync/v1/**', (route) => route.fulfill({ json: { items: [], next_cursor: '0', has_more: false } }))
+    await context.route('**/sync/v1/**', readingSyncFixture())
     await context.route('**/library/v1/**', (route) => {
       const request = route.request()
       const path = new URL(request.url()).pathname
@@ -214,6 +215,13 @@ test('a server without hosted books shows none of its controls', async ({ contex
   await expect(page.getByRole('button', { name: 'Keep on the server' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Remove from the server' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Remove download' }).click()
+  const removal = page.getByRole('dialog')
+  await expect(removal).toContainText('Quinio has no known way to download it again')
+  await removal.getByRole('button', { name: 'Keep download', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Read', exact: true })).toBeVisible()
+  await more(page)
+  await page.getByRole('button', { name: 'Remove download' }).click()
+  await removal.getByRole('button', { name: 'Remove download', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Open your copy' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Download from your library' })).toHaveCount(0)
   await page.getByRole('link', { name: 'Settings', exact: true }).click()

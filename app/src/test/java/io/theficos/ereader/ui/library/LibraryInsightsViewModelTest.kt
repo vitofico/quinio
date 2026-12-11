@@ -6,9 +6,7 @@ import io.theficos.ereader.data.ai.AiClient
 import io.theficos.ereader.data.ai.AiConfig
 import io.theficos.ereader.data.ai.AiRepository
 import io.theficos.ereader.data.ai.FakeInsightDao
-import io.theficos.ereader.data.ai.FakeProgressDao
 import io.theficos.ereader.data.library.LibraryClient
-import io.theficos.ereader.data.local.db.ProgressEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -46,7 +44,7 @@ class LibraryInsightsViewModelTest {
     private lateinit var libraryClient: LibraryClient
     private lateinit var repo: AiRepository
     private lateinit var insightDao: FakeInsightDao
-    private lateinit var progressDao: FakeProgressDao
+    private var progressTime: Long? = null
     private val viewModels = mutableListOf<LibraryInsightsViewModel>()
 
     @Before fun setUp() {
@@ -65,7 +63,6 @@ class LibraryInsightsViewModelTest {
             http = ok,
         )
         insightDao = FakeInsightDao()
-        progressDao = FakeProgressDao()
         repo = AiRepository(
             client = aiClient,
             insightDao = insightDao,
@@ -91,7 +88,7 @@ class LibraryInsightsViewModelTest {
         val vm = LibraryInsightsViewModel(
             ai = repo,
             libraryClient = libraryClient,
-            progressDao = progressDao,
+            latestProgress = { progressTime },
             aiConfigFlow = MutableStateFlow(configured()),
             aiEnabledFlow = MutableStateFlow(false),
         ).also { viewModels += it }
@@ -104,7 +101,7 @@ class LibraryInsightsViewModelTest {
         val vm = LibraryInsightsViewModel(
             ai = repo,
             libraryClient = libraryClient,
-            progressDao = progressDao,
+            latestProgress = { progressTime },
             aiConfigFlow = MutableStateFlow(null),
             aiEnabledFlow = MutableStateFlow(true),
         ).also { viewModels += it }
@@ -117,7 +114,7 @@ class LibraryInsightsViewModelTest {
         val vm = LibraryInsightsViewModel(
             ai = repo,
             libraryClient = libraryClient,
-            progressDao = progressDao,
+            latestProgress = { progressTime },
             aiConfigFlow = MutableStateFlow(configured().copy(progressSupported = false)),
             aiEnabledFlow = MutableStateFlow(true),
         ).also { viewModels += it }
@@ -178,7 +175,7 @@ class LibraryInsightsViewModelTest {
     }
 
     @Test fun `local fingerprint matches when inputs equal server recipe`() = runBlocking {
-        progressDao.seed(progressRow(updatedAt = 1_000L))
+        progressTime = 1_000L
         // Canonical recipe: epoch millis (or "none") — must agree with the
         // Python-side `_compute_input_fingerprint`. Using ISO-8601 here
         // would diverge: Python emits `+00:00`, Java emits `Z`.
@@ -210,7 +207,7 @@ class LibraryInsightsViewModelTest {
     }
 
     @Test fun `local fingerprint mismatch produces stale=true`() = runBlocking {
-        progressDao.seed(progressRow(updatedAt = 1_000L))
+        progressTime = 1_000L
         server.dispatcher = pathDispatcher(
             "/ai/v1/profile" to { MockResponse().setResponseCode(200).setBody(profileJsonWithFp("deadbeefdeadbeef")) },
             "/library/v1/stats" to { MockResponse().setResponseCode(200).setBody(STATS_JSON) },
@@ -284,7 +281,7 @@ class LibraryInsightsViewModelTest {
     private fun newVm() = LibraryInsightsViewModel(
         ai = repo,
         libraryClient = libraryClient,
-        progressDao = progressDao,
+        latestProgress = { progressTime },
         aiConfigFlow = MutableStateFlow(configured()),
         aiEnabledFlow = MutableStateFlow(true),
     ).also { viewModels += it }
@@ -298,18 +295,6 @@ class LibraryInsightsViewModelTest {
         regenDailyLimit = 3,
         promptVersion = "1",
         progressSupported = true,
-    )
-
-    private fun progressRow(updatedAt: Long) = ProgressEntity(
-        id = 0L,
-        documentId = 1L,
-        locator = "",
-        percent = 0.0,
-        updatedAt = updatedAt,
-        localUpdatedAt = updatedAt,
-        syncedAt = updatedAt,
-        finishedAt = null,
-        abandonedAt = null,
     )
 
     /** Wait until the VM state is terminal (anything except Loading). */

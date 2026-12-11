@@ -1,3 +1,4 @@
+import { AiAllowance } from "./AiAllowance";
 import { english, interpolate, type Translate } from "./translation";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Setting, SwitchSetting } from "../settings/Settings";
@@ -29,7 +30,7 @@ export function AiSettingsPanel({ request, aiAvailable, t = english }: AiPanelPr
   return <PreferenceForm request={request} t={t} config={settings.config} preferences={settings.preferences} />;
 }
 
-/** Each change is saved at once; one the server refuses is undone and says so. */
+/** One save at a time; edits made while saving are coalesced into the latest choice. */
 function PreferenceForm({ request, config, preferences, t }: {
   request: DiscoveryRequest;
   config: AiConfig;
@@ -40,9 +41,9 @@ function PreferenceForm({ request, config, preferences, t }: {
   const [failed, setFailed] = useState("");
   // What the server holds: what a refused change goes back to.
   const saved = useRef(preferences);
-  const latest = useRef(0);
-  // Saves still waiting for an answer: while any is, what shows is the newest change.
-  const pending = useRef(0);
+  const queued = useRef<Preferences | undefined>(undefined);
+  const pending = useRef(false);
+  const [saving, setSaving] = useState(false);
   // A change made elsewhere, such as the account answering again, shows here too.
   useEffect(() => {
     if (pending.current) return;
@@ -56,29 +57,40 @@ function PreferenceForm({ request, config, preferences, t }: {
   const language = Object.hasOwn(insightLanguages, shown.style.language) ? shown.style.language : "auto";
 
   async function save(next: Preferences) {
-    const attempt = ++latest.current;
-    pending.current++;
+    queued.current = next;
     setShown(next);
     setFailed("");
-    const body = {
-      ai_enabled: next.ai_enabled, style: next.style,
-      provider_id: next.provider_id !== saved.current.provider_id ? next.provider_id : undefined,
-    };
+    if (pending.current) return;
+    pending.current = true;
+    setSaving(true);
     try {
-      const updated = await discoveryJson<Preferences>(request, "/ai/v1/preferences", jsonBody("PUT", body));
-      // Only the answer to the newest change says what the account now holds.
-      if (attempt !== latest.current) return;
-      saved.current = updated;
-      setShown(updated);
-      applyAiPreferences(request, updated);
-    } catch (cause) {
-      if (attempt !== latest.current) return;
-      setShown(saved.current);
-      setFailed(`${t("Quinio could not save this change, so the previous setting is kept.")} ${translateRequestMessage(t, requestMessage(cause))}`);
-      // An earlier change may have landed after all: ask the account what it holds.
-      void refreshAiState(request);
+      while (queued.current) {
+        const desired = queued.current;
+        queued.current = undefined;
+        try {
+          const updated = await discoveryJson<Preferences>(request, "/ai/v1/preferences", jsonBody("PUT", {
+            ai_enabled: desired.ai_enabled, style: desired.style, permissions: desired.permissions,
+            // An unchanged retired provider must not prevent opting out.
+            provider_id: desired.provider_id !== saved.current.provider_id ? desired.provider_id : undefined,
+          }));
+          saved.current = updated;
+          applyAiPreferences(request, updated);
+          if (!queued.current) setShown(updated);
+        } catch (cause) {
+          // A lost response can still have committed. Reconcile before sending the queued edit.
+          try {
+            saved.current = await discoveryJson<Preferences>(request, "/ai/v1/preferences");
+            applyAiPreferences(request, saved.current);
+          } catch { /* Keep the last confirmed settings if the server is still unreachable. */ }
+          if (!queued.current) {
+            setShown(saved.current);
+            setFailed(`${t("Quinio could not save this change, so the previous setting is kept.")} ${translateRequestMessage(t, requestMessage(cause))}`);
+          }
+        }
+      }
     } finally {
-      pending.current--;
+      pending.current = false;
+      setSaving(false);
     }
   }
 
@@ -94,6 +106,15 @@ function PreferenceForm({ request, config, preferences, t }: {
         disabled={!shown.ai_enabled && retired}
         onChange={(on) => void save({ ...shown, ai_enabled: on })}
       />
+      {shown.permissions && <fieldset>
+        <legend>{t("AI task permissions")}</legend>
+        {([['metadata', 'Book insights and metadata'], ['profile', 'Reader profiles'], ['discussion', 'Discuss selected passages']] as const).map(([task, label]) =>
+          <SwitchSetting key={task} label={t(label)} checked={shown.permissions![task]}
+            description={t(task === 'metadata' ? 'Allow edition metadata and feedback to be sent for insights and book details.' :
+              task === 'profile' ? 'Allow eligible connected reading statistics to be sent for reader profiles.' :
+              'Allow only passages and notes you explicitly select to be sent when discussing them.')}
+            onChange={on => void save({...shown, permissions: {...shown.permissions!, [task]: on}})} />)}
+      </fieldset>}
       {providers.length > 0 && (
         <Setting stacked label={t("Provider")} description={t("The AI service that writes for this account.")}>
           {({ id, describedBy }) => (
@@ -123,6 +144,7 @@ function PreferenceForm({ request, config, preferences, t }: {
           </select>
         )}
       </Setting>
+      {saving && <p role="status">{t("Saving AI preferences…")}</p>}
       {failed && <p role="alert">{failed}</p>}
       {profilesAvailable && <p className="hint">{t("Your reader profile, and deleting it, are in Discover.")} <a href="#/discover">{t("Discover")}</a></p>}
     </>
@@ -165,7 +187,7 @@ function LanguageNote({ written, preferences, t }: { written: string; preference
 export function ReaderProfilePanel({ request, aiAvailable, t = english }: AiPanelProps) {
   const { settings } = useAiState(request, aiAvailable);
   if (!request || !settings?.config.configured || settings.config.progress_supported === false) return null;
-  return <ProfileControls key={String(settings.preferences.ai_enabled)} request={request} settings={settings} t={t} />;
+  return <ProfileControls key={String(settings.preferences.ai_enabled) + String(settings.preferences.permissions?.profile)} request={request} settings={settings} t={t} />;
 }
 
 function ProfileControls({ request, settings, t }: {
@@ -179,7 +201,7 @@ function ProfileControls({ request, settings, t }: {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const refreshNote = useId();
   const { preferences, config } = settings;
-  const canRefresh = preferences.ai_enabled && !missingProvider(config, preferences);
+  const canRefresh = preferences.ai_enabled && preferences.permissions?.profile !== false && !missingProvider(config, preferences);
 
   const loadSaved = useCallback(() => {
     setMessage("");
@@ -227,7 +249,9 @@ function ProfileControls({ request, settings, t }: {
       <p className="hint profile-note" id={refreshNote}>
         {t("Refreshing sends connected library statistics to your AI provider and can use your daily quota.")}
       </p>
+      <AiAllowance config={config} t={t} showLimits={false} />
       {!preferences.ai_enabled && <p className="hint">{t("Enable AI in Settings to refresh your profile.")}</p>}
+      {preferences.ai_enabled && preferences.permissions?.profile === false && <p>{t("Enable permission for this AI task in Settings.")}</p>}
       {preferences.ai_enabled && missingProvider(config, preferences) && <p className="hint">{t("Select an available AI provider in Settings.")}</p>}
       {confirmDelete && <div className="profile-confirmation" role="group" aria-label={t("Delete reader profile")}>
         <p>{t("Delete your saved reader profile and its recommendations?")}</p>

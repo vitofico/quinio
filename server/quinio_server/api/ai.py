@@ -25,6 +25,7 @@ from quinio_server.api.ai_auth import AiPrincipal, get_ai_principal
 from quinio_server.api.ai_schemas import (
     ISO_639_1_CODES,
     AiHealthResponse,
+    AiPermissions,
     AIProviderView,
     AiStyle,
     BookInsightPayload,
@@ -152,15 +153,35 @@ def _enabled_sources(app: FastAPI) -> list[str]:
     return list(runtime_settings(app).sources)
 
 
-async def _require_opt_in(session: AsyncSession, user_id: str) -> UserAIPreference:
+async def _require_opt_in(
+    session: AsyncSession, user_id: str, task: str = "metadata"
+) -> UserAIPreference:
     pref = (
-        await session.execute(select(UserAIPreference).where(UserAIPreference.user_id == user_id))
+        await session.execute(
+            select(UserAIPreference)
+            .where(UserAIPreference.user_id == user_id)
+            .execution_options(populate_existing=True)
+        )
     ).scalar_one_or_none()
     if pref is None or not pref.ai_enabled:
         # PR-ζ / Lock #10 / CC-1: body normalized to `ai_not_opted_in` so the
         # client can pin the literal across the whole /ai/v1/insights/* surface.
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="ai_not_opted_in")
+    if not getattr(_permissions_from_pref(pref), task):
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=f"ai_{task}_not_opted_in")
     return pref
+
+
+def _permissions_from_pref(pref: UserAIPreference) -> AiPermissions:
+    # Absence means the historical broad opt-in. Invalid stored permissions
+    # fail closed instead of silently granting a new optional data use.
+    raw = getattr(pref, "permissions", None)
+    if raw is None:
+        return AiPermissions()
+    try:
+        return AiPermissions.model_validate(raw)
+    except ValueError:
+        return AiPermissions(metadata=False, profile=False, discussion=False)
 
 
 def _style_from_pref(pref: UserAIPreference) -> AiStyle:
@@ -445,6 +466,7 @@ async def get_preferences(
         return PreferencesResponse(ai_enabled=False, style=AiStyle())
     return PreferencesResponse(
         ai_enabled=pref.ai_enabled,
+        permissions=_permissions_from_pref(pref),
         style=_style_from_pref(pref),
         provider_id=pref.provider_id or "default",
     )
@@ -466,12 +488,15 @@ async def put_preferences(
     if pref is None:
         pref = UserAIPreference(
             user_id=principal.subject,
+            permissions=body.permissions.model_dump() if body.permissions is not None else None,
             ai_enabled=body.ai_enabled if body.ai_enabled is not None else False,
             style=body.style.model_dump() if body.style else None,
             provider_id=body.provider_id if body.provider_id != "default" else None,
         )
         session.add(pref)
     else:
+        if body.permissions is not None:
+            pref.permissions = body.permissions.model_dump()
         if body.ai_enabled is not None:
             pref.ai_enabled = body.ai_enabled
         if body.style is not None:
@@ -482,6 +507,7 @@ async def put_preferences(
     await session.refresh(pref)
     return PreferencesResponse(
         ai_enabled=pref.ai_enabled,
+        permissions=_permissions_from_pref(pref),
         style=_style_from_pref(pref),
         provider_id=pref.provider_id or "default",
     )
@@ -851,7 +877,7 @@ async def discuss_highlights(
     orch = await _orchestrator(request, session, principal, body.provider)
     if orch is None:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail="ai_disabled")
-    await _require_opt_in(session, principal.subject)
+    await _require_opt_in(session, principal.subject, "discussion")
     # Counts every question that could reach the model, before the allowance.
     wait = request.app.state.discuss_limit.retry_after(
         principal.subject, get_settings().ai_discuss_rate_per_min
@@ -954,7 +980,7 @@ async def refresh_profile(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={"error": "profile_requires_progress_data"},
         )
-    pref = await _require_opt_in(session, principal.subject)
+    pref = await _require_opt_in(session, principal.subject, "profile")
     try:
         payload = await orch.refresh_profile(
             principal=principal,

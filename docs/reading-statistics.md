@@ -12,16 +12,19 @@ Android backup.
 
 Sign in to the same Quinio account on both devices and enable **Sync reading
 activity** in Android's **Reading statistics** and Web's **Discover**. Each
-device keeps recording locally and shares its existing and future sessions
-after you enable sync there. An upgraded Android app can upload the sessions
-already on the phone, with their original dates and reading times. Recorded time
+device keeps recording locally and shares sessions recorded for that account
+after you enable sync there. Older guest sessions remain on the phone until selected
+separately in Settings → Preview local reading data. That preview shows their count
+and destination, independently of passages and progress, and preserves their original
+dates and reading times. Recorded time
 and pace are separate from the AI reader profile and never go to the AI provider.
 
 Turning sync off stops uploads and hides activity from other devices on this
 device. Data already synced stays in the Quinio account. While sync is on,
 **Clear statistics** on the statistics screen clears the account's activity and
 its synced copies as the devices reconnect. The control in Android Settings
-clears this phone's own recordings.
+clears this phone's own recordings. Selectively removed account sessions are also
+removed from the matching device recordings during sync, so they cannot be uploaded again.
 
 ## Library figures
 
@@ -77,7 +80,7 @@ left uses its own pace after 10 minutes of reading, otherwise the overall pace.
 ## Storage
 
 Rows live in the local Room tables `reading_sessions` and `book_word_counts`
-(database version 18). Sessions are keyed by the book's content hash and keep a
+(database version 19). Sessions are keyed by the book's content hash and keep a
 title and author snapshot, so removing a book from the library keeps its
 history. Each row stores UTC instants and the device's UTC offset at the start,
 so a session stays in the local hour and day it was read even after travel or
@@ -85,3 +88,20 @@ a clock change. The tables are part of the app's data in the phone's own
 Android backup; the backup rules leave out Calibre credentials. Synced rows
 store only a session ID, book key, title, start time, offset, duration and
 estimated word count.
+
+## Reader sweep: recovery and format uncertainty
+
+A foreground session checkpoints a bounded private draft once per minute. Recovery
+finalizes only the last checkpoint, never the time while the process was away, and
+matches book/start/account before inserting so reopening cannot count it twice.
+Normal session completion replaces the draft with the final closed session; only
+closed database rows participate in activity sharing. Recording opt-out invalidates
+pending checkpoint writes and clears old drafts. The reader pins statistics to the
+account that opened it.
+
+Displayed speed uses **text units per minute**, where a unit is a word or an individual
+Chinese/Japanese character. Mixed-script totals are therefore not presented as a
+universal words-per-minute comparison. Completion estimates require this edition's
+own minimum reading history; another book's overall speed is no longer borrowed.
+Per-section density calibration remains future work, so illustrations and coarse
+position updates are stated sources of uncertainty rather than hidden assumptions.

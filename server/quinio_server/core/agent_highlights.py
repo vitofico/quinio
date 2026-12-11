@@ -13,6 +13,7 @@ from sqlalchemy import Row, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from quinio_server.api.highlights import HighlightDocument, HighlightItem, wire
+from quinio_server.core.assistant_access import AssistantAccess
 from quinio_server.core.identity import normalize_metadata_id
 from quinio_server.db.models import Highlight
 
@@ -50,13 +51,13 @@ class HighlightQuery(BaseModel):
 
 class HighlightSummary(BaseModel):
     id: UUID
-    document: HighlightDocument
+    document: HighlightDocument | None
     metadata_id_truncated: bool
-    text: str
+    text: str | None
     text_truncated: bool
     comment: str | None
     comment_truncated: bool
-    book_title: str
+    book_title: str | None
     book_title_truncated: bool
     book_author: str | None
     book_author_truncated: bool
@@ -128,10 +129,65 @@ def decode_cursor[T](cursor: str, scope: str, parse: Callable[[str], T]) -> T:
         raise InvalidHighlightCursor("invalid_cursor") from None
 
 
+class AssistantHighlight(BaseModel):
+    """Full read-only result; withheld categories are null, never fabricated."""
+
+    id: UUID
+    document: HighlightDocument | None
+    locator: str | None
+    text: str | None
+    comment: str | None
+    colour: str
+    book_title: str | None
+    book_author: str | None
+    created_at: int
+    updated_at: int
+    deleted_at: int | None
+
+
+def project_highlight(item: HighlightItem, access: AssistantAccess) -> AssistantHighlight:
+    values = item.model_dump()
+    if not access.library:
+        values.update(document=None, book_title=None, book_author=None, locator=None)
+    if not access.excerpts:
+        values.update(text=None, locator=None)
+    if not access.comments:
+        values["comment"] = None
+    return AssistantHighlight(**values)
+
+
+def project_summary(item: HighlightSummary, access: AssistantAccess) -> HighlightSummary:
+    changes = {}
+    if not access.library:
+        changes.update(
+            document=None,
+            metadata_id_truncated=False,
+            book_title=None,
+            book_title_truncated=False,
+            book_author=None,
+            book_author_truncated=False,
+        )
+    if not access.excerpts:
+        changes.update(text=None, text_truncated=False)
+    if not access.comments:
+        changes.update(comment=None, comment_truncated=False)
+    return item.model_copy(update=changes)
+
+
 async def list_highlights(
-    session: AsyncSession, user_id: str, query: HighlightQuery
+    session: AsyncSession,
+    user_id: str,
+    query: HighlightQuery,
+    *,
+    access: AssistantAccess | None = None,
 ) -> HighlightPage:
-    bound = scope(user_id, query.q, query.metadata_id, query.content_hash)
+    access = access or AssistantAccess()
+    access.require_any()
+    if query.metadata_id is not None or query.content_hash is not None:
+        access.require_library()
+    # Full-access cursors keep their historical binding during migration.
+    parts = [] if access == AssistantAccess() else [access.cursor_scope]
+    bound = scope(user_id, query.q, query.metadata_id, query.content_hash, *parts)
     after = decode_cursor(query.cursor, bound, UUID) if query.cursor else None
     # Project previews in PostgreSQL: fetching whole rows first would read up
     # to 100 large locators and full quotes just to discard most of their bytes.
@@ -166,14 +222,14 @@ async def list_highlights(
         # locale. Escape metacharacters so user input is a literal substring.
         literal = query.q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         pattern = "%" + literal + "%"
-        statement = statement.where(
-            or_(
-                Highlight.text.ilike(pattern, escape="\\"),
-                Highlight.comment.ilike(pattern, escape="\\"),
-                Highlight.book_title.ilike(pattern, escape="\\"),
-                Highlight.book_author.ilike(pattern, escape="\\"),
-            )
-        )
+        fields = []
+        if access.excerpts:
+            fields.append(Highlight.text)
+        if access.comments:
+            fields.append(Highlight.comment)
+        if access.library:
+            fields.extend((Highlight.book_title, Highlight.book_author))
+        statement = statement.where(or_(*(field.ilike(pattern, escape="\\") for field in fields)))
     if after is not None:
         statement = statement.where(Highlight.id > after)
     # UUID is immutable, unlike client-supplied clocks. This is a live query,
@@ -182,15 +238,21 @@ async def list_highlights(
     page = rows[: query.limit]
     has_more = len(rows) > query.limit
     return HighlightPage(
-        items=[_summary(row) for row in page],
+        items=[project_summary(_summary(row), access) for row in page],
         next_cursor=encode_cursor(page[-1].id, bound) if has_more else None,
         has_more=has_more,
     )
 
 
 async def get_highlight(
-    session: AsyncSession, user_id: str, highlight_id: UUID
-) -> HighlightItem | None:
+    session: AsyncSession,
+    user_id: str,
+    highlight_id: UUID,
+    *,
+    access: AssistantAccess | None = None,
+) -> AssistantHighlight | None:
+    access = access or AssistantAccess()
+    access.require_any()
     row = await session.scalar(
         select(Highlight).where(
             Highlight.user_id == user_id,
@@ -198,19 +260,25 @@ async def get_highlight(
             Highlight.deleted_at.is_(None),
         )
     )
-    return wire(row) if row is not None else None
+    return project_highlight(wire(row), access) if row is not None else None
 
 
 class HighlightBatch(BaseModel):
-    items: list[HighlightItem]
+    items: list[AssistantHighlight]
     not_found: list[UUID]
 
 
 async def get_highlights(
-    session: AsyncSession, user_id: str, highlight_ids: list[UUID]
+    session: AsyncSession,
+    user_id: str,
+    highlight_ids: list[UUID],
+    *,
+    access: AssistantAccess | None = None,
 ) -> HighlightBatch:
     """Complete active highlights in the order asked, each once; the IDs that
     are missing, foreign or removed are listed alike in ``not_found``."""
+    access = access or AssistantAccess()
+    access.require_any()
     wanted = list(dict.fromkeys(highlight_ids))
     rows = (
         await session.scalars(
@@ -223,7 +291,7 @@ async def get_highlights(
     ).all()
     found = {row.id: row for row in rows}
     return HighlightBatch(
-        items=[wire(found[i]) for i in wanted if i in found],
+        items=[project_highlight(wire(found[i]), access) for i in wanted if i in found],
         not_found=[i for i in wanted if i not in found],
     )
 
@@ -235,7 +303,7 @@ class HighlightedBook(BaseModel):
     book_author: str | None
     book_author_truncated: bool
     highlight_count: int
-    noted_count: int
+    noted_count: int | None
     first_highlight_at: int
     last_highlight_at: int
 
@@ -252,11 +320,19 @@ def _book_position(after: str) -> tuple[int, str]:
 
 
 async def list_highlighted_books(
-    session: AsyncSession, user_id: str, *, limit: int, cursor: str | None
+    session: AsyncSession,
+    user_id: str,
+    *,
+    limit: int,
+    cursor: str | None,
+    access: AssistantAccess | None = None,
 ) -> HighlightedBookPage:
     """The books with active highlights, one per ``content_hash`` (the key
     ``list_highlights`` filters on), most recently highlighted first."""
-    bound = scope("books", user_id)
+    access = access or AssistantAccess()
+    access.require_library()
+    parts = [] if access == AssistantAccess() else [access.cursor_scope]
+    bound = scope("books", user_id, *parts)
     after = decode_cursor(cursor, bound, _book_position) if cursor else None
     live = (Highlight.user_id == user_id, Highlight.deleted_at.is_(None))
     counts = (
@@ -339,7 +415,7 @@ async def list_highlighted_books(
                 book_author=row.book_author,
                 book_author_truncated=row.book_author_truncated,
                 highlight_count=row.highlight_count,
-                noted_count=row.noted_count,
+                noted_count=row.noted_count if access.comments else None,
                 first_highlight_at=row.first_highlight_at,
                 last_highlight_at=row.last_highlight_at,
             )

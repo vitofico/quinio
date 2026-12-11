@@ -1,3 +1,5 @@
+import { detailsSignature, rollbackDetailsFields } from './detailsHistory'
+import { pushPlan, progressAcknowledgements, highlightAcknowledgements } from './replay'
 import { clearStorage, openStorage, result, transaction, type Store } from './storage'
 import { EditionConflict, SyncError, type BookDetails, type CoverEdit, type CoverSelection, type Highlight, type LocalBook, type Progress, type ReadingRecording, type ReadingSession, type ReplicaSnapshot, type ShelfBook, type SyncTransport } from './types'
 import {
@@ -7,6 +9,9 @@ import {
 } from './wire'
 
 export * from './types'
+
+export type DetailsHistoryEntry = {id: string; key: string; at: number; before?: BookDetails; after: BookDetails;
+  beforeCover?: StoredBlob; afterCoverUrl?: string | null; beforeCoverUrl?: string | null}
 
 type StoredBlob = { bytes: ArrayBuffer; type: string }
 type StoredBook = Omit<LocalBook, 'cover'> & { cover?: LocalBook['cover'] | StoredBlob }
@@ -27,10 +32,12 @@ function decodeBook(book: StoredBook): LocalBook {
 type ImportedReading = { progress?: Progress; highlights: Highlight[] }
 type BookOptions = { localOnly?: boolean; matchKey?: string; reading?: ImportedReading }
 type Listener = () => void
+export interface CommentVersion { comment: string; updated_at: number; retained_at: number }
 type GetStore = (name: Store) => IDBObjectStore
 const epoch = '1970-01-01T00:00:00.000Z'
 const libraryPageSize = 200
 const highlightCursor = 'cursor:highlights'
+const progressCursor = 'cursor:progress'
 const sharedCoverPrefix = 'sharedCover:'
 const sharedCoverRange = () => IDBKeyRange.bound(sharedCoverPrefix, sharedCoverPrefix + '\uffff')
 const readingRecordingKey = 'preference:reading-recording'
@@ -40,6 +47,18 @@ const readingSessionRange = () => IDBKeyRange.bound(readingSessionPrefix, readin
 
 async function readRecording(settings: IDBObjectStore): Promise<ReadingRecording> {
   return await result(settings.get(readingRecordingKey)) ?? {enabled: true, generation: ''}
+}
+
+const historyKey = (id: string) => 'highlight-history:' + id
+const historyLifetime = 30 * 24 * 60 * 60 * 1000
+async function rememberComment(store: GetStore, previous: Highlight | undefined, incoming: Highlight) {
+  const settings = store('settings'), key = historyKey(incoming.id)
+  if (incoming.deleted_at != null) { await result(settings.delete(key)); return }
+  if (!previous || previous.deleted_at != null || !previous.comment?.trim() || previous.comment === incoming.comment) return
+  const now = Date.now()
+  const history: CommentVersion[] = await result(settings.get(key)) ?? []
+  const entry = {comment: previous.comment, updated_at: previous.updated_at, retained_at: now}
+  await result(settings.put([entry, ...history.filter(row => row.retained_at > now - historyLifetime && row.comment !== entry.comment)].slice(0, 5), key))
 }
 
 function blockedEdition(entry: Queued | undefined): boolean {
@@ -60,6 +79,7 @@ export class Replica {
   private readonly lockName: string
   private running?: Promise<void>
   private coversSupported = true
+  private readonly snapshotCache = new Map<string, {revision: string; value: unknown}>()
 
   constructor(
     namespace: string,
@@ -86,7 +106,14 @@ export class Replica {
 
   private async write<T>(names: Store[], action: (store: GetStore) => Promise<T>): Promise<T> {
     this.assertActive()
-    const value = await transaction(this.db, names, 'readwrite', action)
+    const value = await transaction(this.db, [...new Set<Store>([...names, 'settings'])], 'readwrite', async store => {
+      const output = await action(store)
+      // Versions commit in the same transaction as data. Snapshot caches can be
+      // reused across tabs only after checking these durable store revisions.
+      const revision = crypto.randomUUID()
+      await Promise.all(names.map(name => result(store('settings').put(revision, 'snapshot-revision:' + name))))
+      return output
+    })
     if (!this.controller.signal.aborted) {
       this.notify()
       this.channel?.postMessage(null)
@@ -105,6 +132,7 @@ export class Replica {
 
   close(): void {
     this.controller.abort()
+    this.snapshotCache.clear()
     this.listeners.clear()
     this.channel?.close()
     this.db.close()
@@ -114,6 +142,7 @@ export class Replica {
     this.assertActive()
     await this.exclusive(async () => {
       await clearStorage(this.db, options.discardPending ?? true)
+      this.snapshotCache.clear()
       this.notify()
       this.channel?.postMessage(null)
     })
@@ -132,22 +161,36 @@ export class Replica {
     const data = await this.read(
       ['books', 'epubs', 'library', 'progress', 'highlights', 'localProgress', 'localHighlights', 'queue', 'settings'],
       async (store) => {
+        const revisions = new Map<string, string>()
+        const revisionKeys = IDBKeyRange.bound('snapshot-revision:', 'snapshot-revision:\uffff')
+        const [keys, versions] = await Promise.all([
+          result(store('settings').getAllKeys(revisionKeys)), result<string[]>(store('settings').getAll(revisionKeys)),
+        ])
+        keys.forEach((key, index) => revisions.set(String(key).slice('snapshot-revision:'.length), versions[index]))
+        const cached = async <T>(name: Store, part: string, load: () => Promise<T>): Promise<T> => {
+          const key = name + ':' + part, revision = revisions.get(name) ?? ''
+          const old = this.snapshotCache.get(key)
+          if (old?.revision === revision) return old.value as T
+          const value = await load()
+          this.snapshotCache.set(key, {revision, value})
+          return value
+        }
         const catalogCovers = IDBKeyRange.bound('cover:', 'cover:\uffff')
         const bookDetails = IDBKeyRange.bound('details:', 'details:\uffff')
         const [coverKeys, coverBlobs, detailKeys, detailRecords, selectedCovers, local, downloads, library, progress, highlights, localProgress, localHighlights, queue] = await Promise.all([
-          result(store('settings').getAllKeys(catalogCovers)),
-          result<StoredBlob[]>(store('settings').getAll(catalogCovers)),
-          result(store('settings').getAllKeys(bookDetails)),
-          result<BookDetails[]>(store('settings').getAll(bookDetails)),
-          result<CoverSelection[]>(store('settings').getAll(sharedCoverRange())),
-          result<LocalRecord[]>(store('books').getAll()),
-          result(store('epubs').getAllKeys()),
-          result<LibraryRow[]>(store('library').getAll()),
-          result<Progress[]>(store('progress').getAll()),
-          result<Highlight[]>(store('highlights').getAll()),
-          result<Progress[]>(store('localProgress').getAll()),
-          result<Highlight[]>(store('localHighlights').getAll()),
-          result<Queued[]>(store('queue').getAll()),
+          cached('settings', 'coverKeys', () => result(store('settings').getAllKeys(catalogCovers))),
+          cached('settings', 'covers', () => result<StoredBlob[]>(store('settings').getAll(catalogCovers))),
+          cached('settings', 'detailKeys', () => result(store('settings').getAllKeys(bookDetails))),
+          cached('settings', 'details', () => result<BookDetails[]>(store('settings').getAll(bookDetails))),
+          cached('settings', 'selectedCovers', () => result<CoverSelection[]>(store('settings').getAll(sharedCoverRange()))),
+          cached('books', 'all', () => result<LocalRecord[]>(store('books').getAll())),
+          cached('epubs', 'keys', () => result(store('epubs').getAllKeys())),
+          cached('library', 'all', () => result<LibraryRow[]>(store('library').getAll())),
+          cached('progress', 'all', () => result<Progress[]>(store('progress').getAll())),
+          cached('highlights', 'all', () => result<Highlight[]>(store('highlights').getAll())),
+          cached('localProgress', 'all', () => result<Progress[]>(store('localProgress').getAll())),
+          cached('localHighlights', 'all', () => result<Highlight[]>(store('localHighlights').getAll())),
+          cached('queue', 'all', () => result<Queued[]>(store('queue').getAll())),
         ])
         const covers = new Map(coverKeys.map((key, index) => [String(key).slice('cover:'.length), coverBlobs[index]]))
         const details = new Map(detailKeys.map((key, index) => [String(key).slice('details:'.length), detailRecords[index]]))
@@ -333,9 +376,14 @@ export class Replica {
       }
       await Promise.all([
         result(store('books').delete(key)), result(store('epubs').delete(key)),
-        result(store('settings').delete(`bookmark:${key}`)), result(store('settings').delete(`details:${key}`)),
+        result(store('settings').delete(`bookmark:${key}`)),
+        result(store('settings').delete(`bookmark:positions:${key}`)),
+        result(store('settings').delete(`bookmark:relinks:${key}`)),
+        result(store('settings').delete(`bookmark:pause-sync:${key}`)), result(store('settings').delete(`details:${key}`)),
         result(store('settings').delete(`foundCover:${key}`)),
       ])
+      const history = await result<DetailsHistoryEntry[] | undefined>(store('settings').get('details-history'))
+      if (history) await result(store('settings').put(history.filter(entry => entry.key !== key), 'details-history'))
     })
   }
 
@@ -357,7 +405,7 @@ export class Replica {
   }
 
   putHighlight(highlight: Highlight): Promise<void> {
-    return this.write(['books', 'localHighlights', 'highlights', 'queue'], async (store) => {
+    return this.write(['books', 'localHighlights', 'highlights', 'queue', 'settings'], async (store) => {
       const local: LocalRecord | undefined = await result(store('books').get(highlight.document.content_hash))
       const queued: Queued | undefined = await result(store('queue').get(`highlight:${highlight.id}`))
       const destination = !this.syncEnabled || local?.localOnly ? 'localHighlights' : 'highlights'
@@ -365,9 +413,20 @@ export class Replica {
       const value = current ? {
         ...current, ...highlight, updated_at: Math.max(highlight.updated_at, current.updated_at + 1),
       } : highlight
+      await rememberComment(store, current, value)
       if (destination === 'localHighlights') await result(store(destination).put(value, highlight.id))
       else await this.enqueue(store, { kind: 'highlight', value }, highlight.id)
     })
+  }
+
+  async commentHistory(id: string): Promise<CommentVersion[]> {
+    const history: CommentVersion[] = await this.read(['settings'], store => result(store('settings').get(historyKey(id)))) ?? []
+    const live = history.filter(row => row.retained_at > Date.now() - historyLifetime)
+    if (live.length !== history.length) await this.write(['settings'], async store => { await result(store('settings').put(live, historyKey(id))) })
+    return live
+  }
+  clearCommentHistory(id: string): Promise<void> {
+    return this.write(['settings'], async store => { await result(store('settings').delete(historyKey(id))) })
   }
 
   private async enqueue(store: GetStore, mutation: Mutation, key: string): Promise<void> {
@@ -400,13 +459,25 @@ export class Replica {
     })
   }
 
+  async removeReadingSessions(ids: string[]): Promise<void> {
+    this.assertActive()
+    await transaction(this.db, ['settings'], 'readwrite', async store => {
+      const settings = store('settings')
+      for (const id of new Set(ids)) {
+        await result(settings.delete(readingSessionPrefix + id))
+        await result(settings.put(true, 'removed-session:' + id))
+      }
+    })
+  }
+
   async saveReadingSession(session: ReadingSession, generation: string): Promise<void> {
     this.assertActive()
     await transaction(this.db, ['settings'], 'readwrite', async store => {
       const settings = store('settings')
       const recording = await readRecording(settings)
       const cutoff = await result(settings.get(readingActivityCutoff)) as number | undefined
-      if (recording.enabled && recording.generation === generation && session.startedAt > (cutoff ?? 0)) {
+      const removed = await result(settings.get('removed-session:' + session.id))
+      if (!removed && recording.enabled && recording.generation === generation && session.startedAt > (cutoff ?? 0)) {
         await result(settings.put(session, readingSessionPrefix + session.id))
       }
     })
@@ -438,6 +509,18 @@ export class Replica {
     })
   }
 
+  /** Apply a local list edit atomically, even with multiple browser tabs open. */
+  async updatePreference<T>(key: string, edit: (previous: T | undefined) => T): Promise<T> {
+    this.assertActive()
+    return transaction(this.db, ['settings'], 'readwrite', async store => {
+      const settings = store('settings')
+      const id = 'preference:' + key
+      const next = edit(await result(settings.get(id)))
+      await result(settings.put(next, id))
+      return next
+    })
+  }
+
   setPreference<T>(key: string, value: T): Promise<void> {
     return this.setSetting(`preference:${key}`, value)
   }
@@ -455,6 +538,23 @@ export class Replica {
   async setDetails(key: string, details: BookDetails, cover?: Blob, edit?: CoverEdit): Promise<void> {
     const image = cover && await encodeBlob(cover)
     await this.write(['settings', 'queue', 'books'], async (store) => {
+      const before = await result<BookDetails | undefined>(store('settings').get(`details:${key}`))
+      if (detailsSignature(before) !== detailsSignature(details)) {
+        const history = await result<DetailsHistoryEntry[] | undefined>(store('settings').get('details-history')) ?? []
+        const selected = await result<CoverSelection | undefined>(store('settings').get(sharedCoverPrefix + key))
+        const pending = await result<Queued | undefined>(store('queue').get(`cover:${key}`))
+        const beforeCoverUrl = pending?.kind === 'cover' ? pending.value.cover_url : selected?.cover_url
+        history.unshift({id: crypto.randomUUID(), key, at: Date.now(), before, after: details,
+          beforeCover: await result<StoredBlob | undefined>(store('settings').get(`foundCover:${key}`)),
+          beforeCoverUrl, afterCoverUrl: edit ? edit.url : beforeCoverUrl})
+        // Bounded local undo history, including enough cover bytes for offline restoration.
+        let coverBytes = 0
+        const bounded = history.slice(0, 50).filter(entry => {
+          coverBytes += entry.beforeCover?.bytes.byteLength ?? 0
+          return coverBytes <= 16 * 1024 * 1024
+        })
+        await result(store('settings').put(bounded, 'details-history'))
+      }
       await result(store('settings').put(details, `details:${key}`))
       if (image) await result(store('settings').put(image, `foundCover:${key}`))
       else if (!details.cover_url) await result(store('settings').delete(`foundCover:${key}`))
@@ -470,6 +570,42 @@ export class Replica {
           changed_at, mutation_id: crypto.randomUUID(),
         } }, key)
       }
+    })
+  }
+
+  detailsHistory(): Promise<DetailsHistoryEntry[]> {
+    return this.read(['settings'], async store => await result(store('settings').get('details-history')) ?? [])
+  }
+
+  /** Revert matching fields atomically; later field and cover selections stay authoritative. */
+  rollbackDetails(id: string): Promise<void> {
+    return this.write(['settings', 'queue', 'books'], async store => {
+      const history = await result<DetailsHistoryEntry[] | undefined>(store('settings').get('details-history')) ?? []
+      const entry = history.find(entry => entry.id === id)
+      if (!entry) return
+      const {key} = entry
+      const current = await result<BookDetails | undefined>(store('settings').get(`details:${key}`))
+      if (!current) return
+      const restored = rollbackDetailsFields(current, entry.before, entry.after)
+      const restoreCover = current.cover_url === entry.after.cover_url && current.cover_choice === entry.after.cover_choice &&
+        current.original === entry.after.original
+      if (restoreCover) {
+        restored.cover_url = entry.before?.cover_url
+        restored.cover_choice = entry.before?.cover_choice
+        if (entry.beforeCover) await result(store('settings').put(entry.beforeCover, `foundCover:${key}`))
+        else await result(store('settings').delete(`foundCover:${key}`))
+        const selected = await result<CoverSelection | undefined>(store('settings').get(sharedCoverPrefix + key))
+        const pending = await result<Queued | undefined>(store('queue').get(`cover:${key}`))
+        const currentUrl = pending?.kind === 'cover' ? pending.value.cover_url : selected?.cover_url
+        const local = await result<LocalRecord | undefined>(store('books').get(key))
+        if (this.syncEnabled && !local?.localOnly && currentUrl === entry.afterCoverUrl && currentUrl !== entry.beforeCoverUrl) {
+          await this.enqueue(store, {kind: 'cover', value: {content_hash: key, cover_url: entry.beforeCoverUrl ?? null,
+            follow_painting: false, changed_at: Math.max(Date.now(), (selected?.changed_at ?? 0) + 1,
+              pending?.kind === 'cover' ? pending.value.changed_at + 1 : 0), mutation_id: crypto.randomUUID()}}, key)
+        }
+      }
+      await result(store('settings').put(restored, `details:${key}`))
+      await result(store('settings').put(history.filter(entry => entry.id !== id), 'details-history'))
     })
   }
 
@@ -544,63 +680,82 @@ export class Replica {
     // A progress push resolves metadata_id ahead of content_hash. Send the
     // library writes first so a rejected edition cannot overwrite the position
     // of the edition the server already knows.
-    const ordered = [
-      ...queue.filter(entry => entry.kind === 'library'),
-      ...queue.filter(entry => entry.kind === 'progress' || entry.kind === 'highlight'),
-    ]
-    for (const entry of ordered) {
+    const plan = pushPlan(queue)
+    for (const entry of plan.library) {
       await attempt(async () => {
-        // A newer local edit can supersede an entry before this tab sends it.
-        const current = await this.read(['queue'], (store) => result<Queued | undefined>(store('queue').get(entry.key)))
+        const current = await this.read(['queue'], store => result<Queued | undefined>(store('queue').get(entry.key)))
         if (current?.id !== entry.id || blockedEdition(current)) return
-        if (entry.kind !== 'library') {
-          const key = entry.value.document.content_hash
-          const library = await this.read(['queue'], (store) => result<Queued | undefined>(store('queue').get(`library:${key}`)))
-          if (library?.kind === 'library' && !library.value.deleted && pushedLibrary.get(library.key) !== library.id) return
+        try {
+          await send('/library/v1/sync', libraryEntry(entry.value, entry.timestamp), entry.id)
+        } catch (error) {
+          if (entry.value.deleted || !(error instanceof SyncError) || error.status !== 409 || error.code !== 'metadata_id_conflict') throw error
+          await this.write(['queue'], async store => {
+            const latest: Queued | undefined = await result(store('queue').get(entry.key))
+            if (latest?.id === entry.id && latest.kind === 'library' && !latest.value.deleted) {
+              await result(store('queue').put({...latest, value: {...latest.value, editionConflict: true}}, latest.key))
+            }
+          })
+          throw new SyncError(error.status, error.code, entry.value.key)
         }
-        if (entry.kind === 'progress') {
-          const response = await send<ProgressPush>('/sync/v1/progress', entry.value)
-          const ack = response.results[0]
-          if (response.results.length !== 1 || !ack?.document) throw new Error('Unexpected progress acknowledgement')
-          pushedProgress.push({ entry, ack })
-        } else if (entry.kind === 'highlight') {
-          const response = await send<HighlightsPush>('/sync/v1/highlights', entry.value)
-          const winner = response.results[0]?.item
-          if (winner?.id !== entry.value.id) throw new Error('Unexpected highlight acknowledgement')
-          if (entry.value.comment !== undefined && !Object.hasOwn(winner, 'comment')) {
+        pushedLibrary.set(entry.key, entry.id)
+      })
+    }
+    for (const batch of plan.reading) {
+      await attempt(async () => {
+        // Recheck every mutation after admission and immediately before sending.
+        const eligible = await this.read(['queue'], async store => {
+          const ids = new Set<string>()
+          for (const entry of batch.entries) {
+            const current: Queued | undefined = await result(store('queue').get(entry.key))
+            if (current?.id !== entry.id) continue
+            const library: Queued | undefined = await result(store('queue').get('library:' + entry.value.document.content_hash))
+            if (blockedEdition(library) || library?.kind === 'library' && !library.value.deleted && pushedLibrary.get(library.key) !== library.id) continue
+            ids.add(entry.id)
+          }
+          return ids
+        })
+        if (!eligible.size) return
+        if (batch.kind === 'progress') {
+          const entries = batch.entries.filter(entry => eligible.has(entry.id))
+          const response = await send<ProgressPush>('/sync/v1/progress', entries.map(entry => entry.value))
+          pushedProgress.push(...progressAcknowledgements(entries, response))
+        } else {
+          const entries = batch.entries.filter(entry => eligible.has(entry.id))
+          const response = await send<HighlightsPush>('/sync/v1/highlights', entries.map(entry => entry.value))
+          const acknowledgements = highlightAcknowledgements(entries, response)
+          if (acknowledgements.some(({entry, winner}) => entry.value.comment !== undefined && !Object.hasOwn(winner, 'comment'))) {
             throw new SyncError(409, 'highlight_comments_unsupported')
           }
-          await this.write(['highlights', 'queue'], async (store) => {
-            await result(store('highlights').put(winner, winner.id))
-            await this.acknowledge(store, entry)
+          await this.write(['highlights', 'queue', 'settings'], async store => {
+            for (const {entry, winner} of acknowledgements) {
+              await rememberComment(store, entry.value, winner)
+              await result(store('highlights').put(winner, winner.id))
+              await this.acknowledge(store, entry)
+            }
           })
-        } else {
-          try {
-            await send('/library/v1/sync', libraryEntry(entry.value, entry.timestamp), entry.id)
-          } catch (error) {
-            if (entry.value.deleted || !(error instanceof SyncError) ||
-                error.status !== 409 || error.code !== 'metadata_id_conflict') throw error
-            await this.write(['queue'], async (store) => {
-              const latest: Queued | undefined = await result(store('queue').get(entry.key))
-              if (latest?.id === entry.id && latest.kind === 'library' && !latest.value.deleted) {
-                await result(store('queue').put({ ...latest, value: { ...latest.value, editionConflict: true } }, latest.key))
-              }
-            })
-            throw new SyncError(error.status, error.code, entry.value.key)
-          }
-          pushedLibrary.set(entry.key, entry.id)
         }
       })
     }
 
     await attempt(async () => {
-      const response = await send<ProgressPull>(`/sync/v1/progress?since=${epoch}`)
-      await this.write(['progress', 'queue'], async (store) => {
+      const savedCursor = await this.read(['settings'], store => result<string | undefined>(store('settings').get(progressCursor)))
+      const cursor = pushedProgress.length || !savedCursor ? 'start' : savedCursor
+      let response: ProgressPull
+      try {
+        response = await send<ProgressPull>(`/sync/v1/progress?since=${epoch}&cursor=${encodeURIComponent(cursor)}`)
+      } catch (error) {
+        if (cursor === 'start' || !(error instanceof SyncError) || error.code !== 'progress_cursor_reset_required') throw error
+        response = await send<ProgressPull>(`/sync/v1/progress?since=${epoch}&cursor=start`)
+      }
+      if (response.next_cursor !== undefined && !/^v1:\d{1,19}$/.test(response.next_cursor)) throw new Error('Invalid progress cursor')
+      await this.write(['progress', 'queue', 'settings'], async (store) => {
         for (const row of response.items) {
           const key = row.document.content_hash
           const current = await result<Progress | undefined>(store('progress').get(key))
           await result(store('progress').put(newerProgress(current, row), key))
         }
+        if (response.next_cursor) await result(store('settings').put(response.next_cursor, progressCursor))
+        else await result(store('settings').delete(progressCursor))
         const byHash = new Map(response.items.map((row) => [row.document.content_hash, row]))
         for (const { entry, ack } of pushedProgress) {
           const winner = byHash.get(ack.document.content_hash)
@@ -638,6 +793,7 @@ export class Replica {
     await attempt(async () => {
       let cursor = await this.read(['settings'], (store) => result<string | undefined>(store('settings').get(highlightCursor))) ?? '0'
       let reset = false
+      let resetRows: Map<string, Highlight> | undefined
       for (;;) {
         let page: HighlightsPull
         try {
@@ -651,9 +807,20 @@ export class Replica {
         if (!/^\d{1,19}$/.test(page.next_cursor) || (page.has_more && BigInt(page.next_cursor) <= BigInt(cursor))) {
           throw new Error('Highlight cursor did not advance')
         }
-        await this.write(['highlights', 'settings'], async (store) => {
-          if (reset && cursor === '0') await result(store('highlights').clear())
-          for (const row of page.items) await result(store('highlights').put(row, row.id))
+        await this.write(['highlights', 'settings', 'queue'], async (store) => {
+          if (reset && cursor === '0') {
+            const previous: Highlight[] = await result(store('highlights').getAll())
+            resetRows = new Map(previous.map(row => [row.id, row]))
+            await result(store('highlights').clear())
+          }
+          for (const row of page.items) {
+            const previous: Highlight | undefined = await result(store('highlights').get(row.id)) ?? resetRows?.get(row.id)
+            resetRows?.delete(row.id)
+            await rememberComment(store, previous, row)
+            const queued: Queued | undefined = await result(store('queue').get(`highlight:${row.id}`))
+            if (queued?.kind === 'highlight') await rememberComment(store, queued.value, row)
+            await result(store('highlights').put(row, row.id))
+          }
           await result(store('settings').put(page.next_cursor, highlightCursor))
         })
         if (!page.has_more) break

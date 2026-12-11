@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hosted_books_title">Libros en tu servidor</string>
+    <string name="hosted_download_explanation">Guarda una copia verificada en este dispositivo para leer sin conexión. Eliminar la copia del dispositivo conserva el libro en el servidor.</string>
+    <string name="hosted_not_available">Este servidor no ofrece libros alojados.</string>
+    <string name="hosted_load_failed">No se pudieron cargar los libros del servidor. Comprueba la conexión e inténtalo de nuevo.</string>
+    <string name="hosted_download_failed">No se pudo guardar este libro. Comprueba la conexión y el espacio disponible e inténtalo de nuevo.</string>
+    <string name="hosted_refresh">Actualizar</string>
+    <string name="hosted_quota">Almacenamiento del servidor: %1$d de %2$d MiB usados</string>
+    <string name="hosted_unnamed_book">EPUB alojado</string>
+    <string name="hosted_keep">Guardar en el dispositivo</string>
+    <string name="hosted_downloading">Descargando…</string>
+    <string name="hosted_more">Más libros</string>
+    <string name="hosted_empty">Aún no hay EPUB alojados listos.</string>
+</resources>

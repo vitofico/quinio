@@ -10,7 +10,6 @@ import io.theficos.ereader.data.ai.PreflightOutcome
 import io.theficos.ereader.data.ai.ReaderProfileResponseDto
 import io.theficos.ereader.data.library.LibraryClient
 import io.theficos.ereader.data.library.LibraryStatsResponse
-import io.theficos.ereader.data.local.db.ProgressDao
 import io.theficos.ereader.ui.UiText
 import io.theficos.ereader.ui.uiText
 import io.theficos.quire.R
@@ -146,7 +145,7 @@ private fun LibraryStatsResponse.toPreview(): ReaderStatsPreview = ReaderStatsPr
 class LibraryInsightsViewModel(
     private val ai: AiRepository,
     private val libraryClient: LibraryClient,
-    private val progressDao: ProgressDao,
+    private val latestProgress: suspend () -> Long?,
     private val aiConfigFlow: StateFlow<AiConfig?>,
     private val aiEnabledFlow: StateFlow<Boolean>,
     private val clock: () -> Instant = Instant::now,
@@ -314,7 +313,7 @@ class LibraryInsightsViewModel(
         stats: LibraryStatsResponse?,
     ): String? {
         if (stats == null) return null
-        val latestProgressMs = progressDao.maxUpdatedAt()
+        val latestProgressMs = latestProgress()
         // Canonical representation MUST match the server (see
         // `_compute_input_fingerprint` in service.py): epoch millis when
         // present, literal "none" when absent. Java `Instant.toString()`

@@ -318,6 +318,7 @@ async def test_oidc_callback_issuer_subject_mapping_and_replay(
 
 # Kept independent of the export/purge list so a dropped table still has a witness.
 PRIVATE_ROWS = {
+    "assistant_access_preferences": "user_id",
     "highlights": "user_id",
     "highlight_sync_state": "user_id",
     "documents": "user_id",
@@ -326,6 +327,8 @@ PRIVATE_ROWS = {
     "cover_selections": "user_id",
     "reading_activity": "user_id",
     "reading_activity_resets": "user_id",
+    "reading_activity_removals": "user_id",
+    "pause_bookmarks": "user_id",
     "user_ai_preferences": "user_id",
     "ai_usage_daily": "user_id",
     "ai_usage_monthly": "user_id",
@@ -478,6 +481,22 @@ async def test_export_close_purge_isolation_and_shared_cache(
                 },
             )
             assert uploaded.status_code == 204, uploaded.text
+        reading = (
+            await client.get("/auth/v1/account/export?reading_only=true", headers=auth)
+        ).json()
+        assert set(reading) == {
+            "version",
+            "kind",
+            "exported_at",
+            "highlights",
+            "library_items",
+            "reading_activity",
+            "pause_bookmarks",
+            "progress",
+        }
+        assert "comment" in reading["highlights"][0]
+        assert "opds_href" not in reading["library_items"][0]
+        assert "user_id" not in reading["reading_activity"][0]
         exported_response = await client.get("/auth/v1/account/export", headers=auth)
         assert exported_response.headers["Cache-Control"] == "no-store"
         exported = exported_response.json()
@@ -496,6 +515,10 @@ async def test_export_close_purge_isolation_and_shared_cache(
         assert exported["epub_files"] == "not_stored"
         for owner in (account, f"native:{bob}"):
             for statement in (
+                "INSERT INTO assistant_access_preferences (user_id,library,excerpts,comments) "
+                "VALUES (:id,true,false,false)",
+                "INSERT INTO reading_activity_removals (user_id,id) VALUES (:id,'old')",
+                "INSERT INTO pause_bookmarks (user_id,content_hash,revision) VALUES (:id,'book',1)",
                 "INSERT INTO user_ai_preferences (user_id) VALUES (:id) ON CONFLICT DO NOTHING",
                 "INSERT INTO ai_usage_daily (user_id, day) VALUES (:id, CURRENT_DATE) "
                 "ON CONFLICT DO NOTHING",

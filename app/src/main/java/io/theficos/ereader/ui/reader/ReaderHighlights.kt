@@ -105,7 +105,7 @@ internal class ReaderHighlights(
     }
 
     fun select(locator: Locator) {
-        if (!_mode.value || _busy.value || document == null) return
+        if (_busy.value || document == null) return
         val text = locator.text.highlight?.takeIf { it.isNotBlank() } ?: return
         _error.value = null
         editorOwner = repository.ownerScope

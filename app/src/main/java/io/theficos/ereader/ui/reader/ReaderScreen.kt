@@ -1,5 +1,9 @@
 package io.theficos.ereader.ui.reader
 
+import androidx.compose.foundation.layout.Row
+
+import androidx.compose.foundation.layout.Column
+
 import android.app.Activity
 import android.content.Context
 import android.os.Build
@@ -91,7 +95,9 @@ fun ReaderScreen(
     onHighlightsOpened: () -> Unit,
     detailsSheet: @Composable (onDismiss: () -> Unit) -> Unit,
     discussion: HighlightsDiscussionViewModel,
+    initialHighlightId: String? = null,
 ) {
+    LaunchedEffect(initialHighlightId) { initialHighlightId?.let(viewModel::queueNotebookHighlight) }
     val preferences by viewModel.preferences.collectAsState()
     val state by viewModel.state.collectAsState()
     // The wait belongs to the app. Once the publication opens, its page colours own the chrome,
@@ -117,6 +123,7 @@ private fun ReaderScreenContent(
 ) {
     val state by viewModel.state.collectAsState()
     val preferences by viewModel.preferences.collectAsState()
+    val editionTypography by viewModel.editionTypographyEnabled.collectAsState()
     val discussLimits by discussion.limits.collectAsState()
     val discussionState by discussion.state.collectAsState()
     val chromeVisible by viewModel.chromeVisible.collectAsState()
@@ -142,9 +149,21 @@ private fun ReaderScreenContent(
     var dragPercent by remember { mutableStateOf<Double?>(null) }
     var dragPreview by remember { mutableStateOf<Locator?>(null) }
     val isDragging = dragPercent != null
+    var showReadAloud by rememberSaveable { mutableStateOf(false) }
+    var showBookmarks by rememberSaveable { mutableStateOf(false) }
+    val places by viewModel.savedPlaces.collectAsState()
+    val placesBusy by viewModel.placesBusy.collectAsState()
+    val placesError by viewModel.placesError.collectAsState()
+    var showNavigation by rememberSaveable { mutableStateOf(false) }
+    val bookSearch by viewModel.bookSearch.state.collectAsState()
+    val exploring by viewModel.exploring.collectAsState()
+    val navigationBusy by viewModel.navigationBusy.collectAsState()
+    val navigationError by viewModel.navigationError.collectAsState()
     var showFontSheet by remember { mutableStateOf(false) }
     var showDetails by remember { mutableStateOf(false) }
     var showReadingPause by rememberSaveable { mutableStateOf(false) }
+    val stoppingMinutes by viewModel.stoppingMinutes.collectAsState()
+    val pauseSharing by viewModel.pauseSharingState.collectAsState()
     val memory by viewModel.memory.collectAsState()
     val memoryError by viewModel.memoryError.collectAsState()
     val memoryReady by viewModel.memoryReady.collectAsState()
@@ -219,7 +238,7 @@ private fun ReaderScreenContent(
     LaunchedEffect(Unit) { viewModel.load() }
 
     val bookOpen = state is ReaderUiState.Open
-    LaunchedEffect(chromeVisible, chromeAutoHides, bookOpen, isDragging, showFontSheet, showDetails, showReadingPause, highlightMode, selectionActive, highlightEditor, highlightsVisible) {
+    LaunchedEffect(chromeVisible, chromeAutoHides, bookOpen, isDragging, showFontSheet, showDetails, showReadingPause, showNavigation, showBookmarks, showReadAloud, highlightMode, selectionActive, highlightEditor, highlightsVisible) {
         // Only the reveal on opening the book hides itself (see chromeAutoHides), and its clock
         // starts once the book has opened: a book that takes seconds to parse otherwise lost its
         // bars before its first page appeared. Nor while a sheet is open (bars would
@@ -227,7 +246,7 @@ private fun ReaderScreenContent(
         // hides the OS navigation bar, which a TalkBack user cannot re-summon on a 2.5s timer).
         val touchExploring = (context.getSystemService(Context.ACCESSIBILITY_SERVICE)
             as? AccessibilityManager)?.isTouchExplorationEnabled == true
-        if (chromeVisible && chromeAutoHides && bookOpen && !isDragging && !showFontSheet && !showDetails && !showReadingPause &&
+        if (chromeVisible && chromeAutoHides && bookOpen && !isDragging && !showFontSheet && !showDetails && !showReadingPause && !showNavigation && !showBookmarks && !showReadAloud &&
             !touchExploring && !highlightMode && !selectionActive && highlightEditor == null && !highlightsVisible
         ) {
             delay(2_500)
@@ -324,7 +343,9 @@ private fun ReaderScreenContent(
                     }
 
                     ReaderTopBar(
-                        visible = chromeVisible || highlightMode,
+                        onNavigate = { showNavigation = true },
+                        onBookmarks = { showBookmarks = true },
+                        onReadAloud = { showReadAloud = true },                        visible = chromeVisible || highlightMode,
                         title = s.document.title,
                         onBack = handleBack,
                         onDetails = { showDetails = true },
@@ -380,15 +401,51 @@ private fun ReaderScreenContent(
                         edgeToEdge = immersive,
                     )
 
+                    if (exploring) {
+                        androidx.compose.material3.Surface(modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 110.dp), tonalElevation = 6.dp) {
+                            Column(Modifier.padding(12.dp)) {
+                                Text(stringResource(if (navigationError) R.string.reader_navigation_failed else R.string.reader_preview_notice))
+                                Row {
+                                    TextButton(onClick = viewModel::returnFromExploration, enabled = !navigationBusy) { Text(stringResource(R.string.reader_return_position)) }
+                                    TextButton(onClick = viewModel::keepExploration, enabled = !navigationBusy && !navigationError) { Text(stringResource(R.string.reader_read_here)) }
+                                }
+                            }
+                        }
+                    }
+                    if (showReadAloud) {
+                        ReadAloudSheet(liveLocator?.href?.toString().orEmpty(), viewModel::chapterSpeech,
+                            onDismiss = { showReadAloud = false }, moveSection = viewModel::moveSpeechSection,
+                            openSentence = viewModel::exploreSpokenSentence)
+                    }
+                    if (showBookmarks) {
+                        ReaderBookmarksSheet(places, placesBusy, placesError, memoryScope,
+                            onSave = viewModel::savePlace, onRemove = viewModel::removePlace,
+                            onJump = { viewModel.explorePlace(it); showBookmarks = false }, onDismiss = { showBookmarks = false })
+                    }
+                    if (showNavigation) {
+                        ReaderNavigationSheet(viewModel.chapters(), liveLocator, bookSearch,
+                            onSearch = viewModel::searchBook, onCancelSearch = viewModel.bookSearch::cancel,
+                            onJump = { viewModel.explore(it); showNavigation = false },
+                            onDismiss = { viewModel.bookSearch.cancel(); showNavigation = false })
+                    }
                     if (showReadingPause) {
+                        LaunchedEffect(Unit) { viewModel.retryPauseSharing() }
+                        val stop = stoppingPoint(s.publication, liveLocator, positions)
+                        LaunchedEffect(stop, memoryScope) { viewModel.estimateStoppingTime(stop) }
                         ReadingPauseSheet(
+                            sharing = pauseSharing,
+                            onShare = viewModel::sharePauseNote,
+                            onRetrySharing = viewModel::retryPauseSharing,
+                            onReplaceShared = viewModel::replaceSharedPause,
+                            onUseShared = viewModel::useSharedPause,
+                            stoppingMinutes = stoppingMinutes,
                             memory = memory,
-                            busy = memoryBusy,
+                            busy = memoryBusy || pauseSharing.busy,
                             accountScope = memoryScope,
                             canReturn = viewModel.memoryLocator() != null,
                             canSave = liveLocator != null && memoryReady,
                             error = memoryError,
-                            stoppingPoint = stoppingPoint(s.publication, liveLocator, positions),
+                            stoppingPoint = stop,
                             onSave = viewModel::saveMemory,
                             onReturn = { viewModel.returnToMemory(); showReadingPause = false },
                             onRemove = viewModel::removeMemory,
@@ -398,6 +455,8 @@ private fun ReaderScreenContent(
                     if (showFontSheet) {
                         FontSettingsSheet(
                             prefs = preferences,
+                            editionOnly = editionTypography,
+                            onEditionOnly = viewModel::setEditionTypography,
                             onChange = { next -> viewModel.updatePreferences(next) },
                             onDismiss = { showFontSheet = false },
                         )
@@ -539,7 +598,6 @@ private fun ReaderContent(
     var fragment by remember { mutableStateOf<EpubNavigatorFragment?>(null) }
     var highlightSession by remember { mutableStateOf<ReaderHighlightSession?>(null) }
     var selection by remember { mutableStateOf<ReaderSelectionController?>(null) }
-    val latestMode by rememberUpdatedState(highlightMode)
     val latestHighlights by rememberUpdatedState(highlights)
     val latestSelected by rememberUpdatedState(onHighlightSelected)
     val latestActivated by rememberUpdatedState(onHighlightActivated)
@@ -587,7 +645,6 @@ private fun ReaderContent(
             scope = activity.lifecycleScope,
             navigator = { fragment },
             captureHighlight = { session?.captureSelection() },
-            highlightMode = { latestMode },
             onHighlight = { latestSelected(it) },
             onMessage = { latestMessage(it) },
             onSelectionChanged = { latestSelectionChanged(it) },
@@ -692,7 +749,7 @@ private fun ReaderContent(
     }
     LaunchedEffect(highlights, highlightSession) { highlightSession?.submit(highlights) }
     LaunchedEffect(highlightMode, selection) {
-        if (highlightMode) selection?.refreshMode() else selection?.dismissSelection()
+        if (!highlightMode) selection?.dismissSelection()
     }
 }
 

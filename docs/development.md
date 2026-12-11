@@ -134,8 +134,8 @@ python3 scripts/android-release.py
 
 ```sh
 cd server
-uv venv && source .venv/bin/activate
-uv pip install -e ".[dev]"
+uv sync --locked --extra dev --python 3.12
+source .venv/bin/activate
 ```
 
 ### Run
@@ -186,20 +186,28 @@ uv run pytest -k progress        # filter
 Integration tests spin up Postgres via testcontainers — Docker must be
 running.
 
+CI and the server image use uv 0.13.13 with the committed server lockfile.
+For a dependency update run `uv lock`, review the diff and run all applicable
+test modes. Run `uv run --no-sync ty check --baseline ty-baseline.json quinio_server quire_server tests`
+to catch new type errors. Run without the baseline to inspect remaining issues.
+Remove resolved entries when reviewing a change. Avoid accepting new errors
+by regenerating the baseline without comparing it to the old one.
+
 ### Migrations
 
+Run these commands from `server/` with the target database configured.
+
 ```sh
-uv run alembic revision --autogenerate -m "add foo"
-uv run alembic upgrade head
+uv run --no-sync alembic heads --verbose  # revisions shipped in this checkout
+uv run --no-sync alembic current          # revisions applied to the selected database
 ```
 
-In containers, the entrypoint calls `python /app/scripts/migrate.py`, a wrapper
-that upgrades the unlabeled `0001..0004` backbone, then runs
-`alembic upgrade <branch>@head` for each enabled+materialized branch
-(`progress`, `ai`). Today's heads: `ai@head=ai_004_themes` (PR3, 2026-05-17),
-`progress@head=progress_001_library_items`. See `server/migrations/README.md`
-for the branch-label convention and the `--splice` rule for adding the first
-migration on a new branch.
+The container runs `python -m scripts.migrate` before serving. It applies the
+shared backbone and foundational branches including auth, catalogs, convert
+and books, then the progress and AI branches enabled by the deployment.
+Use the same module locally when upgrading a prepared development database.
+See [migration conventions](../server/migrations/README.md) for branch labels.
+The server checks the required revisions for its active modes at `/readyz`.
 
 ### Lint / format
 

@@ -21,13 +21,16 @@ import logging
 import os
 import shutil
 import time
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from itertools import islice
 from pathlib import Path
 from uuid import UUID, uuid4
 
 from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from quinio_server.core.storage import publish
 from quinio_server.db.models import HostedBook
 
 logger = logging.getLogger(__name__)
@@ -71,6 +74,8 @@ class Folder:
         self.root = Path(root)
         self.incoming = self.root / "incoming"
         self.store = self.root / "store"
+        self.last_sweep_at = None
+        self.sweep_error = None
 
     def prepare(self) -> None:
         for path in (self.root, self.incoming, self.store):
@@ -98,8 +103,7 @@ class Folder:
 
     def keep(self, part: Path, owner: str, book_id: UUID) -> None:
         """Move a verified upload into the account's store."""
-        self.account(owner).mkdir(mode=0o700, exist_ok=True)
-        os.replace(part, self.path(owner, book_id))
+        publish(part, self.path(owner, book_id))
 
     def forget(self, owner: str, book_id: UUID) -> None:
         self.path(owner, book_id).unlink(missing_ok=True)
@@ -112,16 +116,33 @@ class Folder:
         """Every stored file, as ``(account folder, file name)``."""
         return {(a.name, e.name) for a in _entries(self.store) for e in _entries(a)}
 
+    def batches(self, size: int = 256) -> Iterator[list[tuple[str, str]]]:
+        """List before looking up rows, preserving the upload publication ordering."""
+
+        def entries() -> Iterator[tuple[str, str]]:
+            with os.scandir(self.store) as accounts:
+                for account in accounts:
+                    if not account.is_dir(follow_symlinks=False):
+                        continue
+                    with os.scandir(account.path) as files:
+                        for entry in files:
+                            yield (account.name, entry.name)
+
+        iterator = entries()
+        while batch := list(islice(iterator, size)):
+            yield batch
+
     def entry(self, owner: str, book_id: UUID) -> tuple[str, str]:
         """``path(owner, book_id)`` in the form ``stored`` lists it."""
         path = self.path(owner, book_id)
         return path.parent.name, path.name
 
-    def clear_orphans(self, orphans: set[tuple[str, str]]) -> None:
+    def clear_orphans(self, orphans: set[tuple[str, str]], *, clear_incoming: bool = True) -> None:
         """Remove the given stored files and part files no live upload writes."""
-        for entry in _entries(self.incoming):
-            if _age_s(entry) > UPLOAD_STALE_S:
-                entry.unlink(missing_ok=True)
+        if clear_incoming:
+            for entry in _entries(self.incoming):
+                if _age_s(entry) > UPLOAD_STALE_S:
+                    entry.unlink(missing_ok=True)
         for account, name in orphans:
             (self.store / account / name).unlink(missing_ok=True)
 
@@ -141,11 +162,28 @@ async def sweep(factory: async_sessionmaker[AsyncSession], folder: Folder) -> No
         logger.info("event=books.expired book=%s", book_id)
     # A file gets its name only after its row exists, so a file listed before
     # the rows are read and missing from them has no owner.
-    listed = await asyncio.to_thread(folder.stored)
-    async with factory() as session:
-        rows = (await session.execute(select(HostedBook.user_id, HostedBook.id))).all()
-    kept = {folder.entry(owner, book_id) for owner, book_id in rows}
-    await asyncio.to_thread(folder.clear_orphans, listed - kept)
+    async for orphans in orphan_batches(factory, folder):
+        await asyncio.to_thread(folder.clear_orphans, orphans, clear_incoming=False)
+    await asyncio.to_thread(folder.clear_orphans, set())
+
+
+async def orphan_batches(factory, folder: Folder):
+    batches = folder.batches()
+    while (batch := await asyncio.to_thread(lambda: next(batches, None))) is not None:
+        identifiers = []
+        for _, name in batch:
+            try:
+                identifiers.append(UUID(name))
+            except ValueError:
+                continue
+        async with factory() as session:
+            rows = (
+                await session.execute(
+                    select(HostedBook.user_id, HostedBook.id).where(HostedBook.id.in_(identifiers))
+                )
+            ).all()
+        kept = {folder.entry(owner, book_id) for owner, book_id in rows}
+        yield set(batch) - kept
 
 
 async def run_sweeps(factory, folder: Folder) -> None:
@@ -153,8 +191,11 @@ async def run_sweeps(factory, folder: Folder) -> None:
     while True:
         try:
             await sweep(factory, folder)
+            folder.last_sweep_at = now()
+            folder.sweep_error = None
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - the loop must outlive one bad pass
+            folder.sweep_error = type(exc).__name__
             logger.warning("event=books.sweep_failed error=%s", type(exc).__name__)
         await asyncio.sleep(SWEEP_S)

@@ -50,6 +50,7 @@ class SyncOrchestratorTest {
             progressDao = db.progressDao(),
             documentRepo = docs,
             syncState = db.syncStateDao(),
+            sessionProvider = { io.theficos.ereader.data.sync.HighlightSyncSession("", server.url("/").toString(), "Bearer test") },
         )
     }
 
@@ -200,4 +201,74 @@ class SyncOrchestratorTest {
         orchestrator.applyProgressItems(items) // should not throw
         assertThat(db.syncStateDao().lastPulled("progress")).isNull()
     }
+    @Test fun `stale equal timestamp adopts server winner after exact acknowledgement`() = runTest {
+        val id = seedDoc("m", "h")
+        seedProgress(id, "local", 0.1, 50L)
+        server.enqueue(MockResponse().setBody("""{"results":[{"document":{"metadata_id":"m","content_hash":"h"},"status":"stale","server_client_updated_at":"1970-01-01T00:00:00.050Z"}]}"""))
+        server.enqueue(MockResponse().setBody("""{"items":[{"document":{"metadata_id":"m","content_hash":"h"},"locator":"winner","percent":0.8,"client_updated_at":"1970-01-01T00:00:00.050Z"}],"server_time":"1970-01-01T00:00:01Z"}"""))
+        assertThat(orchestrator.runOnce()).isInstanceOf(SyncResult.Success::class.java)
+        assertThat(progress.get(id)?.locator).isEqualTo("winner")
+        assertThat(progress.dirty()).isEmpty()
+    }
+
+    @Test fun `equal clock replacement during push stays dirty after authoritative pull`() = runTest {
+        val id = seedDoc("m", "h")
+        seedProgress(id, "sent", 0.1, 50L)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.method == "POST") {
+                    runBlocking { seedProgress(id, "new-edit", 0.6, 50L) }
+                    return MockResponse().setBody("""{"results":[{"document":{"metadata_id":"m","content_hash":"h"},"status":"stale","server_client_updated_at":"1970-01-01T00:00:00.050Z"}]}""")
+                }
+                return MockResponse().setBody("""{"items":[{"document":{"metadata_id":"m","content_hash":"h"},"locator":"winner","percent":0.8,"client_updated_at":"1970-01-01T00:00:00.050Z"}],"server_time":"1970-01-01T00:00:01Z"}""")
+            }
+        }
+        assertThat(orchestrator.runOnce()).isInstanceOf(SyncResult.Success::class.java)
+        assertThat(progress.dirty().single().locator).isEqualTo("new-edit")
+    }
+
+    @Test fun `account switch cannot upload another readers pending progress`() = runTest {
+        val id = seedDoc("m", "h")
+        db.progressDao().upsert(ProgressEntity(documentId = id, ownerScope = "A", locator = "A-private",
+            percent = 0.1, updatedAt = 50, localUpdatedAt = 50, syncedAt = 0))
+        db.progressDao().upsert(ProgressEntity(documentId = id, ownerScope = "B", locator = "B-position",
+            percent = 0.2, updatedAt = 60, localUpdatedAt = 60, syncedAt = 0))
+        val scoped = SyncOrchestrator(SyncClient({ server.url("/").toString() }, OkHttpClient()),
+            db.progressDao(), docs, db.syncStateDao(), sessionProvider = {
+                HighlightSyncSession("B", server.url("/").toString(), "Bearer B")
+            })
+        server.enqueue(MockResponse().setBody("""{"results":[{"document":{"metadata_id":"m","content_hash":"h"},"status":"accepted","server_client_updated_at":"1970-01-01T00:00:00.060Z"}]}"""))
+        server.enqueue(MockResponse().setBody("""{"items":[],"server_time":"1970-01-01T00:00:01Z"}"""))
+        assertThat(scoped.runOnce()).isInstanceOf(SyncResult.Success::class.java)
+        val push = server.awaitRequest()
+        assertThat(push.getHeader("Authorization")).isEqualTo("Bearer B")
+        assertThat(push.body.readUtf8()).contains("B-position")
+        assertThat(db.progressDao().dirty("A").single().locator).isEqualTo("A-private")
+        assertThat(db.progressDao().dirty("B")).isEmpty()
+        assertThat(db.syncStateDao().lastPulled("progress:A")).isNull()
+        assertThat(db.syncStateDao().lastPulled("progress:B")).isEqualTo(1000L)
+    }
+
+    @Test fun `switch during push keeps original snapshot pending and skips pull`() = runTest {
+        val id = seedDoc("m", "h")
+        db.progressDao().upsert(ProgressEntity(documentId = id, ownerScope = "A", locator = "A-private",
+            percent = 0.1, updatedAt = 50, localUpdatedAt = 50, syncedAt = 0))
+        var owner = "A"
+        val scoped = SyncOrchestrator(SyncClient({ server.url("/").toString() }, OkHttpClient()),
+            db.progressDao(), docs, db.syncStateDao(), sessionProvider = {
+                HighlightSyncSession(owner, server.url("/").toString(), "Bearer $owner")
+            })
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                owner = "B"
+                return MockResponse().setBody("""{"results":[{"document":{"metadata_id":"m","content_hash":"h"},"status":"accepted","server_client_updated_at":"1970-01-01T00:00:00.050Z"}]}""")
+            }
+        }
+        assertThat(scoped.runOnce()).isEqualTo(SyncResult.Unauthorized)
+        assertThat(server.requestCount).isEqualTo(1)
+        assertThat(server.awaitRequest().getHeader("Authorization")).isEqualTo("Bearer A")
+        assertThat(db.progressDao().dirty("A")).hasSize(1)
+        assertThat(db.progressDao().ownedBy("B")).isEmpty()
+    }
+
 }

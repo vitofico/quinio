@@ -14,7 +14,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -27,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import io.theficos.ereader.reader.ReaderFontFamily
 import io.theficos.ereader.reader.ReaderPreferences
 import io.theficos.ereader.reader.ReaderTheme
+import io.theficos.ereader.ui.settings.SettingsSwitchRow
 import io.theficos.ereader.ui.components.RadioOptionRow
 import io.theficos.ereader.ui.displayLabel
 import io.theficos.quire.R
@@ -37,6 +37,8 @@ fun FontSettingsSheet(
     prefs: ReaderPreferences,
     onChange: (ReaderPreferences) -> Unit,
     onDismiss: () -> Unit,
+    editionOnly: Boolean = false,
+    onEditionOnly: (Boolean) -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
@@ -51,13 +53,20 @@ fun FontSettingsSheet(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text(stringResource(R.string.common_font_size, "%.1fx".format(prefs.fontScale)), style = MaterialTheme.typography.bodyMedium)
+            SettingsSwitchRow(
+                title = stringResource(R.string.reader_edition_typography),
+                description = stringResource(R.string.reader_edition_typography_detail),
+                checked = editionOnly,
+                onCheckedChange = onEditionOnly,
+            )
+            val sizeLabel = stringResource(R.string.common_font_size, "%.1fx".format(prefs.fontScale))
+            Text(sizeLabel, style = MaterialTheme.typography.bodyMedium)
             Slider(
                 value = prefs.fontScale.toFloat(),
                 onValueChange = { onChange(prefs.copy(fontScale = it.toDouble().coerceIn(0.5, 2.0))) },
                 valueRange = 0.5f..2.0f,
                 steps = 14,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = sizeLabel },
             )
             val advancedEnabled = !prefs.usePublisherStyles
 
@@ -110,23 +119,12 @@ fun FontSettingsSheet(
                 modifier = Modifier.fillMaxWidth().semantics { contentDescription = spacingLabel },
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(stringResource(R.string.reader_use_the_book_s_paragraph_styling), style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        stringResource(R.string.reader_keeps_the_book_s_own_line_spacing),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(
-                    checked = prefs.usePublisherStyles,
-                    onCheckedChange = { onChange(prefs.copy(usePublisherStyles = it)) },
-                )
-            }
+            SettingsSwitchRow(
+                title = stringResource(R.string.reader_use_the_book_s_paragraph_styling),
+                description = stringResource(R.string.reader_keeps_the_book_s_own_line_spacing),
+                checked = prefs.usePublisherStyles,
+                onCheckedChange = { onChange(prefs.copy(usePublisherStyles = it)) },
+            )
 
             Text(stringResource(R.string.reader_page_theme), style = MaterialTheme.typography.bodyMedium)
             // A column, not a row: four themes with labels as long as stringResource(R.string.reader_dark_sepia) overflow one
@@ -151,44 +149,18 @@ fun FontSettingsSheet(
                 }
             }
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(stringResource(R.string.common_tap_to_turn_pages), style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        stringResource(R.string.reader_tap_left_or_right_edges_to_flip),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(
-                    checked = prefs.tapNavigationEnabled,
-                    onCheckedChange = { onChange(prefs.copy(tapNavigationEnabled = it)) },
-                )
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(stringResource(R.string.common_full_screen_reading), style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        stringResource(R.string.reader_hide_the_status_and_navigation_bars_while),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(
-                    checked = prefs.immersiveReading,
-                    onCheckedChange = { onChange(prefs.copy(immersiveReading = it)) },
-                )
-            }
+            SettingsSwitchRow(
+                title = stringResource(R.string.common_tap_to_turn_pages),
+                description = stringResource(R.string.reader_tap_left_or_right_edges_to_flip),
+                checked = prefs.tapNavigationEnabled,
+                onCheckedChange = { onChange(prefs.copy(tapNavigationEnabled = it)) },
+            )
+            SettingsSwitchRow(
+                title = stringResource(R.string.common_full_screen_reading),
+                description = stringResource(R.string.reader_hide_the_status_and_navigation_bars_while),
+                checked = prefs.immersiveReading,
+                onCheckedChange = { onChange(prefs.copy(immersiveReading = it)) },
+            )
         }
     }
 }

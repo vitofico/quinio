@@ -93,7 +93,11 @@ class SettingsViewModelTest {
         }
     }
 
-    private fun buildVm(restoreInProgress: (suspend ((Int, Int) -> Unit) -> RestoreSummary)?): SettingsViewModel =
+    private fun buildVm(
+        restoreInProgress: (suspend ((Int, Int) -> Unit) -> RestoreSummary)?,
+        preview: suspend () -> GuestImportPreview? = { null },
+        importData: suspend (GuestImportPreview, GuestImportChoices) -> Unit = { _, _ -> },
+    ): SettingsViewModel =
         SettingsViewModel(
             store = store,
             readerStore = ReaderPreferencesStore(context),
@@ -106,6 +110,8 @@ class SettingsViewModelTest {
             insightDao = db.insightDao(),
             restoreInProgress = restoreInProgress,
             libraryPreferencesStore = LibraryPreferencesStore(context),
+            loadGuestPreview = preview,
+            importGuestData = importData,
         ).also { viewModels += it }
 
     /** A view model with no restore hook, for tests that don't exercise restore. */
@@ -296,4 +302,37 @@ class SettingsViewModelTest {
 
     private fun catalogEntry(url: String) =
         SavedCatalog(SavedCatalog.newId(), SavedCatalog.defaultName(url), AccountCredentials.OpdsOnly(url))
+    @Test fun `guest preview transfers only explicitly selected categories`() = runTest {
+        val preview = GuestImportPreview("owner", "reader · server", listOf(1), listOf("quote"), listOf(2))
+        var received: GuestImportChoices? = null
+        val vm = buildVm(null, { preview }) { actual, choices ->
+            assertThat(actual).isEqualTo(preview)
+            received = choices
+        }
+        vm.previewGuestImport()
+        advanceUntilIdle()
+        assertThat(vm.guestImport.value.preview).isEqualTo(preview)
+        assertThat(received).isNull()
+        val selection = GuestImportChoices(progress = true, highlights = false, history = false)
+        vm.importGuest(selection)
+        advanceUntilIdle()
+        assertThat(received).isEqualTo(selection)
+        assertThat(vm.guestImport.value.preview).isNull()
+    }
+
+    @Test fun `switching accounts discards an open guest preview before confirmation`() = runTest {
+        store.saveBasicAccount("https://one.example", "one", "pw")
+        var imported = false
+        val vm = buildVm(null, { GuestImportPreview("one", "one", listOf(1), emptyList(), emptyList()) }) { _, _ -> imported = true }
+        advanceUntilIdle()
+        vm.previewGuestImport()
+        advanceUntilIdle()
+        store.saveBasicAccount("https://two.example", "two", "pw")
+        advanceUntilIdle()
+        vm.importGuest(GuestImportChoices(true, false, false))
+        advanceUntilIdle()
+        assertThat(vm.guestImport.value.preview).isNull()
+        assertThat(imported).isFalse()
+    }
+
 }

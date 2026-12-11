@@ -36,6 +36,11 @@ class HighlightRepository(
         }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeNotebook(): Flow<List<Highlight>> = scopeFlow.flatMapLatest { scope ->
+        dao.observeNotebook(scope).map { rows -> rows.map { it.toDomain() } }
+    }
+
     suspend fun create(
         document: Document,
         locator: String,

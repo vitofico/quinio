@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { CatalogDiagnostics } from './CatalogDiagnostics'
 import { InsightPanel } from '../discovery/Insights'
 import { catalogInsightIdentity } from '../discovery/api'
 import './catalog.css'
@@ -8,6 +9,15 @@ import { makeCatalogClient, type OpdsFacet, type OpdsFeed, type OpdsPublication,
 type Client = ReturnType<typeof makeCatalogClient>
 type Request = (url: string, init?: RequestInit) => Promise<Response>
 
+type CatalogSnapshot = {
+  request?: Request; authorization?: string; url: string;
+  feed?: OpdsFeed; latest?: OpdsFeed; trail: OpdsFeed[]; searchLink?: OpdsSearch;
+  query: string; sort: string; selected?: OpdsPublication; acquired?: {href: string; key?: string};
+  scroll: number;
+}
+/** Owned by the workspace so opening a reader preserves this catalog's context. */
+export type CatalogSession = {current?: CatalogSnapshot}
+
 export interface CatalogProps {
   url: string
   authorization?: string
@@ -15,6 +25,8 @@ export interface CatalogProps {
   /** Resolves to the library key of the imported book, when there is one. */
   onAcquire: (blob: Blob, publication: OpdsPublication, cover?: Blob) => Promise<string | void>
   onImport?: () => void
+  onRead?: (key: string) => void
+  session?: CatalogSession
   t?: (key: string) => string
   locale?: string
   apiRequest?: Request
@@ -58,25 +70,27 @@ function Cover({ client, publication }: { client: Client; publication: OpdsPubli
 
 export function Catalog({
   url, authorization, request, onAcquire, onImport, t = key => key, locale = 'en', apiRequest, aiAvailable,
-  catalogAuthenticated, signInCatalog: signIn, signOutCatalog, signInOnError, children, focusHeading,
+  catalogAuthenticated, signInCatalog: signIn, signOutCatalog, signInOnError, children, focusHeading, onRead, session,
 }: CatalogProps) {
+  const restored = useRef(session?.current?.url === url && session.current.request === request &&
+    session.current.authorization === authorization ? session.current : undefined).current
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
     if (focusHeading) heading.current?.focus()
   }, [focusHeading])
-  const [feed, setFeed] = useState<OpdsFeed>()
+  const [feed, setFeed] = useState<OpdsFeed | undefined>(restored?.feed)
   // The catalog's home did not open, so the sign-in held back by `signInOnError` is offered.
   const [homeFailed, setHomeFailed] = useState(false)
   const signInCatalog = signInOnError && !homeFailed ? undefined : signIn
-  const [latest, setLatest] = useState<OpdsFeed>()
+  const [latest, setLatest] = useState<OpdsFeed | undefined>(restored?.latest)
   const [client, setClient] = useState<Client>()
-  const [trail, setTrail] = useState<OpdsFeed[]>([])
-  const [searchLink, setSearchLink] = useState<OpdsSearch>()
-  const [query, setQuery] = useState('')
-  const [sort, setSort] = useState('catalog')
+  const [trail, setTrail] = useState<OpdsFeed[]>(restored?.trail ?? [])
+  const [searchLink, setSearchLink] = useState<OpdsSearch | undefined>(restored?.searchLink)
+  const [query, setQuery] = useState(restored?.query ?? '')
+  const [sort, setSort] = useState(restored?.sort ?? 'catalog')
   const languageFilter = feed && catalogLanguageFilter(url, feed.url)
-  const [selected, setSelected] = useState<OpdsPublication>()
-  const [acquired, setAcquired] = useState<{ href: string; key?: string }>()
+  const [selected, setSelected] = useState<OpdsPublication | undefined>(restored?.selected)
+  const [acquired, setAcquired] = useState<{ href: string; key?: string } | undefined>(restored?.acquired)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [downloading, setDownloading] = useState(false)
@@ -117,6 +131,23 @@ export function Catalog({
   }
 
   useEffect(() => {
+    if (!session) return
+    session.current = {url, request, authorization, feed, latest, trail, searchLink, query, sort,
+      selected, acquired, scroll: session.current?.scroll ?? 0}
+  })
+  useLayoutEffect(() => {
+    if (!restored?.scroll) return
+    const frame = requestAnimationFrame(() => window.scrollTo(0, restored.scroll))
+    return () => cancelAnimationFrame(frame)
+  }, [restored])
+  useEffect(() => () => {
+    if (session?.current) session.current.scroll = window.scrollY
+  }, [session])
+  useEffect(() => {
+    if (restored) {
+      setClient(makeCatalogClient({url, authorization, request}))
+      return () => { navigation.current?.abort(); acquisition.current?.abort() }
+    }
     setFeed(undefined)
     setLatest(undefined)
     setClient(undefined)
@@ -266,6 +297,8 @@ export function Catalog({
       {[...facetGroups].map(([group, options]) => <FacetSelect key={group ?? ''} label={group ?? t('Filters')}
         placeholder={t('Choose a filter')} options={options} disabled={filtersDisabled} onSelect={navigate} />)}
     </div>}
+    {client && <CatalogDiagnostics client={client} t={t} />}
+    {!!feed?.unsupportedAcquisitions && <p>{t('Some entries offer no supported plain EPUB download.')}</p>}
     {client && selected && <article className="catalog-details" aria-label={selected.title}>
       <Cover client={client} publication={selected} />
       <div className="catalog-summary">
@@ -277,7 +310,12 @@ export function Catalog({
             disabled={downloading || done}>
             {t(downloading ? 'Downloading…' : done ? 'Download complete' : 'Download EPUB')}
           </button>
-          {openKey && <a className="button primary" href={'#/book/' + encodeURIComponent(openKey)}>{t('Open in library')}</a>}
+          {openKey && <>
+            <a className="button primary" href={'#/read/' + encodeURIComponent(openKey)} onClick={event => {
+              if (onRead) { event.preventDefault(); onRead(openKey) }
+            }}>{t('Read now')}</a>
+            <a className="button" href={'#/book/' + encodeURIComponent(openKey)}>{t('Open in library')}</a>
+          </>}
           <button type="button" onClick={() => setSelected(undefined)} disabled={downloading}>{t('Close details')}</button>
         </div>
       </div>

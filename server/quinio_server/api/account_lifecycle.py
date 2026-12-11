@@ -14,6 +14,7 @@ from quinio_server.db.models import CalibreAccountBinding, NativeUser
 router = APIRouter()
 
 PRIVATE = {
+    "assistant_access_preferences": "user_id",
     "highlights": "user_id",
     "highlight_sync_state": "user_id",
     "documents": "user_id",
@@ -22,6 +23,8 @@ PRIVATE = {
     "cover_selections": "user_id",
     "reading_activity": "user_id",
     "reading_activity_resets": "user_id",
+    "reading_activity_removals": "user_id",
+    "pause_bookmarks": "user_id",
     "user_ai_preferences": "user_id",
     "ai_usage_daily": "user_id",
     "ai_usage_monthly": "user_id",
@@ -61,8 +64,44 @@ async def exists(session, table):
     return await session.scalar(text("SELECT to_regclass(:name)"), {"name": table}) is not None
 
 
+# Positive field selection keeps future account and catalog fields out of portable files.
+READING_FIELDS = {
+    "library_items": (
+        "content_hash,metadata_id,title,authors,"
+        "series_name,series_index,isbn,language,subjects,deleted_at"
+    ),
+    "highlights": (
+        "id,content_hash,metadata_id,locator,text,"
+        "comment,colour,book_title,book_author,created_at,updated_at,deleted_at"
+    ),
+    "reading_activity": "id,book_key,title,started_at,utc_offset_seconds,active_seconds,words",
+    "pause_bookmarks": "content_hash,bookmark",
+}
+
+
+async def reading_export(session, user_id: str) -> dict:
+    data = {"version": 1, "kind": "reading", "exported_at": datetime.now(UTC)}
+    for table, columns in READING_FIELDS.items():
+        if await exists(session, table):
+            rows = await session.execute(
+                text(f"SELECT {columns} FROM {table} WHERE user_id=:id"), {"id": user_id}
+            )
+            data[table] = [dict(row) for row in rows.mappings()]
+    if await exists(session, "progress"):
+        rows = await session.execute(
+            text(
+                "SELECT d.content_hash,d.metadata_id,p.locator,p.percent,p.finished_at,"
+                "p.abandoned_at,p.client_updated_at FROM progress p JOIN documents d "
+                "ON d.pk=p.document_pk WHERE d.user_id=:id"
+            ),
+            {"id": user_id},
+        )
+        data["progress"] = [dict(row) for row in rows.mappings()]
+    return data
+
+
 @router.get("/auth/v1/account/export")
-async def export(request: Request, response: Response):
+async def export(request: Request, response: Response, reading_only: bool = False):
     response.headers["Cache-Control"] = "no-store"
     user = await request.app.state.auth_backend.current_user(request)
     data = {
@@ -72,6 +111,8 @@ async def export(request: Request, response: Response):
         "epub_files": "not_stored",
     }
     async with request.app.state.identity_factory() as session:
+        if reading_only:
+            return await reading_export(session, user.storage_user_id)
         native = await session.get(NativeUser, account_number(user.user_id))
         data["identity"] = {"email": native.email, "created_at": native.created_at}
         for table, key in PRIVATE.items():

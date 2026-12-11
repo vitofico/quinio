@@ -511,9 +511,11 @@ Batch semantics:
   for an `identity_hash` the server has never seen is counted as
   `missing_deleted` and produces nothing (the `title` column is
   `NOT NULL` and we refuse to materialize phantom rows).
-- **Reactivation.** A `present` entry whose row exists with
-  `deleted_at IS NOT NULL` reactivates the row (counted as
-  `reactivated`).
+- **Reactivation.** A `present` entry with `allow_reactivate: false` leaves
+  a removed row untouched and increments `skipped`. Use this for automatic
+  mirrors. An explicit re-add sets `allow_reactivate: true`, also the
+  compatibility default when omitted. This clears `deleted_at` and increments
+  `reactivated`. Conflicting values for one identity in a batch are rejected.
 - **Intra-payload duplicates.** Two entries with the same
   `identity_hash` collapse if identical; otherwise `422
   duplicate_identity_hash_conflict`. Two entries claiming the same

@@ -185,15 +185,15 @@ class ReadingStatisticsTest {
         val progress = BookProgressRow("a", percent = 0.5, finishedAt = null, abandonedAt = null)
         val own = listOf(session(now, minutes = 20, words = 4_000)) // 200 wpm
 
-        assertThat(secondsLeft(progress, 100_000, own, overallWpm = 300.0)).isEqualTo(50_000L * 60 / 200)
-        // Too little of its own: the overall pace.
+        assertThat(secondsLeft(progress, 100_000, own)).isEqualTo(50_000L * 60 / 200)
+        // Too little of its own: do not borrow pace from a differently formatted book.
         val short = listOf(session(now, minutes = 6, words = 1_200))
-        assertThat(secondsLeft(progress, 100_000, short, overallWpm = 250.0)).isEqualTo(50_000L * 60 / 250)
+        assertThat(secondsLeft(progress, 100_000, short)).isNull()
         // No pace at all, no word count, or a finished book: unknown.
-        assertThat(secondsLeft(progress, 100_000, emptyList(), overallWpm = null)).isNull()
-        assertThat(secondsLeft(progress, null, own, overallWpm = 300.0)).isNull()
-        assertThat(secondsLeft(progress.copy(finishedAt = 1L), 100_000, own, 300.0)).isNull()
-        assertThat(secondsLeft(progress.copy(abandonedAt = 1L), 100_000, own, 300.0)).isNull()
+        assertThat(secondsLeft(progress, 100_000, emptyList())).isNull()
+        assertThat(secondsLeft(progress, null, own)).isNull()
+        assertThat(secondsLeft(progress.copy(finishedAt = 1L), 100_000, own)).isNull()
+        assertThat(secondsLeft(progress.copy(abandonedAt = 1L), 100_000, own)).isNull()
     }
 
     @Test

@@ -7,9 +7,15 @@ import io.theficos.ereader.data.local.db.DocumentDao
 import io.theficos.ereader.data.local.db.DocumentEntity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import java.io.File
 
-class DocumentRepository(private val dao: DocumentDao) {
+class DocumentRepository(
+    private val dao: DocumentDao,
+    private val progressScopes: Flow<String> = flowOf(""),
+) {
 
     fun observeLibrary(): Flow<List<Document>> =
         dao.observeAll().map { rows -> rows.map { it.toDomain() } }
@@ -22,11 +28,14 @@ class DocumentRepository(private val dao: DocumentDao) {
      * Capped at [SERIES_CONTINUATION_MAX_ITEMS]; "barely started" is governed
      * by [SERIES_CONTINUATION_STARTED_THRESHOLD] on `progress.percent`.
      */
-    fun observeSeriesContinuationCandidates(): Flow<List<Document>> =
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeSeriesContinuationCandidates(): Flow<List<Document>> = progressScopes.flatMapLatest { scope ->
         dao.observeSeriesContinuationCandidates(
             startedThreshold = SERIES_CONTINUATION_STARTED_THRESHOLD,
             maxItems = SERIES_CONTINUATION_MAX_ITEMS,
+            scope = scope,
         ).map { rows -> rows.map { it.toDomain() } }
+    }
 
     suspend fun findByIdentity(identity: DocumentIdentity): Document? {
         identity.metadataId?.let { dao.findByMetadataId(it)?.let { return it.toDomain() } }
@@ -56,6 +65,14 @@ class DocumentRepository(private val dao: DocumentDao) {
      * truth — if a file unlink fails (e.g. already missing), the document is still
      * gone from the library.
      */
+    /** Delete only the acknowledged reset snapshot, never another reader's or a newer position. */
+    suspend fun deleteAfterReset(document: Document, owner: String, resetAt: Long, localOnly: Boolean = false): Boolean {
+        if (dao.deleteAfterReset(document.id, owner, resetAt, localOnly) != 1) return false
+        runCatching { File(document.localPath).delete() }
+        document.coverPath?.let { path -> runCatching { File(path).delete() } }
+        return true
+    }
+
     suspend fun delete(document: Document) {
         dao.deleteById(document.id)
         runCatching { File(document.localPath).delete() }

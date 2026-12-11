@@ -163,3 +163,32 @@ describe('OPDS catalogs', () => {
     await expect(client.acquire(base)).rejects.toThrow('stopped sending before the end')
   })
 })
+
+describe('OPDS 2 JSON interoperability', () => {
+  const publication = {metadata: {identifier: 'urn:isbn:9780141036144', title: 'One Book', author: [{name: 'Example Author'}], language: 'it'},
+    links: [{rel: 'http://opds-spec.org/acquisition/open-access', type: 'application/epub+zip', href: '42.epub'}],
+    images: [{type: 'image/jpeg', href: '42.jpg'}]}
+  it('maps JSON navigation, plain EPUB, search, facets and pagination into the Atom model', () => {
+    const feed = parseOpdsFeed(JSON.stringify({metadata: {title: 'My Books'},
+      navigation: [{title: 'Subjects', href: 'subjects'}], publications: [publication,
+        {metadata: {title: 'DRM only'}, links: [{rel: 'http://opds-spec.org/acquisition/borrow', type: 'application/vnd.adobe.adept+xml', href: 'loan'}]}],
+      links: [{rel: 'next', href: '?page=2'}, {rel: 'search', href: 'search{?query}'}],
+      facets: [{metadata: {title: 'Language'}, links: [{title: 'Italian', href: '?lang=it', properties: {activeFacet: true}}]}],
+    }), base)
+    expect(feed.navigation).toEqual([{title: 'Subjects', href: 'https://catalog.example/books/subjects'}])
+    expect(feed.publications[0]).toMatchObject({title: 'One Book', authors: ['Example Author'], language: 'it',
+      epubHref: 'https://catalog.example/books/42.epub', coverHref: 'https://catalog.example/books/42.jpg'})
+    expect(feed.next).toBe(base + '?page=2')
+    expect(feed.facets[0]).toMatchObject({group: 'Language', active: true})
+    expect(feed.unsupportedAcquisitions).toBe(1)
+  })
+  it('negotiates JSON and expands its search template before resolving', async () => {
+    const request = vi.fn(async (_href: string, _init?: RequestInit) => new Response(JSON.stringify({metadata: {title: 'Books'}, publications: [publication],
+      links: [{rel: 'search', href: 'search{?query}'}]})))
+    const client = makeCatalogClient({url: base, request})
+    const home = await client.feed()
+    await client.search(home.search!, 'A & B')
+    expect(request.mock.calls[1][0]).toBe('https://catalog.example/books/search?query=A%20%26%20B')
+    expect(new Headers(request.mock.calls[0][1]?.headers).get('Accept')).toContain('application/opds+json')
+  })
+})

@@ -114,7 +114,7 @@ class ReaderMemoryTest {
         vm.memoryReady.first { it }
         vm.publishLocator(live)
     }
-    private suspend fun stored() = db.memoryBookmarkDao().observe(1, "account-a").first()
+    private suspend fun stored() = db.memoryBookmarkDao().observe("one", "account-a").first()
 
     @Test fun `retained reader reload does not reopen book or reset current DOM location`() = runTest {
         load()
@@ -128,19 +128,19 @@ class ReaderMemoryTest {
     @Test fun `save captures nearby passage and original anchor while note edits keep that point`() = runTest {
         load()
         vm.saveMemory("Why avoid the letter?")
-        val first = db.memoryBookmarkDao().observe(1, "account-a").first { it != null }!!
+        val first = db.memoryBookmarkDao().observe("one", "account-a").first { it != null }!!
         assertThat(first.passage).contains("letter remained unopened")
         assertThat(first.updatedAt).isEqualTo(1234)
         assertThat(ProgressTracker.parseOrNull(first.locator)?.text?.highlight).isEqualTo(dom.text.highlight)
         vm.memory.first { it != null }
         vm.publishLocator(live.copy(locations = live.locations.copy(position = 4, progression = 0.6)))
         vm.saveMemory("Edited question")
-        val edited = db.memoryBookmarkDao().observe(1, "account-a").first { it?.note == "Edited question" }!!
+        val edited = db.memoryBookmarkDao().observe("one", "account-a").first { it?.note == "Edited question" }!!
         assertThat(edited.locator).isEqualTo(first.locator)
     }
 
     @Test fun `malformed saved location stays recoverable and normal save does not overwrite`() = runTest {
-        val bad = MemoryBookmark(1, "account-a", "broken", "Keep my question", "passage", 10)
+        val bad = MemoryBookmark("one", "account-a", "broken", "Keep my question", "passage", 10)
         db.memoryBookmarkDao().save(bad)
         load(); vm.memory.first { it != null }
         assertThat(vm.memoryLocator()).isNull()
@@ -148,18 +148,18 @@ class ReaderMemoryTest {
         vm.memoryError.first { it }
         assertThat(stored()).isEqualTo(bad)
         vm.saveMemory("recovered", atCurrentPoint = true)
-        assertThat(db.memoryBookmarkDao().observe(1, "account-a").first { it?.note == "recovered" }?.locator).isNotEqualTo("broken")
+        assertThat(db.memoryBookmarkDao().observe("one", "account-a").first { it?.note == "recovered" }?.locator).isNotEqualTo("broken")
     }
 
     @Test fun `account switch clears visible note and forbids writing into old namespace`() = runTest {
-        db.memoryBookmarkDao().save(MemoryBookmark(1, "account-a", ProgressTracker.serialize(live), "Private", "", 1))
+        db.memoryBookmarkDao().save(MemoryBookmark("one", "account-a", ProgressTracker.serialize(live), "Private", "", 1))
         load(); vm.memory.first { it != null }
         owner.value = "account-b"
         assertThat(vm.memory.value).isNull()
         vm.saveMemory("Wrong account")
         vm.removeMemory()
         assertThat(stored()?.note).isEqualTo("Private")
-        assertThat(db.memoryBookmarkDao().observe(1, "account-b").first()).isNull()
+        assertThat(db.memoryBookmarkDao().observe("one", "account-b").first()).isNull()
     }
 
     @Test fun `account change cancels pending viewport restoration retries`() = runTest {

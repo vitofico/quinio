@@ -226,3 +226,37 @@ async def test_affinity_absent_when_progress_disabled(client_factory, session):
             },
         )
     assert r.status_code == 404, r.text
+
+
+async def test_affinity_projection_observes_progress_edits_without_cache(client_factory, session):
+    from sqlalchemy import select
+
+    await _seed_book(
+        session,
+        user_id="alice",
+        content_hash="projection",
+        title="Fixture",
+        isbn=HOBBIT_ISBN13,
+        state="in_progress",
+    )
+    payload = {"identity": {"isbn": HOBBIT_ISBN13}, "bundle": {"title": "Fixture"}}
+    async with client_factory(progress_enabled=True) as client:
+        first = await client.post(
+            "/library/v1/affinity", headers=_basic_header("alice"), json=payload
+        )
+        assert first.json()["owned"]["reading_status"] == "in_progress"
+        progress = await session.scalar(
+            select(Progress)
+            .join(Document)
+            .where(Document.user_id == "alice", Document.content_hash == "projection")
+        )
+        progress.finished_at = datetime.now(UTC)
+        await session.commit()
+        second = await client.post(
+            "/library/v1/affinity", headers=_basic_header("alice"), json=payload
+        )
+        assert second.json()["owned"]["reading_status"] == "finished"
+        other = await client.post(
+            "/library/v1/affinity", headers=_basic_header("bob"), json=payload
+        )
+        assert other.json()["owned"] is None

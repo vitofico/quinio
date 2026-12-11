@@ -52,7 +52,7 @@ export function libraryEntry(write: LibraryWrite, timestamp: string) {
 export interface ProgressPush {
   results: Array<{ document: DocumentIdentity; status: 'accepted' | 'stale'; server_client_updated_at: string }>
 }
-export interface ProgressPull { items: Progress[] }
+export interface ProgressPull { items: Progress[]; next_cursor?: string }
 export interface HighlightsPush { results: Array<{ item: Highlight }> }
 export interface HighlightsPull { items: Highlight[]; next_cursor: string; has_more: boolean; supports_comments?: boolean }
 export interface LibraryPull { items: LibraryRow[] }
@@ -70,7 +70,7 @@ export async function requestJson<T>(
     ...(item !== undefined && {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(idempotencyKey && { 'Idempotency-Key': idempotencyKey }) },
-      body: JSON.stringify({ items: [item] }),
+      body: JSON.stringify({ items: Array.isArray(item) ? item : [item] }),
     }),
   })
   if (!response.ok) {

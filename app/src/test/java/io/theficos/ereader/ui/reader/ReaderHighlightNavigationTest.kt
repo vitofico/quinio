@@ -165,6 +165,7 @@ class ReaderHighlightNavigationTest {
 
     private class Rows : HighlightDao {
         private val rows = MutableStateFlow<List<HighlightEntity>>(emptyList())
+        override fun observeNotebook(ownerScope: String): Flow<List<HighlightEntity>> = rows.map { all -> all.filter { it.deletedAt == null && it.ownerScope == ownerScope } }
         override suspend fun insert(highlight: HighlightEntity) { rows.value += highlight }
         override suspend fun findById(id: String, ownerScope: String) = rows.value.firstOrNull { it.id == id }
         override fun observeActive(metadataId: String?, contentHash: String?, ownerScope: String): Flow<List<HighlightEntity>> = rows.map { all ->

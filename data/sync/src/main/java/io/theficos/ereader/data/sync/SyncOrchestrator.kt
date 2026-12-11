@@ -16,19 +16,24 @@ class SyncOrchestrator(
     private val documentRepo: DocumentRepository,
     private val syncState: SyncStateDao,
     private val highlights: HighlightSyncer? = null,
+    private val sessionProvider: () -> HighlightSyncSession?,
 ) {
 
     private val runMutex = Mutex()
 
     suspend fun runOnce(): SyncResult<Unit> = runMutex.withLock {
-        val progress = runProgress()
+        val session = sessionProvider() ?: return@withLock SyncResult.Unauthorized
+        val progress = runProgress(session)
         if (progress !is SyncResult.Success) return@withLock progress
         highlights?.runOnce() ?: progress
     }
 
-    private suspend fun runProgress(): SyncResult<Unit> {
+    private suspend fun runProgress(session: HighlightSyncSession): SyncResult<Unit> {
+        fun isCurrent() = sessionProvider()?.let { it.scope == session.scope && it.authorization == session.authorization && it.baseUrl == session.baseUrl } == true
+        val key = if (session.scope.isEmpty()) "progress" else "progress:${session.scope}"
         // 1) PUSH dirty rows
-        val dirty = progressDao.dirty()
+        var stalePush = false
+        val dirty = progressDao.dirty(session.scope)
         if (dirty.isNotEmpty()) {
             val items = dirty.map { progress ->
                 val doc = documentRepo.findById(progress.documentId)
@@ -50,25 +55,33 @@ class SyncOrchestrator(
                     abandonedAt = progress.abandonedAt?.let { Instant.ofEpochMilli(it).toString() },
                 )
             }
-            when (val res = client.pushProgress(ProgressPushBody(items))) {
+            if (!isCurrent()) return SyncResult.Unauthorized
+            when (val res = client.pushProgress(session, ProgressPushBody(items))) {
                 is SyncResult.Success -> {
-                    res.value.results.zip(dirty).forEach { (_, p) ->
-                        progressDao.markSyncedIfUnchanged(p)
-                    }
+                    if (!isCurrent()) return SyncResult.Unauthorized
+                    val results = res.value.results
+                    if (results.size != dirty.size || results.zip(items).any { (ack, sent) ->
+                        ack.document.contentHash != sent.document.contentHash || ack.status !in listOf("accepted", "stale")
+                    }) return SyncResult.HttpFailure(0, "Invalid progress acknowledgement")
+                    stalePush = results.any { it.status == "stale" }
+                    results.zip(dirty).forEach { (_, p) -> progressDao.markSyncedIfUnchanged(p) }
                 }
                 else -> return res.asUnit()
             }
         }
 
         // 2) PULL deltas
-        val sinceMs = syncState.lastPulled(SYNC_TABLE) ?: 0L
+        // Legacy servers filter by time; a stale imported row may predate this device's cursor.
+        val sinceMs = if (stalePush) 0L else syncState.lastPulled(key) ?: 0L
         val sinceIso = Instant.ofEpochMilli(sinceMs).toString()
-        val pulled = client.pullProgress(sinceIso)
+        if (!isCurrent()) return SyncResult.Unauthorized
+        val pulled = client.pullProgress(session, sinceIso)
         return when (pulled) {
             is SyncResult.Success -> {
-                applyProgressItems(pulled.value.items)
+                if (!isCurrent()) return SyncResult.Unauthorized
+                applyProgressItems(pulled.value.items, session.scope)
                 val serverEpoch = Instant.parse(pulled.value.serverTime).toEpochMilli()
-                syncState.set(SyncStateEntity(SYNC_TABLE, serverEpoch))
+                syncState.set(SyncStateEntity(key, serverEpoch))
                 SyncResult.Success(Unit)
             }
             else -> pulled.asUnit()
@@ -83,11 +96,16 @@ class SyncOrchestrator(
      * restore flow calls this directly with items it already pulled, so reading
      * positions are restored without depending on the sync cursor.
      */
-    suspend fun applyProgressItems(items: List<ProgressItemDto>) {
-        items.forEach { applyPulled(it) }
+    suspend fun applyProgressItems(items: List<ProgressItemDto>, scope: String? = sessionProvider()?.scope) {
+        val owner = scope ?: return
+        items.forEach { applyPulled(it, owner) }
     }
 
-    private suspend fun applyPulled(item: ProgressItemDto) {
+    suspend fun moveOwnership(previousScopes: List<String>, targetScope: String) = runMutex.withLock {
+        progressDao.transferOwnership(previousScopes, targetScope)
+    }
+
+    private suspend fun applyPulled(item: ProgressItemDto, scope: String) {
         // Phase-0 / F-2: forward the server-reported identity_hash_version
         // into the DocumentIdentity used for local lookup. We don't act on
         // it here (progress doesn't carry a hash on disk; doc rows are
@@ -110,6 +128,7 @@ class SyncOrchestrator(
         progressDao.applyPulledIfNewer(
             ProgressEntity(
                 documentId = doc.id,
+                ownerScope = scope,
                 locator = item.locator,
                 percent = item.percent,
                 updatedAt = incomingUpdatedAt,
@@ -128,5 +147,4 @@ class SyncOrchestrator(
         is SyncResult.NetworkFailure -> this
     }
 
-    private companion object { const val SYNC_TABLE = "progress" }
 }

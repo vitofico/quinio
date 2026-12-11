@@ -19,13 +19,15 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ConversionJobEntity::class,
         ReadingSessionEntity::class,
         BookWordCountEntity::class,
+        LibrarySyncState::class,
     ],
-    version = 18,
+    version = 19,
     exportSchema = true,
 )
 abstract class EReaderDatabase : RoomDatabase() {
     abstract fun documentDao(): DocumentDao
     abstract fun progressDao(): ProgressDao
+    abstract fun librarySyncStateDao(): LibrarySyncStateDao
     abstract fun syncStateDao(): SyncStateDao
     abstract fun insightDao(): InsightDao
     abstract fun memoryBookmarkDao(): MemoryBookmarkDao
@@ -340,6 +342,20 @@ abstract class EReaderDatabase : RoomDatabase() {
             }
         }
 
+        /** Ambiguous legacy progress stays guest-owned and visible, never silently sent to a new login. */
+        internal val MIGRATION_18_19 = object : Migration(18, 19) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE progress ADD COLUMN ownerScope TEXT NOT NULL DEFAULT ''")
+                db.execSQL("DROP INDEX index_progress_documentId")
+                db.execSQL("CREATE UNIQUE INDEX index_progress_documentId_ownerScope ON progress (documentId, ownerScope)")
+                db.execSQL("CREATE TABLE memory_bookmarks_new (contentHash TEXT NOT NULL, accountKey TEXT NOT NULL, locator TEXT NOT NULL, note TEXT NOT NULL, passage TEXT NOT NULL, updatedAt INTEGER NOT NULL, PRIMARY KEY(contentHash, accountKey))")
+                db.execSQL("INSERT INTO memory_bookmarks_new SELECT d.contentHash, m.accountKey, m.locator, m.note, m.passage, m.updatedAt FROM memory_bookmarks m JOIN documents d ON d.id = m.documentId")
+                db.execSQL("DROP TABLE memory_bookmarks")
+                db.execSQL("ALTER TABLE memory_bookmarks_new RENAME TO memory_bookmarks")
+                db.execSQL("CREATE TABLE library_sync_state (ownerScope TEXT NOT NULL, contentHash TEXT NOT NULL, removed INTEGER NOT NULL, readdPending INTEGER NOT NULL, conflictFingerprint TEXT, PRIMARY KEY(ownerScope, contentHash))")
+            }
+        }
+
         fun build(context: Context): EReaderDatabase =
             Room.databaseBuilder(context, EReaderDatabase::class.java, "ereader.db")
                 .addMigrations(
@@ -360,6 +376,7 @@ abstract class EReaderDatabase : RoomDatabase() {
                     MIGRATION_15_16,
                     MIGRATION_16_17,
                     MIGRATION_17_18,
+                    MIGRATION_18_19,
                 )
                 .build()
     }

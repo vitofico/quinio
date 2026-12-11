@@ -149,6 +149,13 @@ internal fun NotificationsSettings(features: NotificationFeatures, catalogNames:
             }
 
             SettingsSwitchRow(
+                title = stringResource(R.string.notify_title_previews),
+                description = stringResource(R.string.notify_title_previews_hint),
+                checked = settings.titlePreviews,
+                onCheckedChange = features::setTitlePreviews,
+            )
+            HorizontalDivider()
+            SettingsSwitchRow(
                 title = stringResource(R.string.notify_new_books_switch),
                 description = stringResource(R.string.notify_new_books_hint),
                 checked = settings.newBooks,

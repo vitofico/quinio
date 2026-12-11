@@ -165,7 +165,7 @@ private fun waitingText(row: Conversion): String? {
     }
     val until = row.waitingUntil ?: return null
     return when (row.problem) {
-        ConversionRepository.TOO_MANY_ACTIVE_JOBS -> stringResource(R.string.convert_wait_busy)
+        ConversionRepository.TOO_MANY_ACTIVE_JOBS, ConversionRepository.CAPACITY_REACHED -> stringResource(R.string.convert_wait_busy)
         ConversionRepository.DAILY_LIMIT_REACHED -> {
             val context = LocalContext.current
             if (DateUtils.isToday(until)) {

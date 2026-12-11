@@ -49,35 +49,36 @@ class OpdsClient(
                 throw failure
             }
             val bytes = it.body!!.bytes()
-            val baseUrl = AbsoluteUrl(absoluteUrl)
-                ?: error("Not an absolute URL: ${redactUrl(absoluteUrl)}")
+            val responseUrl = it.request.url.toString()
+            val baseUrl = AbsoluteUrl(responseUrl)
+                ?: error("Not an absolute URL: ${redactUrl(responseUrl)}")
             val parsed = OPDS1Parser.parse(bytes, baseUrl)
             val feed = parsed.feed ?: error("Parsed OPDS payload had no feed")
             // Readium silently drops links whose href contains template chars like `{searchTerms}`,
             // so we always look for rel="search" ourselves from the raw XML.
             val supplemental = parseXmlOrNull(bytes)
-            val searchLink = parseSearchLink(supplemental, absoluteUrl)
+            val searchLink = parseSearchLink(supplemental, responseUrl)
             val feedLinks = parseFeedLinks(supplemental, it.request.url)
             // Readium also drops opds:image/thumbnail links unless a sibling opds:image link
             // is present, so we pull cover hrefs from the raw XML and join by acquisition href.
-            val coversByEpubHref = parseCoverHrefs(supplemental, absoluteUrl)
+            val coversByEpubHref = parseCoverHrefs(supplemental, responseUrl)
             // The `rel=alternate type=text/html` link points at the OPDS server's web detail page
             // (e.g. calibre-web's `/book/{id}`); Readium doesn't surface it, so we read raw XML too.
-            val webUrlsByEpubHref = parseWebUrls(supplemental, absoluteUrl)
+            val webUrlsByEpubHref = parseWebUrls(supplemental, responseUrl)
             // PR7: dc:identifier per entry, used as the opds_dc_id alias hint
             // for the AI catalog-preview lookup. Readium doesn't surface DC
             // elements either.
-            val dcIdsByEpubHref = parseDcIdentifiers(supplemental, absoluteUrl)
+            val dcIdsByEpubHref = parseDcIdentifiers(supplemental, responseUrl)
             // The entry's blurb (`<summary>` / `<content>`). Readium models it
             // as publication metadata that our OpdsPublication doesn't carry,
             // and it is the only book description a reader-only account has.
-            val descriptionsByEpubHref = parseDescriptions(supplemental, absoluteUrl)
+            val descriptionsByEpubHref = parseDescriptions(supplemental, responseUrl)
             OpdsFeed(
                 title = feed.metadata.title,
                 navigation = feed.navigation.map { link ->
                     OpdsNavigationLink(
                         title = link.title.orEmpty(),
-                        href = absolutize(absoluteUrl, link.href.toString()),
+                        href = absolutize(responseUrl, link.href.toString()),
                     )
                 },
                 publications = dedupeByDownloadHref(
@@ -86,7 +87,7 @@ class OpdsClient(
                             link.rels.any { isAcquisitionRel(it) } &&
                                 isEpubMediaType(link.mediaType.toString())
                         } ?: return@mapNotNull null
-                        val absoluteEpubHref = absolutize(absoluteUrl, epubLink.href.toString())
+                        val absoluteEpubHref = absolutize(responseUrl, epubLink.href.toString())
                         OpdsPublication(
                             title = cleanEntryTitle(pub.metadata.title.orEmpty()),
                             author = pub.metadata.authors.firstOrNull()?.name,
@@ -102,7 +103,7 @@ class OpdsClient(
                     },
                 ),
                 searchLink = searchLink,
-                latestHref = parseLatestHref(supplemental, absoluteUrl),
+                latestHref = parseLatestHref(supplemental, responseUrl),
                 facets = feedLinks.mapNotNull { (link, href) ->
                     if (link.getAttribute("rel") != "http://opds-spec.org/facet") return@mapNotNull null
                     val title = link.getAttribute("title").trim().ifEmpty { return@mapNotNull null }

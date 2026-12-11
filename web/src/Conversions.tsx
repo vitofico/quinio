@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { type Conversion, type ConversionStore, type ConvertCapabilities, Conversions, convertCapabilities } from './convert'
+import { PdfConversionReview } from './PdfConversionReview'
 import type { DiscoveryRequest } from './discovery/api'
 
 type T = (key: string) => string
@@ -26,6 +27,7 @@ const problems: Record<string, string> = {
   upload_in_progress: 'An earlier upload of this PDF is still arriving. Quinio checks again shortly.',
   too_many_active_jobs: 'Other conversions are under way. This one starts when one finishes.',
   daily_limit_reached: 'You reached today’s conversion limit. This one starts at {time}.',
+  converter_capacity_reached: 'The converter is full. Quinio tries again shortly.',
   converter_unavailable: 'The converter is not running right now. Quinio tries again in a minute.',
   result_gone: 'The converted book is no longer on the server.',
   expired: 'This conversion expired before it finished.',
@@ -180,10 +182,11 @@ type ListProps = {
   /** Opens the file picker, for a PDF needed again. */
   pick: () => void
   t: T
+  onReviewOpen?: (book: string, locator: string) => void
 }
 
 /** The conversions in progress or just finished, next to the shelf's add control. */
-export function ConversionList({ items: all, queue, limits, pick, t }: ListProps) {
+export function ConversionList({ items: all, queue, limits, pick, t, onReviewOpen }: ListProps) {
   const section = useRef<HTMLElement>(null)
   /** The row whose button was used: focus stays with it, or the next row, should the button go. */
   const acted = useRef<{ id: string; index: number } | null>(null)
@@ -242,21 +245,9 @@ export function ConversionList({ items: all, queue, limits, pick, t }: ListProps
                 )}
                 {item.problem && inFlight(item) && item.stage !== 'waiting' && <p className="hint">{problemText(item, t)}</p>}
                 {item.detail && <p className="hint conversion-detail">{item.detail}</p>}
-                {item.stage === 'review' && (
-                  <>
-                    {item.reason && <p className="hint conversion-detail">{item.reason}</p>}
-                    {!!item.pages?.length && (
-                      <ul className="pages" aria-label={t('Pages to check')}>
-                        {item.pages.map((page) => (
-                          <li key={page.page}>
-                            {t('Page {page}').replace('{page}', String(page.page))}
-                            {page.label && page.label !== String(page.page) ? ` (${page.label})` : ''}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </>
-                )}
+                {item.stage === 'review' && <PdfConversionReview item={item} t={t}
+                  onCheck={(page, checked) => { void queue.checkPage(item.id, page, checked) }}
+                  onOpen={onReviewOpen} />}
                 <div className="actions">
                   {item.stage === 'confirm' && !item.tooLarge && (
                     <button className="primary" aria-describedby={name} onClick={act(item, queue.start)}>

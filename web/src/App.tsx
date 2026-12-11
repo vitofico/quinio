@@ -12,7 +12,6 @@ import {
 } from 'react'
 import { useAccount, AccountSettings, type AccountState } from './account'
 import {
-  EditionConflict,
   openReplica,
   bookDocument,
   type Highlight,
@@ -21,7 +20,9 @@ import {
   type ShelfBook,
 } from './data'
 import { openEpub, type Epub } from './books/epub'
+import { MultiCatalogSearch, type SearchCatalog } from './books/MultiCatalogSearch'
 import { makeCatalogClient } from './books/opds'
+import type { CatalogSession } from './books/Catalog'
 import {
   distinctSaved,
   listSavedCatalogs,
@@ -50,9 +51,14 @@ import { catalogInsightIdentity, promotePreview } from './discovery/api'
 import { missingProvider, useAiState } from './discovery/aiState'
 import { useReadingActivitySync } from './discovery/useReadingActivitySync'
 import { bookIdentity, fetchCover, fillDetails } from './details'
+import { DataResidency } from './settings/DataResidency'
+import { DetailsHistory } from './DetailsHistory'
 import { TidyDetails } from './TidyDetails'
 import { ConversionList, useConversions } from './Conversions'
 import { isPdf } from './convert'
+import { saveEpubCopy } from './books/download'
+import { importBook, importBatch, publicAcquisition, type ImportOutcome } from './books/import'
+import { useHostingConsent } from './settings/useHostingConsent'
 import { allowsBasic, allowsNative } from './account/useAccount'
 import { Welcome } from './Welcome'
 import { Icon, type IconName } from './icons'
@@ -83,21 +89,7 @@ const href = (section: string, id?: string) =>
 const go = (section: string, id?: string) => {
   location.hash = href(section, id)
 }
-function publicAcquisition(href?: string | null) {
-  if (!href) return undefined
-  try {
-    const u = new URL(href, location.origin)
-    return !u.username &&
-      !u.password &&
-      !u.search &&
-      !u.hash &&
-      ['https:', 'http:'].includes(u.protocol)
-      ? href
-      : undefined
-  } catch {
-    return undefined
-  }
-}
+
 /** The server's own catalog, named for its chip. */
 function catalogLabel(url: string, t: (key: string) => string, withPath = false) {
   try {
@@ -267,13 +259,23 @@ function Workspace({
   const transport = syncEnabled ? active.request : undefined
   // Books kept on the server: only beside sync, which says which book each file is.
   const hosting = syncEnabled && active.capabilities?.book_hosting === true ? active.request : undefined
-  const [keepNew, setKeepNew] = useOption('keep-on-server', 'off')
   const { replica, snapshot, sync, busy, unavailable: storageUnavailable } = useReplica(
     active.namespace,
     transport,
     report,
     syncEnabled,
   )
+  const [keepNew, setKeepNew] = useHostingConsent(replica, report)
+  const [reviewLocation, setReviewLocation] = useState<{book: string; locator: string}>()
+  const [reviewDetailsFirst, setReviewDetailsFirst] = useState(true)
+  const [reviewDetailsReady, setReviewDetailsReady] = useState(false)
+  useEffect(() => {
+    let live = true
+    setReviewDetailsReady(false)
+    void replica?.getPreference<boolean>('review-details-first').then(value => { if (live) {setReviewDetailsFirst(value === true); setReviewDetailsReady(true)} })
+      .catch(() => { if (live) report('Storage is unavailable.') })
+    return () => { live = false }
+  }, [replica])
   const readingSync = useReadingActivitySync(replica, transport)
   const [epub, setEpub] = useState<Epub>(),
     [jump, setJump] = useState<Highlight>()
@@ -431,15 +433,15 @@ function Workspace({
   const aiReady =
     ai?.config.configured && ai.preferences.ai_enabled && !missingProvider(ai.config, ai.preferences)
   const detailsRequest =
-    aiReady && ai.config.details_supported && active.capabilities?.book_details !== false
+    aiReady && ai.preferences.permissions?.metadata !== false && ai.config.details_supported && active.capabilities?.book_details !== false
       ? active.request
       : undefined
-  const discussLimits = aiReady && ai.config.highlights_discuss ? ai.config.highlights_discuss_limits : undefined
+  const discussLimits = aiReady && ai.preferences.permissions?.discussion !== false && ai.config.highlights_discuss ? ai.config.highlights_discuss_limits : undefined
   const discuss = discussLimits && active.request ? { request: active.request, limits: discussLimits } : undefined
   const detailsFor =
     route.view === 'book' ? (book ? [book] : []) : route.view === 'library' ? snapshot.books : []
   useEffect(() => {
-    if (!replica || !detailsRequest) return
+    if (!replica || !detailsRequest || reviewDetailsFirst) return
     // Wait for a catalog's own cover before asking for one to be found or drawn.
     const fill = () =>
       fillDetails(replica, detailsRequest, detailsFor.filter((b) => !awaitsCatalogCover(b)), route.view === 'book')
@@ -449,7 +451,7 @@ function Workspace({
       stop()
       window.removeEventListener('online', fill)
     }
-  }, [replica, detailsRequest, snapshot.books, route.view, route.id, catalogChecked])
+  }, [replica, detailsRequest, snapshot.books, route.view, route.id, catalogChecked, reviewDetailsFirst])
   const loadCover = useCallback(
     async (key: string, shared?: string) => shared && active.request
       ? replica?.getSharedCover(key, shared, (url, signal) => fetchCover(active.request!, url, signal))
@@ -563,7 +565,7 @@ function Workspace({
       file.current.click()
     }
   }
-  async function imported(
+  async function performImport(
     blob: Blob,
     acquisition?: string | null,
     match?: string,
@@ -574,52 +576,14 @@ function Workspace({
     /** A file or a conversion is kept on the server too when the reader asked for that. */
     origin: 'file' | 'download' = 'download',
   ) {
-    const replica = await storage()
-    const parsed = await openEpub(blob),
-      m = parsed.metadata
-    const cover = m.coverHref && parsed.bytes(m.coverHref)
-    const known = snapshot.books.find((b) => b.key === parsed.identity.content_hash)
-    let localOnly = false
-    const fetched = publicAcquisition(acquisition)
-    const record: LocalBook = {
-      ...parsed.identity,
-      key: parsed.identity.content_hash,
-      title: m.title,
-      authors: m.authors,
-      language: m.language,
-      isbn: m.isbn,
-      series_name: m.series,
-      series_index: m.seriesIndex,
-      subjects: m.subjects,
-      description: m.description,
-      publisher: m.publisher,
-      sizeBytes: blob.size,
-      opds_href: fetched ?? known?.opds_href,
-      catalog_id: fetched ? catalogId : known?.catalog_id,
-      cover: cover
-        ? new Blob([new Uint8Array(cover)], {
-            type: parsed.mediaType(m.coverHref!) ?? 'image/jpeg',
-          })
-        : catalogCover,
-    }
-    try {
-      await replica.putBook(record, blob, { matchKey: match })
-    } catch (e) {
-      if (
-        !(e instanceof EditionConflict) ||
-        match ||
-        conflict === 'refuse' ||
-        (conflict === 'ask' && !(await ask(
-          t('Another edition has this identifier. Keep this copy only in this browser?'),
-          { confirm: t('Keep in this browser'), cancel: t('Cancel') },
-        )))
-      )
-        throw e
-      await replica.putBook(record, blob, { localOnly: true })
-      localOnly = true
-    }
+    const outcome = await importBook(await storage(), blob, {
+      acquisition, match, catalogCover, catalogId, conflict,
+      confirmEdition: () => ask(t('Another edition has this identifier. Keep this copy only in this browser?'),
+        {confirm: t('Keep in this browser'), cancel: t('Cancel')}),
+    })
+    const {record, localOnly, isbn} = outcome
     // A failed upload leaves the book in the library: the reader only hears about it.
-    if (hosting && keepsOnItsOwn(origin, keepNew === 'on', { localOnly: localOnly || known?.localOnly, hosted_book_id: known?.hosted_book_id, opds_href: record.opds_href }))
+    if (hosting && keepsOnItsOwn(origin, keepNew, { localOnly, hosted_book_id: outcome.hosted_book_id, opds_href: record.opds_href }))
       void keep(record.key, record.identity_hash_version).catch((e) => {
         if (alive.current) report(e instanceof Error ? e.message : String(e))
       })
@@ -627,16 +591,17 @@ function Workspace({
       void sync()
         .then(() =>
           promotePreview(active.request!, {
-            ...parsed.identity,
-            isbn: m.isbn,
+            content_hash: record.content_hash, metadata_id: record.metadata_id,
+            identity_hash_version: record.identity_hash_version, isbn,
             ...(publicAcquisition(acquisition)
               ? { opds_href: catalogInsightIdentity(acquisition!).opds_href }
               : {}),
           }),
         )
         .catch(() => {})
-    return record.key
+    return outcome
   }
+  const imported = async (...args: Parameters<typeof performImport>) => (await performImport(...args)).key
   const importLatest = useRef(imported)
   importLatest.current = imported
   const conversions = useConversions({
@@ -648,6 +613,7 @@ function Workspace({
     importEpub: (epub, keepLocal) =>
       importLatest.current(epub, null, undefined, undefined, null, keepLocal ? 'keep' : 'refuse', 'file'),
   })
+  const [importOutcomes, setImportOutcomes] = useState<ImportOutcome[]>([])
   async function importFiles(files: File[], match?: string) {
     const pdfs = files.filter(isPdf), epubs = files.filter((picked) => !isPdf(picked))
     if (pdfs.length && match) {
@@ -659,16 +625,18 @@ function Workspace({
       // The list is on the shelf.
       else if (!epubs.length && alive.current) go('library')
     }
-    let key = ''
-    for (const picked of epubs) {
-      key = await imported(picked, null, match, undefined, null, 'ask', 'file')
+    const outcomes = await importBatch(epubs,
+      picked => performImport(picked, null, match, undefined, null, 'ask', 'file'),
+      () => alive.current)
+    if (!alive.current) return
+    setImportOutcomes(outcomes)
+    const completed = outcomes.filter(item => item.status === 'imported' || item.status === 'duplicate')
+    if (completed.length) {
+      const only = completed.length === 1 && outcomes.length === 1 ? completed[0] : undefined
+      go(only && 'key' in only ? 'book' : 'library', only && 'key' in only ? only.key : undefined)
     }
-    if (alive.current && key)
-      go(
-        epubs.length === 1 ? 'book' : 'library',
-        epubs.length === 1 ? key : undefined,
-      )
   }
+
   async function clearNamespace(ns: string, discardPending = false) {
     const store = await openReplica(ns)
     try {
@@ -689,8 +657,23 @@ function Workspace({
       abandoned_at: status === 'abandoned' ? now : null,
     })
   }
+  const catalogSessions = useRef(new Map<string, CatalogSession>()).current
+  const catalogSession = (key: string) => {
+    const session = catalogSessions.get(key) ?? {}
+    catalogSessions.set(key, session)
+    return session
+  }
+  const readerReturn = useRef<string | undefined>(undefined)
+  const readFromCatalog = (key: string) => {
+    setReviewLocation(undefined)
+    readerReturn.current = location.hash
+    setJump(undefined)
+    go('read', key)
+  }
   const details = (id: string) => go('book', id)
   const read = (id: string, h?: Highlight) => {
+    setReviewLocation(undefined)
+    readerReturn.current = undefined
     setJump(h)
     go('read', id)
   }
@@ -798,14 +781,15 @@ function Workspace({
         key={book.key}
         epub={epub}
         readerStorage={replica}
+        pauseRequest={syncEnabled ? active.request : undefined}
         locale={lang}
         bookId={book.key}
         title={book.title}
         author={authors(book)}
-        locator={current?.locator}
+        locator={reviewLocation?.book === book.key ? reviewLocation.locator : current?.locator}
         highlights={hs}
         jumpTo={jump}
-        onBack={() => details(book.key)}
+        onBack={() => { if (readerReturn.current) location.hash = readerReturn.current; else details(book.key) }}
         onProgress={(locator, percent) => {
           const now = new Date().toISOString()
           return replica
@@ -933,10 +917,19 @@ function Workspace({
                     {t('Mark abandoned')}
                   </button>
                 )}
+                {book.hasDownload && <button onClick={() => void run(async () => {
+                  const blob = await replica?.getEpub(book.key)
+                  if (!blob) throw new Error('No local downloads')
+                  saveEpubCopy(blob, book.title)
+                })}>{t('Save a copy')}</button>}
                 {book.hasDownload && (
                   <button
                     onClick={() =>
                       void run(async () => {
+                        if (!removableDownloads([book], !!hosting).length && !(await ask(
+                          t('Remove this download? Quinio has no known way to download it again. Save a copy first, or you will need to import the original EPUB to read it again.'),
+                          {confirm: t('Remove download'), cancel: t('Keep download'), destructive: true},
+                        ))) return
                         await replica?.removeDownload(book.key)
                       })
                     }
@@ -1152,6 +1145,16 @@ function Workspace({
       />
     )
     // While a catalog is open, the other ways to add one wait behind a summary.
+    const searchSources: SearchCatalog[] = [
+      ...(catalogUrl ? [{id: '', name: label, url: catalogUrl, request: catalogRequest}] : []),
+      ...shownSaved.filter(source => !source.needs_login).map(source => ({id: source.id, name: source.name,
+        url: savedCatalogHome(source), request: active.request ? savedCatalogRequest(active.request, source) : undefined})),
+    ].flatMap(source => {
+      try { return [{id: source.id, name: source.name, client: makeCatalogClient(source)}] }
+      catch { return [] } // The ordinary catalog panel explains an invalid URL.
+    })
+    const searchAll = searchSources.length > 1 && <MultiCatalogSearch sources={searchSources} t={t} onRead={readFromCatalog}
+      onAcquire={(blob, publication, source) => imported(blob, publication.epubHref, undefined, undefined, source.id || null)} />
     const otherSource = (!active.catalogUrl || open) && (
       <details className="catalog-source">
         <summary>{t('Use a different catalog')}</summary>
@@ -1170,6 +1173,8 @@ function Workspace({
           </section>
         ) : (
           <Catalog
+            session={catalogSession('saved:' + activeSaved.id + ':' + activeSaved.updated_at)}
+            onRead={readFromCatalog}
             key={'saved:' + activeSaved.id + ':' + activeSaved.updated_at}
             focusHeading={focusCatalog === activeSaved.id}
             url={savedCatalogHome(activeSaved)}
@@ -1187,6 +1192,7 @@ function Workspace({
             {removeSaved}
           </Catalog>
         )}
+        {searchAll}
         {otherSource}
       </>
     ) : catalogUrl && !savedReady ? (
@@ -1194,6 +1200,8 @@ function Workspace({
     ) : catalogUrl ? (
       <>
         <Catalog
+          session={catalogSession(catalogUrl + ':' + (active.catalogRevision ?? 0))}
+          onRead={readFromCatalog}
           key={catalogUrl + ':' + (active.catalogRevision ?? 0)}
           url={catalogUrl}
           request={catalogRequest}
@@ -1213,6 +1221,7 @@ function Workspace({
         >
           {switcher}
         </Catalog>
+        {searchAll}
         {otherSource}
         {savedHint}
       </>
@@ -1340,6 +1349,16 @@ function Workspace({
           ),
           storage: (
             <>
+              {replica && <>
+                <label><input type="checkbox" disabled={!reviewDetailsReady} checked={reviewDetailsFirst} onChange={event => {
+                  const on = event.target.checked
+                  void replica.setPreference('review-details-first', on).then(() => setReviewDetailsFirst(on), () => report('Storage is unavailable.'))
+                }} />{t('Review metadata improvements before applying')}</label>
+                <p>{t('When enabled, automatic enrichment pauses. Use Improve details on a book to review each change first.')}</p>
+                <DetailsHistory storage={replica} books={snapshot.books} t={t} />
+              </>}
+              <DataResidency books={snapshot.books} sync={syncEnabled} pending={snapshot.pending} hosting={!!hosting}
+                activitySync={readingSync.snapshot?.enabled === true} ai={ai?.preferences.ai_enabled === true} t={t} />
               <StorageSettings
                 t={t}
                 hosted={!!hosting}
@@ -1350,7 +1369,7 @@ function Workspace({
                 }}
               />
               {hosting && (
-                <ServerBooks t={t} lang={lang} request={hosting} keep={keepNew === 'on'} onKeepChange={(on) => setKeepNew(on ? 'on' : 'off')} />
+                <ServerBooks t={t} lang={lang} request={hosting} keep={keepNew} onKeepChange={(on) => void setKeepNew(on)} />
               )}
             </>
           ),
@@ -1371,6 +1390,8 @@ function Workspace({
           </p>
         )}
         <Shelf
+          replica={replica}
+          prepare={async (b) => b.hosted_book_id && hosting ? fromLibrary(b) : download(b)}
           ready={!!replica && account.status !== 'loading'}
           local={!connected}
           t={t}
@@ -1388,6 +1409,12 @@ function Workspace({
           pdf={conversions.offered}
           conversions={
             <ConversionList
+              onReviewOpen={(key, locator) => {
+                readerReturn.current = location.hash
+                setJump(undefined)
+                setReviewLocation({book: key, locator})
+                go('read', key)
+              }}
               items={conversions.items}
               queue={conversions.queue}
               limits={conversions.limits}
@@ -1446,6 +1473,7 @@ function Workspace({
             {t(notice.replace(/^Error: /, ''))}
           </p>
         )}
+
         <input
           ref={file}
           type="file"
@@ -1466,6 +1494,20 @@ function Workspace({
             </p>
           }
         >{content}</Suspense>
+        {route.view !== 'read' && importOutcomes.length > 0 && <section aria-label={t('Import results')}>
+          <ul>{importOutcomes.map((item, index) => <li key={index}>
+            {item.file.name}: {t(item.status === 'imported' ? 'Imported' : item.status === 'duplicate' ? 'Already in library' :
+              item.status === 'cancelled' ? 'Cancelled' : item.status === 'not-attempted' ? 'Not attempted' : 'Import failed')}
+            {item.status === 'failed' && item.error instanceof Error && <span> · {t(item.error.name === 'QuotaExceededError'
+              ? 'Storage is full. Free space before retrying.' : item.error.message)}</span>}
+          </li>)}</ul>
+          {importOutcomes.some(item => item.status === 'failed' || item.status === 'not-attempted') && <button
+            disabled={working} onClick={() => void run(() => importFiles(importOutcomes.filter(item =>
+              item.status === 'failed' || item.status === 'not-attempted').map(item => item.file), target.current))}>
+            {t('Retry unfinished imports')}
+          </button>}
+          <button onClick={() => setImportOutcomes([])}>{t('Dismiss')}</button>
+        </section>}
       </main>
     </div>
   )

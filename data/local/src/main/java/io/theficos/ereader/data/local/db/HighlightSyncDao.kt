@@ -56,8 +56,17 @@ abstract class HighlightSyncDao {
         transferScope(scope, "")
     }
 
-    private suspend fun transferScope(previousScope: String, scope: String) {
-        for (row in ownedBy(previousScope)) {
+    @Query("DELETE FROM highlights WHERE ownerScope = :scope AND id = :id")
+    abstract suspend fun delete(scope: String, id: String)
+
+    @Transaction
+    open suspend fun importGuest(ids: List<String>, scope: String) {
+        require(scope.isNotEmpty())
+        transferScope("", scope, ids.toSet())
+    }
+
+    private suspend fun transferScope(previousScope: String, scope: String, ids: Set<String>? = null) {
+        for (row in ownedBy(previousScope).filter { ids == null || it.id in ids }) {
             val existing = find(scope, row.id)
             val version = maxOf(row.identityHashVersion, existing?.identityHashVersion ?: 1)
             val candidate = row.copy(ownerScope = scope, identityHashVersion = version, syncedAt = null)
@@ -68,8 +77,8 @@ abstract class HighlightSyncDao {
             } else if (existing != null && existing.identityHashVersion != version) {
                 put(existing.copy(identityHashVersion = version, syncedAt = null))
             }
+            delete(previousScope, row.id)
         }
-        deleteOwnedBy(previousScope)
     }
 
     /**

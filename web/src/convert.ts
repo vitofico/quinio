@@ -1,3 +1,4 @@
+import { recoveryAction } from './conversionRecovery'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { DiscoveryHttpError, type DiscoveryRequest, discoveryJson, jsonBody } from './discovery/api'
@@ -5,7 +6,7 @@ import { DiscoveryHttpError, type DiscoveryRequest, discoveryJson, jsonBody } fr
 /** `GET /convert/v1/capabilities`, the parts this client uses. */
 export type ConvertCapabilities = { available: boolean; max_bytes: number; max_pages: number }
 
-type Page = { page: number; label: string | null }
+export type Page = { page: number; label: string | null; href?: string }
 /** The server's job object, the parts this client uses. */
 export type ConvertJob = {
   id: string
@@ -49,6 +50,7 @@ export type Conversion = {
   detail?: string | null
   reason?: string | null
   pages?: Page[]
+  checkedPages?: number[]
   /** The imported book's key. */
   book?: string
   /** Imported, but the server has not yet been told. */
@@ -258,6 +260,15 @@ export class Conversions {
     if (!item.unacknowledged) return this.drop(id)
     await this.update(id, { dismissed: true })
     await this.acknowledge(id)
+  }
+
+  async checkPage(id: string, page: number, checked: boolean) {
+    const item = this.find(id)
+    if (!item || !item.pages?.some(p => p.page === page)) return
+    const pages = new Set(item.checkedPages ?? [])
+    if (checked) pages.add(page)
+    else pages.delete(page)
+    await this.update(id, { checkedPages: [...pages] })
   }
 
   /**
@@ -536,10 +547,11 @@ export class Conversions {
       case 'cancelled':
         return this.drop(id)
       case 'expired':
+        if (recoveryAction(job.state, !!item.book) === 'done') return this.update(id, { unacknowledged: false })
         return this.fail(id, 'expired', true)
       case 'acknowledged':
         // Taken already: by this page before a reload, or the result is gone.
-        if (item.book) return this.update(id, { unacknowledged: false })
+        if (recoveryAction(job.state, !!item.book) === 'done') return this.update(id, { unacknowledged: false })
         return this.fail(id, 'result_gone', true)
     }
   }

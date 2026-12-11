@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hosted_books_title">Books on your server</string>
+    <string name="hosted_download_explanation">Keep a verified copy on this device to read offline. Removing the device copy keeps the server book.</string>
+    <string name="hosted_not_available">This server does not offer hosted books.</string>
+    <string name="hosted_load_failed">Could not load server books. Check your connection and try again.</string>
+    <string name="hosted_download_failed">Could not keep this book. Check the connection and available space, then try again.</string>
+    <string name="hosted_refresh">Refresh</string>
+    <string name="hosted_quota">Server storage: %1$d of %2$d MiB used</string>
+    <string name="hosted_unnamed_book">Hosted EPUB</string>
+    <string name="hosted_keep">Keep on device</string>
+    <string name="hosted_downloading">Downloading…</string>
+    <string name="hosted_more">More books</string>
+    <string name="hosted_empty">No hosted EPUBs are ready yet.</string>
+</resources>

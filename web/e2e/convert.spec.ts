@@ -24,7 +24,7 @@ function convertedBook() {
     'mimetype': strToU8('application/epub+zip'),
     'META-INF/container.xml': strToU8('<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>'),
     'book.opf': strToU8('<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" unique-identifier="id"><metadata><dc:title>Field Notes</dc:title><dc:creator>A. Walker</dc:creator><dc:identifier id="id">urn:uuid:5a0d2b8e-1c4f-4e7a-9b11-3f0c2d6e8a91</dc:identifier><dc:language>en</dc:language></metadata><manifest><item id="one" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/></spine></package>'),
-    'one.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>One</title></head><body><p>Notes.</p></body></html>'),
+    'one.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>One</title></head><body><p id="review-target">Notes.</p></body></html>'),
   }
   return Buffer.from(zipSync(files))
 }
@@ -136,7 +136,7 @@ test('a PDF becomes a book: confirmed, uploaded, converted, imported once, and k
   await expect(list(page).getByRole('listitem').filter({ hasText: 'Field notes.pdf' })).toHaveCount(1)
 
   await eventually(page, item, 'Added to your library. Some pages need a look.')
-  await expect(item.getByRole('list', { name: 'Pages to check' })).toHaveText('Page 12 (xii)')
+  await expect(item.getByRole('list', { name: 'Pages to check' }).locator('.conversion-page-label')).toHaveText('Page 12 (xii)')
   // Worker text is shown as text, never as markup.
   await expect(item).toContainText('<b>1 page</b> needs review')
   await expect(item.locator('b')).toHaveCount(0)
@@ -158,6 +158,32 @@ test('a PDF becomes a book: confirmed, uploaded, converted, imported once, and k
   await list(page).getByRole('button', { name: 'Dismiss' }).click()
   await expect(list(page)).toHaveCount(0)
   expect(server.calls.filter(call => call.endsWith('/epub'))).toHaveLength(1)
+})
+
+test('a conversion checklist survives reload and opens verified surrounding text', async ({ page }) => {
+  await connect(page, { script: job => {
+    job.review = { reason: 'Check the source figure', affected_pages: [
+      { page: 12, label: 'xii', href: 'one.xhtml#review-target' },
+    ], issues: [] }
+    return ['review']
+  } })
+  await page.goto('/quire/')
+  await page.locator('input[type=file]').setInputFiles(pdf())
+  const item = list(page).getByRole('listitem').filter({ hasText: 'Field notes.pdf' })
+  await item.getByRole('button', { name: 'Convert to EPUB' }).click()
+  await eventually(page, item, 'Some pages need a look.')
+  await expect(item.locator('.conversion-page-label')).toHaveText('Page 12 (xii)')
+  const checked = item.getByRole('checkbox', { name: 'Mark page 12 as checked', exact: true })
+  await checked.check()
+  await expect(checked).toBeChecked()
+  await page.reload()
+  await expect(checked).toBeChecked()
+  await expect(item.locator('.conversion-page-label')).toHaveText('Page 12 (xii)')
+  await checked.uncheck()
+  await expect(checked).not.toBeChecked()
+  await item.getByRole('button', { name: 'Open surrounding text', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Reader', exact: true })).toBeVisible()
+  await expect(page.frameLocator('.qr-frame').locator('body')).toContainText('Notes.')
 })
 
 test('failures explain themselves and offer a retry only when the server says it may work', async ({ page }) => {

@@ -49,10 +49,11 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from quinio_server.config import Settings
+from quinio_server.core.storage import publish
 from quinio_server.db.models import ConvertJob
 
 logger = logging.getLogger(__name__)
@@ -129,9 +130,18 @@ def result_limit(settings: Settings) -> int:
 _KEY = "hashtextextended('quire:convert', 0)"
 
 
+def reservation_filter():
+    # Settled jobs retain their reservation until file cleanup has succeeded.
+    return or_(
+        ConvertJob.state.in_(HOLDING), ConvertJob.summary["cleanup_pending"].as_boolean().is_(True)
+    )
+
+
 async def lock(session: AsyncSession) -> None:
     """Hold the conversion lock until this transaction ends."""
+    started = time.monotonic()
     await session.execute(text(f"SELECT pg_advisory_xact_lock({_KEY})"))
+    logger.info("event=convert.lock_acquired wait_s=%.4f", time.monotonic() - started)
 
 
 async def try_lock(session: AsyncSession) -> bool:
@@ -196,6 +206,8 @@ class Folder:
         self.running = self.root / "running"
         self.done = self.root / "done"
         self.workers = self.root / "workers"
+        self.last_sweep_at = None
+        self.sweep_error = None
 
     def prepare(self) -> None:
         """Create the layout. The worker may run as another user, so the three
@@ -358,7 +370,7 @@ class Folder:
                         dst.write(chunk)
             _need(copied == epub["bytes"] and digest.hexdigest() == epub["sha256"], "epub_digest")
             _check_epub(copy, UNPACKED_RATIO * limit)
-            os.replace(copy, self.result(job.id))
+            publish(copy, self.result(job.id))
         except BaseException:
             _discard(copy)
             raise
@@ -488,6 +500,7 @@ def _report(raw: Any, job: ConvertJob) -> dict[str, Any]:
             {
                 "page": _int(p.get("page"), "affected_page", 1, 10**6),
                 "label": _str(p.get("label"), "affected_page_label", 40),
+                **({"href": _str(p["href"], "affected_page_href", 2048)} if p.get("href") else {}),
             }
             for p in pages
         ][:MAX_PAGES_LISTED],
@@ -526,21 +539,47 @@ async def sweep(
     factory: async_sessionmaker[AsyncSession], folder: Folder, settings: Settings
 ) -> bool:
     """One reconcile pass. Returns False when another process holds the lock."""
-    async with factory() as session, session.begin():
-        if not await try_lock(session):
-            return False
-        at = now()
-        await session.execute(delete(ConvertJob).where(ConvertJob.created_at < at - ROW_RETENTION))
-        jobs = (
-            await session.scalars(select(ConvertJob).where(ConvertJob.state.in_(HOLDING)))
+    started = time.monotonic()
+    # Snapshot IDs without retaining a DB connection during the whole sweep.
+    async with factory() as session:
+        identifiers = (
+            await session.scalars(select(ConvertJob.id).where(ConvertJob.state.in_(HOLDING)))
         ).all()
-        for job in jobs:
-            await asyncio.to_thread(_reconcile_safely, folder, settings, job, at)
+    for key in identifiers:
+        # Release the global lock between jobs so one batch of completions does
+        # not monopolize admission. Re-read state after acquiring the lock.
+        async with factory() as session, session.begin():
+            if not await try_lock(session):
+                return False
+            job = await session.get(ConvertJob, key)
+            if job is not None and job.state in HOLDING:
+                await asyncio.to_thread(_reconcile_safely, folder, settings, job, now())
+    logger.info(
+        "event=convert.reconciled jobs=%d seconds=%.4f",
+        len(identifiers),
+        time.monotonic() - started,
+    )
+    # Publication and source survive until the transaction above has committed.
+    async with factory() as session, session.begin():
+        await lock(session)
+        await session.execute(
+            delete(ConvertJob).where(ConvertJob.created_at < now() - ROW_RETENTION)
+        )
+        jobs = (await session.scalars(select(ConvertJob).where(reservation_filter()))).all()
         live = {f"{j.id.hex}-{j.attempt}" for j in jobs if j.state in ("queued", "running")}
         kept = {f"{j.id.hex}.pdf" for j in jobs if j.state in ("queued", "running")} | {
             f"{j.id.hex}.epub" for j in jobs if j.state in ("ready", "review")
         }
+        cleanup_started = time.monotonic()
         await asyncio.to_thread(folder.clear_orphans, live, kept)
+        for job in jobs:
+            if job.state not in HOLDING and (job.summary or {}).get("cleanup_pending"):
+                job.summary = {
+                    key: value
+                    for key, value in (job.summary or {}).items()
+                    if key != "cleanup_pending"
+                }
+        logger.info("event=convert.cleanup seconds=%.4f", time.monotonic() - cleanup_started)
     return True
 
 
@@ -552,13 +591,11 @@ def _reconcile_safely(folder: Folder, settings: Settings, job: ConvertJob, at: d
     except Exception as exc:  # noqa: BLE001 - one bad job must not stop the sweep
         logger.warning("event=convert.reconcile_failed job=%s error=%s", job.id, type(exc).__name__)
         _set(job, _failed("invalid_result"), at)
-        folder.forget(job.id)
 
 
 def _reconcile(folder: Folder, settings: Settings, job: ConvertJob, at: datetime) -> None:
     before = job.state
     if job.expires_at <= at or (job.state == "created" and job.created_at + UPLOAD_WINDOW <= at):
-        folder.forget(job.id)
         _set(job, {"state": "expired"}, at)
     elif job.state in ("queued", "running"):
         _advance(folder, settings, job, at)
@@ -570,16 +607,12 @@ def _reconcile(folder: Folder, settings: Settings, job: ConvertJob, at: datetime
             job.state,
             job.failure_code,
         )
-    if job.state not in ("queued", "running"):
-        folder.withdraw(job.id)
-        _discard(folder.source(job.id))
 
 
 def _advance(folder: Folder, settings: Settings, job: ConvertJob, at: datetime) -> None:
     published = folder.published(job)
     if published is not None:
         _set(job, folder.accept(job, published, result_limit(settings)), at)
-        _discard(published)
         return
     claimed = folder.claimed_at(job)
     if claimed is not None:
@@ -608,9 +641,12 @@ async def run_sweeps(factory, folder: Folder, settings: Settings) -> None:
     """The server's background loop; one failed pass is logged and the next one runs."""
     while True:
         try:
-            await sweep(factory, folder, settings)
+            if await sweep(factory, folder, settings):
+                folder.last_sweep_at = now()
+                folder.sweep_error = None
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - the loop must outlive one bad pass
+            folder.sweep_error = type(exc).__name__
             logger.warning("event=convert.sweep_failed error=%s", type(exc).__name__)
         await asyncio.sleep(SWEEP_S)

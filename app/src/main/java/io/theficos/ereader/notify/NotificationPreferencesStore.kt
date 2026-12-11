@@ -16,6 +16,7 @@ data class NotificationSettings(
     /** Days the reminder may come. Every day unless the reader narrowed it. */
     val reminderDays: Set<DayOfWeek> = DayOfWeek.entries.toSet(),
     val quietWhileReading: Boolean = false,
+    val titlePreviews: Boolean = false,
 )
 
 val DEFAULT_REMINDER_TIME: LocalTime = LocalTime.of(21, 0)
@@ -65,6 +66,11 @@ class NotificationPreferencesStore(context: Context) {
 
     fun setReminderDays(days: Set<DayOfWeek>) {
         prefs.edit().putInt(KEY_REMINDER_DAYS, days.fold(0) { mask, day -> mask or (1 shl day.ordinal) }).apply()
+        reload()
+    }
+
+    fun setTitlePreviews(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_TITLE_PREVIEWS, enabled).apply()
         reload()
     }
 
@@ -134,6 +140,7 @@ class NotificationPreferencesStore(context: Context) {
             reminderTime = LocalTime.of((minute / 60).coerceIn(0, 23), (minute % 60).coerceIn(0, 59)),
             reminderDays = DayOfWeek.entries.filter { mask and (1 shl it.ordinal) != 0 }.toSet(),
             quietWhileReading = prefs.getBoolean(KEY_QUIET, false),
+            titlePreviews = prefs.getBoolean(KEY_TITLE_PREVIEWS, false),
         )
     }
 
@@ -142,6 +149,7 @@ class NotificationPreferencesStore(context: Context) {
         const val KEY_REMINDER = "reminder"
         const val KEY_REMINDER_MINUTE = "reminder_minute"
         const val KEY_REMINDER_DAYS = "reminder_days"
+        const val KEY_TITLE_PREVIEWS = "title_previews"
         const val KEY_QUIET = "quiet_while_reading"
         const val KEY_NO_LATEST = "catalogs_without_latest"
         const val KEY_SEEN_PREFIX = "seen_"

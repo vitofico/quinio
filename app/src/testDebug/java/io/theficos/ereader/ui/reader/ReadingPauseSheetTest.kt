@@ -52,7 +52,7 @@ class ReadingPauseSheetTest {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, 1.8f)) {
                 MaterialTheme {
-                    ReadingPauseSheet(MemoryBookmark(1, "a", "loc", "My question", "Nearby passage", 1),
+                    ReadingPauseSheet(MemoryBookmark("hash", "a", "loc", "My question", "Nearby passage", 1),
                         true, true, false, StoppingPoint(2, StopBoundary.RESOURCE, 0.03),
                         { note, replace -> saved = note to replace }, { returned = true }, { removed = true }, {})
                 }
@@ -86,7 +86,7 @@ class ReadingPauseSheetTest {
     @Test fun `unopenable bookmark keeps note and offers recovery while return is disabled`() {
         compose.setContent {
             MaterialTheme {
-                ReadingPauseSheet(MemoryBookmark(1, "a", "garbage", "Do not lose me", "", 1),
+                ReadingPauseSheet(MemoryBookmark("hash", "a", "garbage", "Do not lose me", "", 1),
                     false, true, false, null, { _, _ -> }, {}, {}, {})
             }
         }

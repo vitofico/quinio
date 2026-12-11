@@ -2043,3 +2043,14 @@ label.check:has(> input[type='radio']) {
 .open-catalogs li button {
   flex: none;
 }
+
+.reading-lists { margin-block: 0.75rem; }
+.reading-lists summary, .edition-comparison a { cursor: pointer; font-weight: 600; }
+.reading-lists button, .reading-lists input { margin: 0.2rem; }
+.reading-lists fieldset { min-width: 0; border: 1px solid currentColor; border-radius: 0.65rem; }
+.list-choices { max-height: 15rem; overflow: auto; margin-block: 0.5rem; }
+.list-choices label { display: block; padding: 0.35rem; overflow-wrap: anywhere; }
+.edition-comparison { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(14rem,100%),1fr)); gap: 1rem; }
+.edition-comparison article { overflow-wrap: anywhere; }
+
+.assistant-preview { max-height: 24rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }

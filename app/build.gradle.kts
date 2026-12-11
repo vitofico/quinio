@@ -120,6 +120,7 @@ android {
     testOptions { unitTests.isIncludeAndroidResources = true }
     // The open catalogs Quire suggests, shared with Quire Web: one file at the repository root.
     sourceSets["main"].assets.srcDir(rootProject.file("catalogs"))
+    sourceSets["androidTest"].assets.srcDir(rootProject.file("reader/src/test/resources/highlights"))
     // Don't embed dependency-metadata in the APK / bundle. AGP 8.x writes
     // this into the v3 signing block; F-Droid's `check apk` rejects it as
     // a privacy leak (it exposes the build's dep graph to scrapers).
@@ -213,6 +214,11 @@ dependencies {
     debugImplementation(libs.compose.ui.tooling)
 
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.2")
+
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.junit)
+    androidTestImplementation(platform(libs.compose.bom))
+    androidTestImplementation(libs.compose.ui.test.junit4)
 
     testImplementation(libs.junit)
     testImplementation(libs.truth)

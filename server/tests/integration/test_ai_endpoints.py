@@ -678,3 +678,61 @@ async def test_an_insight_cached_in_the_books_own_language_still_serves_that_lan
     assert regenerated.status_code == 200
     rows = (await session.execute(select(BookInsight))).scalars().all()
     assert sorted(row.language for row in rows) == ["auto", "auto", "it"]
+
+
+@pytest.mark.requires_progress
+async def test_task_permissions_allow_metadata_without_profile_or_discussion(
+    client_factory,
+    configure_ai,
+    app,
+):
+    async with client_factory(ai_enabled=True, ai_base_url="http://x", ai_model="m") as client:
+        configure_ai(app, {"schema_version": 2, "intro": "Fixture", "confidence": "low"})
+        permissions = {"metadata": True, "profile": False, "discussion": False}
+        response = await client.put(
+            "/ai/v1/preferences",
+            headers=_basic_header("alice"),
+            json={"ai_enabled": True, "permissions": permissions},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["permissions"] == permissions
+        response = await client.post("/ai/v1/profile/refresh", headers=_basic_header("alice"))
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "ai_profile_not_opted_in"
+        response = await client.post(
+            "/ai/v1/highlights/discuss",
+            headers=_basic_header("alice"),
+            json={
+                "highlights": [{"n": 1, "text": "A fixture passage"}],
+                "messages": [{"role": "reader", "content": "What does this mean?"}],
+            },
+        )
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "ai_discussion_not_opted_in"
+        response = await client.post(
+            "/ai/v1/insights/lookup",
+            headers=_basic_header("alice"),
+            json={"identity": {"content_hash": "task-permissions"}, "bundle": {"title": "Fixture"}},
+        )
+        assert response.status_code == 200, response.text
+        # An older client can update style/master without granting revoked tasks.
+        response = await client.put(
+            "/ai/v1/preferences",
+            headers=_basic_header("alice"),
+            json={"ai_enabled": True},
+        )
+        assert response.json()["permissions"] == permissions
+        permissions["metadata"] = False
+        response = await client.put(
+            "/ai/v1/preferences",
+            headers=_basic_header("alice"),
+            json={"permissions": permissions},
+        )
+        assert response.status_code == 200, response.text
+        response = await client.post(
+            "/ai/v1/insights/lookup",
+            headers=_basic_header("alice"),
+            json={"identity": {"content_hash": "task-permissions"}, "bundle": {"title": "Fixture"}},
+        )
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "ai_metadata_not_opted_in"

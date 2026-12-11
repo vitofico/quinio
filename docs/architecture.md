@@ -1,75 +1,36 @@
 # Architecture
 
-This document describes how the Quinio Android app, the `quinio-server` server, and
-calibre-web fit together. For the REST surface in detail, see
-[`sync-api.md`](sync-api.md).
+Quinio runs on Android and the web. Both clients read local EPUBs and can
+use [Quinio Server](sync-api.md) for account features.
 
-## Components
+## Components and data flow
 
-| Component | What it does | Stack |
-|---|---|---|
-| **Quinio** (Android) | Browses OPDS, downloads EPUBs, renders them, tracks progress, syncs. | Kotlin, Jetpack Compose, Readium Kotlin Toolkit, Room, WorkManager, OkHttp |
-| **quinio-server** (server) | REST API for reading state. Single source of truth. | Python 3.12, FastAPI, SQLAlchemy 2 + Alembic, Postgres 16 |
-| **calibre-web** | OPDS catalog and book downloads. Unchanged. | Existing self-hosted instance |
-
-calibre-web is stateless from the reader's perspective — no reading state ever
-lives there. (A planned read-only Calibre plugin will pull progress from
-`quinio-server` into Calibre custom columns.)
-
-## Push-model architecture (Phase 0, 2026-05-22)
-
-Phase 0 pins the data-flow shape that the future Quinio Cloud product will
-reuse. **The Android client is the only thing that touches local EPUB files
-and the user's calibre-web instance.** By default the server stores no book
-files. When an operator turns on hosted books (`/books/v1`), it stores each
-account's uploaded EPUBs as opaque files it never opens, so the account's
-other devices can download them. Everything the server knows about a
-book or a user's library, it knows because the client pushed it. The server
-makes no outbound calls into the user's environment on the sync/library
-surfaces — the one acknowledged exception is the optional
-`CalibreWebBasicAuth` probe to `{CWA_BASE_URL}/opds` for credential
-validation, which the operator can replace with `NativeAuth` (see
-[AuthBackend abstraction](#authbackend-abstraction-phase-0-2026-05-22)).
-
+```text
+Local EPUB ──→ Android (Readium, Room) ←──→ OPDS catalogs
+                     ↕
+                Quinio Server (FastAPI) ←──→ PostgreSQL
+                     ↕         ├──→ saved catalogs on behalf of the browser
+Local EPUB ──→ Web (IndexedDB) ├──→ optional hosted EPUB volume
+                               ├──→ PDF job folder ↔ isolated converter
+                               └──→ optional AI and metadata providers
 ```
-                          ┌─────────────────────────┐
-                          │  calibre-web (catalog)  │
-                          └────────────▲────────────┘
-                                       │  OPDS + EPUB download
-                                       │  HTTP Basic
-                                       │
-┌──────────────┐    EPUB body /        │
-│  Sideload    │──► OPF metadata ──┐   │
-│  (share /    │    on device      │   │
-│   import)    │                   ▼   │
-└──────────────┘            ┌──────────┴──────────┐
-                            │  Android: Quinio    │
-                            │  - identity hash    │
-                            │  - metadata extract │
-                            │  - library mirror   │
-                            └──────────┬──────────┘
-                                       │  Push only
-                                       │  HTTPS
-                                       │  POST /library/v1/sync
-                                       │  POST /sync/v1/progress
-                                       │  POST /ai/v1/insights/{lookup,regenerate}
-                                       ▼
-                            ┌─────────────────────┐
-                            │  quinio-server      │◄── optional probe
-                            │  (FastAPI)          │    to calibre-web
-                            │                     │    for Basic auth
-                            └──────────┬──────────┘    (CalibreWebBasicAuth)
-                                       │
-                                       ▼
-                            ┌─────────────────────┐
-                            │     Postgres        │
-                            └─────────────────────┘
-```
+
+Android can read without an account. The installed browser app can reopen
+downloaded books offline in the same profile. Both clients determine edition
+identity and send metadata and reading changes when sync is configured.
+By default the server keeps no EPUB collection. With hosted books enabled,
+a reader can choose to keep files on the server for other devices.
+Conversion is separate. The reader explicitly submits a PDF and the worker
+produces a temporary EPUB and quality report.
+
+Calibre-Web is one possible OPDS catalog and can also validate logins on
+deployments using CalibreWebBasicAuth. Native accounts work independently.
+The catalog server does not hold Quinio reading progress.
 
 Outbound-call posture, by surface:
 
 - **`/sync/v1/*`, `/library/v1/*`** — no outbound calls into the user's
-  environment. (Auth-probe exception above, configurable away.)
+  environment. (Calibre-Web login checks are optional.)
 - **`/ai/v1/*`** — outbound to the configured AI provider and
   retrieval sources (`wikipedia`, `openlibrary`); per-user opt-in. The
   metadata `bundle` for an insight lookup is **pushed by the client**

@@ -148,7 +148,7 @@ describe('the Highlights selection and the conversation panel', () => {
   it('counts only highlights that still exist, names each box by its passage and skips blank ones', () => {
     const { rerender } = page(vi.fn())
     fireEvent.click(screen.getByRole('button', { name: 'Select' }))
-    expect(screen.getAllByRole('checkbox')).toHaveLength(2)
+    expect(screen.getAllByRole('checkbox', {name: /^Select:/})).toHaveLength(2)
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select: Fear is the mind-killer.' }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select: All happy families are alike.' }))
     expect(screen.getByRole('status').textContent).toContain('Selected: 2')

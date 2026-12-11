@@ -82,6 +82,7 @@ class LibraryClient(
 
     suspend fun listReadingActivity(after: String?): ReadingActivityPage {
         val url = (resolveBaseUrl() + LibraryApi.PATH_READING_ACTIVITY).toHttpUrl().newBuilder()
+        url.addQueryParameter("changes", "true")
         if (after != null) url.addQueryParameter("after", after)
         return json.decodeFromString(ReadingActivityPage.serializer(), activityResponse(Request.Builder().url(url.build()).build()))
     }
