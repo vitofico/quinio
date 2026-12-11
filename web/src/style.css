@@ -10,7 +10,7 @@
    A [data-preview] element takes one theme's tokens whatever the page's theme is. */
 :root,
 [data-preview='paper'],
-[data-preview='midnight-light'] {
+[data-preview='aegean-light'] {
   color-scheme: light;
   --paper: #f8f4ec;
   --card: #fffdf8;
@@ -38,23 +38,23 @@
   color: var(--ink);
   accent-color: var(--accent);
 }
-:root[data-theme='midnight-light'],
-[data-preview='midnight-light'] {
-  --paper: #eef2f8;
-  --card: #f9fbff;
-  --surface: #e4eaf4;
-  --ink: #19283b;
-  --muted: #485971;
-  --accent: #355b91;
-  --on-accent: #ffffff;
-  --line: #cad5e5;
-  --control-line: #65758b;
-  --mark: #2f5468;
+:root[data-theme='aegean-light'],
+[data-preview='aegean-light'] {
+  --paper: #faf7ef;
+  --card: #fffcf6;
+  --surface: #e4edf1;
+  --ink: #1e2b36;
+  --muted: #4b5d6a;
+  --accent: #25578a;
+  --on-accent: #faf7ef;
+  --line: #c1ced7;
+  --control-line: #6b7f90;
+  --mark: #ab4236;
 }
 :root[data-theme='ink'],
-:root[data-theme='midnight'],
+:root[data-theme='aegean-dark'],
 [data-preview='ink'],
-[data-preview='midnight'] {
+[data-preview='aegean-dark'] {
   color-scheme: dark;
   --paper: #1a1612;
   --card: #241f18;
@@ -70,19 +70,19 @@
   --shadow-card: 0 0 0 1px var(--line), 0 10px 28px -18px #000c;
   --shadow-pop: 0 0 0 1px var(--line), 0 18px 40px -16px #000e;
 }
-:root[data-theme='midnight'],
-[data-preview='midnight'] {
-  --paper: #191f28;
-  --card: #212a35;
-  --surface: #2a3441;
-  --muted: #b0b8c4;
-  --line: #36404d;
-  --control-line: #8391a3;
-  --accent: #a4c7db;
-  --on-accent: #191f28;
-  --mark: #2f5468;
+:root[data-theme='aegean-dark'],
+[data-preview='aegean-dark'] {
+  --paper: #132d42;
+  --card: #1c3a53;
+  --surface: #23435d;
+  --ink: #faf1e0;
+  --muted: #b7c9d6;
+  --line: #3b566b;
+  --control-line: #859dae;
+  --accent: #9ac7e8;
+  --on-accent: #15334c;
+  --mark: #ab4236;
 }
-:root:not([data-theme]),
 :root[data-theme='malachite-light'],
 [data-preview='malachite-light'] {
   color-scheme: light;
@@ -501,7 +501,7 @@ select.quiet:hover {
   mask-image: linear-gradient(transparent, #000 70%);
   pointer-events: none;
 }
-:root:is([data-theme='ink'], [data-theme='midnight'], [data-theme='malachite-dark']) .shell[data-background='original'] .rail::after {
+:root:is([data-theme='ink'], [data-theme$='-dark']) .shell[data-background='original'] .rail::after {
   opacity: 0.6;
 }
 
@@ -934,10 +934,16 @@ input.switch:checked::after {
 }
 .theme-page-line.short {
   width: 60%;
-  background: var(--card);
+  background: var(--preview-detail, var(--card));
   opacity: 1;
   height: 0.9rem;
   box-shadow: inset 0 0 0 1px var(--line);
+}
+[data-preview='aegean-light'] {
+  --preview-detail: #ab4236;
+}
+[data-preview='aegean-dark'] {
+  --preview-detail: #f2a38e;
 }
 .background-preview {
   height: 4.75rem;

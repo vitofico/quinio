@@ -32,6 +32,7 @@ export const fonts: Record<Font, string> = {
 /** Until a reader picks a palette, the page follows the app's light or dark theme. */
 export function shellPalette(): Palette {
   const theme = document.documentElement.dataset.theme
+  if (theme === 'aegean-dark') return 'ink'
   return theme && Object.hasOwn(palettes, theme) ? theme as Palette : defaults.palette
 }
 

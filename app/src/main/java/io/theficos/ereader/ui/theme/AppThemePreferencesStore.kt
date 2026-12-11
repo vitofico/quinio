@@ -35,6 +35,7 @@ class AppThemePreferencesStore(context: Context) {
 }
 
 private const val KEY_MODE = "mode"
+private const val KEY_FAMILY = "theme-family"
 private const val KEY_LIGHT = "light"
 private const val KEY_DARK = "dark"
 
@@ -42,36 +43,54 @@ private const val KEY_DARK = "dark"
 private const val KEY_LEGACY = "theme"
 
 private fun SharedPreferences.readTheme(): AppTheme {
-    val mode = getString(KEY_MODE, null)
-    val baseline = legacyTheme(getString(KEY_LEGACY, null))
-    val theme = AppTheme(
-        mode = ThemeMode.entries.firstOrNull { it.name == mode } ?: baseline.mode,
-        light = palette(getString(KEY_LIGHT, null), dark = false) ?: baseline.light,
-        dark = palette(getString(KEY_DARK, null), dark = true) ?: baseline.dark,
-    )
-    if (mode == null) {
-        edit().putTheme(theme).remove(KEY_LEGACY).apply()
+    val legacy = getString(KEY_LEGACY, null)
+    val storedMode = getString(KEY_MODE, null)
+    val mode = ThemeMode.entries.firstOrNull { it.name == storedMode } ?: when (legacy) {
+        "LIGHT", "SAGE" -> ThemeMode.LIGHT
+        "DARK", "MIDNIGHT" -> ThemeMode.DARK
+        else -> ThemeMode.SYSTEM
+    }
+    val storedFamily = getString(KEY_FAMILY, null)
+    ThemeFamily.entries.firstOrNull { it.name == storedFamily }?.let { return AppTheme(mode, it) }
+
+    val savedLight = getString(KEY_LIGHT, null)
+    val savedDark = getString(KEY_DARK, null)
+    val light = when (savedLight) {
+        "SAGE", "MIDNIGHT_LIGHT" -> ThemeFamily.AEGEAN
+        else -> ThemeFamily.entries.firstOrNull { it.light.name == savedLight }
+    } ?: when (legacy) {
+        "SAGE" -> ThemeFamily.AEGEAN
+        "LIGHT" -> ThemeFamily.PAPER_INK
+        else -> null
+    }
+    val dark = when (savedDark) {
+        "MIDNIGHT" -> ThemeFamily.AEGEAN
+        else -> ThemeFamily.entries.firstOrNull { it.dark.name == savedDark }
+    } ?: when (legacy) {
+        "MIDNIGHT" -> ThemeFamily.AEGEAN
+        "DARK" -> ThemeFamily.PAPER_INK
+        else -> null
+    }
+    // Keep the visible palette for a fixed mode. In System, Aegean replaces either retired variant.
+    val family = when (mode) {
+        ThemeMode.DARK -> dark ?: light
+        ThemeMode.LIGHT -> light ?: dark
+        ThemeMode.SYSTEM -> if (light == ThemeFamily.AEGEAN || dark == ThemeFamily.AEGEAN) {
+            ThemeFamily.AEGEAN
+        } else {
+            light ?: dark
+        }
+    } ?: ThemeFamily.PAPER_INK
+    val theme = AppTheme(mode, family)
+    if (legacy != null || savedLight != null || savedDark != null) {
+        edit().putTheme(theme).apply()
     }
     return theme
 }
 
-/** A saved palette of the right brightness, including the former Sage choice. */
-private fun palette(name: String?, dark: Boolean): Palette? {
-    val storedName = if (name == "SAGE") Palette.MIDNIGHT_LIGHT.name else name
-    return Palette.entries.firstOrNull { it.name == storedName && it.isDark == dark }
-}
-
-/** Map the former single picker to the current palette and mode settings. */
-private fun legacyTheme(name: String?): AppTheme = when (name) {
-    "SYSTEM" -> AppTheme(light = Palette.PAPER, dark = Palette.INK)
-    "LIGHT" -> AppTheme(mode = ThemeMode.LIGHT, light = Palette.PAPER, dark = Palette.INK)
-    "DARK" -> AppTheme(mode = ThemeMode.DARK, light = Palette.PAPER, dark = Palette.INK)
-    "SAGE" -> AppTheme(mode = ThemeMode.LIGHT, light = Palette.MIDNIGHT_LIGHT, dark = Palette.INK)
-    "MIDNIGHT" -> AppTheme(mode = ThemeMode.DARK, light = Palette.PAPER, dark = Palette.MIDNIGHT)
-    else -> AppTheme()
-}
-
 private fun SharedPreferences.Editor.putTheme(theme: AppTheme) = this
     .putString(KEY_MODE, theme.mode.name)
-    .putString(KEY_LIGHT, theme.light.name)
-    .putString(KEY_DARK, theme.dark.name)
+    .putString(KEY_FAMILY, theme.family.name)
+    .remove(KEY_LIGHT)
+    .remove(KEY_DARK)
+    .remove(KEY_LEGACY)

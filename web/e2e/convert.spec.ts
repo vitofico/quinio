@@ -1,3 +1,4 @@
+import { themeFamilies } from '../src/settings/theme'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { createHash } from 'node:crypto'
 import { strToU8, zipSync } from 'fflate'
@@ -268,7 +269,7 @@ test('the conversions list stays readable, focusable and inside a phone screen',
   expect(await cancel.evaluate(button => getComputedStyle(button).outlineStyle)).not.toBe('none')
   await expect(convert).toHaveAccessibleDescription('Second.pdf')
 
-  for (const theme of ['paper', 'midnight-light', 'ink', 'midnight']) {
+  for (const theme of Object.values(themeFamilies).flatMap(({ light, dark }) => [light, dark])) {
     const ratios = await list(page).locator('p:not(.visually-hidden), small, strong, .eyebrow').evaluateAll((labels, name) => {
       document.documentElement.dataset.theme = name
       const channels = (value: string) => value.match(/[0-9.]+/g)!.slice(0, 3).map(Number)

@@ -1,3 +1,4 @@
+import { themeFamilies } from '../src/settings/theme'
 import { expect, test, type Page } from '@playwright/test'
 import { strToU8, zipSync } from 'fflate'
 
@@ -199,7 +200,7 @@ test('details labels and controls stay readable, focusable and inside a phone sc
   await expect(original).toBeFocused()
   expect(await original.evaluate(button => getComputedStyle(button).outlineStyle)).not.toBe('none')
 
-  for (const theme of ['paper', 'midnight-light', 'ink', 'midnight']) {
+  for (const theme of Object.values(themeFamilies).flatMap(({ light, dark }) => [light, dark])) {
     const ratios = await page.locator('.origin').evaluateAll((labels, name) => {
       document.documentElement.dataset.theme = name
       const channels = (value: string) => value.match(/[0-9.]+/g)!.slice(0, 3).map(Number)

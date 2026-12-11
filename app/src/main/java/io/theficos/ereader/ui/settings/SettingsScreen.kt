@@ -3,6 +3,7 @@ package io.theficos.ereader.ui.settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -54,16 +55,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.theficos.ereader.auth.AccountCredentials
 import io.theficos.ereader.data.ai.AiHealthResponse
@@ -83,6 +85,7 @@ import io.theficos.ereader.ui.reader.displayLabel
 import io.theficos.ereader.ui.theme.AppTheme
 import io.theficos.ereader.ui.theme.BackgroundStyle
 import io.theficos.ereader.ui.theme.Palette
+import io.theficos.ereader.ui.theme.ThemeFamily
 import io.theficos.ereader.ui.theme.ThemeMode
 import io.theficos.ereader.ui.toneLabel
 import io.theficos.quire.R
@@ -182,7 +185,11 @@ fun SettingsScreen(
 
         SectionLabel(stringResource(R.string.common_appearance))
         QuireCard(modifier = Modifier.fillMaxWidth()) {
-            AppearanceSettings(theme = appTheme, onChange = viewModel::setAppTheme)
+            AppearanceSettings(
+                theme = appTheme,
+                onFamilyChange = viewModel::setAppThemeFamily,
+                onModeChange = viewModel::setAppThemeMode,
+            )
         }
 
         QuireCard(modifier = Modifier.fillMaxWidth()) {
@@ -863,76 +870,59 @@ private fun formatRetrievalSource(source: RetrievalSourceHealth): Pair<String, a
     }
 }
 
-/**
- * Mode, then a light and a dark palette. The row the current mode can never show is dimmed
- * rather than hidden, so switching mode doesn't make the layout jump.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AppearanceSettings(theme: AppTheme, onChange: (AppTheme) -> Unit) {
+internal fun AppearanceSettings(
+    theme: AppTheme,
+    onFamilyChange: (ThemeFamily) -> Unit,
+    onModeChange: (ThemeMode) -> Unit,
+) {
+    val dark = theme.isDark(isSystemInDarkTheme())
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.appearance_theme), style = MaterialTheme.typography.titleSmall)
+            Row(
+                Modifier.fillMaxWidth().selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ThemeFamily.entries.forEach { family ->
+                    val lightLabel = stringResource(family.light.label)
+                    val label = if (family.light.label == family.dark.label) {
+                        lightLabel
+                    } else {
+                        stringResource(R.string.appearance_theme_pair, lightLabel, stringResource(family.dark.label))
+                    }
+                    ThemeSwatch(
+                        palette = family.palette(dark),
+                        label = label,
+                        selected = family == theme.family,
+                        modifier = Modifier.weight(1f),
+                        onSelect = { onFamilyChange(family) },
+                    )
+                }
+            }
+        }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.appearance_mode), style = MaterialTheme.typography.titleSmall)
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 ThemeMode.entries.forEachIndexed { i, mode ->
                     SegmentedButton(
                         selected = theme.mode == mode,
-                        onClick = { onChange(theme.copy(mode = mode)) },
+                        onClick = { onModeChange(mode) },
                         shape = SegmentedButtonDefaults.itemShape(i, ThemeMode.entries.size),
                     ) { Text(stringResource(mode.label)) }
                 }
             }
         }
-        PaletteRow(
-            title = stringResource(R.string.appearance_light_theme),
-            palettes = Palette.entries.filterNot { it.isDark },
-            selected = theme.light,
-            enabled = theme.mode != ThemeMode.DARK,
-            onSelect = { onChange(theme.copy(light = it)) },
-        )
-        PaletteRow(
-            title = stringResource(R.string.appearance_dark_theme),
-            palettes = Palette.entries.filter { it.isDark },
-            selected = theme.dark,
-            enabled = theme.mode != ThemeMode.LIGHT,
-            onSelect = { onChange(theme.copy(dark = it)) },
-        )
     }
 }
 
-@Composable
-private fun PaletteRow(
-    title: String,
-    palettes: List<Palette>,
-    selected: Palette,
-    enabled: Boolean,
-    onSelect: (Palette) -> Unit,
-) {
-    Column(
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.alpha(if (enabled) 1f else 0.38f),
-    ) {
-        Text(title, style = MaterialTheme.typography.titleSmall)
-        Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            palettes.forEach { palette ->
-                ThemeSwatch(
-                    palette = palette,
-                    selected = palette == selected,
-                    enabled = enabled,
-                    modifier = Modifier.weight(1f, fill = false),
-                    onSelect = { onSelect(palette) },
-                )
-            }
-        }
-    }
-}
-
-/** A thumbnail of a palette: its page, a card strip, its accent and its type. */
+/** A thumbnail of the theme in the current mode. */
 @Composable
 private fun ThemeSwatch(
     palette: Palette,
+    label: String,
     selected: Boolean,
-    enabled: Boolean,
     modifier: Modifier = Modifier,
     onSelect: () -> Unit,
 ) {
@@ -941,7 +931,7 @@ private fun ThemeSwatch(
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
-            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onSelect)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect)
             .padding(4.dp),
     ) {
         Box(
@@ -949,6 +939,7 @@ private fun ThemeSwatch(
                 .widthIn(max = 96.dp)
                 .fillMaxWidth()
                 .height(64.dp)
+                .clearAndSetSemantics {}
                 .clip(shape)
                 .background(colors.surface)
                 .border(
@@ -962,7 +953,7 @@ private fun ThemeSwatch(
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .height(14.dp)
-                    .background(colors.surfaceContainer),
+                    .background(colors.tertiaryContainer),
             )
             Text(
                 text = "Aa",
@@ -970,18 +961,19 @@ private fun ThemeSwatch(
                 color = colors.onSurface,
                 modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
             )
-            Box(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(10.dp)
-                    .size(14.dp)
-                    .background(colors.primary, CircleShape),
-            )
+            Row(
+                modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Box(Modifier.size(8.dp).background(colors.tertiary, CircleShape))
+                Box(Modifier.size(8.dp).background(colors.primary, CircleShape))
+            }
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            text = stringResource(palette.label),
+            text = label,
             style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center,
             fontWeight = if (selected) FontWeight.SemiBold else null,
             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
         )

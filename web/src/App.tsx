@@ -174,6 +174,7 @@ function usePreferences() {
       : 'en',
   )
   const [theme, chooseTheme] = useState(() => readThemeChoice(stored))
+  const [deviceDark, setDeviceDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches)
   const [art, chooseBackground] = useState(() => readBackgroundStyle(stored('art')))
   const setArt = (style: BackgroundStyle) => {
     chooseBackground(style)
@@ -182,31 +183,30 @@ function usePreferences() {
   const setTheme = (next: ThemeChoice) => {
     chooseTheme(next)
     store('theme-mode', next.mode)
-    store('theme-light', next.light)
-    store('theme-dark', next.dark)
-    // The single theme an earlier version kept is now these three.
+    store('theme-family', next.family)
+    store('theme-light', null)
+    store('theme-dark', null)
     store('theme', null)
   }
   useEffect(() => {
     document.documentElement.lang = lang
   }, [lang])
-  // index.html sets the saved theme before the app loads; this keeps it current
-  // as the choice or the device's scheme changes, before the browser paints.
   useLayoutEffect(() => {
     const media = matchMedia('(prefers-color-scheme: dark)')
-    const update = () => {
-      const root = document.documentElement
-      root.dataset.theme = resolveTheme(theme, media.matches)
-      // Browser chrome follows the page, not the system scheme.
-      document
-        .querySelector('meta[name=theme-color]')
-        ?.setAttribute('content', getComputedStyle(root).getPropertyValue('--paper').trim())
-    }
+    const update = () => setDeviceDark(media.matches)
     update()
     media.addEventListener('change', update)
     return () => media.removeEventListener('change', update)
-  }, [theme])
-  return { lang, setLang, theme, setTheme, art, setArt, t: translator(lang) }
+  }, [])
+  // Keep the shell and browser chrome in sync with the same mode as the theme previews.
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    root.dataset.theme = resolveTheme(theme, deviceDark)
+    document
+      .querySelector('meta[name=theme-color]')
+      ?.setAttribute('content', getComputedStyle(root).getPropertyValue('--paper').trim())
+  }, [theme, deviceDark])
+  return { lang, setLang, theme, deviceDark, setTheme, art, setArt, t: translator(lang) }
 }
 type Preferences = ReturnType<typeof usePreferences>
 export default function App() {
@@ -259,7 +259,7 @@ function Workspace({
   const [savedShelfFilter, setShelfFilter] = useOption('shelf-filter', shelfFilters[0])
   const [savedShelfSort, setShelfSort] = useOption('shelf-sort', shelfSortOrders[0])
   const [savedShelfView, setShelfView] = useOption('shelf-view', 'cover')
-  const { lang, setLang, theme, setTheme, art, setArt, t } = prefs
+  const { lang, setLang, theme, deviceDark, setTheme, art, setArt, t } = prefs
   const report = useCallback((s: string) => setNotice(s), [])
   const syncEnabled =
     active.mode === 'connected' &&
@@ -1278,7 +1278,7 @@ function Workspace({
         {{
           appearance: (
             <>
-              <ThemePicker choice={theme} onChange={setTheme} t={t} />
+              <ThemePicker choice={theme} deviceDark={deviceDark} onChange={setTheme} t={t} />
               <BackgroundPicker artwork={art} onChange={setArt} t={t} />
               <Setting label={t('Language')} description={t('The language of Quinio’s menus and messages in this browser.')}>
                 {({ id, describedBy }) => (

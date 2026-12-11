@@ -226,7 +226,6 @@
     <string name="common_system_default">"System default"</string>
     <string name="common_light">"Light"</string>
     <string name="common_dark">"Dark"</string>
-    <string name="palette_midnight_light">"Daybreak"</string>
     <string name="common_midnight">"Midnight"</string>
     <string name="tone_neutral">"Neutral"</string>
     <string name="tone_enthusiastic">"Enthusiastic"</string>
