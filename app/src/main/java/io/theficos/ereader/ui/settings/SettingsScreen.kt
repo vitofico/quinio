@@ -953,7 +953,7 @@ private fun ThemeSwatch(
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .height(14.dp)
-                    .background(colors.tertiaryContainer),
+                    .background(colors.secondaryContainer),
             )
             Text(
                 text = "Aa",
@@ -965,7 +965,7 @@ private fun ThemeSwatch(
                 modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Box(Modifier.size(8.dp).background(colors.tertiary, CircleShape))
+                Box(Modifier.size(8.dp).background(colors.secondary, CircleShape))
                 Box(Modifier.size(8.dp).background(colors.primary, CircleShape))
             }
         }
