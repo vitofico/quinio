@@ -12,18 +12,19 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -32,7 +33,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -61,11 +62,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.theficos.ereader.auth.AccountCredentials
 import io.theficos.ereader.data.ai.AiHealthResponse
@@ -870,7 +872,6 @@ private fun formatRetrievalSource(source: RetrievalSourceHealth): Pair<String, a
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AppearanceSettings(
     theme: AppTheme,
@@ -881,43 +882,92 @@ internal fun AppearanceSettings(
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.appearance_theme), style = MaterialTheme.typography.titleSmall)
-            Row(
-                Modifier.fillMaxWidth().selectableGroup(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                ThemeFamily.entries.forEach { family ->
-                    val lightLabel = stringResource(family.light.label)
-                    val label = if (family.light.label == family.dark.label) {
-                        lightLabel
-                    } else {
-                        stringResource(R.string.appearance_theme_pair, lightLabel, stringResource(family.dark.label))
-                    }
-                    ThemeSwatch(
-                        palette = family.palette(dark),
-                        label = label,
-                        selected = family == theme.family,
-                        modifier = Modifier.weight(1f),
-                        onSelect = { onFamilyChange(family) },
-                    )
-                }
-            }
+            ThemePicker(theme.family, dark, onFamilyChange)
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.appearance_mode), style = MaterialTheme.typography.titleSmall)
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                ThemeMode.entries.forEachIndexed { i, mode ->
-                    SegmentedButton(
-                        selected = theme.mode == mode,
-                        onClick = { onModeChange(mode) },
-                        shape = SegmentedButtonDefaults.itemShape(i, ThemeMode.entries.size),
-                    ) { Text(stringResource(mode.label)) }
+            AppearanceModePicker(theme.mode, onModeChange)
+        }
+    }
+}
+
+@Composable
+private fun ThemePicker(selected: ThemeFamily, dark: Boolean, onSelect: (ThemeFamily) -> Unit) {
+    val families = ThemeFamily.entries
+    val labels = families.map { family ->
+        val light = stringResource(family.light.label)
+        if (family.light.label == family.dark.label) light
+        else stringResource(R.string.appearance_theme_pair, light, stringResource(family.dark.label))
+    }
+    val gap = 8.dp
+    val labelStyle = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+    val minWidth = widestLabel(labels.flatMap { it.split(' ') }, labelStyle) + gap
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = ((maxWidth + gap) / (minWidth + gap)).toInt().coerceIn(1, families.size)
+        Column(
+            modifier = Modifier.fillMaxWidth().selectableGroup(),
+            verticalArrangement = Arrangement.spacedBy(gap),
+        ) {
+            families.indices.chunked(columns).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    row.forEach { index ->
+                        val family = families[index]
+                        ThemeSwatch(
+                            palette = family.palette(dark),
+                            label = labels[index],
+                            selected = selected == family,
+                            modifier = Modifier.weight(1f),
+                            onSelect = { onSelect(family) },
+                        )
+                    }
+                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }
     }
 }
 
-/** A thumbnail of the theme in the current mode. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AppearanceModePicker(selected: ThemeMode, onSelect: (ThemeMode) -> Unit) {
+    val modes = ThemeMode.entries
+    val labels = modes.map { stringResource(it.label) }
+    // Reserve room for the check glyph and horizontal padding in each segment.
+    val segmentWidth = widestLabel(labels, MaterialTheme.typography.labelLarge) + 52.dp
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth < segmentWidth * modes.size) {
+            Column(Modifier.fillMaxWidth().selectableGroup()) {
+                modes.forEachIndexed { index, mode ->
+                    RadioOptionRow(labels[index], selected == mode, onSelect = { onSelect(mode) })
+                }
+            }
+        } else {
+            val colors = MaterialTheme.colorScheme
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                modes.forEachIndexed { index, mode ->
+                    SegmentedButton(
+                        selected = selected == mode,
+                        onClick = { onSelect(mode) },
+                        shape = SegmentedButtonDefaults.itemShape(index, modes.size),
+                        colors = SegmentedButtonDefaults.colors(
+                            activeContainerColor = colors.primaryContainer,
+                            activeContentColor = colors.onPrimaryContainer,
+                        ),
+                    ) { Text(labels[index]) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun widestLabel(labels: List<String>, style: TextStyle): Dp {
+    val measurer = rememberTextMeasurer()
+    val width = labels.maxOf { measurer.measure(it, style = style, softWrap = false, maxLines = 1).size.width }
+    return with(LocalDensity.current) { width.toDp() }
+}
+
+/** Show the active variant's accent, surfaces, and supporting color at a glance. */
 @Composable
 private fun ThemeSwatch(
     palette: Palette,
@@ -926,56 +976,53 @@ private fun ThemeSwatch(
     modifier: Modifier = Modifier,
     onSelect: () -> Unit,
 ) {
-    val colors = palette.colors
+    val preview = palette.colors
+    val colors = MaterialTheme.colorScheme
     val shape = MaterialTheme.shapes.medium
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect)
-            .padding(4.dp),
+            .clip(shape)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect),
     ) {
-        Box(
+        Column(
             modifier = Modifier
-                .widthIn(max = 96.dp)
                 .fillMaxWidth()
-                .height(64.dp)
+                .height(78.dp)
                 .clearAndSetSemantics {}
-                .clip(shape)
-                .background(colors.surface)
                 .border(
                     width = if (selected) 2.dp else 1.dp,
-                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                    color = if (selected) colors.onSurface else colors.outlineVariant,
                     shape = shape,
-                ),
+                )
+                .padding(3.dp)
+                .clip(MaterialTheme.shapes.small),
         ) {
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(14.dp)
-                    .background(colors.secondaryContainer),
-            )
-            Text(
-                text = "Aa",
-                style = MaterialTheme.typography.titleMedium,
-                color = colors.onSurface,
-                modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
-            )
-            Row(
-                modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Box(Modifier.size(8.dp).background(colors.secondary, CircleShape))
-                Box(Modifier.size(8.dp).background(colors.primary, CircleShape))
+            Row(Modifier.fillMaxWidth().weight(1f)) {
+                Box(Modifier.weight(3f).fillMaxHeight().background(preview.primary)) {
+                    if (selected) {
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = null,
+                            modifier = Modifier.align(Alignment.TopStart).padding(5.dp).size(18.dp),
+                            tint = preview.onPrimary,
+                        )
+                    }
+                }
+                Column(Modifier.weight(2f).fillMaxHeight()) {
+                    Spacer(Modifier.weight(1f).fillMaxWidth().background(preview.surface))
+                    Spacer(Modifier.weight(1f).fillMaxWidth().background(preview.surfaceContainer))
+                }
             }
+            Spacer(Modifier.fillMaxWidth().height(14.dp).background(preview.secondary))
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(7.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center,
             fontWeight = if (selected) FontWeight.SemiBold else null,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            color = colors.onSurface,
         )
     }
 }
@@ -984,21 +1031,16 @@ private fun ThemeSwatch(
 @Composable
 private fun BackgroundChoices(selected: BackgroundStyle, onChange: (BackgroundStyle) -> Unit) {
     val labels = BackgroundStyle.entries.map { stringResource(it.label) }
-    val textStyle = LocalTextStyle.current
-    val measurer = rememberTextMeasurer()
-    val longestWord = labels.flatMap { it.split(' ') }.maxOf { word ->
-        measurer.measure(
-            AnnotatedString(word), style = textStyle, softWrap = false, maxLines = 1,
-        ).size.width
-    }
-    val wordWidth = with(LocalDensity.current) { longestWord.toDp() }
+    val textStyle = MaterialTheme.typography.bodyMedium
+    val wordWidth = widestLabel(labels.flatMap { it.split(' ') }, textStyle)
     val radioWidth = 24.dp
     val tileGap = 12.dp
+    val labelGap = 4.dp
     val rowGap = 8.dp
 
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val tileWidth = (maxWidth - tileGap * (labels.size - 1)) / labels.size
-        if (tileWidth >= wordWidth + radioWidth + 1.dp) {
+        if (tileWidth >= wordWidth + radioWidth + labelGap + 1.dp) {
             Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(tileGap)) {
                 BackgroundStyle.entries.forEachIndexed { index, style ->
                     val checked = selected == style
@@ -1006,11 +1048,12 @@ private fun BackgroundChoices(selected: BackgroundStyle, onChange: (BackgroundSt
                         Modifier.weight(1f).selectable(
                             selected = checked, role = Role.RadioButton, onClick = { onChange(style) },
                         ),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         BackgroundPreview(style, checked, Modifier.fillMaxWidth().height(76.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(labelGap)) {
                             RadioButton(selected = checked, onClick = null, modifier = Modifier.size(radioWidth))
-                            Text(labels[index])
+                            Text(labels[index], modifier = Modifier.padding(top = 2.dp), style = textStyle)
                         }
                     }
                 }
@@ -1028,7 +1071,7 @@ private fun BackgroundChoices(selected: BackgroundStyle, onChange: (BackgroundSt
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         RadioButton(selected = checked, onClick = null, modifier = Modifier.size(radioWidth))
-                        Text(labels[index], Modifier.weight(1f))
+                        Text(labels[index], Modifier.weight(1f), style = textStyle)
                         BackgroundPreview(style, checked, Modifier.size(width = previewWidth, height = 48.dp))
                     }
                 }
