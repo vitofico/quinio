@@ -51,7 +51,7 @@ class AppThemePreferencesStoreTest {
 
     @Test fun `a change applies immediately and survives a reload`() {
         val store = AppThemePreferencesStore(context)
-        val theme = AppTheme(mode = ThemeMode.DARK, light = Palette.SAGE, dark = Palette.MIDNIGHT)
+        val theme = AppTheme(mode = ThemeMode.DARK, light = Palette.MIDNIGHT_LIGHT, dark = Palette.MIDNIGHT)
         store.update(theme)
         assertThat(store.flow.value).isEqualTo(theme)
         assertThat(AppThemePreferencesStore(context).flow.value).isEqualTo(theme)
@@ -101,12 +101,12 @@ class AppThemePreferencesStoreTest {
         failingContext.syncLaunchNightMode(ThemeMode.DARK)
     }
 
-    @Test fun `each old single choice migrates to the appearance it gave`() {
+    @Test fun `each old single choice migrates to the current palettes`() {
         mapOf(
             "SYSTEM" to AppTheme(light = Palette.PAPER, dark = Palette.INK),
             "LIGHT" to AppTheme(mode = ThemeMode.LIGHT, light = Palette.PAPER, dark = Palette.INK),
             "DARK" to AppTheme(mode = ThemeMode.DARK, light = Palette.PAPER, dark = Palette.INK),
-            "SAGE" to AppTheme(mode = ThemeMode.LIGHT, light = Palette.SAGE, dark = Palette.INK),
+            "SAGE" to AppTheme(mode = ThemeMode.LIGHT, light = Palette.MIDNIGHT_LIGHT, dark = Palette.INK),
             "MIDNIGHT" to AppTheme(mode = ThemeMode.DARK, light = Palette.PAPER, dark = Palette.MIDNIGHT),
             "UNKNOWN_THEME" to AppTheme(),
         ).forEach { (legacy, expected) ->
@@ -144,6 +144,6 @@ class AppThemePreferencesStoreTest {
             .putString("dark", "NOPE")
             .commit()
         assertThat(AppThemePreferencesStore(context).flow.value)
-            .isEqualTo(AppTheme(mode = ThemeMode.DARK, light = Palette.SAGE))
+            .isEqualTo(AppTheme(mode = ThemeMode.DARK, light = Palette.MIDNIGHT_LIGHT))
     }
 }

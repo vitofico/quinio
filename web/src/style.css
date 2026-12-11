@@ -10,7 +10,7 @@
    A [data-preview] element takes one theme's tokens whatever the page's theme is. */
 :root,
 [data-preview='paper'],
-[data-preview='sage'] {
+[data-preview='midnight-light'] {
   color-scheme: light;
   --paper: #f8f4ec;
   --card: #fffdf8;
@@ -38,16 +38,18 @@
   color: var(--ink);
   accent-color: var(--accent);
 }
-:root[data-theme='sage'],
-[data-preview='sage'] {
-  --paper: #edf0e7;
-  --card: #f9faf4;
-  --surface: #e2e7da;
-  --muted: #5c5a4a;
-  --accent: #355e43;
-  --line: #cdd5c5;
-  --control-line: #778575;
-  --mark: #355e43;
+:root[data-theme='midnight-light'],
+[data-preview='midnight-light'] {
+  --paper: #eef2f8;
+  --card: #f9fbff;
+  --surface: #e4eaf4;
+  --ink: #19283b;
+  --muted: #485971;
+  --accent: #355b91;
+  --on-accent: #ffffff;
+  --line: #cad5e5;
+  --control-line: #65758b;
+  --mark: #2f5468;
 }
 :root[data-theme='ink'],
 :root[data-theme='midnight'],

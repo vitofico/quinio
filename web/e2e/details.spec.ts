@@ -199,7 +199,7 @@ test('details labels and controls stay readable, focusable and inside a phone sc
   await expect(original).toBeFocused()
   expect(await original.evaluate(button => getComputedStyle(button).outlineStyle)).not.toBe('none')
 
-  for (const theme of ['paper', 'sage', 'ink', 'midnight']) {
+  for (const theme of ['paper', 'midnight-light', 'ink', 'midnight']) {
     const ratios = await page.locator('.origin').evaluateAll((labels, name) => {
       document.documentElement.dataset.theme = name
       const channels = (value: string) => value.match(/[0-9.]+/g)!.slice(0, 3).map(Number)

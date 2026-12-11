@@ -13,8 +13,10 @@
         }
         var legacy = (read('theme') || '').toLowerCase()
         var oldChoice = /^(system|paper|sage|ink|midnight)$/.test(legacy)
-        var light = /^(malachite-light|paper|sage)$/.test(read('theme-light')) ? read('theme-light')
-          : legacy === 'sage' ? 'sage' : oldChoice ? 'paper' : 'malachite-light'
+        var savedLight = read('theme-light')
+        if (savedLight === 'sage') savedLight = 'midnight-light'
+        var light = /^(malachite-light|paper|midnight-light)$/.test(savedLight) ? savedLight
+          : legacy === 'sage' ? 'midnight-light' : oldChoice ? 'paper' : 'malachite-light'
         var dark = /^(malachite-dark|ink|midnight)$/.test(read('theme-dark')) ? read('theme-dark')
           : legacy === 'midnight' ? 'midnight' : oldChoice ? 'ink' : 'malachite-dark'
         var mode = /^(system|light|dark)$/.test(read('theme-mode')) ? read('theme-mode')
@@ -24,7 +26,7 @@
         document.documentElement.dataset.theme = theme
         document.querySelector('meta[name=theme-color]').setAttribute('content',
           { 'malachite-light': '#f6f1e7', 'malachite-dark': '#292621',
-            paper: '#f8f4ec', sage: '#edf0e7', ink: '#1a1612', midnight: '#191f28' }[theme])
+            paper: '#f8f4ec', 'midnight-light': '#eef2f8', ink: '#1a1612', midnight: '#191f28' }[theme])
       } catch (error) {}
     </script>
     <link rel="icon" href="/quire/favicon.svg" type="image/svg+xml" />

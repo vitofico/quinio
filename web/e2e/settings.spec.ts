@@ -125,7 +125,7 @@ test('a theme picked in settings applies at once, survives a reload, and System 
   expect(await theme(page)).toBe('malachite-dark')
   await expect(dark.getByRole('radio', { name: 'Malachite' })).toBeChecked()
   await expect(page.locator('meta[name=theme-color]')).toHaveAttribute('content', '#292621')
-  await expect(light.getByRole('radio', { name: 'Sage' })).toBeDisabled()
+  await expect(light.getByRole('radio', { name: 'Midnight Light' })).toBeDisabled()
   // The group says why it is off.
   await expect(light).toHaveAccessibleDescription('Used when Mode is System or Light.')
   await expect(dark).toHaveAccessibleDescription('Used when Mode is System or Dark.')
@@ -138,14 +138,14 @@ test('a theme picked in settings applies at once, survives a reload, and System 
 
   // System uses the chosen light and dark theme, and follows the device while the page is open.
   await page.getByRole('group', { name: 'Mode' }).getByRole('radio', { name: 'System' }).check()
-  await page.getByRole('group', { name: 'Light theme' }).getByRole('radio', { name: 'Sage' }).check()
-  expect(await theme(page)).toBe('sage')
+  await page.getByRole('group', { name: 'Light theme' }).getByRole('radio', { name: 'Midnight Light' }).check()
+  expect(await theme(page)).toBe('midnight-light')
   await page.emulateMedia({ colorScheme: 'dark' })
   await expect.poll(() => theme(page)).toBe('midnight')
   await page.reload()
   expect(await theme(page)).toBe('midnight')
   await page.emulateMedia({ colorScheme: 'light' })
-  await expect.poll(() => theme(page)).toBe('sage')
+  await expect.poll(() => theme(page)).toBe('midnight-light')
 })
 
 test('the first paint uses Malachite or the explicit saved palette before the app loads', async ({ page }) => {
@@ -162,6 +162,11 @@ test('the first paint uses Malachite or the explicit saved palette before the ap
   await page.reload()
   expect(await theme(page)).toBe('paper')
   await expect(page.locator('meta[name=theme-color]')).toHaveAttribute('content', '#f8f4ec')
+
+  await page.evaluate(() => localStorage.setItem('quire-ui:theme-light', 'sage'))
+  await page.reload()
+  expect(await theme(page)).toBe('midnight-light')
+  await expect(page.locator('meta[name=theme-color]')).toHaveAttribute('content', '#eef2f8')
 })
 
 test('a theme kept by the earlier single picker carries over', async ({ page }) => {
@@ -294,7 +299,7 @@ test('reading defaults set in settings are the ones the reader opens with', asyn
   await page.goto('/quire/#/settings/reading')
   const reading = page.getByRole('region', { name: 'Reading' })
   await reading.getByRole('combobox', { name: 'Font' }).selectOption('sans')
-  await reading.getByRole('combobox', { name: 'Palette' }).selectOption('sage')
+  await reading.getByRole('combobox', { name: 'Palette' }).selectOption('midnight-light')
   await reading.getByRole('slider', { name: 'Text size' }).fill('24')
   await expect(reading.locator('output').first()).toHaveText('24 px')
   await page.reload()
@@ -305,7 +310,7 @@ test('reading defaults set in settings are the ones the reader opens with', asyn
   await page.getByRole('button', { name: 'Read', exact: true }).click()
   await page.getByRole('button', { name: 'Appearance', exact: true }).click()
   await expect(page.getByLabel('Font')).toHaveValue('sans')
-  await expect(page.getByLabel('Palette')).toHaveValue('sage')
+  await expect(page.getByLabel('Palette')).toHaveValue('midnight-light')
   await expect(page.getByLabel('Text size')).toHaveValue('24')
 })
 

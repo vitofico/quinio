@@ -162,7 +162,7 @@ test('interactive outlines, shell text and reader palettes meet contrast thresho
     return (levels[0] + .05) / (levels[1] + .05)
   }
 
-  const shellColors = await page.evaluate(() => ['paper', 'sage', 'ink', 'midnight'].map(theme => {
+  const shellColors = await page.evaluate(() => ['paper', 'midnight-light', 'ink', 'midnight'].map(theme => {
     document.documentElement.dataset.theme = theme
     const styles = getComputedStyle(document.documentElement)
     const token = (name: string) => styles.getPropertyValue(`--${name}`).trim()
@@ -182,7 +182,7 @@ test('interactive outlines, shell text and reader palettes meet contrast thresho
   const link = chapter.getByRole('link', { name: 'الفصل الثاني' })
   await expect(link).toBeVisible()
   await page.getByRole('button', { name: 'Appearance', exact: true }).click()
-  for (const palette of ['paper', 'sage', 'ink', 'midnight']) {
+  for (const palette of ['paper', 'midnight-light', 'ink', 'midnight']) {
     await page.getByLabel('Palette').selectOption(palette)
     const colors = await chapter.locator('body').evaluate(body => {
       const win = body.ownerDocument.defaultView!

@@ -27,7 +27,7 @@ enum class Palette(@StringRes val label: Int, val isDark: Boolean) {
     MALACHITE_LIGHT(R.string.palette_malachite, isDark = false),
     MALACHITE_DARK(R.string.palette_malachite, isDark = true),
     PAPER(R.string.palette_paper, isDark = false),
-    SAGE(R.string.common_sage, isDark = false),
+    MIDNIGHT_LIGHT(R.string.palette_midnight_light, isDark = false),
     INK(R.string.palette_ink, isDark = true),
     MIDNIGHT(R.string.common_midnight, isDark = true),
     ;
@@ -37,7 +37,7 @@ enum class Palette(@StringRes val label: Int, val isDark: Boolean) {
             MALACHITE_LIGHT -> MalachiteLightColors
             MALACHITE_DARK -> MalachiteDarkColors
             PAPER -> PaperColors
-            SAGE -> SageColors
+            MIDNIGHT_LIGHT -> MidnightLightColors
             INK -> InkColors
             MIDNIGHT -> MidnightColors
         }
@@ -46,7 +46,7 @@ enum class Palette(@StringRes val label: Int, val isDark: Boolean) {
 
 /**
  * The app's appearance: a [mode], and the palette to use when it resolves to light and when it
- * resolves to dark, so someone following the system can have Sage by day and Midnight by night.
+ * resolves to dark, so someone following the system can have Midnight Light by day and Midnight by night.
  * App chrome only; the page colours of a book are the reader's own preference.
  */
 data class AppTheme(

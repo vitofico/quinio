@@ -268,7 +268,7 @@ test('the conversions list stays readable, focusable and inside a phone screen',
   expect(await cancel.evaluate(button => getComputedStyle(button).outlineStyle)).not.toBe('none')
   await expect(convert).toHaveAccessibleDescription('Second.pdf')
 
-  for (const theme of ['paper', 'sage', 'ink', 'midnight']) {
+  for (const theme of ['paper', 'midnight-light', 'ink', 'midnight']) {
     const ratios = await list(page).locator('p:not(.visually-hidden), small, strong, .eyebrow').evaluateAll((labels, name) => {
       document.documentElement.dataset.theme = name
       const channels = (value: string) => value.match(/[0-9.]+/g)!.slice(0, 3).map(Number)

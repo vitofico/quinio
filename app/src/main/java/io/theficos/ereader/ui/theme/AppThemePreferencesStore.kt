@@ -55,16 +55,18 @@ private fun SharedPreferences.readTheme(): AppTheme {
     return theme
 }
 
-/** A saved palette of the right brightness, or null for anything else. */
-private fun palette(name: String?, dark: Boolean): Palette? =
-    Palette.entries.firstOrNull { it.name == name && it.isDark == dark }
+/** A saved palette of the right brightness, including the former Sage choice. */
+private fun palette(name: String?, dark: Boolean): Palette? {
+    val storedName = if (name == "SAGE") Palette.MIDNIGHT_LIGHT.name else name
+    return Palette.entries.firstOrNull { it.name == storedName && it.isDark == dark }
+}
 
-/** The appearance each old single choice gave, so an upgrade changes nothing on screen. */
+/** Map the former single picker to the current palette and mode settings. */
 private fun legacyTheme(name: String?): AppTheme = when (name) {
     "SYSTEM" -> AppTheme(light = Palette.PAPER, dark = Palette.INK)
     "LIGHT" -> AppTheme(mode = ThemeMode.LIGHT, light = Palette.PAPER, dark = Palette.INK)
     "DARK" -> AppTheme(mode = ThemeMode.DARK, light = Palette.PAPER, dark = Palette.INK)
-    "SAGE" -> AppTheme(mode = ThemeMode.LIGHT, light = Palette.SAGE, dark = Palette.INK)
+    "SAGE" -> AppTheme(mode = ThemeMode.LIGHT, light = Palette.MIDNIGHT_LIGHT, dark = Palette.INK)
     "MIDNIGHT" -> AppTheme(mode = ThemeMode.DARK, light = Palette.PAPER, dark = Palette.MIDNIGHT)
     else -> AppTheme()
 }
