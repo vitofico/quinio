@@ -110,8 +110,9 @@ test('imports, selects across inline markup, reopens the passage and isolates ch
     return { quote: selection?.toString(), rangeCount: selection?.rangeCount, collapsed: selection?.isCollapsed }
   })).toEqual({ quote: sentence, rangeCount: 1, collapsed: false })
   await expect(page.getByRole('button', { name: 'Save highlight' })).toBeVisible()
-  await page.getByRole('textbox', { name: 'Comment' }).fill(comment)
-  await page.getByRole('button', { name: 'Save highlight' }).click()
+  const commentField = page.getByRole('textbox', { name: 'Comment' })
+  await commentField.fill(comment)
+  await commentField.press('Enter')
   await expect(page.getByRole('button', { name: 'Save highlight' })).toHaveCount(0)
 
   await chapter.getByRole('link', { name: 'Open second chapter' }).click()
@@ -123,6 +124,7 @@ test('imports, selects across inline markup, reopens the passage and isolates ch
   await page.getByRole('button', { name: 'Close book', exact: true }).click()
   await page.getByRole('link', { name: 'Highlights', exact: true }).click()
   await expect(page.getByText(sentence, { exact: true })).toBeVisible()
+  await expect(page.getByText(comment, { exact: true })).toHaveCount(1)
   await expect(page.getByText(comment, { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Open passage' }).click()
   await expect(chapter.locator('#second')).toHaveText(sentence)
