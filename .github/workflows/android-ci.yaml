@@ -190,9 +190,9 @@ jobs:
           GRADLE_BUILD_ACTION_CACHE_KEY_JOB: build
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
-          # The optimized build determines elapsed time. Save its cache without
-          # starting another Gradle daemon solely to prune stale entries.
-          cache-cleanup: ${{ matrix.task == 'release' && 'never' || 'on-success' }}
+          # Avoid starting another Gradle daemon for cache pruning on the
+          # critical path. Keep the existing maintenance pass on debug.
+          cache-cleanup: ${{ matrix.task == 'debug' && 'on-success' || 'never' }}
       - name: Assemble debug APKs
         if: matrix.task == 'debug'
         run: ./gradlew :app:clean assembleDebug --stacktrace
