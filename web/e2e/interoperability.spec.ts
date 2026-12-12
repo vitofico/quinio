@@ -164,6 +164,11 @@ test('recovers an offline edition rejected by the server from the shelf after re
   })
   await page.route('**/sync/v1/**', route => {
     if (route.request().method() === 'POST') writes.push('reading')
+    // Progress and highlights have different cursor contracts. A malformed
+    // progress reply would insert a sync error banner during navigation.
+    if (new URL(route.request().url()).pathname.endsWith('/progress')) {
+      return route.fulfill({ json: { items: [], next_cursor: 'v1:0' } })
+    }
     return route.fulfill({ json: { items: [], next_cursor: '0', has_more: false } })
   })
 
@@ -192,6 +197,8 @@ test('recovers an offline edition rejected by the server from the shelf after re
   expect(writes).toEqual(['library'])
   await page.reload()
   await conflict.getByRole('link', { name: title }).click()
+  await expect(page.getByRole('heading', { name: title })).toBeVisible()
+  await expect(page.getByText('Invalid progress cursor')).toHaveCount(0)
   await page.getByRole('button', { name: 'Keep this edition on this device' }).click()
   await expect(page.getByRole('button', { name: 'Keep this edition on this device' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Undo finished', exact: true })).toBeVisible()

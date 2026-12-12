@@ -368,7 +368,7 @@ class LibraryViewModelTest {
             query.value = ""
             awaitItem()
             prefs.value = prefs.value.copy(sort = LibrarySort.RECENTLY_READ)
-            while (awaitItem()?.books?.first()?.document?.id != 4999L) { /* awaiting the new order */ }
+            assertThat(awaitItem()?.books?.first()?.document?.id).isEqualTo(4999L)
             rows.value = books.toMutableList().apply { set(0, first().copy(progressUpdatedAt = 6000L)) }
             assertThat(awaitItem()?.books?.first()?.document?.id).isEqualTo(0L)
             assertThat(sorts).isEqualTo(3)

@@ -223,7 +223,8 @@ private fun StatsContent(
             item { Headline(stats, locale, showFinished, streaks) }
         }
         if (library != LibraryStatsUiState.NoServer) item { LibraryCard(library, onRetryLibrary) }
-        item {
+        // Recording and sync banners can appear above the editor while it is expanded.
+        item(key = "stats:local-reading-goal") {
             LocalReadingGoal(stats, state.recording, streaks, goals) {
                 streaks = it
                 goals.edit().putBoolean("streaks", it).apply()

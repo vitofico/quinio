@@ -296,14 +296,16 @@ internal fun shelfFlow(
     val ordered = combine(rows, preferences.map { it.sort }.distinctUntilChanged()) { list, order ->
         list?.let { sort(it, order) }
     }
-    return combine(ordered, preferences, query) { sorted, prefs, q ->
+    // Consuming the full preferences again would emit the old order on a sort change.
+    val visibility = preferences.map { it.showAbandoned to it.showFinished }.distinctUntilChanged()
+    return combine(ordered, visibility, query) { sorted, (showAbandoned, showFinished), q ->
         if (sorted == null) return@combine null
         if (q.isBlank()) {
             // pr-δ: hide abandoned by default; the filter toggle reveals them.
             // Finished books are hidden only on request (issue #141).
             val visible = sorted.filter { row ->
-                (prefs.showAbandoned || row.abandonedAt == null) &&
-                    (prefs.showFinished || row.finishedAt == null)
+                (showAbandoned || row.abandonedAt == null) &&
+                    (showFinished || row.finishedAt == null)
             }
             LibraryShelf(books = visible, hiddenCount = sorted.size - visible.size)
         } else {

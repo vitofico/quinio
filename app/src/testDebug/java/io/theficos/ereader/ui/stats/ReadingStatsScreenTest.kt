@@ -128,8 +128,12 @@ class ReadingStatsScreenTest {
         composeRule.onNodeWithText("Target in minutes").performTextReplacement("60")
         composeRule.onNodeWithText("60 of 60 minutes").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Goal reached").assertIsDisplayed()
-        repo.setRecording(false)
-        composeRule.waitUntil(timeoutMillis = 10_000) { vm.state.value?.recording == false }
+        composeRule.runOnIdle { repo.setRecording(false) }
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            // The stats calculation posts its result back to Robolectric's paused main looper.
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            vm.state.value?.recording == false
+        }
         composeRule.onNodeWithText("Goal paused while recording is off").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Use the last 7 days").performClick()
         composeRule.onNodeWithText("20").performScrollTo().assertIsDisplayed()
