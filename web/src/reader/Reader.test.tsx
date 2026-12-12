@@ -1,9 +1,9 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Epub } from '../books/epub'
 import type { Replica } from '../data'
 let page = 0
-vi.mock('./fonts', () => ({loadReaderFonts: () => Promise.reject(new Error('offline'))}))
+vi.mock('./fonts', () => ({loadReaderFonts: vi.fn(() => Promise.reject(new Error('offline')))}))
 vi.mock('./anchors', async original => ({
   ...await original<typeof import('./anchors')>(),
   pageCount: () => 3,
@@ -98,4 +98,30 @@ it('previews five nested sections without a progress write until Jump', async ()
   fireEvent.click(screen.getByText('Section 3'))
   fireEvent.click(screen.getByText('Jump · Section 3'))
   expect(onProgress).toHaveBeenLastCalledWith(expect.any(String), .03, false)
+})
+
+it('keeps restored global and edition styles when the cached fonts arrive before React commits', async () => {
+  const {loadReaderFonts} = await import('./fonts')
+  let finishFonts!: () => void, finishStorage!: () => void
+  vi.mocked(loadReaderFonts).mockImplementationOnce(() => new Promise(resolve => {
+    finishFonts = () => resolve({css:'/* cached face */', release:vi.fn()})
+  }))
+  const store = storage()
+  vi.mocked(store.getPreference).mockImplementation(key => key === 'reader'
+    ? new Promise(resolve => {finishStorage = () => resolve({size:23, palette:'midnight'})})
+    : Promise.resolve({paragraphSpacing:2}))
+  const {onProgress} = await open(epub, store)
+  const doc = (screen.getByTitle('Test') as HTMLIFrameElement).contentDocument!
+  await act(async () => {
+    finishStorage()
+    await Promise.resolve()
+    await Promise.resolve()
+    finishFonts()
+  })
+  const styles = doc.head.textContent
+  expect(styles).toContain('cached face')
+  expect(styles).toContain('font-size: 23px')
+  expect(styles).toContain('background: #161c2b')
+  expect(styles).toContain('margin-block: 2em')
+  expect(onProgress).not.toHaveBeenCalled()
 })

@@ -118,7 +118,6 @@ export default function Reader({
   const option = (value: string) => t(value[0].toUpperCase() + value.slice(1).toLowerCase())
   const [preferences, setPreferences] = useState(() => sanitizePreferences(undefined))
   const preferencesRef = useRef(preferences)
-  preferencesRef.current = preferences
   const [pause, setPause] = useState<PauseBookmark>()
   const [note, setNote] = useState('')
   const globalPreferences = useRef(preferences)
@@ -286,6 +285,8 @@ export default function Reader({
       editionOverride.current = editionType(overrides)
       setEdition(!!editionOverride.current)
       const next = {...globalPreferences.current, ...editionOverride.current}
+      // A cached font can finish in this same turn, before React commits the state update.
+      preferencesRef.current = next
       const doc = frame.current?.contentDocument
       if (style.current) applyStyles(style.current, next)
       if (doc && warm.current && doc.body.contains(warm.current.startContainer)) displayRange(doc, warm.current)

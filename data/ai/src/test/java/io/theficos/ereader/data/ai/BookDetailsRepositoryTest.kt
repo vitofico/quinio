@@ -126,6 +126,8 @@ class BookDetailsRepositoryTest {
     @After fun tearDown() {
         scope.cancel()
         holdLookup?.countDown()
+        // The cover and library collectors share this test's Room database.
+        runBlocking { scope.coroutineContext[kotlinx.coroutines.Job]?.join() }
         runCatching { server.shutdown() }
         runCatching { openLibrary.shutdown() }
         db.close()
