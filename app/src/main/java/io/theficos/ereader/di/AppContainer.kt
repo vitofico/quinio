@@ -199,6 +199,11 @@ class AppContainer internal constructor(context: Context, private val db: EReade
         scopeFlow = credentialStore.accountFlow.map { it.highlightScope() },
         onChanged = { SyncEnqueuer.enqueue(appContext) },
     )
+    internal val editionCopies = io.theficos.ereader.ui.editions.EditionCopies(
+        db, appContext.getSharedPreferences("edition_copies", Context.MODE_PRIVATE),
+        currentOwner = { highlightRepository.ownerScope },
+        changed = { SyncEnqueuer.enqueue(appContext) },
+    )
     val syncStateDao = db.syncStateDao()
     val readiumFactory = ReadiumFactory(appContext)
     val readerPreferencesStore = ReaderPreferencesStore(appContext)

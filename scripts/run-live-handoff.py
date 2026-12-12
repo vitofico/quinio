@@ -32,7 +32,7 @@ def android(phase, token=None, account=None):
         "phase",
         phase,
     ]
-    if token:
+    if phase == "seed":
         args += ["-e", "server", ORIGIN, "-e", "token", token, "-e", "account", account]
     args += ["io.theficos.quire.debug.test/androidx.test.runner.AndroidJUnitRunner"]
     try:
@@ -84,9 +84,9 @@ def main():
     # Removing adb reverse actually cuts loopback transport; disabling Wi-Fi alone does not.
     command(["adb", "reverse", "--remove", "tcp:8000"], check=False)
     android("seed", token, account)
-    android("offline")
+    android("offline", token, account)
     command(["adb", "reverse", "tcp:8000", "tcp:8000"])
-    android("push")
+    android("push", token, account)
     # Stop the client before the browser writes; no pooled connection can bypass
     # the disconnected transport or fetch the update behind the test driver.
     command(["adb", "reverse", "--remove", "tcp:8000"])
@@ -97,9 +97,9 @@ def main():
         env={**os.environ, "QUINIO_LIVE_HANDOFF": "1", "QUINIO_HANDOFF_ORIGIN": ORIGIN},
         check=True,
     )
-    android("offline")
+    android("offline", token, account)
     command(["adb", "reverse", "tcp:8000", "tcp:8000"])
-    android("verify")
+    android("verify", token, account)
 
 
 if __name__ == "__main__":

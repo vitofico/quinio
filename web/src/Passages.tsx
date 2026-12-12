@@ -60,6 +60,7 @@ export function Passages({ storage, passages, books, t, open, report, discuss }:
   const normalizedQuery = query.toLocaleLowerCase()
   const filtered = passages.filter(item => searchPassage(item, normalizedQuery))
   const groups = byBook(filtered)
+  const byKey = new Map(books.map(book => [book.key,book]))
   const toggle = (id: string) =>
     setSelected((current) => {
       const next = new Set(current)
@@ -129,11 +130,11 @@ export function Passages({ storage, passages, books, t, open, report, discuss }:
       </div>
       {groups.map((group, groupIndex) => {
         const first = group[0]
-        const book = books.find((b) => b.key === first.document.content_hash)
+        const book = byKey.get(first.document.content_hash)
         const source = [first.book_title, first.book_author].filter(Boolean).join(', ')
         return (
           <section className="quote-group" key={first.document.content_hash}>
-            <ExportPreview t={t} rows={group} title={t('Export this book') + ' · ' + (first.book_title || book?.title || '')} />
+            <ExportPreview t={t} rows={checking ? group.filter(h => selected.has(h.id)) : group} title={t('Export this book') + ' · ' + (first.book_title || book?.title || '')} />
             <h2>
               {first.book_title || book?.title}
               {first.book_author && <small>{first.book_author}</small>}
@@ -201,6 +202,14 @@ export function Passages({ storage, passages, books, t, open, report, discuss }:
 }
 
 function ExportPreview({rows, title, t}: {rows: Highlight[]; title: string; t: Props['t']}) {
+  const [expanded, setExpanded] = useState(false)
+  return <details onToggle={event => setExpanded(event.currentTarget.open)}>
+    <summary>{title} ({rows.length})</summary>
+    {expanded && <ExportChoices rows={rows} t={t} />}
+  </details>
+}
+
+function ExportChoices({rows, t}: {rows: Highlight[]; t: Props['t']}) {
   const [includeNotes, setIncludeNotes] = useState(false)
   const [includeLocations, setIncludeLocations] = useState(false)
   function exportNotes(rows: Highlight[], format: 'json' | 'md' | 'jsonld') {
@@ -211,8 +220,7 @@ function ExportPreview({rows, title, t}: {rows: Highlight[]; title: string; t: P
     link.click()
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
-  return <details>
-    <summary>{title} ({rows.length})</summary>
+  return <>
     <p>{t('Exports the selected passages, or the current search results.')}</p>
     <label><input type="checkbox" checked={includeNotes} onChange={event => setIncludeNotes(event.target.checked)} />
       {t('Include private comments')} ({rows.filter(row => row.comment).length})</label>
@@ -223,7 +231,7 @@ function ExportPreview({rows, title, t}: {rows: Highlight[]; title: string; t: P
       <button onClick={() => exportNotes(rows, 'json')} disabled={!rows.length}>{t('Export JSON')}</button>
       <button onClick={() => exportNotes(rows, 'jsonld')} disabled={!rows.length}>Web Annotation (JSON-LD)</button>
     </div>
-  </details>
+  </>
 }
 
 function ReviewCards({storage, passages, t}: {storage: Replica; passages: Highlight[]; t: Props['t']}) {
@@ -233,6 +241,14 @@ function ReviewCards({storage, passages, t}: {storage: Replica; passages: Highli
   const [busy, setBusy] = useState(false)
   const card = ids?.map(id => passages.find(p => p.id === id)).find(Boolean)
   const key = 'passage-review'
+  const dialog = useRef<HTMLDialogElement>(null)
+  const reviewing = ids !== undefined
+  useEffect(() => {
+    const node = dialog.current
+    if (!node || !reviewing) return
+    node.showModal()
+    return () => node.close()
+  }, [reviewing])
   async function review(delay?: number) {
     setFailed(false)
     setBusy(true)
@@ -248,16 +264,19 @@ function ReviewCards({storage, passages, t}: {storage: Replica; passages: Highli
     } catch { setFailed(true) } finally { setBusy(false) }
   }
   return <section>
-    {!ids ? <button disabled={busy} onClick={() => void review()}>{t('Review up to five passages')}</button> : <>
+    <button disabled={busy} onClick={() => void review()}>{t('Review up to five passages')}</button>
+    {!ids && failed && <p role="alert">{t('shelf.unavailable')}</p>}
+    {ids && <dialog ref={dialog} className="ask" aria-label={t('Review up to five passages')}
+      onCancel={event => {event.preventDefault(); if (!busy) setIds(undefined)}}>
       {card ? <>
-        <blockquote>{card.text}</blockquote>
+        <blockquote aria-live="polite">{card.text}</blockquote>
         {reveal && <p>{card.book_title} · {card.comment}</p>}
         <button disabled={busy} onClick={() => setReveal(true)}>{t('Reveal')}</button>
         <button disabled={busy} onClick={() => void review(600_000)}>{t('Again in 10 minutes')}</button>
         <button disabled={busy} onClick={() => void review(86_400_000)}>{t('Tomorrow')}</button>
       </> : <p>{t('No more cards due')}</p>}
       <button disabled={busy} onClick={() => setIds(undefined)}>{t('Close')}</button>
-    </>}
-    {failed && <p role="alert">{t('shelf.unavailable')}</p>}
+      {failed && <p role="alert">{t('shelf.unavailable')}</p>}
+    </dialog>}
   </section>
 }

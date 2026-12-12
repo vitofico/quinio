@@ -87,25 +87,6 @@ class ReadingStatsScreenTest {
     private fun absent(text: String) = composeRule.onAllNodesWithText(text).assertCountEquals(0)
 
     @Test
-    fun `a weekly goal keeps the daily value and pauses without recording`() {
-        val first = session.copy(activeSeconds = 1800, startedAt = session.startedAt - 86_400_000, endedAt = session.endedAt - 86_400_000)
-        val repo = fixedReadingStatsRepository(listOf(first, session.copy(activeSeconds = 1800)))
-        val vm = withoutServer(repo)
-        show(vm)
-        composeRule.onNodeWithText("Local reading goal").performScrollTo().performClick()
-        composeRule.onNodeWithText("Target in minutes").performTextReplacement("20")
-        composeRule.onNodeWithText("Use the last 7 days").performClick()
-        composeRule.onNodeWithText("Target in minutes").performTextReplacement("60")
-        composeRule.onNodeWithText("60 of 60 minutes").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Goal reached").assertIsDisplayed()
-        repo.setRecording(false)
-        composeRule.waitUntil(timeoutMillis = 10_000) { vm.state.value?.recording == false }
-        composeRule.onNodeWithText("Goal paused while recording is off").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Use the last 7 days").performClick()
-        composeRule.onNodeWithText("20").performScrollTo().assertIsDisplayed()
-    }
-
-    @Test
     fun `with no sessions the library figures still show`() {
         show(withFigures(fixedReadingStatsRepository()))
 

@@ -534,12 +534,45 @@ def test_review_pages_link_only_existing_exact_source_anchors(tmp_path):
     ]
 
 
+CHECK_NOTICES = Path(__file__).resolve().parents[1] / "scripts" / "check_notices.py"
+
+
+def test_relocated_notice_identifies_affected_tool(tmp_path):
+    (tmp_path / "INDEX").write_text(
+        "quire-convert 1.0 quire-convert-LICENSE\nCalibre 9.19 calibre-LICENSE\n"
+    )
+    (tmp_path / "quire-convert-LICENSE").write_text("converter terms")
+    (tmp_path / "moved-calibre-LICENSE").write_text("tool terms")
+    result = subprocess.run(
+        [sys.executable, CHECK_NOTICES, tmp_path], capture_output=True, text=True
+    )
+    assert result.returncode != 0
+    assert "Calibre missing notice" in result.stderr
+
+
 @pytest.mark.docker
 def test_packaged_worker_converts_a_fixture(tmp_path, fixture_pdfs):
     """Run exactly the image awaiting promotion, under Compose's resource limits."""
     image = os.environ.get("QUINIO_WORKER_IMAGE")
     if not image:
         pytest.skip("set QUINIO_WORKER_IMAGE to the staging image")
+    subprocess.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--network=none",
+            "--read-only",
+            "-i",
+            image,
+            "python",
+            "-",
+            "/licenses",
+        ],
+        input=CHECK_NOTICES.read_bytes(),
+        check=True,
+        timeout=120,
+    )
     root = make_root(tmp_path)
     name = queue_job(root, data=fixture_pdfs["bridge"][0].read_bytes(), time_limit_s=600)
     # The disposable synthetic job is mounted by UID 1000 in the worker.

@@ -338,10 +338,10 @@ fun AppNavGraph(
             val hostedAccount by container.credentialStore.accountFlow.collectAsState()
             var recapBook by remember(hostedAccount) { mutableStateOf<io.theficos.ereader.core.model.Document?>(null) }
             recapBook?.let { io.theficos.ereader.ui.library.LocalRecap(container, it) { recapBook = null } }
-            val pdfAvailable by androidx.compose.runtime.produceState(false, hostedAccount) {
-                value = false
+            var pdfAvailable by remember(hostedAccount) { mutableStateOf(false) }
+            LaunchedEffect(hostedAccount) {
                 if (hostedAccount?.quireServerUrlOrNull() != null) {
-                    value = container.conversionRepository.offer() is io.theficos.ereader.data.library.convert.ConversionOffer.Available
+                    pdfAvailable = container.conversionRepository.offer() is io.theficos.ereader.data.library.convert.ConversionOffer.Available
                 }
             }
             MainScaffold(requestedTab = pendingTab, onTabRequestHandled = { pendingTab = null }) { tab, padding ->
@@ -355,6 +355,7 @@ fun AppNavGraph(
                         onShowReadingStats = { nav.navigate("library/reading-stats") },
                         onNotebook = { nav.navigate("library/notebook") },
                         onPlan = { nav.navigate("library/plan") },
+                        onEditionReview = { nav.navigate("library/edition-review") },
                         onRecap = { recapBook = it },
                         onShowInsights = { nav.navigate("library/insights") },
                         sideloadImporter = container.sideloadImporter,
@@ -389,6 +390,18 @@ fun AppNavGraph(
                             notificationFeatures = container.notificationFeatures,
                         )
                     }
+                }
+            }
+        }
+        composable("library/edition-review") {
+            val owner by container.highlightRepository.ownerScopes.collectAsState(initial = container.highlightRepository.ownerScope)
+            androidx.compose.runtime.key(owner) {
+                val books by remember { container.documentRepository.observeLibrary() }.collectAsState(emptyList())
+                val marks by remember { container.highlightRepository.observeNotebook() }.collectAsState(emptyList())
+                InsetSurface {
+                    io.theficos.ereader.ui.editions.EditionReviewScreen(
+                        owner, books, marks, container.editionCopies, onBack = { nav.popBackStack() },
+                    )
                 }
             }
         }

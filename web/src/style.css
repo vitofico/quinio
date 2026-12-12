@@ -1636,6 +1636,8 @@ label.check:has(> input[type='radio']) {
 
 /* Highlights */
 .quote-group {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 48rem;
   margin-bottom: 2rem;
 }
 .quote-group h2 small {

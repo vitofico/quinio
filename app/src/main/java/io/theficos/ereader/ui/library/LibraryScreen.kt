@@ -137,6 +137,7 @@ fun LibraryScreen(
     onShowInsights: () -> Unit = {},
     onNotebook: () -> Unit = {},
     onPlan: () -> Unit = {},
+    onEditionReview: () -> Unit = {},
     onRecap: ((Document) -> Unit)? = null,
     onHostedBooks: (() -> Unit)? = null,
     sideloadImporter: SideloadImporter? = null,
@@ -375,6 +376,10 @@ fun LibraryScreen(
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.plan_title)) },
                                 onClick = { moreMenuOpen = false; onPlan() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.edition_review)) },
+                                onClick = { moreMenuOpen = false; onEditionReview() },
                             )
                             onHostedBooks?.let { openHosted ->
                                 DropdownMenuItem(

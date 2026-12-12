@@ -63,6 +63,13 @@ internal class ReaderBookSearch(
     }
 
     fun search(publication: Publication, query: String, offset: Int = 0) {
+        start(query, offset) { text, start ->
+            searcher?.invoke(publication, text)?.drop(start)?.take(MAX_RESULTS + 1)
+                ?: findBookMatches(publication, text, start)
+        }
+    }
+
+    fun start(query: String, offset: Int, lookup: suspend (String, Int) -> List<Locator>) {
         cancel()
         val text = query.trim().limitBookQuery()
         if (text.isEmpty()) { _state.value = BookSearchState(); return }
@@ -70,10 +77,7 @@ internal class ReaderBookSearch(
         _state.value = BookSearchState(query = text, busy = true, offset = offset)
         work = scope.launch {
             try {
-                val results = withContext(dispatcher) {
-                    searcher?.invoke(publication, text)?.drop(offset)?.take(MAX_RESULTS + 1)
-                        ?: findBookMatches(publication, text, offset)
-                }
+                val results = withContext(dispatcher) { lookup(text, offset) }
                 if (token == generation) _state.value = BookSearchState(
                     text, results.take(MAX_RESULTS), truncated = results.size > MAX_RESULTS, offset = offset,
                 )

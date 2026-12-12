@@ -60,7 +60,7 @@ def wait(label, *, chrome=False):
         nodes = visible()
         print(f"Looking for {label} ({len(nodes)} visible controls)", flush=True)
         for text, center in nodes:
-            if text == "Got it":
+            if text == "Got it" or (label == SECOND and text == "Keep synced position"):
                 shell("input", "tap", *center)
                 break
         else:

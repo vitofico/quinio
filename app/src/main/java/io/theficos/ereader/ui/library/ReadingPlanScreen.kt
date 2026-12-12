@@ -37,12 +37,13 @@ internal fun LocalRecap(container: AppContainer, book: Document, onClose: () -> 
         LaunchedEffect(Unit) { onClose() }
         return
     }
-    val details by produceState<List<String>?>(null, key, owner) {
+    var details by remember(key, owner) { mutableStateOf<List<String>?>(null) }
+    LaunchedEffect(key, owner) {
         val position = container.progressRepository.get(book.id)?.locator.orEmpty()
         val pause = container.memoryBookmarkDao.observe(key, account.readerMemoryKey()).first()
         val highlights = container.highlightRepository.observe(book.identity).first()
         val recap = withContext(Dispatchers.IO) { verifiedRecap(book, position, pause, highlights) }
-        if (container.highlightRepository.ownerScope == owner) value = recap
+        if (container.highlightRepository.ownerScope == owner) details = recap
     }
     AlertDialog(
         onDismissRequest = onClose,

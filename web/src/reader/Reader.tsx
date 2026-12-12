@@ -201,14 +201,35 @@ export default function Reader({
   const rtl = pageDirection(epub.pageProgression, active?.doc.defaultView?.getComputedStyle(active.doc.body).direction)
   const recordTurn = useReadingSession(readerStorage, bookId, title, !!active)
 
-  useEffect(() => {
-    if (external) externalCancel.current?.focus()
+  useLayoutEffect(() => {
+    // Firefox can finish the frame's Enter activation after the parent has
+    // rendered. Move focus out of the frame and check once more on the next
+    // paint, without stealing focus if the reader chose another control.
+    const host = reader.current
+    const chapter = frame.current
+    const trigger = externalTrigger.current
+    if (!host || !chapter || !trigger) return
+    const focus = () => {
+      if (external) {
+        externalCancel.current?.focus({preventScroll: true})
+      } else if (trigger.isConnected && trigger.ownerDocument === chapter.contentDocument) {
+        chapter.focus({preventScroll: true})
+        trigger.focus({preventScroll: true})
+      }
+    }
+    if (!external) externalTrigger.current = null
+    focus()
+    const request = requestAnimationFrame(() => {
+      const current = document.activeElement
+      if (current === host || current === document.body ||
+          (current === chapter && (external || chapter.contentDocument?.activeElement !== trigger))) focus()
+    })
+    return () => cancelAnimationFrame(request)
   }, [external])
 
   function dismissExternal() {
+    // Wait until React has removed inert from the publication before restoring focus.
     setExternal(null)
-    if (externalTrigger.current?.isConnected) externalTrigger.current.focus({preventScroll: true})
-    externalTrigger.current = null
   }
 
   function applyStyles(sheet: HTMLStyleElement, prefs: ReaderPreferences) {
@@ -340,6 +361,7 @@ export default function Reader({
     pendingNavigation.current = true
     intentional.current = false
     setSelected(null)
+    externalTrigger.current = null
     setExternal(null)
     setNotice('')
     if (target.index === index && mountFailure) setRetry(value => value + 1)
@@ -674,6 +696,7 @@ export default function Reader({
       const href = item.getAttribute('data-quire-link')!
       if (item.hasAttribute('data-quire-external')) {
         externalTrigger.current = item as HTMLElement
+        reader.current?.focus({preventScroll: true})
         setExternal(href)
         return
       }
@@ -1065,7 +1088,7 @@ export default function Reader({
           <button type="button" disabled={adjacent(index, 1) < 0} onClick={() => adjacentAction(1)}>{t('Skip chapter')}</button>
         </div>
       </div>}
-      <div className="qr-pages" aria-hidden={mountFailure} inert={mountFailure}>
+      <div className="qr-pages" aria-hidden={mountFailure} inert={mountFailure || !!external}>
         <button type="button" className="qr-page-edge" aria-label={leftLabel} title={leftLabel}
           onClick={() => clickGutter(-1)}><Icon name="back" /></button>
         <iframe className={`qr-frame${!fixed && preferences.layout === 'auto' ? ' qr-frame-spread' : ''}`}

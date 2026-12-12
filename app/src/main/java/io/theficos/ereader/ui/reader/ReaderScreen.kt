@@ -300,6 +300,7 @@ private fun ReaderScreenContent(
                 // whole subtree (content + chrome) clear of the opaque system bars. Toggling
                 // this padding is what resizes the WebView on an immersive flip; the
                 // re-anchor machinery in ImmersiveWindowEffects handles that.
+                val guide = rememberReadingGuide(s.document.id)
                 val immersive = preferences.immersiveReading
                 Box(
                     modifier = Modifier
@@ -315,6 +316,7 @@ private fun ReaderScreenContent(
                         // has already been padded by the system bars, which in portrait cover the
                         // cutout — windowInsetsPadding subtracts what an ancestor consumed, so
                         // this resolves to nothing there rather than insetting the page twice.
+                        guide = guide,
                         insets = WindowInsets.displayCutout,
                         verticalMargin = dimensionResource(R.dimen.reader_vertical_margin),
                         background = Color(preferences.theme.pageBackground),
@@ -468,6 +470,14 @@ private fun ReaderScreenContent(
                     }
                     if (showNavigation) {
                         ReaderNavigationSheet(viewModel.chapters(), liveLocator, bookSearch,
+                            map = ReaderMap(
+                                s.document.localPath,
+                                remember(s.publication) { s.publication.readingOrder.mapNotNull { s.publication.locatorFromLink(it) } },
+                                places, highlights, { id ->
+                                    showNavigation = false
+                                    viewModel.queueNotebookHighlight(id)
+                                }, viewModel::pastMentions,
+                            ),
                             edition = s.document.identity.contentHash.orEmpty().take(12).lowercase(),
                             currentReference = viewModel::currentReference,
                             openReference = { reference ->
@@ -506,6 +516,7 @@ private fun ReaderScreenContent(
                             prefs = draft ?: preferences,
                             editionOnly = editionTypography,
                             onEditionOnly = viewModel::setEditionTypography,
+                            guideControls = { ReadingGuideControls(guide) },
                             onChange = { next -> viewModel.updatePreferences(next) },
                             onDismiss = { showFontSheet = false },
                         )
@@ -602,6 +613,7 @@ internal fun ReaderPageArea(
     verticalMargin: Dp,
     background: Color,
     onViewportChanged: (IntSize) -> Unit,
+    guide: ReadingGuideState? = null,
     content: @Composable () -> Unit,
 ) {
     Box(
@@ -610,7 +622,8 @@ internal fun ReaderPageArea(
             .background(background)
             .windowInsetsPadding(insets)
             .padding(vertical = verticalMargin)
-            .onSizeChanged(onViewportChanged),
+            .onSizeChanged(onViewportChanged)
+            .then(if (guide == null) Modifier else Modifier.readingGuide(guide, MaterialTheme.colorScheme.primary)),
     ) {
         content()
     }

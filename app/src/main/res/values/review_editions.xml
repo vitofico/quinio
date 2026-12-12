@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="edition_review">Copy highlights between editions</string>
+    <string name="edition_explain">Choose two downloaded books. Comparison runs locally. Only copies you approve enter your notebook and can sync. The original highlights and your reading position stay unchanged.</string>
+    <string name="edition_from">Original edition</string>
+    <string name="edition_to">New edition</string>
+    <string name="edition_compare">Compare passages</string>
+    <string name="edition_failed">Check both downloads and compare again. You can only undo copies that are still unchanged.</string>
+    <string name="edition_empty">Download two editions and highlight a passage in the original.</string>
+    <string name="edition_undo">Undo copy</string>
+    <string name="edition_copy">Copy highlight and note</string>
+    <string name="edition_history">Copies on this device</string>
+    <string name="edition_multiple">Multiple matches</string>
+    <string name="edition_no_match">No verified match</string>
+</resources>

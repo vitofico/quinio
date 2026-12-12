@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="edition_review">Copia evidenziazioni tra edizioni</string>
+    <string name="edition_explain">Scegli due libri scaricati. Il confronto è locale. Solo le copie che approvi entrano nel taccuino e possono sincronizzarsi. Le evidenziazioni originali e la posizione di lettura non cambiano.</string>
+    <string name="edition_from">Edizione originale</string>
+    <string name="edition_to">Nuova edizione</string>
+    <string name="edition_compare">Confronta brani</string>
+    <string name="edition_failed">Controlla entrambi i download e ripeti il confronto. Puoi annullare solo le copie non modificate.</string>
+    <string name="edition_empty">Scarica due edizioni ed evidenzia un brano nell’originale.</string>
+    <string name="edition_undo">Annulla copia</string>
+    <string name="edition_copy">Copia evidenziazione e nota</string>
+    <string name="edition_history">Copie su questo dispositivo</string>
+    <string name="edition_multiple">Più corrispondenze</string>
+    <string name="edition_no_match">Nessuna corrispondenza verificata</string>
+</resources>

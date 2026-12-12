@@ -1,0 +1,10 @@
+<resources>
+    <string name="reader_map">Plan du livre</string>
+    <string name="reader_map_passages">Surlignages</string>
+    <string name="reader_map_jump">Accéder</string>
+    <string name="reader_map_hint">Choisissez une section pour la prévisualiser sans quitter votre page.</string>
+    <string name="reader_map_unavailable">Aucun aperçu disponible.</string>
+    <string name="reader_past">Mentions précédentes</string>
+    <string name="reader_past_hint">Recherchez dans les chapitres précédents et avant le repère vérifié de la page. En cas de doute, ce chapitre est exclu.</string>
+    <string name="reader_map_chapter_marks">Dans ce chapitre · %1$s %2$d · %3$s %4$d</string>
+</resources>

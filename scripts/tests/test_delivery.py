@@ -112,3 +112,41 @@ esac
                 self.assertIn("partial", log)
                 self.assertNotIn("red-token", log)
                 self.assertNotIn("user@example.invalid", log)
+
+    def test_release_requires_both_clients_and_this_optimized_artifact(self):
+        workflows = SCRIPTS.parent / ".github/workflows"
+        ci = (workflows / "android-ci.yaml").read_text()
+        clients = (workflows / "reader-handoff.yaml").read_text()
+        self.assertRegex(clients, r"client: \[current, v[0-9.]+\]")
+        self.assertIn("commit: ${{ needs.plan.outputs.commit }}", ci)
+        self.assertEqual(clients.count('test "$(git rev-parse HEAD)" = "$EXPECTED"'), 2)
+        self.assertIn("needs: [plan, guards, verify, handoff, optimized-reader]", ci)
+        guard = ci[ci.index('test "$PLAN" = success') :].split("\n      - ", 1)[0]
+        env = {
+            "PLAN": "success",
+            "GUARDS": "success",
+            "VERIFY": "success",
+            "HANDOFF": "success",
+            "OPTIMIZED": "success",
+            "DIGEST": "a" * 64,
+            "GITHUB_REF": "refs/heads/main",
+        }
+
+        def allowed(**updates):
+            return subprocess.run(
+                ["bash", "-e", "-c", guard], env={**env, **updates}
+            ).returncode == 0
+
+        self.assertTrue(allowed())
+        self.assertFalse(allowed(DIGEST=""))
+        for key in ("HANDOFF", "OPTIMIZED"):
+            for status in ("", "skipped", "failure", "cancelled"):
+                self.assertFalse(allowed(**{key: status}))
+        self.assertTrue(
+            allowed(
+                HANDOFF="skipped",
+                OPTIMIZED="skipped",
+                DIGEST="",
+                GITHUB_REF="refs/pull/42/merge",
+            )
+        )

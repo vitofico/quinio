@@ -266,6 +266,27 @@ class ReaderViewModel(
     internal fun chapters() = (_state.value as? ReaderUiState.Open)?.let { readerChapters(it.publication) }.orEmpty()
     fun searchBook(query: String, offset: Int = 0) { (_state.value as? ReaderUiState.Open)?.let { bookSearch.search(it.publication, query, offset) } }
 
+    internal suspend fun pastMentions(query: String, offset: Int): List<Locator> {
+        val nav = navigator ?: return emptyList()
+        val book = _state.value as? ReaderUiState.Open ?: return emptyList()
+        val current = nav.currentLocator.value
+        val owner = loadedAccount ?: return emptyList()
+        fun currentReader() = navigator === nav && current == nav.currentLocator.value &&
+            current == _currentLocator.value && loadedAccount == owner && accountKey() == owner &&
+            !_exploring.value && !suppressLocatorPublishing && !highlightProgressBlocked
+        if (!currentReader()) return emptyList()
+        val anchor = try {
+            readDomAnchor(nav)?.takeIf { it.href == current.href && verifyAnchor(nav, it, preferences.value) }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { null }
+        if (!currentReader()) return emptyList()
+        val order = book.publication.readingOrder.map { book.publication.locatorFromLink(it) ?: return emptyList() }
+        val found = withContext(Dispatchers.IO) {
+            readPastMentions(book.document.localPath, order, current, anchor?.text?.highlight, query, offset)
+        }
+        return if (currentReader()) found else emptyList()
+    }
+
     internal suspend fun currentReference(): String? {
         val nav = navigator ?: return null
         val open = _state.value as? ReaderUiState.Open ?: return null

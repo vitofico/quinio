@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="edition_review">Copier des surlignages entre éditions</string>
+    <string name="edition_explain">Choisissez deux livres téléchargés. La comparaison est locale. Seules les copies approuvées rejoignent votre carnet et peuvent se synchroniser. Les surlignages d’origine et la position de lecture restent intacts.</string>
+    <string name="edition_from">Édition d’origine</string>
+    <string name="edition_to">Nouvelle édition</string>
+    <string name="edition_compare">Comparer les passages</string>
+    <string name="edition_failed">Vérifiez les deux téléchargements et recommencez. Seules les copies intactes peuvent être annulées.</string>
+    <string name="edition_empty">Téléchargez deux éditions et surlignez un passage dans la première.</string>
+    <string name="edition_undo">Annuler la copie</string>
+    <string name="edition_copy">Copier le surlignage et la note</string>
+    <string name="edition_history">Copies sur cet appareil</string>
+    <string name="edition_multiple">Plusieurs correspondances</string>
+    <string name="edition_no_match">Aucune correspondance vérifiée</string>
+</resources>

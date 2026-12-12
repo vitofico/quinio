@@ -7,6 +7,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -45,18 +52,39 @@ internal fun ReaderNavigationSheet(
     onSearch: (String, Int) -> Unit, onCancelSearch: () -> Unit,
     onJump: (Locator) -> Unit, onDismiss: () -> Unit,
     edition: String, currentReference: suspend () -> String?, openReference: (ReaderReference) -> Boolean,
+    map: ReaderMap? = null,
 ) {
     var tab by rememberSaveable { mutableStateOf(0) }
     var query by rememberSaveable { mutableStateOf(search.query) }
+    val scope = rememberCoroutineScope()
+    val previous = remember(current) { ReaderBookSearch(scope) }
+    DisposableEffect(previous) { onDispose { previous.cancel() } }
+    val mentions by previous.state.collectAsState()
+    val visible = if (tab == 4) mentions else search
+    var selectedSection by remember { mutableStateOf<Int?>(null) }
+    val sections = remember(map?.order, chapters, tab) {
+        if (tab == 3 && map != null) mapSections(chapters, map.order) else emptyList()
+    }
+    var marks by remember(tab, map?.places, map?.highlights) { mutableStateOf<Map<String, List<MapMark>>>(emptyMap()) }
+    LaunchedEffect(tab, map?.places, map?.highlights) {
+        if (tab == 3 && map != null) marks = withContext(Dispatchers.Default) { mapMarks(map) }
+    }
+    fun switch(to: Int) {
+        onCancelSearch()
+        previous.cancel()
+        tab = to
+    }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         // The modal owns a separate Android window and focus manager.
         val focus = LocalFocusManager.current
         fun submit(offset: Int = 0) {
-            if (query.isBlank() || search.busy) return
+            if (query.isBlank() || visible.busy) return
             focus.clearFocus()
-            onSearch(query, offset)
+            if (tab == 4 && map != null) previous.start(query, offset) { text, start ->
+                withContext(Dispatchers.Main.immediate) { map.past(text, start) }
+            } else onSearch(query, offset)
         }
-        key(tab, search.offset) {
+        key(tab, visible.offset) {
             LazyColumn(
                 Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -64,15 +92,20 @@ internal fun ReaderNavigationSheet(
                 item {
                     Text(stringResource(R.string.reader_navigate), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = tab == 0, onClick = { onCancelSearch(); tab = 0 }, label = { Text(stringResource(R.string.reader_contents)) })
-                        FilterChip(selected = tab == 1, onClick = { tab = 1 }, label = { Text(stringResource(R.string.reader_search_book)) })
+                        FilterChip(selected = tab == 0, onClick = { switch(0) }, label = { Text(stringResource(R.string.reader_contents)) })
+                        FilterChip(selected = tab == 1, onClick = { switch(1) }, label = { Text(stringResource(R.string.reader_search_book)) })
                     }
                     if (edition.length == 12) FilterChip(selected = tab == 2, onClick = {
-                        onCancelSearch()
-                        tab = 2
+                        switch(2)
                     }, label = { Text(stringResource(R.string.reader_reference)) })
+                    if (map != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = tab == 3, onClick = { switch(3) }, label = { Text(stringResource(R.string.reader_map)) })
+                        FilterChip(selected = tab == 4, onClick = { switch(4) }, label = { Text(stringResource(R.string.reader_past)) })
+                    }
                 }
-                if (tab == 2) {
+                if (tab == 3 && map != null) {
+                    bookMapRows(map, sections, marks, selectedSection, { selectedSection = if (selectedSection == it) null else it }, onJump)
+                } else if (tab == 2) {
                     item { Column { ReferenceControls(edition, current, currentReference, openReference) } }
                 } else if (tab == 0) {
                     val currentChapter = currentChapterIndex(chapters, current)
@@ -85,38 +118,39 @@ internal fun ReaderNavigationSheet(
                     }
                 } else {
                     item {
+                        if (tab == 4) Text(stringResource(R.string.reader_past_hint))
                         OutlinedTextField(
-                            value = query, onValueChange = { onCancelSearch(); query = it.limitBookQuery() },
+                            value = query, onValueChange = { onCancelSearch(); previous.cancel(); query = it.limitBookQuery() },
                             label = { Text(stringResource(R.string.reader_search_book)) },
                             singleLine = true, modifier = Modifier.fillMaxWidth(),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                             keyboardActions = KeyboardActions(onSearch = { submit() }),
                         )
                         Row {
-                            TextButton(onClick = { submit() }, enabled = query.isNotBlank() && !search.busy) { Text(stringResource(R.string.common_search)) }
-                            if (search.busy) TextButton(onClick = onCancelSearch) { Text(stringResource(R.string.common_cancel)) }
+                            TextButton(onClick = { submit() }, enabled = query.isNotBlank() && !visible.busy) { Text(stringResource(R.string.common_search)) }
+                            if (visible.busy) TextButton(onClick = { onCancelSearch(); previous.cancel() }) { Text(stringResource(R.string.common_cancel)) }
                         }
                     }
-                    if (query.trim() == search.query && search.query.isNotEmpty()) {
+                    if (query.trim() == visible.query && visible.query.isNotEmpty()) {
                         item {
                             when {
-                                search.busy -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                                search.cancelled -> Text(stringResource(R.string.reader_search_cancelled))
-                                search.failed -> Text(stringResource(R.string.reader_search_failed), color = MaterialTheme.colorScheme.error)
-                                search.results.isEmpty() -> Text(stringResource(R.string.reader_search_empty))
-                                search.offset > 0 -> TextButton(onClick = { submit(search.offset - ReaderBookSearch.MAX_RESULTS) }) {
+                                visible.busy -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                                visible.cancelled -> Text(stringResource(R.string.reader_search_cancelled))
+                                visible.failed -> Text(stringResource(R.string.reader_search_failed), color = MaterialTheme.colorScheme.error)
+                                visible.results.isEmpty() -> Text(stringResource(R.string.reader_search_empty))
+                                visible.offset > 0 -> TextButton(onClick = { submit(visible.offset - ReaderBookSearch.MAX_RESULTS) }) {
                                     Text(stringResource(R.string.reader_matches_previous))
                                 }
                             }
                         }
-                        itemsIndexed(search.results) { _, locator ->
+                        itemsIndexed(visible.results) { _, locator ->
                             Column(Modifier.fillMaxWidth().clickable { onJump(locator) }.padding(vertical = 12.dp)) {
                                 locator.title?.let { Text(it, style = MaterialTheme.typography.labelLarge) }
                                 Text(listOfNotNull(locator.text.before, locator.text.highlight, locator.text.after).joinToString(""))
                             }
                         }
-                        if (search.truncated) item {
-                            TextButton(onClick = { submit(search.offset + ReaderBookSearch.MAX_RESULTS) }) {
+                        if (visible.truncated) item {
+                            TextButton(onClick = { submit(visible.offset + ReaderBookSearch.MAX_RESULTS) }) {
                                 Text(stringResource(R.string.reader_matches_next))
                             }
                         }

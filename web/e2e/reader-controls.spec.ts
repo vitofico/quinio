@@ -57,6 +57,10 @@ test('short landscape, focus controls, native disclosures and external link conf
   await expect(button(page, 'Cancel')).toBeFocused()
   await page.keyboard.press('Escape')
   await expect(link).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(button(page, 'Cancel')).toBeFocused()
+  await button(page, 'Cancel').click()
+  await expect(link).toBeFocused()
 })
 
 test('narrow search dismisses on success, updates to the latest query and clips past mentions', async ({page}) => {
@@ -137,9 +141,11 @@ test('two tabs merge named bookmarks by ID and reload the surviving edit', async
   await expect(marks(page)).toHaveCount(2)
   await expect(marks(other)).toHaveCount(2)
   await page.getByRole('textbox',{name:/^Bookmark name .*Left/}).fill('Renamed')
+  // A concurrent removal can move the other tab's button between pointer down and up.
+  // Activate by keyboard so this exercises two submitted edits even during reflow.
   await Promise.all([
-    page.getByRole('button',{name:/^Save name .*Left/}).click(),
-    other.getByRole('button',{name:/^Remove bookmark .*Right/}).click(),
+    page.getByRole('button',{name:/^Save name .*Left/}).press('Enter'),
+    other.getByRole('button',{name:/^Remove bookmark .*Right/}).press('Enter'),
   ])
   await expect(marks(page)).toHaveCount(1)
   await expect(marks(other)).toHaveAccessibleName(/Renamed/)
