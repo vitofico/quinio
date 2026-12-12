@@ -58,6 +58,7 @@ class HighlightsDiscussionViewModelTest {
 
     @Test fun `an answer is added, the box empties and the notes choice locks`() = runTest(dispatcher) {
         val answer = nextAnswer()
+        vm.setIncludeNotes(true)
         vm.setDraft("What connects these?")
         vm.ask(vm.state.value.draft)
         runCurrent()
@@ -74,6 +75,23 @@ class HighlightsDiscussionViewModelTest {
         assertThat(state.exchanges.single().answer).isEqualTo("Control.")
         assertThat(state.questionsLeft(limits.value!!)).isEqualTo(2)
         assertThat(sent.single().highlights.first().note).isEqualTo("Stoics")
+    }
+
+    @Test fun notesAreOptInAndExcerptChangesStayLocal() = runTest(dispatcher) {
+        val answer = nextAnswer()
+        vm.shorten(1, "Fear")
+        vm.ask("Reflect")
+        runCurrent()
+        assertThat(sent.single().highlights.map { it.note }.filterNotNull()).isEmpty()
+        assertThat(sent.single().highlights.first().text).isEqualTo("Fear")
+        answer.complete(DiscussAnswer("Answer"))
+        runCurrent()
+        vm.setIncludeNotes(true)
+        assertThat(vm.state.value.includeNotes).isFalse()
+        vm.startAgain()
+        vm.setIncludeNotes(true)
+        vm.open(listOf(highlight("a", "Fear", "Private")))
+        assertThat(vm.state.value.includeNotes).isFalse()
     }
 
     @Test fun `only reader turns count and the limit stops further questions until Start again`() = runTest(dispatcher) {

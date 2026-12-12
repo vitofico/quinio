@@ -17,10 +17,19 @@ code runs as the PDF conversion worker behind Quinio Server: see
 - The Poppler utilities (`pdftotext`, `pdftoppm`, `pdfimages`, `pdfinfo`)
 - Java 17 or newer, for EPUBCheck (`scripts/fetch-epubcheck.sh` downloads it)
 
+The worker image and CI use uv 0.13.13 with the checked-in lock. To test a
+dependency update run `uv lock`, review the diff, then run
+`uv sync --locked --extra dev --python 3.12` and `uv run --no-sync pytest -m "not docker"`.
+For a packaged conversion, build the image from this directory and run
+`QUINIO_WORKER_IMAGE=quire-convert:local uv run --no-sync pytest tests/test_worker.py::test_packaged_worker_converts_a_fixture`.
+CI promotes the tested image digest. Its `/licenses/INDEX` lists the worker and
+both downloaded tools, with the Calibre text from the matching upstream source
+tag and EPUBCheck notices from the distribution archive.
+
 ## Use it
 
 ```bash
-cd converter && uv sync
+cd converter && uv sync --locked
 ./scripts/fetch-epubcheck.sh
 uv run quire-convert inspect book.pdf
 uv run quire-convert convert book.pdf --out book.epub --report report.json --html-report report.html

@@ -7,7 +7,7 @@ on:
   push:
     branches: [main]
     paths:
-      - "contracts/conversion-recovery.v1.json"
+      - "contracts/**"
       - "server/**"
       - "web/**"
       - "catalogs/**"
@@ -24,7 +24,7 @@ on:
       - "converter/tests/fixtures/worker-results.json"
   pull_request:
     paths:
-      - "contracts/conversion-recovery.v1.json"
+      - "contracts/**"
       - "server/**"
       - "web/**"
       - "catalogs/**"

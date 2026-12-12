@@ -316,7 +316,7 @@ private fun Loaded(
                         CoverImage(
                             source = catalogCover ?: found?.coverPath,
                             title = pub.title,
-                            author = pub.author,
+                            author = pub.byline,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .aspectRatio(2f / 3f),
@@ -372,7 +372,8 @@ private fun Loaded(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 6.dp),
                     )
-                    pub.author?.let { author ->
+                    pub.group?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
+                    pub.byline?.let { author ->
                         Text(
                             text = author,
                             style = MaterialTheme.typography.bodySmall,

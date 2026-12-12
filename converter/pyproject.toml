@@ -5,7 +5,7 @@ description = "Standalone PDF to reflowable EPUB converter with a source-backed 
 license = "AGPL-3.0-only"
 requires-python = ">=3.12"
 # External tools (not Python packages), located by quire_convert.tools:
-#   calibre ebook-convert (pinned 9.18.x), poppler utils (pdftotext, pdftohtml,
+#   calibre ebook-convert (pinned 9.19.x), poppler utils (pdftotext, pdftohtml,
 #   pdftoppm, pdfimages, pdfinfo), a Java 17+ runtime and EPUBCheck 5.4.0
 #   (scripts/fetch-epubcheck.sh).
 dependencies = [

@@ -75,6 +75,17 @@ class SyncOrchestratorTest {
         )
     }
 
+    private fun snapshot(cursor: String? = null, items: String = ""): MockResponse {
+        val token = if (cursor == null) "" else ""","next_cursor":"$cursor""""
+        return MockResponse().setBody("""{"items":[$items],"server_time":"2026-03-01T10:00:00Z"$token}""")
+    }
+
+    private fun accepted(request: RecordedRequest): MockResponse {
+        val sent = kotlinx.serialization.json.Json.decodeFromString(ProgressPushBody.serializer(), request.body.readUtf8())
+        val response = ProgressPushResponse(sent.items.map { ProgressPushResultDto(it.document, "accepted", it.clientUpdatedAt) })
+        return MockResponse().setBody(kotlinx.serialization.json.Json.encodeToString(ProgressPushResponse.serializer(), response))
+    }
+
     @Test fun `push then pull happy path`() = runTest {
         val docId = seedDoc(metadataId = "m", hash = "h")
         seedProgress(documentId = docId, locator = "loc1", percent = 0.5, updatedAt = 50L)
@@ -271,4 +282,98 @@ class SyncOrchestratorTest {
         assertThat(db.progressDao().ownedBy("B")).isEmpty()
     }
 
+    @Test fun `delta cursor resets for a new edition and after a server rollback`() = runTest {
+        seedDoc("a", "a")
+        server.enqueue(snapshot("v1:50"))
+        server.enqueue(snapshot("v1:50"))
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"detail":"progress_cursor_reset_required"}"""))
+        server.enqueue(snapshot("v1:20"))
+        server.enqueue(snapshot("v1:20"))
+        repeat(3) { assertThat(orchestrator.runOnce()).isInstanceOf(SyncResult.Success::class.java) }
+        seedDoc("b", "b")
+        assertThat(orchestrator.runOnce()).isInstanceOf(SyncResult.Success::class.java)
+        assertThat(List(5) { server.awaitRequest().requestUrl?.queryParameter("cursor") })
+            .containsExactly("start", "v1:50", "v1:50", "start", "start").inOrder()
+    }
+
+    @Test fun `mismatched hash remains pending while unrelated progress goes through`() = runTest {
+        val rejected = seedDoc("shared", "new")
+        seedProgress(rejected, "mine", .5, 50)
+        seedProgress(seedDoc("other", "other"), "normal", .2, 60)
+        var posts = 0
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.method == "GET") return snapshot("v1:30",
+                    """{"document":{"metadata_id":"shared","content_hash":"old"},"locator":"wrong","percent":0.8,"client_updated_at":"2026-01-02T00:00:00Z"}""")
+                if (posts++ == 0) return MockResponse().setResponseCode(409).setBody(
+                    """{"detail":{"error":"metadata_id_conflict","incoming_identity_hash":"new"}}""")
+                return accepted(request)
+            }
+        }
+        assertThat((orchestrator.runOnce() as SyncResult.HttpFailure).code).isEqualTo(409)
+        assertThat(progress.dirty().single().documentId).isEqualTo(rejected)
+        assertThat(progress.get(rejected)?.locator).isEqualTo("mine")
+        assertThat(posts).isEqualTo(2)
+    }
+
+    @Test fun `encoded byte batching and proxy splitting leave only an oversize singleton dirty`() = runTest {
+        val huge = seedDoc("huge", "huge")
+        seedProgress(huge, "z".repeat(220_000), .2, 50)
+        repeat(12) { seedProgress(seedDoc("m$it", "h$it"), "字".repeat(24_000), .3, 60) }
+        val sizes = mutableListOf<Long>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.method == "GET") return snapshot()
+                sizes += request.bodySize
+                if (request.bodySize > 190_000) return MockResponse().setResponseCode(413)
+                return accepted(request)
+            }
+        }
+        assertThat((orchestrator.runOnce() as SyncResult.HttpFailure).code).isEqualTo(413)
+        assertThat(sizes.max()).isAtMost(512_020L)
+        assertThat(sizes.any { it > 190_000 }).isTrue()
+        assertThat(progress.dirty().single().documentId).isEqualTo(huge)
+    }
+
+    @Test fun `one thousand imported guest positions survive interrupted upload before notebook sync`() = runTest {
+        val sqlite = db.openHelper.writableDatabase
+        sqlite.execSQL("""
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1024)
+            INSERT INTO documents (id, contentHash, title, downloadUrl, localPath, downloadedAt)
+            SELECT i, 'book-' || i, 'Book', 'https://catalog/' || i, 'file-' || i, 1 FROM n
+        """.trimIndent())
+        sqlite.execSQL("""
+            INSERT INTO progress(documentId, ownerScope, locator, percent, updatedAt, localUpdatedAt, syncedAt)
+            SELECT id, 'A', printf('%01024d', id), 0.3, 10, 10, 0 FROM documents
+        """.trimIndent())
+        var requests = 0
+        var tooLarge = false
+        var notebookRead = false
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.path?.contains("/highlights") == true) {
+                    notebookRead = true
+                    return MockResponse().setBody("""{"items":[],"next_cursor":"0","has_more":false}""")
+                }
+                if (request.method == "GET") return snapshot()
+                if (++requests == 2) return MockResponse().setResponseCode(503)
+                if (request.bodySize > 1_048_576) {
+                    tooLarge = true
+                    return MockResponse().setResponseCode(413)
+                }
+                return accepted(request)
+            }
+        }
+        val url = server.url("/").toString()
+        val account = { HighlightSyncSession("A", url, "Bearer A") }
+        val client = SyncClient({ url }, OkHttpClient())
+        val sync = SyncOrchestrator(client, db.progressDao(), docs, db.syncStateDao(),
+            HighlightSyncer(client, db.highlightSyncDao(), db.syncStateDao(), account), account)
+        assertThat((sync.runOnce() as SyncResult.HttpFailure).code).isEqualTo(503)
+        assertThat(db.progressDao().dirty("A").size).isEqualTo(774)
+        assertThat(sync.runOnce()).isInstanceOf(SyncResult.Success::class.java)
+        assertThat(db.progressDao().dirty("A")).isEmpty()
+        assertThat(tooLarge).isFalse()
+        assertThat(notebookRead).isTrue()
+    }
 }

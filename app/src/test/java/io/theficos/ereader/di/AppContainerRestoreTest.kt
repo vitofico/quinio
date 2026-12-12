@@ -31,7 +31,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = Application::class)
 class AppContainerRestoreTest {
-    @Test fun `restore discards a download already present under its extracted identity`() = runBlocking {
+    @Test fun `restore rejects a changed mirror hash even if the fetched edition is already local`() = runBlocking {
         FakeAndroidKeyStore.setup()
         val context = ApplicationProvider.getApplicationContext<Application>()
         val db = Room.inMemoryDatabaseBuilder(context, EReaderDatabase::class.java)
@@ -80,7 +80,7 @@ class AppContainerRestoreTest {
                 answers["/restore.epub"] = { MockResponse().setBody(Buffer().write(original.readBytes())) }
 
                 assertThat(container.runRestoreInProgress { _, _ -> })
-                    .isEqualTo(RestoreSummary(1, 1, 0, 0, 0))
+                    .isEqualTo(RestoreSummary(1, 0, 0, 0, 0, editionMismatch = 1))
                 assertThat(container.documentRepository.observeLibrary().first().map { it.id })
                     .containsExactly(id)
                 assertThat(container.booksDir.list()?.toList()).containsExactly("original.epub")

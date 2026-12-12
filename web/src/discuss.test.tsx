@@ -92,8 +92,11 @@ describe('shareNote', () => {
     )
   })
 
-  it('lists every passage when the answer cites none', () => {
-    const note = shareNote({ question: 'Q', answer: 'A', cited: [] }, [passage(1, 'One'), passage(2, 'Two')], 'Passages')
+  it('shares no passages by default for uncited answers', () => {
+    expect(shareNote({ question: 'Q', answer: 'A', cited: [] }, [passage(1, 'One')], 'Uncited')).toBe('Q\n\nA\n\nUncited')
+  })
+  it('lists every passage when explicitly requested', () => {
+    const note = shareNote({ question: 'Q', answer: 'A', cited: [] }, [passage(1, 'One'), passage(2, 'Two')], 'Passages', true)
     expect(note.split('\n').slice(-2)).toEqual(['1. "One" (Dune, Frank Herbert)', '2. "Two" (Dune, Frank Herbert)'])
   })
 })

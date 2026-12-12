@@ -88,7 +88,7 @@ export function mountFixedPage(doc: Document, size: {width: number; height: numb
   const fit = () => {
     const availableWidth = doc.documentElement.clientWidth
     const availableHeight = doc.documentElement.clientHeight
-    const ratio = Math.min(1, availableWidth / size.width, availableHeight / size.height)
+    const ratio = Math.min(1, availableWidth / size.width, availableHeight / size.height) * Number(doc.documentElement.dataset.zoom || 1)
     const body = doc.body.style
     body.setProperty('zoom', String(ratio || 1), 'important')
     body.setProperty('width', `${size.width}px`, 'important')
@@ -102,8 +102,11 @@ export function mountFixedPage(doc: Document, size: {width: number; height: numb
   doc.documentElement.setAttribute('data-quire-fixed', '')
   fit()
   doc.defaultView?.addEventListener('resize', fit)
+  doc.addEventListener('quire-zoom', fit)
   return () => {
     doc.documentElement.removeAttribute('data-quire-fixed')
+    doc.removeEventListener('quire-zoom', fit)
+    delete doc.documentElement.dataset.zoom
     doc.defaultView?.removeEventListener('resize', fit)
   }
 }

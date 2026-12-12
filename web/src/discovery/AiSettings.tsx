@@ -106,6 +106,7 @@ function PreferenceForm({ request, config, preferences, t }: {
         disabled={!shown.ai_enabled && retired}
         onChange={(on) => void save({ ...shown, ai_enabled: on })}
       />
+      {profilesAvailable && <ProfileDisclosure config={config} preferences={shown} t={t} />}
       {shown.permissions && <fieldset>
         <legend>{t("AI task permissions")}</legend>
         {([['metadata', 'Book insights and metadata'], ['profile', 'Reader profiles'], ['discussion', 'Discuss selected passages']] as const).map(([task, label]) =>
@@ -151,7 +152,37 @@ function PreferenceForm({ request, config, preferences, t }: {
   );
 }
 
-function Recommendations({ title, items, t }: { title: string; items?: Recommendation[]; t: Translate }) {
+type Library = {books: readonly import('./books').DiscoveryBook[]; onOpenBook?: (key: string) => void}
+
+function FindRecommendation({item, library, t}: {item: Recommendation; library: Library; t: Translate}) {
+  const [query, setQuery] = useState(item.title)
+  const {content_hash: hash, metadata_id: metadata} = item.identity ?? {}
+  const exact = library.books.filter(b => hash ? b.id === hash : metadata && metadata === b.metadataId)
+  if (exact.length === 1) return <button onClick={() => library.onOpenBook?.(exact[0].id)}>{t('Open book')}</button>
+  const results = exact.length ? exact : library.books.filter(b =>
+    (b.title + ' ' + (b.author ?? '')).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
+  return <details>
+    <summary>{t('Search library')}</summary>
+    {!exact.length && <input type="search" aria-label={t('Search library')} value={query} onChange={e => setQuery(e.target.value)} />}
+    {!results.length && <p>{t('No matching books')}</p>}
+    {results.map(b => <button key={b.id} onClick={() => library.onOpenBook?.(b.id)}>
+      {b.title} · {b.author} · {b.id.slice(0,8)}
+    </button>)}
+  </details>
+}
+
+function ProfileDisclosure({config, preferences, t}: {config: AiConfig; preferences: Preferences; t: Translate}) {
+  const provider = config.providers?.find(p => p.id === preferences.provider_id)
+  return <p className="hint">
+    <strong>{provider?.label ?? preferences.provider_id} {provider?.model_id}</strong>{' · '}
+    {t('Profiles share titles, authors, themes and counts for finished, in-progress and abandoned books. Timed sessions stay separate.')}
+    {' '}{t('Example: The Odyssey, Homer, finished.')}
+    {' '}{t('The model may also receive suggested titles, authors and links.')}
+    {config.sources_enabled?.includes('openlibrary') && <> {t('Open Library can receive up to five frequently read author names.')}</>}
+  </p>
+}
+
+function Recommendations({ title, items, t, library }: { library?: Library; title: string; items?: Recommendation[]; t: Translate }) {
   if (!items?.length) return null;
   return (
     <section>
@@ -164,6 +195,7 @@ function Recommendations({ title, items, t }: { title: string; items?: Recommend
               <strong>{url ? <a href={url} target="_blank" rel="noreferrer">{item.title}</a> : item.title}</strong>
               {item.author && ` ${interpolate(t, "by {author}", { author: item.author })}`}
               <p>{item.rationale}</p>
+              {library?.onOpenBook && <FindRecommendation item={item} t={t} library={library} />}
               <Citations sources={item.sources ?? []} t={t} />
             </li>
           );
@@ -184,13 +216,14 @@ function LanguageNote({ written, preferences, t }: { written: string; preference
   })}</p>;
 }
 
-export function ReaderProfilePanel({ request, aiAvailable, t = english }: AiPanelProps) {
+export function ReaderProfilePanel({ request, aiAvailable, t = english, library }: AiPanelProps & {library?: Library}) {
   const { settings } = useAiState(request, aiAvailable);
   if (!request || !settings?.config.configured || settings.config.progress_supported === false) return null;
-  return <ProfileControls key={String(settings.preferences.ai_enabled) + String(settings.preferences.permissions?.profile)} request={request} settings={settings} t={t} />;
+  return <ProfileControls library={library} key={String(settings.preferences.ai_enabled) + String(settings.preferences.permissions?.profile)} request={request} settings={settings} t={t} />;
 }
 
-function ProfileControls({ request, settings, t }: {
+function ProfileControls({ request, settings, t, library }: {
+  library?: Library;
   request: DiscoveryRequest;
   settings: { config: AiConfig; preferences: Preferences };
   t: Translate;
@@ -246,6 +279,7 @@ function ProfileControls({ request, settings, t }: {
         {busy && paid && <button onClick={cancel}>{t("Stop waiting")}</button>}
         {profile && <button className="link profile-delete" disabled={busy} onClick={() => setConfirmDelete(true)}>{t("Delete profile")}</button>}
       </div>
+      <ProfileDisclosure config={config} preferences={preferences} t={t} />
       <p className="hint profile-note" id={refreshNote}>
         {t("Refreshing sends connected library statistics to your AI provider and can use your daily quota.")}
       </p>
@@ -267,9 +301,9 @@ function ProfileControls({ request, settings, t }: {
         <>
           {profile.payload.narrative && <p>{profile.payload.narrative}</p>}
           {profile.payload.narrative && canRefresh && <LanguageNote written={profile.payload.language ?? "en"} preferences={preferences} t={t} />}
-          <Recommendations t={t} title={t("From your library")} items={profile.payload.in_library_recommendations} />
-          <Recommendations t={t} title={t("Discovery")} items={profile.payload.discovery_recommendations} />
-          <Recommendations t={t} title={t("AI suggestions")} items={profile.payload.ai_suggested_recommendations} />
+          <Recommendations library={library} t={t} title={t("From your library")} items={profile.payload.in_library_recommendations} />
+          <Recommendations library={library} t={t} title={t("Discovery")} items={profile.payload.discovery_recommendations} />
+          <Recommendations library={library} t={t} title={t("AI suggestions")} items={profile.payload.ai_suggested_recommendations} />
           <p>{interpolate(t, "Generated by {model} on {date}.", { model: profile.model_id, date: new Date(profile.generated_at).toLocaleDateString(document.documentElement.lang || undefined) })}</p>
         </>
       )}

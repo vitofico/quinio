@@ -14,10 +14,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import hashlib
 import json
 import logging
-import time
 from datetime import datetime
 from typing import Annotated
 from uuid import UUID, uuid4
@@ -29,6 +27,7 @@ from sqlalchemy import and_, delete, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from quinio_server.api.no_store import NoStoreRoute
+from quinio_server.api.upload import receive
 from quinio_server.config import Settings, get_settings
 from quinio_server.core import books
 from quinio_server.core.auth import current_auth_user, current_user_id
@@ -37,11 +36,6 @@ from quinio_server.db.models import HostedBook, LibraryItem
 from quinio_server.db.session import get_session
 
 logger = logging.getLogger(__name__)
-
-WRITE_BATCH = 1 << 20
-# A body that sends nothing for this long is dropped (408).
-BODY_IDLE_S = 60.0
-FLUSH_S = 15.0
 
 router = APIRouter(tags=["books"], route_class=NoStoreRoute)
 
@@ -199,7 +193,7 @@ async def upload_content(
     await session.close()
 
     try:
-        problem = await _receive(request, part, expected, sha256)
+        problem = await receive(request, part, expected, sha256)
         if problem == "upload_timed_out":
             raise HTTPException(status.HTTP_408_REQUEST_TIMEOUT, problem)
         if problem is not None:
@@ -222,53 +216,6 @@ async def upload_content(
         part.unlink(missing_ok=True)
     logger.info("event=books.ready book=%s", book.id)
     return _view(book)
-
-
-async def _receive(request: Request, part, expected: int, sha256: str) -> str | None:
-    """Stream the body to ``part``; the refusal code, or None when it is the file
-    the record was created for. Writes at least every ``FLUSH_S`` while bytes
-    arrive, so the part file shows the upload is alive (``Folder.begin_upload``)."""
-    digest = hashlib.sha256()
-    received = 0
-    pending: list[bytes] = []
-    buffered = 0
-    flushed = time.monotonic()
-    body = aiter(request.stream())
-    fh = await asyncio.to_thread(open, part, "wb")
-    try:
-        while True:
-            try:
-                chunk = await asyncio.wait_for(anext(body), BODY_IDLE_S)
-            except StopAsyncIteration:
-                break
-            except TimeoutError:
-                return "upload_timed_out"
-            if not chunk:
-                continue
-            received += len(chunk)
-            if received > expected:
-                return "size_mismatch"
-            digest.update(chunk)
-            pending.append(chunk)
-            buffered += len(chunk)
-            if buffered >= WRITE_BATCH or time.monotonic() - flushed >= FLUSH_S:
-                await asyncio.to_thread(_write, fh, pending)
-                pending.clear()
-                buffered = 0
-                flushed = time.monotonic()
-        await asyncio.to_thread(_write, fh, pending)
-    finally:
-        await asyncio.to_thread(fh.close)
-    if received != expected:
-        return "size_mismatch"
-    if digest.hexdigest() != sha256:
-        return "checksum_mismatch"
-    return None
-
-
-def _write(fh, chunks: list[bytes]) -> None:
-    fh.write(b"".join(chunks))
-    fh.flush()
 
 
 @router.get("/books")

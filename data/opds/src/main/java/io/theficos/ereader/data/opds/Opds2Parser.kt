@@ -26,7 +26,7 @@ fun parseOpdsJsonOrNull(bytes: ByteArray, baseUrl: String): OpdsFeed? {
 }
 
 /** OPDS 2 JSON, restricted to the same plain EPUB acquisition contract as OPDS 1. */
-internal fun parseOpds2(bytes: ByteArray, base: HttpUrl): OpdsFeed {
+internal fun parseOpds2(bytes: ByteArray, base: HttpUrl, locale: java.util.Locale = java.util.Locale.getDefault()): OpdsFeed {
     val offset = if (bytes.size >= 3 && bytes[0] == 0xef.toByte() && bytes[1] == 0xbb.toByte() && bytes[2] == 0xbf.toByte()) 3 else 0
     val root = Json.parseToJsonElement(bytes.decodeToString(startIndex = offset)) as? JsonObject
         ?: throw IllegalArgumentException("Expected an OPDS JSON object")
@@ -39,18 +39,22 @@ internal fun parseOpds2(bytes: ByteArray, base: HttpUrl): OpdsFeed {
         return url.takeIf { it.username.isEmpty() && it.password.isEmpty() }?.toString()
     }
     fun navigation(links: List<JsonObject>) = links.mapNotNull { link ->
-        target(link)?.let { OpdsNavigationLink(link["title"].localizedText().ifBlank { it }, it) }
+        target(link)?.let { OpdsNavigationLink(link["title"].localizedText(locale).ifBlank { it }, it) }
     }
     val links = root["links"].objects()
     val groups = root["groups"].objects()
     val navigationLinks = root["navigation"].objects() + groups.flatMap { it["navigation"].objects() }
-    val entries = when {
-        root["publications"] is JsonArray -> root["publications"].objects()
-        groups.isNotEmpty() -> groups.flatMap { it["publications"].objects() }
-        links.any { link -> link.relations().any { it.startsWith("http://opds-spec.org/acquisition") } } -> listOf(root)
-        else -> emptyList()
+    val entries = buildList<Pair<JsonObject, String?>> {
+        root["publications"].objects().forEach { add(it to null) }
+        groups.forEach { group ->
+            val name = (group["metadata"] as? JsonObject)?.get("title").localizedText(locale).ifBlank { null }
+            group["publications"].objects().forEach { add(it to name) }
+        }
+        if (root["publications"] !is JsonArray && groups.isEmpty() &&
+            links.any { link -> link.relations().any { it.startsWith("http://opds-spec.org/acquisition") } }
+        ) add(root to null)
     }
-    val publications = entries.mapNotNull { publication ->
+    val publications = entries.mapNotNull { (publication, group) ->
         val metadata = publication["metadata"] as? JsonObject ?: return@mapNotNull null
         val entryLinks = publication["links"].objects()
         val acquisition = entryLinks.firstOrNull { link ->
@@ -58,30 +62,35 @@ internal fun parseOpds2(bytes: ByteArray, base: HttpUrl): OpdsFeed {
                 link.relations().any(::isAcquisitionRel)
         }
         val download = target(acquisition) ?: return@mapNotNull null
-        val author = when (val authors = metadata["author"]) {
-            is JsonArray -> authors.firstOrNull()
-            else -> authors
+        val authors = when (val value = metadata["author"]) {
+            is JsonArray -> value
+            else -> listOfNotNull(value)
+        }.mapNotNull { contributor ->
+            val name = if (contributor is JsonObject) contributor["name"] else contributor
+            name.localizedText(locale).trim().ifEmpty { null }
         }
         val images = publication["images"].objects()
         val image = images.firstOrNull { it["type"].plainText()?.startsWith("image/") == true } ?: images.firstOrNull()
         val identifier = metadata["identifier"].plainText()?.trim()?.takeIf { it.isNotEmpty() }
         OpdsPublication(
-            title = cleanEntryTitle(metadata["title"].localizedText().ifBlank { "Untitled" }),
-            author = (if (author is JsonObject) author["name"].localizedText() else author.localizedText()).takeIf { it.isNotBlank() },
+            title = cleanEntryTitle(metadata["title"].localizedText(locale).ifBlank { "Untitled" }),
+            author = authors.firstOrNull(),
+            authors = authors,
+            group = group,
             epubDownloadHref = download,
             coverUrl = target(image),
-            description = metadata["description"].localizedText().replace(Regex("<[^>]+>"), " ")
+            description = metadata["description"].localizedText(locale).replace(Regex("<[^>]+>"), " ")
                 .replace(Regex("\\s+"), " ").trim().takeIf { it.isNotEmpty() },
             webUrl = target(entryLinks.firstOrNull { "alternate" in it.relations() && it["type"].plainText() == "text/html" }),
             opdsDcId = identifier,
             entryId = identifier,
         )
-    }
+    }.distinctBy { it.epubDownloadHref }
     val search = links.firstOrNull { "search" in it.relations() }
     val searchHref = search?.get("href").plainText()?.takeIf { it.isNotBlank() }
     val descriptionSearch = search?.get("type").plainText()?.substringBefore(';') == "application/opensearchdescription+xml"
     return OpdsFeed(
-        title = (root["metadata"] as JsonObject)["title"].localizedText(),
+        title = (root["metadata"] as JsonObject)["title"].localizedText(locale),
         navigation = navigation(navigationLinks),
         publications = publications,
         searchLink = searchHref?.let {
@@ -92,10 +101,10 @@ internal fun parseOpds2(bytes: ByteArray, base: HttpUrl): OpdsFeed {
         nextHref = target(links.firstOrNull { "next" in it.relations() }),
         previousHref = target(links.firstOrNull { link -> link.relations().any { it == "previous" || it == "prev" } }),
         facets = root["facets"].objects().flatMap { facet ->
-            val group = (facet["metadata"] as? JsonObject)?.get("title").localizedText().takeIf { it.isNotBlank() }
+            val group = (facet["metadata"] as? JsonObject)?.get("title").localizedText(locale).takeIf { it.isNotBlank() }
             facet["links"].objects().mapNotNull { link ->
                 val href = target(link) ?: return@mapNotNull null
-                val title = link["title"].localizedText().takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val title = link["title"].localizedText(locale).takeIf { it.isNotBlank() } ?: return@mapNotNull null
                 OpdsFacet(title, href, group, ((link["properties"] as? JsonObject)?.get("activeFacet") as? JsonPrimitive)?.booleanOrNull == true)
             }
         },
@@ -103,9 +112,15 @@ internal fun parseOpds2(bytes: ByteArray, base: HttpUrl): OpdsFeed {
 }
 
 private fun JsonElement?.plainText(): String? = (this as? JsonPrimitive)?.contentOrNull
-private fun JsonElement?.localizedText(): String = when (this) {
+private fun JsonElement?.localizedText(locale: java.util.Locale): String = when (this) {
     is JsonPrimitive -> contentOrNull.orEmpty()
-    is JsonObject -> get("en").plainText() ?: values.firstNotNullOfOrNull { it.plainText() }.orEmpty()
+    is JsonObject -> {
+        // Exact BCP 47 tag, base language, English, then the first nonblank supplied value.
+        fun named(tag: String) = entries.firstOrNull { it.key.equals(tag, ignoreCase = true) }
+            ?.value.plainText()?.takeIf(String::isNotBlank)
+        named(locale.toLanguageTag()) ?: named(locale.language) ?: named("en")
+            ?: values.firstNotNullOfOrNull { it.plainText()?.takeIf(String::isNotBlank) }.orEmpty()
+    }
     else -> ""
 }
 private fun JsonElement?.objects(): List<JsonObject> = (this as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()

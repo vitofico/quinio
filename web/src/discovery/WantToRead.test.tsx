@@ -6,7 +6,12 @@ import type { Replica } from '../data'
 afterEach(cleanup)
 it('deduplicates ISBN saves outside ownership, and links an imported edition only on request', async () => {
   const setPreference = vi.fn(async () => {})
-  const storage = {getPreference: vi.fn(async () => []), setPreference} as unknown as Replica
+  let current: unknown[] = []
+  const storage = {getPreference: vi.fn(async () => current), updatePreference: async (key: string, edit: (items: unknown[]) => unknown[]) => {
+    current = edit(current)
+    await (setPreference as (key: string, value: unknown[]) => Promise<void>)(key, current)
+    return current
+  }} as unknown as Replica
   const props = {storage, metadata: {title: 'A Book', isbn: '9780141036144'}, t: (s: string) => s}
   const {rerender} = render(<WantToRead {...props} books={[]} />)
   await waitFor(() => expect((screen.getByRole('button', {name: 'Save for later'}) as HTMLButtonElement).disabled).toBe(false))

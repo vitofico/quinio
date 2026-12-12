@@ -105,6 +105,7 @@ class ReaderTapDispatcherTest {
         dispatcher.selectionModeEnabled = false
         advance(30)
         send(MotionEvent.ACTION_UP, 270f)
+        dispatcher.unhandledTap(270f, false)
 
         assertThat(actions).isEmpty()
         // The cancellation is private to the gesture observer, never sent to Readium.
@@ -119,6 +120,7 @@ class ReaderTapDispatcherTest {
         dispatcher.selectionModeEnabled = false
         advance(30)
         send(MotionEvent.ACTION_UP, 30f)
+        dispatcher.unhandledTap(30f, false)
 
         assertThat(actions).isEmpty()
         tap(30f)
@@ -130,6 +132,7 @@ class ReaderTapDispatcherTest {
         dispatcher.selectionModeEnabled = true
         advance(30)
         send(MotionEvent.ACTION_UP, 150f)
+        dispatcher.unhandledTap(150f, false)
 
         assertThat(actions).isEmpty()
         assertThat(child.events).containsExactly(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP).inOrder()
@@ -140,14 +143,30 @@ class ReaderTapDispatcherTest {
         dispatcher.selectionModeEnabled = false
         advance(30)
         send(MotionEvent.ACTION_UP, 150f)
+        dispatcher.unhandledTap(150f, false)
 
         assertThat(actions).containsExactly("chrome")
     }
 
-    private fun tap(x: Float) {
+    @Test fun `handled publication taps reach the child without an extra turn`() {
+        send(MotionEvent.ACTION_DOWN, 270f)
+        send(MotionEvent.ACTION_UP, 270f)
+        assertThat(actions).isEmpty()
+        assertThat(child.events).containsExactly(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)
+    }
+
+    @Test fun `RTL mirrors only edge actions`() {
+        tap(30f, true)
+        tap(150f, true)
+        tap(270f, true)
+        assertThat(actions).containsExactly("next", "chrome", "previous").inOrder()
+    }
+
+    private fun tap(x: Float, rtl: Boolean = false) {
         send(MotionEvent.ACTION_DOWN, x)
         advance(30)
         send(MotionEvent.ACTION_UP, x)
+        dispatcher.unhandledTap(x, rtl)
         advance(300)
     }
 

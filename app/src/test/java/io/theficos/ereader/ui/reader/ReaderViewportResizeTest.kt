@@ -328,6 +328,30 @@ class ReaderViewportResizeTest {
         model.clearPendingResize()
     }
 
+    @Test fun `a theme change updates the pending layout draft and reverting cancels capture`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val model = vmServing(domAnchor(9), domAnchor(4), gate = gate)
+        model.publishLocator(locatorAt(0.04))
+        val before = model.preferences.value
+        model.updatePreferences(before.copy(fontScale = 0.7))
+        val theme = io.theficos.ereader.reader.ReaderTheme.values().first { it != before.theme }
+        model.updatePreferences(checkNotNull(model.preferenceDraft.value).copy(theme = theme))
+        gate.complete(Unit)
+        assertThat(model.preferences.value.theme).isEqualTo(theme)
+        assertThat(model.preferences.value.fontScale).isEqualTo(0.7)
+        model.clearPendingResize()
+
+        val slow = CompletableDeferred<Unit>()
+        val second = vmServing(domAnchor(9), domAnchor(4), gate = slow)
+        second.publishLocator(locatorAt(0.04))
+        val original = second.preferences.value
+        second.updatePreferences(original.copy(fontScale = 1.7))
+        second.updatePreferences(original)
+        slow.complete(Unit)
+        assertThat(second.preferenceDraft.value).isNull()
+        assertThat(second.preferences.value).isEqualTo(original)
+    }
+
     @Test fun `fresh DOM capture timeout preserves preferences and late capture cannot apply them`() = runTest {
         val gate = CompletableDeferred<Unit>()
         val model = vmServing(domAnchor(9), domAnchor(4), gate = gate)

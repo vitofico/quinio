@@ -3,6 +3,8 @@ package io.theficos.ereader.domain.restore
 import io.theficos.ereader.core.model.DocumentIdentity
 import io.theficos.ereader.data.library.LibraryItemResponse
 import io.theficos.ereader.data.sync.ProgressItemDto
+import io.theficos.ereader.data.library.LibraryHttpException
+import kotlinx.coroutines.CancellationException
 
 /** Live progress of a restore run: [done] of [total] candidate books processed. */
 data class RestoreProgress(val done: Int, val total: Int)
@@ -14,7 +16,14 @@ data class RestoreSummary(
     val skippedExisting: Int,
     val skippedUnfetchable: Int,
     val failed: Int,
+    val editionMismatch: Int = 0,
+    val progressFailed: Boolean = false,
+    val signInRequired: Boolean = false,
 )
+
+internal class EditionChanged : Exception()
+internal class EditionAlreadyPresent : Exception()
+internal class RestoreLoginRequired : Exception()
 
 /** One book selected for restore: an in-progress position joined to its mirror row. */
 data class RestoreCandidate(
@@ -53,9 +62,18 @@ class RestoreInProgressUseCase(
     private val minPercentExclusive: Double = 0.0,
 ) {
     suspend fun run(onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }): RestoreSummary {
-        val mirrorByHash = fetchLibraryItems().associateBy { it.contentHash }
-        val inProgress = fetchInProgress().filter {
-            it.finishedAt == null && it.abandonedAt == null && it.percent > minPercentExclusive
+        val mirrorByHash: Map<String, LibraryItemResponse>
+        val inProgress: List<ProgressItemDto>
+        try {
+            mirrorByHash = fetchLibraryItems().associateBy { it.contentHash }
+            inProgress = fetchInProgress().filter {
+                it.finishedAt == null && it.abandonedAt == null && it.percent > minPercentExclusive
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            val login = error is RestoreLoginRequired || (error is LibraryHttpException && error.code == 401)
+            return RestoreSummary(0, 0, 0, 0, 0, progressFailed = true, signInRequired = login)
         }
         val candidates = inProgress.mapNotNull { p ->
             val item = mirrorByHash[p.document.contentHash] ?: return@mapNotNull null
@@ -69,24 +87,39 @@ class RestoreInProgressUseCase(
         var skippedExisting = 0
         var skippedUnfetchable = 0
         var failed = 0
+        val mismatches = mutableSetOf<String>()
         candidates.forEachIndexed { index, c ->
-            when {
-                !isHttp(c.opdsHref) -> skippedUnfetchable++
-                isPresent(c.identity) -> skippedExisting++
-                else -> try {
-                    downloadAndInsert(c)
-                    downloaded++
-                } catch (t: Throwable) {
-                    failed++
+            try {
+                when {
+                    !isHttp(c.opdsHref) -> skippedUnfetchable++
+                    mirrorByHash[c.progress.document.contentHash]?.identityHashVersion != c.identity.identityHashVersion ->
+                        throw EditionChanged()
+                    isPresent(c.identity) -> skippedExisting++
+                    else -> {
+                        downloadAndInsert(c)
+                        downloaded++
+                    }
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: EditionAlreadyPresent) {
+                skippedExisting++
+            } catch (_: EditionChanged) {
+                mismatches += c.progress.document.contentHash
+            } catch (_: Exception) {
+                failed++
             }
             onProgress(index + 1, candidates.size)
         }
 
-        // Restore positions for every in-progress item; items whose document
-        // isn't present are silently skipped inside applyPositions. Best-effort:
-        // a failure here must not flip an otherwise-successful restore.
-        runCatching { applyPositions(inProgress) }
+        val progressFailed = try {
+            applyPositions(inProgress.filterNot { it.document.contentHash in mismatches })
+            false
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            true
+        }
 
         return RestoreSummary(
             requested = candidates.size,
@@ -94,6 +127,8 @@ class RestoreInProgressUseCase(
             skippedExisting = skippedExisting,
             skippedUnfetchable = skippedUnfetchable,
             failed = failed,
+            editionMismatch = mismatches.size,
+            progressFailed = progressFailed,
         )
     }
 

@@ -43,10 +43,12 @@ class SyncClient(
                 .header("Authorization", session.authorization).post(payload).build(), ProgressPushResponse.serializer(), highlightHttp)
         }
 
-    suspend fun pullProgress(session: HighlightSyncSession, since: String): SyncResult<ProgressPullResponse> =
+    suspend fun pullProgress(session: HighlightSyncSession, since: String, cursor: String? = null): SyncResult<ProgressPullResponse> =
         withContext(Dispatchers.IO) {
             val url = (session.baseUrl.trimEnd('/') + SyncApi.PATH_PROGRESS_PULL).toHttpUrl().newBuilder()
-                .addQueryParameter("since", since).build()
+                .addQueryParameter("since", since)
+                .apply { if (cursor != null) addQueryParameter("cursor", cursor) }
+                .build()
             execute(Request.Builder().url(url).header("Authorization", session.authorization).build(),
                 ProgressPullResponse.serializer(), highlightHttp)
         }

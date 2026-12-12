@@ -192,3 +192,13 @@ describe('OPDS 2 JSON interoperability', () => {
     expect(new Headers(request.mock.calls[0][1]?.headers).get('Accept')).toContain('application/opds+json')
   })
 })
+
+import mixed from '../../../contracts/opds-mixed.json'
+
+it('reads the Android contract with a root, two groups, localized names and a duplicate target', () => {
+  const feed = parseOpdsFeed(JSON.stringify(mixed), base, undefined, 'es-MX')
+  expect(feed.title).toBe('Mi biblioteca')
+  expect(feed.publications.map(p => p.title)).toEqual(['One','Dos','Trois'])
+  expect(feed.publications[1]).toMatchObject({group:'Group A', authors:['Anna','Bruno','Carla']})
+  expect(parseOpdsFeed(JSON.stringify(mixed), base, undefined, 'it').publications[1].title).toBe('Due')
+})

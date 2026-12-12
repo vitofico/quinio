@@ -14,8 +14,15 @@ reader navigation, which clears any pending resize anchor. Updating a note keeps
 its saved location; **Replace with current location** deliberately moves it.
 
 Memory bookmarks use the EPUB content hash and account as their stable key in
-the local Room database, separate from progress and its sync status. It never
-calls AI, uploads EPUB content, or synchronizes bookmarks. Account namespaces
+the local Room database. They are separate from progress and local by default.
+**Share this pause note between devices** on Android and **Sync this pause note**
+on the web opt in for this edition and account. Sharing sends the note, saved
+location and nearby passage to your Quinio server without invoking AI.
+Turning sharing off keeps the existing server copy. To erase it, remove the
+pause while sharing is on, resolve any conflicting copy and wait for sync
+to finish before turning sharing off.
+
+Account namespaces
 hash the catalog/server URL and stable subject; changing a password/token does
 not change the namespace. Signed-out local reading has a separate namespace.
 Changing account while the reader is open clears its visible bookmark and blocks

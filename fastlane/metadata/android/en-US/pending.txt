@@ -1,0 +1,1 @@
+Read offline, share pause notes by choice, and keep books from your server on this device. This update improves reading across devices, accessibility and recovery after interrupted sync.

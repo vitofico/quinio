@@ -43,6 +43,7 @@ from quinio_server.api.affinity_schemas import (
     AffinityResponse,
     OwnedInfo,
 )
+from quinio_server.api.edition_identity import check_bindings, lock_editions
 from quinio_server.api.library_schemas import (
     LIBRARY_STATS_THEMES_CAVEAT,
     LibraryItemDeleteBody,
@@ -62,9 +63,8 @@ from quinio_server.config import Settings, get_settings
 from quinio_server.core.affinity import score_affinity
 from quinio_server.core.auth import current_user_id
 from quinio_server.core.isbn import to_isbn13
-from quinio_server.core.library_stats import library_counts
+from quinio_server.core.library_stats import library_counts, picked_insight
 from quinio_server.db.models import (
-    BookInsight,
     BookTheme,
     Document,
     HostedBook,
@@ -144,6 +144,11 @@ async def put_item(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> LibraryItemResponse:
     payload = body.item
+    await lock_editions(session, user_id)
+    if payload.metadata_id:
+        await check_bindings(
+            session, user_id, Document, {payload.metadata_id: payload.content_hash}
+        )
     now = datetime.now(UTC)
 
     # Look up by `(user_id, content_hash)` — the hard uniqueness.
@@ -210,17 +215,47 @@ async def put_item(
     return _to_response(row, await _hosted_book_ids(session, user_id, [row]))
 
 
-@router.get("/items", response_model=LibraryItemListResponse)
+async def _library_revision(session: AsyncSession, user_id: str, at: datetime) -> str:
+    """Fingerprint visible row versions and hosted associations in a single DB snapshot.
+
+    Read only change markers, not book payloads. Include the row version as well as
+    the timestamp so same-clock updates and replaced rows invalidate the token.
+    """
+    revision = await session.scalar(
+        text(
+            """
+            SELECT encode(sha256(convert_to(coalesce(string_agg(
+                concat_ws('/', li.pk, li.xmin, li.updated_at, li.deleted_at, hb.id),
+                ',' ORDER BY li.pk), ''), 'UTF8')), 'hex')
+            FROM library_items li
+            LEFT JOIN hosted_books hb ON hb.user_id = li.user_id
+                AND hb.content_hash = li.content_hash AND hb.state = 'ready'
+            WHERE li.user_id = :owner AND li.updated_at <= :at
+            """
+        ),
+        {"owner": user_id, "at": at},
+    )
+    return str(revision)
+
+
+@router.get("/items", response_model=LibraryItemListResponse, response_model_exclude_unset=True)
 async def list_items(
     user_id: Annotated[str, Depends(current_user_id)],
     session: Annotated[AsyncSession, Depends(get_session)],
     since: Annotated[str | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=1000)] = 200,
     offset: Annotated[int, Query(ge=0)] = 0,
+    known_revision: Annotated[str | None, Query(pattern=r"^(start|[0-9a-f]{64})$")] = None,
 ) -> LibraryItemListResponse:
     # Capture server_time BEFORE the SELECT so the page is bounded and a
     # concurrent write to a later timestamp can't leak in.
     server_time = datetime.now(UTC)
+    snapshot = LibraryItemListResponse(items=[], server_time=server_time)
+    if known_revision is not None:
+        snapshot.revision = await _library_revision(session, user_id, server_time)
+        snapshot.unchanged = offset == 0 and known_revision == snapshot.revision
+        if snapshot.unchanged:
+            return snapshot
 
     where = [LibraryItem.user_id == user_id, LibraryItem.updated_at <= server_time]
     if since is not None:
@@ -248,10 +283,8 @@ async def list_items(
     )
 
     hosted = await _hosted_book_ids(session, user_id, rows)
-    return LibraryItemListResponse(
-        items=[_to_response(r, hosted) for r in rows],
-        server_time=server_time,
-    )
+    snapshot.items = [_to_response(r, hosted) for r in rows]
+    return snapshot
 
 
 @router.delete("/items", response_model=LibraryItemResponse)
@@ -557,6 +590,7 @@ async def sync_library(
             return LibrarySyncSummary.model_validate(prior.response)
 
     # ---- Preflight (all checks abort the batch before any DB writes) ----
+    await lock_editions(session, user_id)
     entries = _dedupe_entries(list(body.items))
     _check_intra_payload_metadata_collisions(entries)
 
@@ -587,6 +621,7 @@ async def sync_library(
         for e in entries
         if e.status is LibrarySyncStatus.PRESENT and e.metadata_id is not None
     }
+    await check_bindings(session, user_id, Document, incoming_metadata_ids)
     if incoming_metadata_ids:
         conflict_rows = (
             (
@@ -785,48 +820,7 @@ async def get_stats(
     #    AI-only feature, so an empty list is the correct sync-only answer.
     top_themes: list[TopTheme] = []
     if settings.ai_enabled:
-        pick_priority = case(
-            (
-                and_(
-                    BookInsight.metadata_id.is_not(None),
-                    BookInsight.metadata_id == LibraryItem.metadata_id,
-                ),
-                0,
-            ),
-            else_=1,
-        )
-
-        picked = (
-            select(
-                LibraryItem.pk.label("library_item_pk"),
-                BookInsight.id.label("book_insight_id"),
-            )
-            .select_from(LibraryItem)
-            .join(
-                BookInsight,
-                and_(
-                    BookInsight.superseded_at.is_(None),  # filter 1
-                    (
-                        (
-                            BookInsight.metadata_id.is_not(None)
-                            & (BookInsight.metadata_id == LibraryItem.metadata_id)
-                        )
-                        | (BookInsight.content_hash == LibraryItem.content_hash)
-                    ),
-                ),
-            )
-            .where(
-                LibraryItem.user_id == user_id,
-                LibraryItem.deleted_at.is_(None),
-            )
-            .order_by(LibraryItem.pk, pick_priority, BookInsight.generated_at.desc())
-            # PostgreSQL DISTINCT ON via SQLAlchemy: keep one row per
-            # library_item_pk, picking the lowest priority (metadata match)
-            # and most recent generated_at via the trailing ORDER BY.
-            .distinct(LibraryItem.pk)
-            .subquery("picked_insight")
-        )
-
+        picked = picked_insight(user_id)
         theme_count = func.count(func.distinct(picked.c.library_item_pk))
         theme_rows = (
             await session.execute(

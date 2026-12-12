@@ -1,5 +1,5 @@
 import { md5 } from '@noble/hashes/legacy.js'
-import { unzip } from 'fflate'
+import { unzip, unzipSync } from 'fflate'
 
 export const MAX_FILE = 128 * 1024 * 1024
 const MAX_EXPANDED = 256 * 1024 * 1024
@@ -27,6 +27,7 @@ export interface EpubMetadata {
 }
 
 export interface SpineItem {
+  linear?: false
   href: string
   mediaType: string
 }
@@ -120,11 +121,11 @@ function value(element: Element | undefined): string | null {
   return element?.textContent?.trim() || null
 }
 
-function files(data: Uint8Array): Promise<Record<string, Uint8Array>> {
+// fflate still validates the full directory. Only expand the selected resources.
+function files(data: Uint8Array, paths: Set<string>, include: (name: string) => boolean): Promise<Record<string, Uint8Array>> {
   return new Promise((resolve, reject) => {
     let expanded = 0
     let count = 0
-    const paths = new Set<string>()
     unzip(data, {
       filter(file) {
         expanded += file.originalSize
@@ -135,7 +136,7 @@ function files(data: Uint8Array): Promise<Record<string, Uint8Array>> {
           throw new Error('EPUB contains an invalid archive path')
         }
         paths.add(path)
-        return !path.endsWith('/')
+        return !path.endsWith('/') && include(path)
       },
     }, (error, result) => error ? reject(error) : resolve(result))
   })
@@ -171,10 +172,35 @@ function readNcx(ncx: Document, path: string): TocItem[] {
 export async function openEpub(blob: Blob): Promise<Epub> {
   if (blob.size < 22 || blob.size > MAX_FILE) throw new Error('Invalid or oversized EPUB')
   const raw = new Uint8Array(await blob.arrayBuffer())
-  const entries = await files(raw)
+  const paths = new Set<string>()
+  let entries = await files(raw, paths, name => name === 'META-INF/container.xml' || name === 'META-INF/encryption.xml')
+  const resourcePath = (href: string) => decodeURIComponent(href.split(/[?#]/)[0])
+  const media = new Set<string>()
+  const cache = new Map<string, Uint8Array>()
+  const budget = 8 * 1024 * 1024
+  let retained = 0
   const bytes = (href: string): Uint8Array | undefined => {
-    const path = decodeURIComponent(href.split(/[?#]/)[0])
-    return Object.hasOwn(entries, path) ? entries[path] : undefined
+    const path = resourcePath(href)
+    if (Object.hasOwn(entries, path)) return entries[path]
+    if (!media.has(path)) return
+    const cached = cache.get(path)
+    if (cached) {
+      cache.delete(path)
+      cache.set(path, cached)
+      return cached
+    }
+    const asset = unzipSync(raw, {filter: file => file.name === path})[path]
+    // Oversized images belong only to the active chapter's blob URLs.
+    if (asset && asset.length <= budget) {
+      while (cache.size && retained + asset.length > budget) {
+        const oldest = cache.keys().next().value!
+        retained -= cache.get(oldest)!.length
+        cache.delete(oldest)
+      }
+      cache.set(path, asset)
+      retained += asset.length
+    }
+    return asset
   }
   const text = (href: string): string => {
     const data = bytes(href)
@@ -187,6 +213,7 @@ export async function openEpub(blob: Blob): Promise<Epub> {
   const opfPath = rootfile?.getAttribute('full-path')
   if (!opfPath) throw new Error('Missing EPUB package')
   const packageHref = encodePath(opfPath)
+  media.add(opfPath)
   const opf = xml(text(packageHref), packageHref)
   const root = opf.documentElement
   if (root.localName !== 'package') throw new Error('Invalid EPUB package')
@@ -197,7 +224,7 @@ export async function openEpub(blob: Blob): Promise<Epub> {
     const id = item.getAttribute('id')
     const href = resolveEpubHref(packageHref, item.getAttribute('href') ?? '')
     const mediaType = item.getAttribute('media-type')
-    if (!id || !href || !mediaType || !bytes(href)) continue
+    if (!id || !href || !mediaType || !paths.has(resourcePath(href))) continue
     items.set(id, { href, mediaType, properties: (item.getAttribute('properties') ?? '').split(/\s+/) })
     types.set(href.split('#')[0], mediaType)
   }
@@ -209,7 +236,7 @@ export async function openEpub(blob: Blob): Promise<Epub> {
     if (!item || !['application/xhtml+xml', 'text/html'].includes(item.mediaType)) {
       throw new Error('Unsupported or missing EPUB spine resource')
     }
-    return { href: item.href, mediaType: item.mediaType }
+    return { href: item.href, mediaType: item.mediaType, ...(ref.getAttribute('linear') === 'no' && {linear: false as const}) }
   })
   if (!spine.length) throw new Error('Missing EPUB spine')
 
@@ -222,6 +249,17 @@ export async function openEpub(blob: Blob): Promise<Epub> {
     }
   }
 
+  // Decode the searchable reading order together. Do not retain stray files or
+  // expand every illustrated chapter's media merely to obtain the manifest.
+  cache.clear()
+  retained = 0
+  media.clear()
+  const readingOrder = new Set(spine.map(chapter => resourcePath(chapter.href)))
+  for (const href of types.keys()) {
+    const path = resourcePath(href)
+    if (!readingOrder.has(path)) media.add(path)
+  }
+  entries = await files(raw, new Set(), path => readingOrder.has(path))
   const dc = (name: string) => Array.from(metadataElement?.getElementsByTagNameNS(DC_NAMESPACE, name) ?? [])
   const dcValues = (name: string) => dc(name).flatMap(entry => value(entry) ?? [])
   const identifiers = Array.from(opf.getElementsByTagNameNS(DC_NAMESPACE, 'identifier'))

@@ -317,9 +317,11 @@ class AuthorInsight(BaseModel):
 
     bio: str | None = None
     notable_works: list[str] | None = None
+    source_ids: list[int] | None = None
 
 
 class SeriesInsight(BaseModel):
+    source_ids: list[int] | None = None
     model_config = ConfigDict(extra="forbid")
 
     name: str

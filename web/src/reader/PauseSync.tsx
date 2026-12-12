@@ -24,7 +24,20 @@ export function PauseSync({storage, bookId, local, request, apply, t}: {
     void storage.getBookmark<PauseSharing>(key).then(value => {
       if (live) { if (value) setSharing(value); setReady(true) }
     }).catch(() => { if (live) setStatus('Could not load pause sharing') })
-    return () => { live = false }
+    const unsubscribe = storage.subscribe?.(() => {
+      if (!sharingRef.current.enabled) return
+      void storage.getBookmark<PauseSharing>(key).then(value => {
+        if (!live || !sharingRef.current.enabled || value?.enabled) return
+        consent.current++
+        manual.current?.abort()
+        sharingRef.current = { ...sharingRef.current, enabled: false }
+        setSharing(sharingRef.current)
+        setBusy(false)
+        setStatus('')
+        setConflict(undefined)
+      }).catch(() => { if (live) setStatus('Could not load pause sharing') })
+    })
+    return () => { live = false; unsubscribe?.() }
   }, [storage, key])
   useEffect(() => {
     const online = () => setRefresh(value => value + 1)
@@ -40,7 +53,7 @@ export function PauseSync({storage, bookId, local, request, apply, t}: {
     const remember = async (state: PauseState) => {
       if (stop.signal.aborted || !sharingRef.current.enabled) return
       const next = {enabled: true, baseline: state.bookmark, revision: state.revision}
-      await storage.setBookmark(key, next)
+      await storage.setBookmark(key, next, true)
       if (!stop.signal.aborted && sharingRef.current.enabled) { setSharing(next); setConflict(undefined); setStatus('Pause note synced') }
     }
     setBusy(true)
@@ -93,7 +106,7 @@ export function PauseSync({storage, bookId, local, request, apply, t}: {
       if (useRemote) await apply(chosen.bookmark)
       if (!current()) return
       const next = {enabled: true, baseline: chosen.bookmark, revision: chosen.revision}
-      await storage.setBookmark(key, next)
+      await storage.setBookmark(key, next, true)
       if (!current()) return
       setSharing(next)
       setConflict(undefined)
@@ -102,7 +115,7 @@ export function PauseSync({storage, bookId, local, request, apply, t}: {
     finally { if (current()) setBusy(false) }
   }
   return <section className="qr-fields" aria-label={t('Pause sharing')}>
-    <label><input type="checkbox" checked={sharing.enabled} disabled={!ready || !request} onChange={event => void enable(event.target.checked)} />{t('Sync this pause note')}</label>
+    <label><input type="checkbox" checked={sharing.enabled} disabled={!ready || (!request && !sharing.enabled)} onChange={event => void enable(event.target.checked)} />{t('Sync this pause note')}</label>
     <p>{t('Off by default. Enabling shares this book’s pause note with your account. Turning it off keeps the server copy.')}</p>
     {sharing.enabled && <button type="button" disabled={busy || !request} onClick={() => setRefresh(value => value + 1)}>{t('Sync now')}</button>}
     {status && <p role="status">{t(status)}</p>}

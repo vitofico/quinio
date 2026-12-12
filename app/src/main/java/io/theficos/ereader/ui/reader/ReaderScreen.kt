@@ -11,10 +11,12 @@ import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
@@ -61,7 +63,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import io.theficos.ereader.MainActivity
 import io.theficos.ereader.core.model.Highlight
-import io.theficos.ereader.data.sync.SyncEnqueuer
 import io.theficos.ereader.reader.ReaderHighlightNavigator
 import io.theficos.ereader.reader.ReaderHighlightSession
 import io.theficos.ereader.reader.ReaderPreferences
@@ -121,6 +122,7 @@ private fun ReaderScreenContent(
 ) {
     val state by viewModel.state.collectAsState()
     val preferences by viewModel.preferences.collectAsState()
+    val draft by viewModel.preferenceDraft.collectAsState()
     val editionTypography by viewModel.editionTypographyEnabled.collectAsState()
     val discussLimits by discussion.limits.collectAsState()
     val discussionState by discussion.state.collectAsState()
@@ -168,6 +170,7 @@ private fun ReaderScreenContent(
     val memoryBusy by viewModel.memoryBusy.collectAsState()
     val memoryScope by viewModel.memoryScope.collectAsState()
     val anchorRecovery by viewModel.anchorRecovery.collectAsState()
+    val previousPosition by viewModel.previousPosition.collectAsState()
 
     val context = LocalContext.current
     LaunchedEffect(notice) {
@@ -180,7 +183,7 @@ private fun ReaderScreenContent(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_PAUSE -> SyncEnqueuer.enqueue(context, expedited = true)
+                Lifecycle.Event.ON_PAUSE -> viewModel.onReaderPaused()
                 // Reading time counts only while the book is in front of the reader.
                 Lifecycle.Event.ON_START -> viewModel.onReaderStarted()
                 Lifecycle.Event.ON_STOP -> viewModel.onReaderStopped()
@@ -195,10 +198,19 @@ private fun ReaderScreenContent(
     }
 
     val activity = LocalContext.current as Activity
-    DisposableEffect(activity) {
-        activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    val keepAwake = state is ReaderUiState.Open && preferences.keepScreenAwake
+    DisposableEffect(activity, keepAwake, lifecycleOwner) {
+        val window = activity.window
+        val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        val lifecycle = lifecycleOwner.lifecycle
+        val observer = LifecycleEventObserver { _, _ ->
+            if (keepAwake && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) window.addFlags(flag)
+            else window.clearFlags(flag)
+        }
+        lifecycle.addObserver(observer)
         onDispose {
-            activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            lifecycle.removeObserver(observer)
+            window.clearFlags(flag)
         }
     }
 
@@ -315,7 +327,7 @@ private fun ReaderScreenContent(
                             publication = s.publication,
                             initialLocator = viewModel.recreationLocator() ?: s.initialLocator,
                             preferences = preferences,
-                            onLocator = viewModel::publishLocator,
+                            onLocator = viewModel::onNavigatorPosition,
                             onNavigatorReady = viewModel::bindNavigator,
                             onHighlightNavigatorReady = viewModel::bindHighlightNavigator,
                             onPrev = viewModel::pageBackward,
@@ -343,7 +355,8 @@ private fun ReaderScreenContent(
                     ReaderTopBar(
                         onNavigate = { showNavigation = true },
                         onBookmarks = { showBookmarks = true },
-                        onReadAloud = { showReadAloud = true },                        visible = chromeVisible || highlightMode,
+                        onReadAloud = { showReadAloud = true },
+                        visible = chromeVisible || highlightMode,
                         title = s.document.title,
                         onBack = handleBack,
                         onDetails = { showDetails = true },
@@ -374,47 +387,79 @@ private fun ReaderScreenContent(
                             (p.coerceIn(0.0, 1.0) * (total - 1)).toInt().coerceIn(0, total - 1) + 1
                         }
                     }
-                    ReaderBottomBar(
-                        visible = chromeVisible,
-                        chapterTitle = dragPreview?.title
-                            ?: liveLocator?.title
-                            ?: s.initialLocator?.title,
-                        percent = dragPreview?.locations?.let { it.totalProgression ?: it.progression }
-                            ?: liveLocator?.locations?.let { it.totalProgression ?: it.progression }
-                            ?: s.savedProgress?.percent ?: 0.0,
-                        enabled = positionsList?.isNotEmpty() == true,
-                        isDragging = isDragging,
-                        locationIndex = locationIndex,
-                        locationTotal = locationTotal,
-                        onSeekChange = { p ->
-                            dragPercent = p
-                            dragPreview = viewModel.previewLocator(p)
-                        },
-                        onSeekFinished = {
-                            dragPercent?.let { viewModel.seek(it) }
-                            dragPercent = null
-                            dragPreview = null
-                        },
-                        modifier = Modifier.align(Alignment.BottomCenter),
-                        edgeToEdge = immersive,
-                    )
-
-                    if (exploring) {
-                        androidx.compose.material3.Surface(modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 110.dp), tonalElevation = 6.dp) {
-                            Column(Modifier.padding(12.dp)) {
-                                Text(stringResource(if (navigationError) R.string.reader_navigation_failed else R.string.reader_preview_notice))
-                                Row {
-                                    TextButton(onClick = viewModel::returnFromExploration, enabled = !navigationBusy) { Text(stringResource(R.string.reader_return_position)) }
-                                    TextButton(onClick = viewModel::keepExploration, enabled = !navigationBusy && !navigationError) { Text(stringResource(R.string.reader_read_here)) }
+                    Column(Modifier.align(Alignment.BottomCenter)) {
+                        if (exploring) {
+                            androidx.compose.material3.Surface(modifier = Modifier.fillMaxWidth().then(if (immersive && !chromeVisible) Modifier.navigationBarsPadding() else Modifier), tonalElevation = 6.dp) {
+                                Column(Modifier.padding(12.dp)) {
+                                    Text(stringResource(if (navigationError) R.string.reader_navigation_failed else R.string.reader_preview_notice))
+                                    Row {
+                                        TextButton(onClick = viewModel::returnFromExploration, enabled = !navigationBusy) { Text(stringResource(R.string.reader_return_position)) }
+                                        TextButton(onClick = viewModel::keepExploration, enabled = !navigationBusy && !navigationError) { Text(stringResource(R.string.reader_read_here)) }
+                                    }
                                 }
                             }
                         }
+                        if (chromeVisible && !exploring && !highlightMode) previousPosition?.let { previous ->
+                            val old = remember(previous) { io.theficos.ereader.reader.ProgressTracker.parseOrNull(previous.locator) }
+                            @Composable fun section(at: Locator?): String {
+                                val index = remember(at, s.publication) {
+                                    s.publication.readingOrder.indexOfFirst { item ->
+                                        item.href.toString().substringBefore('#') == at?.href?.toString()?.substringBefore('#')
+                                    }
+                                }
+                                val title = at?.title ?: s.publication.readingOrder.getOrNull(index)?.title
+                                return title?.takeIf(String::isNotBlank)?.take(48)
+                                    ?: if (index >= 0) stringResource(R.string.reader_section_number, index + 1) else "—"
+                            }
+                            Surface(modifier = Modifier.fillMaxWidth(), tonalElevation = 6.dp) {
+                                Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+                                    Text(stringResource(R.string.reader_previous_progress,
+                                        section(s.initialLocator), ((s.savedProgress?.percent ?: 0.0) * 100).toInt(),
+                                        section(old), (previous.percent * 100).toInt()),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                    Row {
+                                        TextButton(onClick = { viewModel.resolvePreviousPosition(true) }) {
+                                            Text(stringResource(R.string.reader_return_position))
+                                        }
+                                        TextButton(onClick = { viewModel.resolvePreviousPosition(false) }) {
+                                            Text(stringResource(R.string.reader_keep_synced))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        ReaderBottomBar(
+                            visible = chromeVisible,
+                            chapterTitle = dragPreview?.title
+                                ?: liveLocator?.title
+                                ?: s.initialLocator?.title,
+                            percent = dragPreview?.locations?.let { it.totalProgression ?: it.progression }
+                                ?: liveLocator?.locations?.let { it.totalProgression ?: it.progression }
+                                ?: s.savedProgress?.percent ?: 0.0,
+                            enabled = positionsList?.isNotEmpty() == true,
+                            isDragging = isDragging,
+                            locationIndex = locationIndex,
+                            locationTotal = locationTotal,
+                            onSeekChange = { p ->
+                                dragPercent = p
+                                dragPreview = viewModel.previewLocator(p)
+                            },
+                            onSeekFinished = {
+                                dragPercent?.let { viewModel.seek(it) }
+                                dragPercent = null
+                                dragPreview = null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            edgeToEdge = immersive,
+                        )
+
                     }
                     if (showReadAloud) {
-                        ReadAloudSheet(liveLocator?.href?.toString().orEmpty(), viewModel::chapterSpeech,
+                        ReadAloudSheet(liveLocator?.href?.toString()?.substringBefore('#').orEmpty(), viewModel::chapterSpeech,
                             accountScope = memoryScope,
                             onDismiss = { showReadAloud = false }, moveSection = viewModel::moveSpeechSection,
-                            openSentence = viewModel::exploreSpokenSentence)
+                            openSentence = viewModel::exploreSpokenSentence, canMove = viewModel::canMoveSpeechSection)
                     }
                     if (showBookmarks) {
                         ReaderBookmarksSheet(places, placesBusy, placesError, memoryScope,
@@ -423,6 +468,11 @@ private fun ReaderScreenContent(
                     }
                     if (showNavigation) {
                         ReaderNavigationSheet(viewModel.chapters(), liveLocator, bookSearch,
+                            edition = s.document.identity.contentHash.orEmpty().take(12).lowercase(),
+                            currentReference = viewModel::currentReference,
+                            openReference = { reference ->
+                                viewModel.exploreReference(reference).also { if (it) showNavigation = false }
+                            },
                             onSearch = viewModel::searchBook, onCancelSearch = viewModel.bookSearch::cancel,
                             onJump = { if (viewModel.explore(it)) showNavigation = false },
                             onDismiss = { viewModel.bookSearch.cancel(); showNavigation = false })
@@ -430,7 +480,7 @@ private fun ReaderScreenContent(
                     if (showReadingPause) {
                         LaunchedEffect(Unit) { viewModel.retryPauseSharing() }
                         val stop = stoppingPoint(s.publication, liveLocator, positions)
-                        LaunchedEffect(stop, memoryScope) { viewModel.estimateStoppingTime(stop) }
+                        LaunchedEffect(stop, memoryScope, liveLocator?.href) { viewModel.estimateStoppingTime(stop) }
                         ReadingPauseSheet(
                             sharing = pauseSharing,
                             onShare = viewModel::sharePauseNote,
@@ -453,7 +503,7 @@ private fun ReaderScreenContent(
                     }
                     if (showFontSheet) {
                         FontSettingsSheet(
-                            prefs = preferences,
+                            prefs = draft ?: preferences,
                             editionOnly = editionTypography,
                             onEditionOnly = viewModel::setEditionTypography,
                             onChange = { next -> viewModel.updatePreferences(next) },
@@ -567,6 +617,7 @@ internal fun ReaderPageArea(
 }
 
 @Composable
+@OptIn(org.readium.r2.shared.ExperimentalReadiumApi::class)
 private fun ReaderContent(
     publication: Publication,
     initialLocator: Locator?,
@@ -603,11 +654,12 @@ private fun ReaderContent(
     val latestSelectionChanged by rememberUpdatedState(onSelectionChanged)
     val latestMessage by rememberUpdatedState(onMessage)
 
+    val tapDispatcher = remember(activity) { ReaderTapDispatcher(activity) }
     AndroidView(
         // Fills the page area, which is what ReaderPageArea measures as the viewport.
         modifier = Modifier.fillMaxSize(),
         factory = { ctx ->
-            ReaderTapDispatcher(ctx).apply {
+            tapDispatcher.apply {
                 layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -716,6 +768,14 @@ private fun ReaderContent(
         fm.beginTransaction()
             .replace(containerId, nav, tag)
             .commitNow()
+        val input = object : org.readium.r2.navigator.input.InputListener {
+            override fun onTap(event: org.readium.r2.navigator.input.TapEvent): Boolean =
+                tapDispatcher.unhandledTap(
+                    event.point.x,
+                    nav.settings.value.readingProgression == org.readium.r2.navigator.preferences.ReadingProgression.RTL,
+                )
+        }
+        nav.addInputListener(input)
         onNavigatorReady(nav)
         onHighlightNavigatorReady(highlightNavigation)
         selection = controller
@@ -726,6 +786,7 @@ private fun ReaderContent(
         }
 
         onDispose {
+            nav.removeInputListener(input)
             job.cancel()
             controller.close()
             session?.close()

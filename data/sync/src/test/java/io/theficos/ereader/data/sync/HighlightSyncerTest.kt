@@ -295,4 +295,21 @@ class HighlightSyncerTest {
         assertThat(syncer().runOnce()).isInstanceOf(SyncResult.HttpFailure::class.java)
         assertThat(server.requestCount).isEqualTo(1)
     }
+
+    @Test fun `oversize stored locator stays local and does not starve valid highlights or pending tombstones`() = runTest {
+        val invalid = row().copy(locator = "large".repeat(55_000))
+        val send = row().copy(id = "14300000-0000-4000-8000-000000000002", contentHash = "active")
+        val deletion = row().copy(id = "14300000-0000-4000-8000-000000000003", contentHash = "deleted", deletedAt = 10)
+        val dao = db.highlightSyncDao()
+        for (highlight in listOf(invalid, send, deletion, row("other"))) dao.put(highlight)
+        assertThat(dao.pendingHashes(scope)).containsExactly("hash", "active", "deleted")
+        assertThat(dao.dirty(scope, limit = 1).single().id).isEqualTo(send.id)
+        server.enqueue(page())
+        server.enqueue(ack(listOf(send.toSyncDto(), deletion.toSyncDto())))
+        server.enqueue(page())
+        assertThat(syncer().runOnce()).isInstanceOf(SyncResult.Success::class.java)
+        assertThat(dao.pendingHashes(scope)).containsExactly("hash")
+        assertThat(dao.find(scope, invalid.id)?.locator).isEqualTo(invalid.locator)
+        assertThat(dao.dirty(scope)).isEmpty()
+    }
 }

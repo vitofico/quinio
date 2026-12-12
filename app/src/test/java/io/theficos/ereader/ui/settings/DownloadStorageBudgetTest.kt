@@ -77,4 +77,26 @@ class DownloadStorageBudgetTest {
         storage.reclaim(preview, setOf(id))
         Unit
     }
+
+    @Test fun `fifty thousand synced annotations leave only distinct pending hashes including new deletions`() = runBlocking {
+        val id = seed("book", 40, 10)
+        val sqlite = db.openHelper.writableDatabase
+        sqlite.execSQL("""
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 50000)
+            INSERT INTO highlights (id, ownerScope, contentHash, locator, text, colour, bookTitle, createdAt, updatedAt, syncedAt)
+            SELECT 'note-' || i, 'A', 'book', 'here', 'text', 'PINK', 'Book', 1, 2, 2 FROM n
+        """.trimIndent())
+        val preview = storage.preview()
+        assertThat(preview.suggest(40)).containsExactly(id)
+        sqlite.execSQL("""
+            INSERT INTO highlights (id, ownerScope, contentHash, locator, text, colour, bookTitle, createdAt, updatedAt, syncedAt, deletedAt)
+            VALUES ('one','A','book','here','text','PINK','Book',1,3,2,3),
+                   ('two','A','second','here','text','PINK','Book',1,3,NULL,NULL),
+                   ('three','A','third','here','text','PINK','Book',1,3,1,NULL),
+                   ('four','A','third','here','text','PINK','Book',1,3,1,NULL)
+        """.trimIndent())
+        assertThat(db.highlightSyncDao().pendingHashes("A")).containsExactly("book", "second", "third")
+        assertThat(storage.reclaim(preview, setOf(id))).isEqualTo(StorageReclaimed(0, 0))
+        assertThat(File(folder, "book.epub").isFile).isTrue()
+    }
 }

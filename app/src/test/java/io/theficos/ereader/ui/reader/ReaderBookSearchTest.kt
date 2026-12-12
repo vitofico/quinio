@@ -36,6 +36,11 @@ class ReaderBookSearchTest {
     )
     private val result = Locator(Url("two.xhtml")!!, MediaType.XHTML, text = Locator.Text(highlight = "match"))
 
+    @Test fun `Find counts the entire Unicode character at the length boundary`() {
+        val expected = "a".repeat(199) + "📖"
+        assertThat((expected + "b").limitBookQuery()).isEqualTo(expected)
+    }
+
     @Test fun `contents retain nesting and absent contents fall back to reading order`() {
         assertThat(readerChapters(publication()).map { it.title }).containsExactly("One", "Two").inOrder()
         val chapters = readerChapters(publication(listOf(one.copy(children = listOf(two)))))
@@ -72,5 +77,46 @@ class ReaderBookSearchTest {
         assertThat(search.state.value.busy).isFalse()
         search.search(publication(), " ")
         assertThat(search.state.value).isEqualTo(BookSearchState())
+    }
+
+    @Test fun `cancellation differs from empty and continuation requires a lookahead`() = runTest {
+        var count = 0
+        val search = ReaderBookSearch(backgroundScope, { _, _ ->
+            if (count < 0) awaitCancellation()
+            List(count) { result }
+        }, StandardTestDispatcher(testScheduler))
+        count = -1
+        search.search(publication(), "word")
+        runCurrent()
+        search.cancel()
+        assertThat(search.state.value.cancelled).isTrue()
+        for (n in listOf(0, 199, 200, 201)) {
+            count = n
+            search.search(publication(), "word")
+            runCurrent()
+            assertThat(search.state.value.cancelled).isFalse()
+            assertThat(search.state.value.truncated).isEqualTo(n > 200)
+        }
+        search.search(publication(), "word", 200)
+        runCurrent()
+        assertThat(search.state.value.results).containsExactly(result)
+    }
+
+    @Test fun `speech considers all pages but only matches in the current chapter`() = runTest {
+        val later = result.copy(href = Url("later.xhtml")!!)
+        for (count in 1..2) {
+            val pages = listOf(List(201) { result }, List(count) { later }).iterator()
+            val found = collectMatches(0, "later.xhtml") { if (pages.hasNext()) pages.next() else null }
+            assertThat(found).hasSize(count)
+        }
+    }
+
+    @Test fun `unknown fragments do not mark an arbitrary sibling`() {
+        val chapters = listOf("a", "b", "c").map {
+            ReaderChapter(it, 0, result.copy(locations = Locator.Locations(fragments = listOf(it))))
+        }
+        assertThat(currentChapterIndex(chapters, result)).isEqualTo(-1)
+        assertThat(currentChapterIndex(chapters, chapters[1].locator)).isEqualTo(1)
+        assertThat(currentChapterIndex(chapters + ReaderChapter("parent", 0, result), result)).isEqualTo(3)
     }
 }

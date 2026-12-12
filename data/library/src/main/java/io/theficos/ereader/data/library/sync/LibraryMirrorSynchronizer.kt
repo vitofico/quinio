@@ -15,8 +15,7 @@ import java.security.MessageDigest
 import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -35,11 +34,58 @@ class LibraryMirrorSynchronizer(
     private val states: LibrarySyncStateDao,
     private val sessionProvider: () -> LibraryMirrorSession?,
 ) {
-    private val mutex = Mutex()
+    private class Flight(val session: LibraryMirrorSession) {
+        val result = CompletableDeferred<UploadResult>()
+        var checkChanges = false
+    }
+
+    private val flights = mutableMapOf<String, Flight>()
     private val json = Json { encodeDefaults = true }
 
-    suspend fun runOnce(): UploadResult = mutex.withLock {
-        val session = sessionProvider() ?: return@withLock UploadResult(0, 0, false)
+    /** Startup and durable work share a pass. A concurrent import needs a new scan
+     * only if its document or a pending re-add was absent from our local snapshot. */
+    suspend fun runOnce(): UploadResult {
+        val session = sessionProvider() ?: return UploadResult(0, 0, false)
+        val mine = Flight(session)
+        val running = synchronized(flights) {
+            val current = flights[session.scope]
+            if (current != null && current.session.isCurrent()) {
+                current.checkChanges = true
+                current
+            } else {
+                flights[session.scope] = mine
+                mine
+            }
+        }
+        if (running !== mine) return running.result.await()
+        try {
+            var pass = reconcile(session)
+            while (true) {
+                val check = synchronized(flights) {
+                    if (mine.checkChanges) {
+                        mine.checkChanges = false
+                        true
+                    } else {
+                        flights.remove(session.scope, mine)
+                        false
+                    }
+                }
+                if (!check) break
+                val local = documents.observeAll().first().sortedBy { it.contentHash }
+                if (local != pass.first || states.forOwner(session.scope).any { it.readdPending }) {
+                    pass = reconcile(session)
+                }
+            }
+            mine.result.complete(pass.second)
+            return pass.second
+        } catch (failure: Throwable) {
+            synchronized(flights) { flights.remove(session.scope, mine) }
+            mine.result.completeExceptionally(failure)
+            throw failure
+        }
+    }
+
+    private suspend fun reconcile(session: LibraryMirrorSession): Pair<List<DocumentEntity>, UploadResult> {
         fun checkOwner() {
             if (!session.isCurrent()) throw CancellationException("Library account changed")
         }
@@ -49,6 +95,8 @@ class LibraryMirrorSynchronizer(
         for (page in 0 until 1000) {
             val response = session.client.listItems("1970-01-01T00:00:00Z", 200, page * 200)
             checkOwner()
+            val active = response.items.filter { it.deletedAt == null }.map { it.contentHash }
+            if (active.isNotEmpty()) states.markActive(session.scope, active)
             for (row in response.items.filter { it.deletedAt != null }) {
                 states.markRemoved(session.scope, row.contentHash)
             }
@@ -60,9 +108,10 @@ class LibraryMirrorSynchronizer(
         if (!complete) throw IOException("Library snapshot exceeds page limit")
         val local = documents.observeAll().first().sortedBy { it.contentHash }
         val now = Instant.now().toString()
+        val known = states.forOwner(session.scope).associateBy { it.contentHash }
         val submittedStates = mutableMapOf<String, LibrarySyncState?>()
         val queued = local.mapNotNull { doc ->
-            val state = states.find(session.scope, doc.contentHash)
+            val state = known[doc.contentHash]
             if (state?.removed == true && !state.readdPending) return@mapNotNull null
             submittedStates[doc.contentHash] = state
             val entry = doc.toEntry(now, session.sendCatalogIds, state?.readdPending == true)
@@ -110,7 +159,7 @@ class LibraryMirrorSynchronizer(
             }
         }
         for (chunk in queued.chunked(500)) sendBatch(chunk)
-        UploadResult(queued.size, succeeded, false)
+        return local to UploadResult(queued.size, succeeded, false)
     }
 
     private fun fingerprint(entry: LibrarySyncEntry): String {

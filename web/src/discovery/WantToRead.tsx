@@ -18,14 +18,19 @@ export function WantToRead({storage, metadata, books, onOpenBook, t}: {
   const items = state?.storage === storage ? state.items : []
   useEffect(() => {
     let live = true
-    void storage.getPreference<Wish[]>(preference).then(items => {
+    const load = () => void storage.getPreference<Wish[]>(preference).then(items => {
       if (live) setState({storage, items: Array.isArray(items) ? items : []})
     }).catch(() => { if (live) setError('Storage is unavailable.') })
-    return () => { live = false }
+    load()
+    window.addEventListener('focus', load)
+    return () => { live = false; window.removeEventListener('focus', load) }
   }, [storage])
-  async function save(next: Wish[]) {
+  async function save(edit: (items: Wish[]) => Wish[]) {
     setBusy(true); setError('')
-    try { await storage.setPreference(preference, next); setState({storage, items: next}) }
+    try {
+      const updated = await storage.updatePreference<Wish[]>(preference, list => edit(Array.isArray(list) ? list : []))
+      setState({storage, items: updated})
+    }
     catch { setError('Quinio could not save the reading list. Try again.') }
     finally { setBusy(false) }
   }
@@ -33,16 +38,16 @@ export function WantToRead({storage, metadata, books, onOpenBook, t}: {
   return <section>
     <h4>{t('Want to read')}</h4>
     <p>{t('Saved only in this library on this browser. These books do not count as owned or enter reader profiles.')}</p>
-    {metadata && isbn && <button disabled={busy || state?.storage !== storage || items.some(item => item.isbn === isbn)} onClick={() => void save([
+    {metadata && isbn && <button disabled={busy || state?.storage !== storage || items.some(item => item.isbn === isbn)} onClick={() => void save(items => items.some(item => normalizeIsbn(item.isbn) === isbn) ? items : [
       ...items, {isbn, title: metadata.title, author: metadata.author, source: `https://openlibrary.org/isbn/${isbn}`, savedAt: new Date().toISOString()},
     ])}>{t(items.some(item => item.isbn === isbn) ? 'Saved for later' : 'Save for later')}</button>}
     <ul>{items.map(item => {
       const match = books.find(book => normalizeIsbn(book.isbn) === item.isbn)
       return <li key={item.isbn}><a href={item.source} rel="noreferrer" target="_blank">{item.title}</a> · {item.author} · {item.isbn}
         {item.bookId && books.some(book => book.id === item.bookId) ? <button onClick={() => onOpenBook?.(item.bookId!)}>{t('Open book')}</button> :
-          match && <button disabled={busy} onClick={() => void save(items.map(wish => wish.isbn === item.isbn ? {...wish, bookId: match.id} : wish))}>
+          match && <button disabled={busy} onClick={() => void save(items => items.map(wish => normalizeIsbn(wish.isbn) === normalizeIsbn(item.isbn) ? {...wish, bookId: match.id} : wish))}>
             {t('Link imported edition')}</button>}
-        <button disabled={busy} onClick={() => void save(items.filter(wish => wish.isbn !== item.isbn))}>{t('Remove')}</button>
+        <button disabled={busy} onClick={() => void save(items => items.filter(wish => normalizeIsbn(wish.isbn) !== normalizeIsbn(item.isbn)))}>{t('Remove')}</button>
       </li>
     })}</ul>
     {error && <p role="alert">{t(error)}</p>}

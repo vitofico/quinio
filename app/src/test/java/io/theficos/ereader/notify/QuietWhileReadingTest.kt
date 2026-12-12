@@ -166,4 +166,19 @@ class QuietWhileReadingTest {
         q.onReaderShown("a")
         q.onReaderHidden("a")
     }
+
+    @Test fun `a failed open does not displace the prior book for reminders`() = kotlinx.coroutines.test.runTest {
+        val prior = LastRead(java.time.Instant.parse("2026-03-01T10:00:00Z"), 11)
+        store.lastRead = prior
+        val features = NotificationFeatures(context, store, quiet, kotlinx.coroutines.flow.MutableStateFlow(emptyList()), backgroundScope)
+        features.onReaderShown("missing", 42)
+        assertThat(features.activeBooks()).containsExactly(42L)
+        features.onReaderHidden("missing")
+        assertThat(store.lastRead).isEqualTo(prior)
+        features.onReaderShown("open", 23)
+        features.onReaderOpened(23)
+        assertThat(store.lastRead?.bookId).isEqualTo(23L)
+        features.onReaderHidden("open")
+        assertThat(features.activeBooks()).isEmpty()
+    }
 }

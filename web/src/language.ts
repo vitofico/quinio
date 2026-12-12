@@ -1,3 +1,5 @@
+import { reviewLabels } from './reviewLabels'
+import { replicaLanguage } from './replicaLanguage'
 import { messages } from './messages'
 import { notebookLabels } from './notebookLabels'
 import { integrationLabels } from './integrationLabels'
@@ -808,7 +810,7 @@ const labels: Record<string, [string, string, string, string]> = {
     'Dieser Browser hat keine Kopie davon. Wenn kein anderes Gerät eine hat, ist die Buchdatei weg.',
   ],
 }
-export const legacyCatalogs = [labels, accountLabels, discoveryLabels, settingsLabels, integrationLabels, notebookLabels]
+export const legacyCatalogs = [labels, reviewLabels, replicaLanguage, accountLabels, discoveryLabels, settingsLabels, integrationLabels, notebookLabels]
 export const languages = {
   en: 'English',
   es: 'Español',
@@ -825,7 +827,7 @@ export function translator(lang: string) {
   const index = ['es', 'it', 'fr', 'de'].indexOf(lang)
   const t = (english: string) =>
     (Object.hasOwn(messages, english) ? messages[english][index + 1] : undefined) ??
-    (labels[english] ?? accountLabels[english] ?? discoveryLabels[english] ?? settingsLabels[english] ?? integrationLabels[english] ?? notebookLabels[english])?.[
+    (labels[english] ?? reviewLabels[english] ?? replicaLanguage[english] ?? accountLabels[english] ?? discoveryLabels[english] ?? settingsLabels[english] ?? integrationLabels[english] ?? notebookLabels[english])?.[
       index
     ] ?? english
   translators.set(lang, t)

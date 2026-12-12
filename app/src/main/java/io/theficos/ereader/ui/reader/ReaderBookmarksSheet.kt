@@ -35,11 +35,18 @@ internal fun ReaderBookmarksSheet(
 ) {
     var name by rememberSaveable(scope) { mutableStateOf("") }
     var editing by rememberSaveable(scope) { mutableStateOf<String?>(null) }
+    val selected = places.firstOrNull { it.id == editing }
+    androidx.compose.runtime.LaunchedEffect(editing, selected, busy, failed) {
+        if (!busy && !failed && editing != null && selected == null) {
+            editing = null
+            name = ""
+        }
+    }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(stringResource(R.string.reader_places), style = MaterialTheme.typography.titleLarge)
             OutlinedTextField(value = name, onValueChange = { name = it.take(200) }, label = { Text(stringResource(R.string.reader_place_name)) }, modifier = Modifier.fillMaxWidth())
-            TextButton(onClick = { onSave(name, places.firstOrNull { it.id == editing }) }, enabled = !busy && name.isNotBlank()) {
+            TextButton(onClick = { if (editing == null || selected != null) onSave(name, selected) }, enabled = !busy && name.isNotBlank() && (editing == null || selected != null)) {
                 Text(stringResource(if (editing == null) R.string.reader_place_add else R.string.common_save))
             }
             if (editing != null) TextButton(onClick = { editing = null; name = "" }) { Text(stringResource(R.string.common_cancel)) }

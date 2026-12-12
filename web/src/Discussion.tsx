@@ -27,11 +27,14 @@ function refusal(cause: unknown) {
 }
 
 /** A short conversation about the selected passages. Nothing is kept: closing discards it. */
-export function Discussion({ request, limits, passages, t, close }: Props) {
+export function Discussion({ request, limits, passages: originals, t, close }: Props) {
+  const [excerpts, setExcerpts] = useState<Record<number, string>>({})
+  const passages = originals.map(p => ({...p, text: excerpts[p.n] ?? p.text}))
+  const [allContext, setAllContext] = useState(false)
   const { run, busy, error, cancel } = useAiOperation(request, 'highlights-discuss')
   const [exchanges, setExchanges] = useState<Exchange[]>([])
   const [question, setQuestion] = useState('')
-  const [includeNotes, setIncludeNotes] = useState(true)
+  const [includeNotes, setIncludeNotes] = useState(false)
   const [problem, setProblem] = useState('')
   const [status, setStatus] = useState('')
   const [clipped, setClipped] = useState(false)
@@ -42,6 +45,7 @@ export function Discussion({ request, limits, passages, t, close }: Props) {
   const left = limits.max_questions - exchanges.length
   const latest = exchanges.at(-1)
   const hasNotes = passages.some((p) => p.note)
+  const preview = discussBody(passages, [], '', includeNotes, limits).body.highlights
   const notesSent = includeNotes && hasNotes
 
   useEffect(() => {
@@ -81,6 +85,7 @@ export function Discussion({ request, limits, passages, t, close }: Props) {
     setProblem('')
     setStatus('')
     if (!navigator.onLine) return setProblem('You are offline. Connect to ask about these passages.')
+    if (passages.some(p => !p.text.trim())) return setProblem('Select a nonempty excerpt')
     const { body, clipped, tooLarge } = discussBody(passages, exchanges, asked, includeNotes, limits)
     setClipped(clipped)
     if (tooLarge) return setProblem(tooLong)
@@ -118,7 +123,8 @@ export function Discussion({ request, limits, passages, t, close }: Props) {
 
   async function send(how: 'share' | 'copy') {
     if (!latest) return
-    const text = shareNote(latest, passages, t('Passages'))
+    const text = shareNote(latest, preview.map(h => ({...h, note: null, title: h.title ?? ''})),
+      latest.cited.length || allContext ? t('Passages') : t('No cited passages'), allContext)
     try {
       if (how === 'share') await navigator.share({ text })
       else {
@@ -136,6 +142,8 @@ export function Discussion({ request, limits, passages, t, close }: Props) {
     setStatus('')
     setProblem('')
     setClipped(false)
+    setAllContext(false)
+    setIncludeNotes(false)
   }
 
   return (
@@ -156,16 +164,25 @@ export function Discussion({ request, limits, passages, t, close }: Props) {
       <p className="hint">{t('Nothing here is saved. Closing the panel discards the conversation.')}</p>
       <h3>{t('Selected passages')}</h3>
       <ol className="discuss-passages">
-        {passages.map((p) => (
+        {passages.map((p, index) => {
+          const sent = preview[index]
+          const shortened = [
+            sent.text !== p.text && t('Passage'), includeNotes && p.note && sent.note !== p.note && t('Note'),
+            sent.title !== (p.title || null) && t('Title'), JSON.stringify(sent.authors) !== JSON.stringify(p.authors) && t('Authors')
+          ].filter(Boolean)
+          return (
           <li key={p.n}>
             <details id={`discuss-passage-${p.n}`} onAnimationEnd={(e) => e.currentTarget.classList.remove('flash')}>
               <summary><span className="discuss-n">{p.n}</span><span className="discuss-line">{p.text}</span></summary>
-              <blockquote>{p.text}</blockquote>
-              {p.note && <p>{p.note}</p>}
-              <p className="hint">{[p.title, p.authors.join(', ')].filter(Boolean).join(', ')}</p>
+              {!busy && !exchanges.length && <label>{t('Edit excerpt')}<textarea value={p.text}
+                onChange={e => setExcerpts({...excerpts, [p.n]: e.target.value})} /></label>}
+              <blockquote>{sent.text}</blockquote>
+              {sent.note && <p>{sent.note}</p>}
+              <p className="hint">{[sent.title, sent.authors.join(', ')].filter(Boolean).join(', ')}</p>
             </details>
+            {!!shortened.length && <strong>{t('Shortened')} · {shortened.join(', ')}</strong>}
           </li>
-        ))}
+        )})}
       </ol>
       {clipped && <p className="hint">{t('Some long passages were shortened to fit the server’s limit.')}</p>}
       {hasNotes && (
@@ -177,7 +194,7 @@ export function Discussion({ request, limits, passages, t, close }: Props) {
             disabled={busy || exchanges.length > 0}
             onChange={(e) => setIncludeNotes(e.target.checked)}
           />
-          {t('Include my notes')}
+          {t('Include my notes')} <span aria-hidden="true">({passages.filter(p => p.note).length})</span>
         </label>
       )}
       <p className="hint">
@@ -205,6 +222,7 @@ export function Discussion({ request, limits, passages, t, close }: Props) {
       </div>
       {latest && (
         <div className="actions">
+          <label><input type="checkbox" checked={allContext} onChange={event => setAllContext(event.target.checked)} />{t('Include all passages')}</label>
           {'share' in navigator && <button type="button" onClick={() => void send('share')}>{t('Share')}</button>}
           <button type="button" onClick={() => void send('copy')}>{t('Copy')}</button>
         </div>

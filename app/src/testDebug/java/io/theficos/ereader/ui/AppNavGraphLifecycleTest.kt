@@ -1,5 +1,8 @@
 package io.theficos.ereader.ui
 
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -98,6 +101,39 @@ class AppNavGraphLifecycleTest {
             assertThat(model.viewModelScope.coroutineContext[Job]?.isActive).isFalse()
         }
     }
+    @Test fun `offline welcome exposes import and stays completed on a fresh navigation graph`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        FakeAndroidKeyStore.setup()
+        container = AppContainer(context).also {
+            it.credentialStore.clear()
+            it.welcomePreferencesStore.reset()
+        }
+        val launch = mutableIntStateOf(0)
+        lateinit var nav: NavHostController
+        composeRule.setContent {
+            key(launch.intValue) {
+                nav = rememberNavController()
+                AppNavGraph(container, AppTheme(), nav)
+            }
+        }
+        composeRule.onNodeWithText(context.getString(R.string.common_skip_use_offline_only)).performClick()
+        repeat(2) { attempt ->
+            if (attempt == 1) composeRule.runOnIdle { launch.intValue++ }
+            composeRule.waitForIdle()
+            composeRule.waitUntil(10_000) {
+                composeRule.onAllNodes(hasText(context.getString(R.string.common_import_epub)))
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.runOnIdle {
+                assertThat(nav.currentDestination?.route).isEqualTo("home")
+                assertThat(nav.previousBackStackEntry).isNull()
+                assertThat(container.welcomePreferencesStore.isCompleted()).isTrue()
+                assertThat(container.credentialStore.getAccount()).isNull()
+                assertThat(container.credentialStore.catalogSession()).isNull()
+            }
+        }
+    }
+
     @Test fun `successful reauthentication from a cold home removes the completed connection and old home`() {
         assertSuccessfulConnectionReplacesBackStack(startAtHome = true)
     }

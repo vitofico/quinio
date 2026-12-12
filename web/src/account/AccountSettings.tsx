@@ -89,6 +89,7 @@ export function AccountSettings({ account, pending, sync, clear, t = label => la
   const { active, bootstrap, status, error } = account
   const [discard, setDiscard] = useState(false)
   const [clearTarget, setClearTarget] = useState<{ namespace: string, pending: number | null }>()
+  const [review, setReview] = useState(false)
   const [inspecting, setInspecting] = useState(false)
   async function inspect(namespace: string) {
     setInspecting(true)
@@ -114,7 +115,8 @@ export function AccountSettings({ account, pending, sync, clear, t = label => la
       <p className="identity">{active.identity?.id} · {active.identity?.backend === 'native' ? 'Quinio' : 'Calibre-Web'}</p>
       {active.offline && <p>{t('Offline account. Sign in online to reconnect.')}</p>}
       {reconnectBasic && <section aria-label={t('Reconnect this account')}><h3>{t('Reconnect this account')}</h3><SignIn account={account} t={t} calibreOnly /></section>}
-      <p className="hint">{active.remembered ? t('Offline data is saved in this browser profile.') : t('Shared device session.')}</p>
+      <p className="hint">{active.remembered ? t('Sign-out locks local books and pending changes in this browser. Sign back in to sync.')
+        : t('Signing out of this shared session clears its local books after sync or explicit discard.')}</p>
       {pending > 0 && <p role="status">{pendingMessage(pending)}</p>}
       {pending > 0 && !active.remembered && <label className="check">
         <input type="checkbox" checked={discard} onChange={event => setDiscard(event.target.checked)} />
@@ -124,6 +126,18 @@ export function AccountSettings({ account, pending, sync, clear, t = label => la
         <button type="button" disabled={busy} onClick={() => void account.signOut({ pending, sync, clear, discard })}>
           {pending > 0 && !active.remembered && !discard ? t('Sync pending changes') : t('Sign out')}
         </button>
+        {active.remembered && !review && <button type="button" disabled={busy} onClick={() => setReview(true)}>
+          {t('Clear device data')}
+        </button>}
+        {active.remembered && review && <div className="notice">
+          <p>{t('Clearing this account deletes saved books and unsent changes on this device.')}</p>
+          <p>{pendingMessage(pending)}</p>
+          <button type="button" disabled={busy} className="danger" onClick={() =>
+            void account.signOut({pending, sync, clear, discard: false, clearRemembered: true})}>
+            {pending ? t('Sync pending changes') : t('Sign out and clear device data')}
+          </button>
+          <button type="button" onClick={() => setReview(false)}>{t('Cancel')}</button>
+        </div>}
         {active.identity?.backend === 'native' && active.request &&
           <>
             <button type="button" disabled={busy} onClick={() => void account.exportAccount()}>{t('account.portable')}</button>

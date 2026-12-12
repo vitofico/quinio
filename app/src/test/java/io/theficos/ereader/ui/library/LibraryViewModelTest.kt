@@ -259,10 +259,10 @@ class LibraryViewModelTest {
 
     private suspend fun seed(
         contentHash: String, title: String, author: String?,
-        percent: Double = 0.0, updatedAt: Long = 0L, finishedAt: Long? = null,
+        percent: Double = 0.0, updatedAt: Long = 0L, finishedAt: Long? = null, seriesName: String? = null,
     ): Long {
         val docId = db.documentDao().insert(DocumentEntity(
-            metadataId = contentHash, contentHash = contentHash, title = title, author = author,
+            metadataId = contentHash, contentHash = contentHash, title = title, author = author, seriesName = seriesName,
             downloadUrl = "u", localPath = "p", coverPath = null, downloadedAt = 0,
         ))
         if (percent > 0.0 || finishedAt != null) {
@@ -343,6 +343,53 @@ class LibraryViewModelTest {
         vm.setQuery("tolk")
         val final = vm.books().first { it.size == 1 && it.first().document.title == "Bravo" }
         assertThat(final.map { it.document.title }).containsExactly("Bravo")
+    }
+
+    @Test fun tenShelfQueriesDoNotResortFiveThousandRows() = runTest {
+        val books = List(5_000) { index ->
+            val book = Document(index.toLong(), DocumentIdentity(contentHash = "$index"), "Title $index", null, "", "", null, 0)
+            LibraryRow(book, 0.01, index.toLong(), finishedAt = if (index == 1) 3L else null)
+        }
+        val rows = kotlinx.coroutines.flow.MutableStateFlow(books)
+        val prefs = kotlinx.coroutines.flow.MutableStateFlow(LibraryPreferences(LibrarySort.TITLE, false, false, false))
+        val query = kotlinx.coroutines.flow.MutableStateFlow("")
+        var sorts = 0
+        shelfFlow(rows, prefs, query) { list, by ->
+            sorts++
+            sortLibrary(list, by)
+        }.test {
+            assertThat(awaitItem()?.hiddenCount).isEqualTo(1)
+            val titles = books.sortedBy { it.document.title }
+            repeat(10) { i ->
+                query.value = "Title $i"
+                assertThat(awaitItem()?.books).isEqualTo(titles.filter { it.document.title.contains("Title $i") })
+            }
+            assertThat(sorts).isEqualTo(1)
+            query.value = ""
+            awaitItem()
+            prefs.value = prefs.value.copy(sort = LibrarySort.RECENTLY_READ)
+            while (awaitItem()?.books?.first()?.document?.id != 4999L) { /* awaiting the new order */ }
+            rows.value = books.toMutableList().apply { set(0, first().copy(progressUpdatedAt = 6000L)) }
+            assertThat(awaitItem()?.books?.first()?.document?.id).isEqualTo(0L)
+            assertThat(sorts).isEqualTo(3)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test fun seriesQueryIncludesFilteredBooksAndRetainsSort() = runTest {
+        seed("s2", "Second", null, finishedAt = 50, seriesName = "Northern Seas")
+        seed("s1", "First", null, seriesName = "Northern Seas")
+        seed("other", "Other", null)
+        vm.setSort(LibrarySort.TITLE)
+        vm.toggleShowFinished()
+        keepSubscribed(vm.shelf)
+        vm.setQuery("nOrThErN")
+        assertThat(vm.books().first { rows -> rows.size == 2 && rows.all { it.document.seriesName == "Northern Seas" } }
+            .map { it.document.title })
+            .containsExactly("First", "Second").inOrder()
+        vm.setQuery("")
+        assertThat(vm.books().first { rows -> rows.any { it.document.title == "Other" } }.map { it.document.title })
+            .containsExactly("First", "Other").inOrder()
     }
 
     @Test fun `clearing query restores full list`() = runTest {

@@ -133,3 +133,22 @@ it('shows sizes in the units a reader expects', () => {
   expect(size(12_500_000, 'en')).toBe('12.5 MB')
   expect(size(1_073_741_824, 'en')).toBe('1.1 GB')
 })
+
+it('bounds simultaneous uploads before loading any files while joining duplicate keys', async () => {
+  const queue = joining()
+  let active = 0, peak = 0
+  let release!: () => void
+  const gate = new Promise<void>(yes => {release = yes})
+  const task = vi.fn(async () => {
+    peak = Math.max(peak, ++active)
+    await gate
+    active--
+  })
+  const tasks = Array.from({length: 10}, (_, key) => queue(String(key), task))
+  expect(queue('8', task)).toBe(tasks[8])
+  expect(task).toHaveBeenCalledTimes(2)
+  release()
+  await Promise.all(tasks)
+  expect(peak).toBe(2)
+  expect(task).toHaveBeenCalledTimes(10)
+})

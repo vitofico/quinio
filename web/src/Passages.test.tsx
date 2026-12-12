@@ -10,7 +10,8 @@ describe('offline notebook controls', () => {
     fireEvent.click(screen.getByRole('button', {name:'Select'}))
     expect(screen.queryByRole('button', {name:'Think it through'})).toBeNull()
     fireEvent.click(screen.getByRole('checkbox', {name:'Select: È una frase'}))
-    expect(screen.getByRole('button', {name:'Export Markdown'}).getAttribute('disabled')).toBeNull()
+    fireEvent.click(screen.getByText(/^Export notebook/))
+    expect(screen.getAllByRole('button', {name:'Export Markdown'})[0].getAttribute('disabled')).toBeNull()
     expect(screen.getByRole('status').textContent).toBe('Selected: 1')
   })
   it('never exports or selects a tombstoned passage', () => {

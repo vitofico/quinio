@@ -8,6 +8,9 @@ import io.theficos.ereader.data.library.LibraryHttpException
 import io.theficos.ereader.data.local.db.DocumentEntity
 import io.theficos.ereader.data.local.db.EReaderDatabase
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.async
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -160,4 +163,44 @@ class LibraryMirrorSynchronizerTest {
         assertThat(db.librarySyncStateDao().find("A", "hash")?.readdPending).isTrue()
     }
 
+    @Test fun `a reactivated remote item clears the device only label without requesting reactivation`() = runTest {
+        seed("hash")
+        db.librarySyncStateDao().markRemoved("A", "hash")
+        server.enqueue(MockResponse().setBody(
+            """{"items":[{"content_hash":"hash","title":"Book","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-02T00:00:00Z"}],"server_time":"2026-01-02T00:00:00Z"}"""))
+        server.enqueue(MockResponse().setBody(summary(1)))
+        synchronizer().runOnce()
+        assertThat(db.librarySyncStateDao().find("A", "hash")?.removed).isFalse()
+        server.takeRequest(5, TimeUnit.SECONDS)
+        assertThat(server.takeRequest(5, TimeUnit.SECONDS)?.body?.readUtf8()).contains("\"allow_reactivate\":false")
+    }
+
+    @Test fun `concurrent triggers share a pass with one follow up for inserts after the snapshot`() = runTest {
+        seed("initial")
+        val entered = CompletableDeferred<Unit>()
+        val release = java.util.concurrent.CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.method == "GET") return MockResponse().setBody(emptyShelf)
+                val body = request.body.readUtf8()
+                posted += body
+                if (posted.size == 1) {
+                    entered.complete(Unit)
+                    check(release.await(5, TimeUnit.SECONDS))
+                }
+                return MockResponse().setBody(summary(items(body).size))
+            }
+        }
+        val mirror = synchronizer()
+        val startup = async { mirror.runOnce() }
+        entered.await()
+        val calls = (1..10).map {
+            seed("late-$it")
+            async(start = CoroutineStart.UNDISPATCHED) { mirror.runOnce() }
+        }
+        release.countDown()
+        startup.await()
+        calls.forEach { it.await() }
+        assertThat(posted.map { items(it).size }).containsExactly(1, 11).inOrder()
+    }
 }

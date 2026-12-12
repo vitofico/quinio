@@ -6,16 +6,15 @@ project; please read this before opening a PR.
 ## Ground rules
 
 - **Scope is deliberately narrow.** Quinio is an EPUB reader for people
-  with self-hosted calibre-web. PRs that drag in cloud SDKs, analytics,
+  using their own books offline, with optional OPDS catalogs and Quinio
+  Server. PRs that drag in cloud SDKs, analytics,
   ads, or third-party sync backends will be closed.
 - **No telemetry, ever.** Crash reporting, usage analytics, performance
   pingbacks — all out of scope.
-- **One credential.** The architecture relies on calibre-web Basic auth
-  end-to-end for anything that touches quinio-server. PRs that add a second
-  IdP for the sync server should open a discussion first. Generic OPDS
-  catalogs (issue #101) are the deliberate exception: they authenticate
-  however their server does, and in exchange they get no server-backed
-  features at all.
+- **Optional accounts.** Keep offline reading independent of sign-in.
+  Native Quinio accounts and OPDS logins serve separate purposes. Support
+  existing Calibre-Web deployments and the [account transition](docs/independent-login-migration.md).
+  Discuss additional identity providers before introducing one.
 
 ## Translations
 
@@ -56,10 +55,12 @@ scripts/dgradle lint
 
 # Server
 cd server
-uv venv && source .venv/bin/activate
-uv pip install -e ".[dev]"
-uv run pytest
-uv run ruff check . && uv run ruff format --check .
+uv sync --locked --extra dev --python 3.12
+uv run --no-sync pytest tests/unit
+uv run --no-sync ruff check .
+uv run --no-sync ruff format --check .
+uv run --no-sync ty check --baseline ty-baseline.json quinio_server quire_server tests
+uv run --no-sync pytest
 ```
 
 Both halves must build and test green before a PR is merged. CI will
@@ -95,20 +96,35 @@ Common gitmoji used here: `:sparkles:` (feat), `:bug:` (fix),
 `:art:` (refactor/style), `:fire:` (removals), `:lock:` (security),
 `:page_facing_up:` (legal/license).
 
-## Identity rules — Kotlin / Python parity
+## Identity rules for Android, Python and the web
 
-`core/identity` (Kotlin) and `server/quinio_server/core/identity.py`
-implement the same normalization. They share fixtures (`core/identity/
-src/test/resources/identity/`). **If you change one, change the other
-in the same PR**, and update the fixtures.
+Update [the shared fixtures](core/identity/src/test/resources/identity/) with any
+change to identifier normalization. The server links to those cases through
+`server/fixtures/identity`. Keep all three consumers compatible in one PR.
+
+| Implementation | Focused check |
+|---|---|
+| [Kotlin](core/identity/) | `scripts/dgradle :core:identity:test` |
+| [Python](server/quinio_server/core/identity.py) | From `server/`, run `uv run --no-sync pytest tests/unit/test_identity.py` |
+| [Browser](web/src/books/epub.ts) | `pnpm --dir web exec vitest run src/books/epub.test.ts` |
+
+Normalization and sampling raw EPUB bytes are separate operations. Android
+and the browser compute sampled hashes. Verify both small and large reference
+inputs, retain older hash versions and test mixed-version sync before
+changing how the server interprets identity.
 
 ## Tests
 
 - New behaviour needs a test. Bug fixes need a regression test.
 - For the server, prefer integration tests against the real Postgres
   testcontainer over mock-heavy unit tests.
-- For Android, Robolectric tests are fine for module-level work; the
-  app module currently has no instrumented tests.
+- Use Robolectric for Android module and Compose state tests. For changes to
+  passage selection, locators or sync, consult the
+  [validation map](docs/development.md#continuous-integration) and
+  [real device handoff](docs/web-review-validation.md#real-androidbrowser-handoff).
+  Run the current and pinned emulator jobs through **Real Android and browser
+  handoff** in Actions when a PR does not trigger them. The repository bridge
+  checks wire compatibility. A separate current-client smoke checks the actual picker.
 
 ### Load-bearing regressions (don't break these)
 
@@ -141,18 +157,22 @@ in the same PR**, and update the fixtures.
 
 ### Cache-version checklist (server + Android together)
 
-When bumping any cache-key dimension, move all three forward in the same
-PR (or document why one was skipped):
+Review each dimension independently on every cache-affecting PR. Explain
+which changed and why the others remain compatible.
 
-- **`quinio_server/core/ai/prompts.py::PROMPT_VERSION`** — string. Currently
-  `"4"` (PR3, 2026-05-17). Bump when prompt bytes change.
-- **`quinio_server/api/ai_schemas.py::BookInsightPayload.schema_version`** —
-  int. Currently `3` (PR3). Bump when payload shape changes.
-- **Android Room schema version** in
-  `data/local/src/main/java/io/theficos/ereader/data/local/db/EReaderDatabase.kt`
-  — currently `5` (PR8, 2026-05-17 adds `seriesName`/`seriesIndex`). Every
-  bump needs a `MIGRATION_n_n+1` entry and an exported schema JSON under
-  `data/local/schemas/`.
+- For prompt changes, update the relevant [prompt version](server/quinio_server/core/ai/prompts.py).
+  `PROMPT_VERSION` controls book insights and `READER_PROFILE_PROMPT_VERSION`
+  controls profiles. Check the service cache and Android's resolved prompt
+  version in [AiDtos](data/ai/src/main/java/io/theficos/ereader/data/ai/AiDtos.kt).
+- For response shape changes, review
+  [BookInsightPayload.schema_version](server/quinio_server/api/ai_schemas.py)
+  and update payload compatibility in Android and the web. Test reading old
+  cached payloads and new ones. A prompt-only edit can retain the payload version.
+- For a stored Room schema change, bump
+  [EReaderDatabase](data/local/src/main/java/io/theficos/ereader/data/local/db/EReaderDatabase.kt),
+  register and test a forward migration and export the new schema under
+  `data/local/schemas/`. A wire-only change requires no Room migration when
+  storage remains compatible.
 
 `book_insights` unique indexes already cover `(metadata_id, model_id,
 prompt_version, tone, language)` plus the `content_hash` variant; the

@@ -182,7 +182,7 @@ test('recovers an offline edition rejected by the server from the shelf after re
   })
   await expect(page.getByRole('heading', { name: title })).toBeVisible()
   await page.getByRole('button', { name: 'Mark finished', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Resume reading', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Undo finished', exact: true })).toBeVisible()
   expect(writes).toEqual([])
 
   await page.getByRole('link', { name: 'Back to library' }).click()
@@ -194,7 +194,7 @@ test('recovers an offline edition rejected by the server from the shelf after re
   await conflict.getByRole('link', { name: title }).click()
   await page.getByRole('button', { name: 'Keep this edition on this device' }).click()
   await expect(page.getByRole('button', { name: 'Keep this edition on this device' })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Resume reading', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Undo finished', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Read', exact: true })).toBeEnabled()
   await page.getByRole('link', { name: 'Back to library' }).click()
   await expect(conflict).toHaveCount(0)

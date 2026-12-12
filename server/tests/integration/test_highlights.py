@@ -255,3 +255,32 @@ async def test_invalid_highlight_rejects_entire_batch(client, change):
 )
 async def test_invalid_cursor_and_page_size(client, params):
     assert (await client.get(PATH, headers=headers(), params=params)).status_code == 422
+
+
+async def test_one_lookup_for_500_highlights_and_duplicate_winners(client, monkeypatch):
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    submitted = [item(id=str(uuid4())) for _ in range(500)]
+    original = AsyncSession.execute
+    lookups = []
+
+    async def count(self, statement, *args, **kwargs):
+        if "FROM highlights" in str(statement):
+            lookups.append(statement)
+        return await original(self, statement, *args, **kwargs)
+
+    monkeypatch.setattr(AsyncSession, "execute", count)
+    assert len(await push(client, submitted)) == 500
+    assert len(lookups) == 1
+    lookups.clear()
+    replayed = await push(client, submitted)
+    assert len(lookups) == 1
+    first = replayed[0]["item"]
+    edit = {**first, "updated_at": first["updated_at"] + 1, "comment": "new"}
+    tombstone = {**edit, "deleted_at": edit["updated_at"]}
+    del tombstone["comment"]
+    results = await push(client, [edit, tombstone, edit])
+    assert [row["status"] for row in results] == ["accepted", "accepted", "stale"]
+    assert results[0]["item"].get("deleted_at") is None
+    assert results[2]["item"]["comment"] == "new"
+    assert (await pull(client, "500"))["items"] == [results[1]["item"]]

@@ -7,12 +7,16 @@
 #   scripts/dgradle :app:assembleDebug
 set -euo pipefail
 
-IMAGE="quire-build:latest"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
-if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+IMAGE=$(bash "$ROOT/scripts/android-image")
+build=(docker build)
+if [[ "${QUIRE_REFRESH_IMAGE:-0}" == 1 ]]; then
+  build+=(--pull)
+fi
+if [[ "${QUIRE_REFRESH_IMAGE:-0}" == 1 ]] || ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
   echo "[dgradle] building $IMAGE under linux/amd64 (Rosetta on Apple Silicon, ~5 min)…"
-  docker build --platform linux/amd64 -t "$IMAGE" "$ROOT"
+  "${build[@]}" --platform linux/amd64 -t "$IMAGE" "$ROOT"
 fi
 
 # Only allocate a TTY when stdin is one — keeps the script usable from

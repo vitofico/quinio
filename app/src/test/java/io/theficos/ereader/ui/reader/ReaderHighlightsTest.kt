@@ -266,4 +266,15 @@ class ReaderHighlightsTest {
             rows.value = rows.value.map { if (it.id == id) it.copy(deletedAt = now, updatedAt = now) else it }
         }
     }
+
+    @Test fun `locally saved oversized selection explains why it cannot sync`() = runTest {
+        val state = ReaderHighlights(repository, backgroundScope)
+        state.attach(book)
+        state.enterMode()
+        state.select(selected.copy(text = Locator.Text(highlight = "x".repeat(262145))))
+        state.save(HighlightColour.PINK, null)
+        runCurrent()
+        assertThat(state.notice.value).isEqualTo(uiText(R.string.reader_highlight_local_only))
+        assertThat(state.editor.value).isNull()
+    }
 }

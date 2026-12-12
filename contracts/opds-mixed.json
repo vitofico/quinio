@@ -1,0 +1,15 @@
+{
+  "metadata": {"title": {"en":"Library", "es":"Biblioteca", "es-MX":"Mi biblioteca"}},
+  "publications": [
+    {"metadata":{"title":"One", "author":"Anna"}, "links":[{"href":"one.epub","rel":"http://opds-spec.org/acquisition","type":"application/epub+zip"}]}
+  ],
+  "groups":[
+    {"metadata":{"title":"Group A"}, "publications":[
+      {"metadata":{"title":"One"}, "links":[{"href":"./one.epub","rel":"http://opds-spec.org/acquisition","type":"application/epub+zip"}]},
+      {"metadata":{"title":{"en":"Two","es":"Dos","it":"Due"},"author":["Anna",{"name":"Bruno"},{"name":{"en":"Carla"}}]}, "links":[{"href":"two.epub","rel":"http://opds-spec.org/acquisition","type":"application/epub+zip"}]}
+    ]},
+    {"metadata":{"title":"Group B"}, "publications":[
+      {"metadata":{"title":"Trois","language":"fr"}, "links":[{"href":"three.epub","rel":"http://opds-spec.org/acquisition","type":"application/epub+zip"}]}
+    ]}
+  ]
+}

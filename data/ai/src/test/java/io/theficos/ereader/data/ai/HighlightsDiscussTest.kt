@@ -32,7 +32,7 @@ class HighlightsDiscussTest {
         ).inOrder()
     }
 
-    @Test fun `long values are clipped by code point and only a clipped text is reported`() {
+    @Test fun `long values are clipped by code point and every shortened field is reported`() {
         // Each emoji is one code point but two UTF-16 units, so a char-based cut would split one.
         val emoji = "😀".repeat(12)
         val passages = listOf(DiscussPassage(1, emoji, "123456", "Title", listOf("Abcd", "Efg", "Hij")))
@@ -46,7 +46,11 @@ class HighlightsDiscussTest {
         assertThat(draft.request.messages).containsExactly(DiscussMessage("reader", "Why?"))
 
         val short = discussDraft(listOf(DiscussPassage(1, "Short", "a much longer note", null, emptyList())), emptyList(), "Q", true, limits)
-        assertThat(short.clipped).isFalse()
+        assertThat(short.shortened.getValue(1)).containsExactly(ShortenedField.NOTE)
+        assertThat(draft.shortened.getValue(1)).containsExactlyElementsIn(ShortenedField.entries)
+        val within = discussDraft(listOf(DiscussPassage(1, "😀".repeat(10), "12345", "Abcd", listOf("Abc","Def"))),
+            emptyList(), "Q", true, limits)
+        assertThat(within.shortened).isEmpty()
     }
 
     @Test fun `notes stay home when left out and turns alternate ending with the new question`() {
@@ -77,7 +81,13 @@ class HighlightsDiscussTest {
         )
         val cited = discussShareNote(DiscussExchange("Q?", "A.", listOf(2)), passages, "Passages")
         assertThat(cited).isEqualTo("Q?\n\nA.\n\nPassages\n1. \"${"x".repeat(300)}…\"")
-        val all = discussShareNote(DiscussExchange("Q?", "A.", emptyList()), passages, "Passages")
+        val none = discussShareNote(DiscussExchange("Q?", "A.", emptyList()), passages, "Passages")
+        assertThat(none).isEqualTo("Q?\n\nA.\n\nNo passages cited")
+        val ordered = discussShareNote(DiscussExchange("Q?", "A.", listOf(3, 1)),
+            passages + DiscussPassage(3, "Third", null, null, emptyList()), "Passages")
+        assertThat(ordered.lines()[5]).contains("Third")
+        assertThat(ordered.lines()[6]).contains("First passage")
+        val all = discussShareNote(DiscussExchange("Q?", "A.", emptyList()), passages, "Passages", includeAll = true)
         assertThat(all.lines()).contains("1. \"First passage\" (Dune, Frank Herbert)")
         assertThat(all.lines().last()).startsWith("2. \"x")
     }

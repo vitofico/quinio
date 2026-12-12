@@ -64,6 +64,7 @@ export type ActiveAccount = {
   capabilities?: Session['capabilities']
 }
 type ExitOptions = {
+  clearRemembered?: boolean
   pending: number
   sync: () => Promise<unknown>
   clear: (namespace: string, discardPending?: boolean) => Promise<void>
@@ -507,7 +508,8 @@ export function useAccount() {
       const previous = current.current
       if (previous.mode !== 'connected') return
       if (!options) throw new Error('Check pending changes before signing out.')
-      if (!previous.remembered && !options.discard) {
+      const clearLocal = !previous.remembered || options.clearRemembered === true
+      if (clearLocal && !options.discard) {
         const pending = await pendingOnDevice(previous.namespace).catch(() => options.pending)
         if (pending || options.pending) {
           await options.sync()
@@ -538,7 +540,7 @@ export function useAccount() {
         } else logoutWarning = true
       }
       if (logoutWarning) setError('Signed out in Quinio Web. The server session could not be revoked.')
-      if (!previous.remembered) {
+      if (clearLocal) {
         await options.clear(previous.namespace, options.discard === true)
         const accounts = retainedAccounts().filter(item => connectedNamespace(item) !== previous.namespace)
         store(retainedKey, accounts)

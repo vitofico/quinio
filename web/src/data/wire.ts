@@ -55,7 +55,25 @@ export interface ProgressPush {
 export interface ProgressPull { items: Progress[]; next_cursor?: string }
 export interface HighlightsPush { results: Array<{ item: Highlight }> }
 export interface HighlightsPull { items: Highlight[]; next_cursor: string; has_more: boolean; supports_comments?: boolean }
-export interface LibraryPull { items: LibraryRow[] }
+export interface LibraryPull { items: LibraryRow[]; revision?: string; unchanged?: boolean }
+
+/** Constrain the entire exchange, including a stalled response stream. */
+export async function boundedRequest<T>(lifetime: AbortSignal, operation: (signal: AbortSignal) => Promise<T>, ms = 90_000) {
+  lifetime.throwIfAborted()
+  const controller = new AbortController()
+  const cancel = () => controller.abort(lifetime.reason)
+  lifetime.addEventListener('abort', cancel, {once: true})
+  const deadline = setTimeout(() => controller.abort(new DOMException('Sync timed out', 'TimeoutError')), ms)
+  const interrupted = new Promise<never>((_, reject) => {
+    controller.signal.addEventListener('abort', () => reject(controller.signal.reason), {once: true})
+  })
+  try {
+    return await Promise.race([operation(controller.signal), interrupted])
+  } finally {
+    clearTimeout(deadline)
+    lifetime.removeEventListener('abort', cancel)
+  }
+}
 
 export async function requestJson<T>(
   fetch: SyncTransport,
@@ -64,22 +82,26 @@ export async function requestJson<T>(
   item?: unknown,
   idempotencyKey?: string,
 ): Promise<T> {
-  const response = await fetch(path, {
-    signal,
-    cache: 'no-store',
-    ...(item !== undefined && {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(idempotencyKey && { 'Idempotency-Key': idempotencyKey }) },
-      body: JSON.stringify({ items: Array.isArray(item) ? item : [item] }),
-    }),
+  return boundedRequest(signal, async signal => {
+    const response = await fetch(path, {
+      signal,
+      cache: 'no-store',
+      ...(item !== undefined && {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(idempotencyKey && { 'Idempotency-Key': idempotencyKey }) },
+        body: JSON.stringify({ items: Array.isArray(item) ? item : [item] }),
+      }),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => null)
+      const detail: unknown = error?.detail
+      const code = typeof detail === 'string' ? detail : (detail as { error?: unknown } | null)?.error
+      const hash = (detail as { incoming_identity_hash?: unknown } | null)?.incoming_identity_hash
+      throw new SyncError(response.status, typeof code === 'string' && /^[a-z_]+$/.test(code) ? code : undefined,
+        typeof hash === 'string' ? hash : undefined)
+    }
+    return response.json() as Promise<T>
   })
-  if (!response.ok) {
-    const error = await response.json().catch(() => null)
-    const detail: unknown = error?.detail
-    const code = typeof detail === 'string' ? detail : (detail as { error?: unknown } | null)?.error
-    throw new SyncError(response.status, typeof code === 'string' && /^[a-z_]+$/.test(code) ? code : undefined)
-  }
-  return response.json() as Promise<T>
 }
 
 export function compareTimestamps(a: string, b: string): number {

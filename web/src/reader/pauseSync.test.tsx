@@ -63,3 +63,11 @@ it('does not advance the baseline when applying the server note locally fails',a
  await screen.findByText('Could not sync pause note. Your local note is safe.')
  expect((store.setBookmark as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[1].baseline).toBeNull()
 })
+it('can disable existing consent without network access',async()=>{
+ const store = storage()
+ vi.mocked(store.getBookmark).mockResolvedValue({enabled:true, revision:3, baseline:local})
+ render(<PauseSync storage={store} bookId="edition" local={local} apply={vi.fn()} t={key=>key} />)
+ await waitFor(()=>expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(true))
+ fireEvent.click(screen.getByRole('checkbox'))
+ expect(store.setBookmark).toHaveBeenCalledWith('pause-sync:edition', {enabled:false,revision:3,baseline:local})
+})

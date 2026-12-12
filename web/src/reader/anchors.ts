@@ -147,6 +147,31 @@ function elementSelector(element: Element, body: HTMLElement): string {
   return ['body', ...path].join(' > ')
 }
 
+// Walk only the bounded edge of the selection. Stop at omitted or hidden
+// content rather than joining unrelated text or carrying it into an export.
+function quoteEdge(body: HTMLElement, node: Node, offset: number, before: boolean) {
+  if (!characterData(node)) return
+  const walker = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_CDATA_SECTION)
+  walker.currentNode = node
+  let context = ''
+  for (let i = 0; i < 128 && context.length < 128; i++) {
+    const current = walker.currentNode as Text
+    if (current.parentElement?.closest('[hidden], [aria-hidden="true"], script, style, noscript, template, details:not([open])')) break
+    const limit = 128 - context.length
+    if (before) {
+      const end = current === node ? offset : current.length
+      context = current.data.slice(Math.max(0, end - limit), end) + context
+      if (!walker.previousNode()) break
+    } else {
+      const start = current === node ? offset : 0
+      context += current.data.slice(start, start + limit)
+      if (!walker.nextNode()) break
+    }
+  }
+  const clipped = (before ? Array.from(context).slice(-64) : Array.from(context).slice(0, 64)).join('')
+  return clipped && !/[\ud800-\udfff]/u.test(clipped) ? clipped : undefined
+}
+
 export async function captureRange(doc: Document, locator: Locator, range: Range, quote: string, viewport = false): Promise<Locator | undefined> {
   if (range.collapsed || !quote.trim()) return
   try {
@@ -167,6 +192,12 @@ export async function captureRange(doc: Document, locator: Locator, range: Range
       text = { highlight: characters.slice(start, finish),
         before: characters.slice(Math.max(0, start - 80), start),
         after: characters.slice(finish, finish + 80) }
+    }
+    if (!viewport && rangeText === quote) {
+      const before = quoteEdge(body, range.startContainer, range.startOffset, true)
+      const after = quoteEdge(body, range.endContainer, range.endOffset, false)
+      if (before) text.before = before
+      if (after) text.after = after
     }
     const documentHashValue = await documentHash(doc)
     if (body !== doc.body) return
@@ -194,9 +225,23 @@ function scrollDirection(doc: Document) {
   return doc.defaultView?.getComputedStyle(doc.documentElement).direction === 'rtl' ? -1 : 1
 }
 
+export function scrolling(doc: Document) {
+  return doc.documentElement.hasAttribute('data-quire-scroll') && !doc.documentElement.hasAttribute('data-quire-fixed')
+}
+
+function scrollExtent(scroller: Element) {
+  return Math.max(0, scroller.scrollHeight - scroller.clientHeight)
+}
+
+function scrollStep(scroller: Element) {
+  return Math.max(1, Math.floor(scroller.clientHeight * 0.9))
+}
+
 export function pageCount(doc: Document): number {
   const scroller = doc.scrollingElement
   if (!scroller) return 1
+  if (doc.documentElement.hasAttribute('data-quire-fixed')) return 1
+  if (scrolling(doc)) return Math.ceil(scrollExtent(scroller) / scrollStep(scroller)) + 1
   const columns = columnsPerView(doc)
   const total = Math.round(scroller.scrollWidth / pitch(doc) * columns)
   // Two-column mode adds a trailing blank column for odd-length chapters.
@@ -204,21 +249,37 @@ export function pageCount(doc: Document): number {
 }
 
 export function currentPage(doc: Document): number {
+  const scroller = doc.scrollingElement
+  if (scroller && scrolling(doc)) {
+    const top = Math.max(0, scroller.scrollTop)
+    if (top + 1 >= scrollExtent(scroller)) return pageCount(doc) - 1
+    return top / scrollStep(scroller)
+  }
   const page = Math.round((doc.scrollingElement?.scrollLeft ?? 0) * scrollDirection(doc) / pitch(doc))
   return Math.min(pageCount(doc) - 1, Math.max(0, page))
 }
 
 export function aligned(doc: Document): boolean {
+  if (scrolling(doc) || doc.documentElement.hasAttribute('data-quire-fixed')) return true
   const offset = (doc.scrollingElement?.scrollLeft ?? 0) * scrollDirection(doc)
   return Math.abs(offset - currentPage(doc) * pitch(doc)) < 1
 }
 
 export function showPage(doc: Document, page: number) {
   const scroller = doc.scrollingElement
+  if (scroller && scrolling(doc)) {
+    scroller.scrollTop = Math.max(0, Math.min(scrollExtent(scroller), page * scrollStep(scroller)))
+    return
+  }
   if (scroller) scroller.scrollLeft = Math.min(pageCount(doc) - 1, Math.max(0, page)) * pitch(doc) * scrollDirection(doc)
 }
 
 export function chapterProgress(doc: Document): number {
+  const scroller = doc.scrollingElement
+  if (scroller && scrolling(doc)) {
+    const extent = scrollExtent(scroller)
+    return extent ? Math.max(0, Math.min(1, scroller.scrollTop / extent)) : 0
+  }
   const pages = pageCount(doc)
   return pages > 1 ? currentPage(doc) / (pages - 1) : 0
 }
@@ -226,6 +287,10 @@ export function chapterProgress(doc: Document): number {
 function showRect(doc: Document, rect: DOMRect | undefined) {
   // Measured from the chapter start, so a page left misaligned by a resize still lands right.
   if (!rect || !doc.scrollingElement) return
+  if (scrolling(doc)) {
+    doc.scrollingElement.scrollTop += rect.top - 12
+    return
+  }
   const width = pitch(doc)
   const direction = scrollDirection(doc)
   const edge = direction === 1 ? rect.left : width - rect.right

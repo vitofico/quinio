@@ -11,6 +11,9 @@ import io.theficos.ereader.data.ai.AiPreferences
 import io.theficos.ereader.data.ai.AiRepository
 import io.theficos.ereader.data.ai.InsightSyncRepository
 import io.theficos.ereader.data.local.db.InsightDao
+import io.theficos.ereader.data.local.db.progressSyncKey
+import io.theficos.ereader.di.highlightScope
+import kotlinx.coroutines.flow.collectLatest
 import io.theficos.ereader.data.local.db.SyncStateDao
 import io.theficos.ereader.data.opds.normalizeCatalogUrl
 import io.theficos.ereader.data.sync.SyncEnqueuer
@@ -53,6 +56,7 @@ import kotlinx.coroutines.withContext
 data class SyncUiState(
     val hasCredentials: Boolean,
     val lastSyncedAtMs: Long?,
+    val syncErrorCode: Long? = null,
 )
 
 data class AiState(
@@ -327,6 +331,18 @@ class SettingsViewModel(
 
     init {
         viewModelScope.launch {
+            account.collectLatest { current ->
+                val enabled = current?.quireSession() != null
+                _sync.value = SyncUiState(enabled, null)
+                if (enabled) {
+                    val key = progressSyncKey(current.highlightScope())
+                    combine(syncStateDao.observeLastPulled(key), syncStateDao.observeLastPulled("$key:error")) { at, error ->
+                        SyncUiState(true, at, error)
+                    }.collect { state -> if (account.value == current) _sync.value = state }
+                }
+            }
+        }
+        viewModelScope.launch {
             var previous = initialAccount
             account.collect { current ->
                 if (current == previous) return@collect
@@ -336,7 +352,6 @@ class SettingsViewModel(
                 previous = current
                 _calibre.value = loadInitialCalibre(current)
                 val session = current?.quireSession()
-                _sync.value = _sync.value.copy(hasCredentials = session != null)
                 if (session != previousSession) {
                     _aiHealth.value = null
                     if (session != null) refreshAiHealth()
@@ -420,11 +435,7 @@ class SettingsViewModel(
 
     fun syncNow(context: Context) {
         if (!_sync.value.hasCredentials) return
-        SyncEnqueuer.enqueue(context, expedited = true, replaceExisting = true)
-        viewModelScope.launch {
-            val ts = syncStateDao.lastPulled("progress")
-            if (ts != null) _sync.value = _sync.value.copy(lastSyncedAtMs = ts)
-        }
+        syncEnqueuer(context)
     }
 
     fun resetSync(context: Context) {
@@ -529,6 +540,8 @@ class SettingsViewModel(
                         restore { done, total -> _restoreProgress.value = RestoreProgress(done, total) },
                     ),
                 )
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (t: Throwable) {
                 _events.tryEmit(SettingsEvent.RestoreFailed(t.message ?: t.javaClass.simpleName))
             } finally {

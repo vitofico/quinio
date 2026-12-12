@@ -132,6 +132,8 @@ class LibraryItemResponse(BaseModel):
 
 
 class LibraryItemListResponse(BaseModel):
+    revision: str | None = None
+    unchanged: bool = False
     items: list[LibraryItemResponse]
     server_time: datetime
 

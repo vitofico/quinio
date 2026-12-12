@@ -5,6 +5,7 @@ import io.theficos.ereader.core.model.DocumentIdentity
 import io.theficos.ereader.core.model.Highlight
 import io.theficos.ereader.core.model.HighlightColour
 import org.junit.Test
+import kotlinx.serialization.json.*
 
 class NotebookSearchTest {
     private val passage = Highlight("one", DocumentIdentity(contentHash = "hash"), "loc", "The unopened letter", HighlightColour.YELLOW,

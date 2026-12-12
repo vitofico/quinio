@@ -12,6 +12,14 @@ if [[ "$GITHUB_REF" == refs/heads/main ]]; then
   cat "$updated" > gradle.properties
   rm -f "$updated"
   git add gradle.properties
+  notes=fastlane/metadata/android/en-US
+  # The same reviewed input must produce identical commits on all workers.
+  if [[ -f "$notes/pending.txt" ]]; then
+    output="$notes/changelogs/$code.txt"
+    grep -q '[^[:space:]]' "$notes/pending.txt" || { echo "Empty release note" >&2; exit 1; }
+    [[ ! -e "$output" ]] || { echo "Refusing to overwrite release notes" >&2; exit 1; }
+    git mv "$notes/pending.txt" "$output"
+  fi
   export GIT_AUTHOR_DATE="$timestamp" GIT_COMMITTER_DATE="$timestamp"
   git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
     commit -m ":bookmark: chore: release v$name"

@@ -53,4 +53,16 @@ class HighlightAccountScopeTest {
         assertThat(oldNative.previousHighlightScope(native, null)).isEqualTo(oldNative.highlightScope())
         assertThat(oldNative.previousHighlightScope(native.copy(email = "other@example.com"), null)).isNull()
     }
+
+    @Test fun `reader note keys keep catalog identity while stats use server identity`() {
+        assertThat((null as AccountCredentials?).readerMemoryKey()).isEqualTo(DEVICE_MEMORY_KEY)
+        val native = AccountCredentials.Bearer("https://sync.example", "reader@example.com", "token", accountId = "native:1")
+        for (account in listOf(basic, native)) {
+            assertThat(account.readerMemoryKey()).isEqualTo(
+                io.theficos.ereader.ui.reader.memoryAccountKey(account.baseUrl, account.subject)
+            )
+            assertThat(account.detailsOwner()).isEqualTo("https://sync.example ${account.subject}")
+        }
+        assertThat(basic.readerMemoryKey()).isEqualTo(basic.copy(quireServerUrl = "https://new.example").readerMemoryKey())
+    }
 }

@@ -156,6 +156,12 @@ fun FontSettingsSheet(
                 onCheckedChange = { onChange(prefs.copy(tapNavigationEnabled = it)) },
             )
             SettingsSwitchRow(
+                title = stringResource(R.string.reader_keep_awake),
+                description = stringResource(R.string.reader_keep_awake_detail),
+                checked = prefs.keepScreenAwake,
+                onCheckedChange = { onChange(prefs.copy(keepScreenAwake = it)) },
+            )
+            SettingsSwitchRow(
                 title = stringResource(R.string.common_full_screen_reading),
                 description = stringResource(R.string.reader_hide_the_status_and_navigation_bars_while),
                 checked = prefs.immersiveReading,

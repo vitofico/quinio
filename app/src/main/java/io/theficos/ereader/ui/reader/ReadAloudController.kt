@@ -14,12 +14,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 internal data class SpeechVoiceChoice(val id: String, val language: String)
+internal enum class SpeechProblem { ENGINE, NO_VOICE, EMPTY, READ_FAILED }
 internal data class ReadAloudState(
-    val ready: Boolean = false, val playing: Boolean = false, val unavailable: Boolean = false,
+    val ready: Boolean = false, val playing: Boolean = false, val problem: SpeechProblem? = null,
     val sentence: String = "", val speed: Float = 1f, val speaking: Boolean = false,
     val interrupted: Boolean = false, val voices: List<SpeechVoiceChoice> = emptyList(),
     val selectedVoice: String? = null,
-)
+) {
+    val unavailable: Boolean get() = problem != null
+}
 
 internal fun offlineSpeechVoices(voices: Set<android.speech.tts.Voice>, locale: Locale) = voices
     .filter { !it.isNetworkConnectionRequired && TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features && it.locale.language == locale.language }
@@ -64,13 +67,27 @@ internal class ReadAloudController(context: Context) {
     private var index = 0
     private var generation = 0
 
-    init {
-        engine = TextToSpeech(app) { status -> handler.post {
-            if (!closed) {
-                initialized = status == TextToSpeech.SUCCESS
-                if (initialized) chooseVoice() else _state.value = _state.value.copy(unavailable = true)
-            }
-        } }
+    private var engineFailed = false
+    private var engineGeneration = 0
+    private var textProblem: SpeechProblem? = null
+
+    init { startEngine() }
+
+    private fun startEngine() {
+        val token = ++engineGeneration
+        engine = try {
+            TextToSpeech(app) { status -> handler.post {
+                if (!closed && token == engineGeneration) {
+                    initialized = status == TextToSpeech.SUCCESS
+                    engineFailed = !initialized
+                    chooseVoice()
+                }
+            } }
+        } catch (_: RuntimeException) {
+            engineFailed = true
+            chooseVoice()
+            return
+        }
         engine?.setAudioAttributes(attributes)
         engine?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String?) { handler.post {
@@ -88,8 +105,26 @@ internal class ReadAloudController(context: Context) {
                 if (!closed && id == "$generation:$index" && _state.value.playing) interrupt()
             } }
             @Deprecated("Deprecated in Java")
-            override fun onError(id: String?) { handler.post { if (!closed && id == "$generation:$index") { pause(); _state.value = _state.value.copy(unavailable = true) } } }
+            override fun onError(id: String?) { handler.post { if (!closed && id == "$generation:$index") { engineError() } } }
         })
+    }
+
+    private fun engineError() {
+        pause()
+        initialized = false
+        engineFailed = true
+        chooseVoice()
+    }
+
+    fun retryEngine() {
+        if (closed) return
+        pause()
+        runCatching { engine?.shutdown() }
+        engine = null
+        initialized = false
+        engineFailed = false
+        chooseVoice()
+        startEngine()
     }
 
     fun unload() {
@@ -97,25 +132,46 @@ internal class ReadAloudController(context: Context) {
         sourceLoaded = false
         sentences = emptyList()
         index = 0
-        _state.value = _state.value.copy(ready = false, unavailable = false, sentence = "")
+        textProblem = null
+        _state.value = _state.value.copy(ready = false, problem = if (engineFailed) SpeechProblem.ENGINE else null, sentence = "")
     }
 
-    fun load(text: String, language: String?) {
+    fun load(text: String?, language: String?) {
         unload()
         locale = language?.let(Locale::forLanguageTag)?.takeUnless { it.language.isBlank() } ?: Locale.getDefault()
         sourceLoaded = true
-        sentences = speechSentences(text, locale)
+        sentences = speechSentences(text.orEmpty(), locale)
+        textProblem = when {
+            text == null -> SpeechProblem.READ_FAILED
+            sentences.isEmpty() -> SpeechProblem.EMPTY
+            else -> null
+        }
         index = 0
         chooseVoice()
     }
 
     private fun chooseVoice() {
-        if (!initialized || closed) return
-        val choices = runCatching { offlineSpeechVoices(engine?.voices.orEmpty(), locale) }.getOrDefault(emptyList())
+        if (closed) return
+        if (!initialized || !sourceLoaded || textProblem != null) {
+            _state.value = _state.value.copy(
+                ready = false, voices = emptyList(), sentence = sentences.getOrNull(index).orEmpty(),
+                problem = textProblem ?: if (engineFailed) SpeechProblem.ENGINE else null,
+            )
+            return
+        }
+        val choices = runCatching { offlineSpeechVoices(engine?.voices.orEmpty(), locale) }.getOrElse {
+            engineError()
+            return
+        }
         val selected = choices.firstOrNull { it.name == _state.value.selectedVoice } ?: choices.firstOrNull()
-        val accepted = selected != null && engine?.setVoice(selected) == TextToSpeech.SUCCESS
+        val accepted = selected != null && runCatching { engine?.setVoice(selected) }.getOrNull() == TextToSpeech.SUCCESS
         _state.value = _state.value.copy(
-            ready = accepted && sentences.isNotEmpty(), unavailable = !accepted || (sourceLoaded && sentences.isEmpty()),
+            ready = accepted,
+            problem = when {
+                accepted -> null
+                selected == null -> SpeechProblem.NO_VOICE
+                else -> SpeechProblem.ENGINE
+            },
             sentence = sentences.getOrNull(index).orEmpty(), voices = choices.map { SpeechVoiceChoice(it.name, it.locale.toLanguageTag()) },
             selectedVoice = selected?.name,
         )
@@ -125,8 +181,8 @@ internal class ReadAloudController(context: Context) {
         if (closed || !initialized) return
         val choice = runCatching { offlineSpeechVoices(engine?.voices.orEmpty(), locale).firstOrNull { it.name == id } }.getOrNull() ?: return
         pause()
-        val accepted = engine?.setVoice(choice) == TextToSpeech.SUCCESS
-        _state.value = _state.value.copy(selectedVoice = if (accepted) id else null, ready = accepted && sentences.isNotEmpty(), unavailable = !accepted)
+        val accepted = runCatching { engine?.setVoice(choice) }.getOrNull() == TextToSpeech.SUCCESS
+        _state.value = _state.value.copy(selectedVoice = if (accepted) id else null, ready = accepted && sentences.isNotEmpty(), problem = if (accepted) null else SpeechProblem.ENGINE)
     }
 
     fun play() {
@@ -153,9 +209,11 @@ internal class ReadAloudController(context: Context) {
     }
 
     fun speed(value: Float) {
+        val speed = value.coerceIn(0.75f, 2f)
+        if (speed == _state.value.speed) return
         val wasPlaying = _state.value.playing
-        pause()
-        _state.value = _state.value.copy(speed = value.coerceIn(0.75f, 2f))
+        if (wasPlaying) pause()
+        _state.value = _state.value.copy(speed = speed)
         if (wasPlaying) play()
     }
 
@@ -167,7 +225,7 @@ internal class ReadAloudController(context: Context) {
             engine?.speak(sentence, TextToSpeech.QUEUE_FLUSH, null, "$generation:$index")
         }.getOrNull()
         if (result != TextToSpeech.SUCCESS) {
-            pause(); _state.value = _state.value.copy(unavailable = true)
+            engineError()
         }
     }
 

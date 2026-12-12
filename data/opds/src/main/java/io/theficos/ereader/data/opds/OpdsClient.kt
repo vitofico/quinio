@@ -27,6 +27,7 @@ class OpdsClient(
      */
     private val searchFallbacks: () -> List<String> = { emptyList() },
     private val gutenbergFallback: GutenbergFallback? = null,
+    private val locale: () -> java.util.Locale = { java.util.Locale.getDefault() },
 ) {
     suspend fun fetch(absoluteUrl: String): OpdsFeed = withContext(Dispatchers.IO) {
         val url = absoluteUrl.toHttpUrl()
@@ -56,7 +57,7 @@ class OpdsClient(
             if (mediaType in setOf("application/opds+json", "application/opds-publication+json", "application/json") ||
                 looksLikeJsonObject(bytes)
             ) {
-                val jsonFeed = parseOpds2(bytes, it.request.url)
+                val jsonFeed = parseOpds2(bytes, it.request.url, locale())
                 return@withContext jsonFeed.copy(
                     publications = dedupeByDownloadHref(jsonFeed.publications.map { book ->
                         book.copy(webUrl = book.webUrl ?: deriveCalibreWebDetailUrl(book.epubDownloadHref),
@@ -74,20 +75,7 @@ class OpdsClient(
             val supplemental = parseXmlOrNull(bytes)
             val searchLink = parseSearchLink(supplemental, responseUrl)
             val feedLinks = parseFeedLinks(supplemental, it.request.url)
-            // Readium also drops opds:image/thumbnail links unless a sibling opds:image link
-            // is present, so we pull cover hrefs from the raw XML and join by acquisition href.
-            val coversByEpubHref = parseCoverHrefs(supplemental, responseUrl)
-            // The `rel=alternate type=text/html` link points at the OPDS server's web detail page
-            // (e.g. calibre-web's `/book/{id}`); Readium doesn't surface it, so we read raw XML too.
-            val webUrlsByEpubHref = parseWebUrls(supplemental, responseUrl)
-            // PR7: dc:identifier per entry, used as the opds_dc_id alias hint
-            // for the AI catalog-preview lookup. Readium doesn't surface DC
-            // elements either.
-            val dcIdsByEpubHref = parseDcIdentifiers(supplemental, responseUrl)
-            // The entry's blurb (`<summary>` / `<content>`). Readium models it
-            // as publication metadata that our OpdsPublication doesn't carry,
-            // and it is the only book description a reader-only account has.
-            val descriptionsByEpubHref = parseDescriptions(supplemental, responseUrl)
+            val extras = supplementalEntries(supplemental, it.request.url)
             OpdsFeed(
                 title = feed.metadata.title,
                 navigation = feed.navigation.map { link ->
@@ -103,15 +91,16 @@ class OpdsClient(
                                 isEpubMediaType(link.mediaType.toString())
                         } ?: return@mapNotNull null
                         val absoluteEpubHref = absolutize(responseUrl, epubLink.href.toString())
+                        val fields = extras[absoluteEpubHref]
                         OpdsPublication(
                             title = cleanEntryTitle(pub.metadata.title.orEmpty()),
                             author = pub.metadata.authors.firstOrNull()?.name,
                             epubDownloadHref = absoluteEpubHref,
-                            coverUrl = coversByEpubHref[absoluteEpubHref],
-                            description = descriptionsByEpubHref[absoluteEpubHref],
-                            webUrl = webUrlsByEpubHref[absoluteEpubHref]
+                            coverUrl = fields?.cover,
+                            description = fields?.description,
+                            webUrl = fields?.web
                                 ?: deriveCalibreWebDetailUrl(absoluteEpubHref),
-                            opdsDcId = dcIdsByEpubHref[absoluteEpubHref],
+                            opdsDcId = fields?.identifier,
                             calibreBookId = extractCalibreBookId(absoluteEpubHref),
                             entryId = pub.metadata.identifier?.takeIf { id -> id.isNotBlank() },
                         )
@@ -178,100 +167,49 @@ class OpdsClient(
         return byHref.values.toList()
     }
 
-    /**
-     * Per-entry blurbs, keyed by absolute acquisition href.
-     *
-     * `<summary>` wins over `<content>`: feeds that carry both put the prose in
-     * the summary (Kavita's `<content>` is the literal media type). Markup is
-     * stripped because `type="html"` entries arrive as escaped tags, which would
-     * otherwise be shown verbatim to the reader.
-     */
-    private fun parseDescriptions(doc: Document?, feedUrl: String): Map<String, String> {
-        if (doc == null) return emptyMap()
-        val entries = doc.getElementsByTagNameNS(ATOM_NAMESPACE, "entry")
-        val result = mutableMapOf<String, String>()
+    private data class EntryFields(
+        val cover: String?, val web: String?, val description: String?, val identifier: String?,
+    )
+
+    /** Readium chooses the acquisition. Every EPUB in an entry shares the same supplemental fields. */
+    private fun supplementalEntries(doc: Document?, base: HttpUrl): Map<String, EntryFields> {
+        val entries = doc?.getElementsByTagNameNS(ATOM_NAMESPACE, "entry") ?: return emptyMap()
+        val byUrl = mutableMapOf<String, EntryFields>()
         for (i in 0 until entries.length) {
-            val entry = entries.item(i) as org.w3c.dom.Element
+            val entry = entries.item(i) as Element
             val links = entry.getElementsByTagNameNS(ATOM_NAMESPACE, "link")
-            var epubHref: String? = null
+            val downloads = mutableSetOf<String>()
+            var thumbnail: String? = null
+            var image: String? = null
+            var web: String? = null
             for (j in 0 until links.length) {
-                val el = links.item(j) as org.w3c.dom.Element
-                if (isAcquisitionRel(el.getAttribute("rel")) &&
-                    isEpubMediaType(el.getAttribute("type"))
-                ) {
-                    epubHref = el.getAttribute("href").takeIf { it.isNotBlank() }
-                    break
-                }
-            }
-            if (epubHref == null) continue
-            val text = firstNonBlankChildText(entry, ATOM_NAMESPACE, "summary")
-                ?: firstNonBlankChildText(entry, ATOM_NAMESPACE, "content")
-                ?: continue
-            val plain = stripMarkup(text)
-            if (plain.isNotEmpty()) result[absolutize(feedUrl, epubHref)] = plain
-        }
-        return result
-    }
-
-    /** Drop HTML tags and collapse runs of whitespace into single spaces. */
-    private fun stripMarkup(raw: String): String =
-        raw.replace(HTML_TAG, " ").replace(WHITESPACE_RUN, " ").trim()
-
-    private fun parseCoverHrefs(doc: Document?, feedUrl: String): Map<String, String> {
-        if (doc == null) return emptyMap()
-        val entries = doc.getElementsByTagNameNS("http://www.w3.org/2005/Atom", "entry")
-        val result = mutableMapOf<String, String>()
-        for (i in 0 until entries.length) {
-            val entry = entries.item(i) as org.w3c.dom.Element
-            val links = entry.getElementsByTagNameNS("http://www.w3.org/2005/Atom", "link")
-            var epubHref: String? = null
-            var thumbnailHref: String? = null
-            var imageHref: String? = null
-            for (j in 0 until links.length) {
-                val el = links.item(j) as org.w3c.dom.Element
-                val rel = el.getAttribute("rel")
-                val href = el.getAttribute("href").takeIf { it.isNotBlank() } ?: continue
-                val type = el.getAttribute("type")
-                if (isAcquisitionRel(rel) && isEpubMediaType(type)) {
-                    epubHref = href
-                } else if (rel == THUMBNAIL_REL || rel == SHORT_THUMBNAIL_REL) {
-                    if (isFetchableCoverHref(href)) thumbnailHref = href
-                } else if (rel == IMAGE_REL) {
-                    if (isFetchableCoverHref(href)) imageHref = href
-                }
-            }
-            val cover = thumbnailHref ?: imageHref
-            if (epubHref != null && cover != null) {
-                result[absolutize(feedUrl, epubHref)] = absolutize(feedUrl, cover)
-            }
-        }
-        return result
-    }
-
-    private fun parseWebUrls(doc: Document?, feedUrl: String): Map<String, String> {
-        if (doc == null) return emptyMap()
-        val entries = doc.getElementsByTagNameNS("http://www.w3.org/2005/Atom", "entry")
-        val result = mutableMapOf<String, String>()
-        for (i in 0 until entries.length) {
-            val entry = entries.item(i) as org.w3c.dom.Element
-            val links = entry.getElementsByTagNameNS("http://www.w3.org/2005/Atom", "link")
-            var epubHref: String? = null
-            var webHref: String? = null
-            for (j in 0 until links.length) {
-                val el = links.item(j) as org.w3c.dom.Element
-                val rel = el.getAttribute("rel")
-                val href = el.getAttribute("href").takeIf { it.isNotBlank() } ?: continue
-                val type = el.getAttribute("type")
+                val link = links.item(j) as Element
+                val rel = link.getAttribute("rel")
+                val type = link.getAttribute("type")
+                val href = link.getAttribute("href").trim()
+                if (href.isEmpty()) continue
+                val url = base.resolve(href)?.toString() ?: continue
                 when {
-                    isAcquisitionRel(rel) && isEpubMediaType(type) -> epubHref = href
-                    rel == "alternate" && type == "text/html" -> webHref = href
+                    isAcquisitionRel(rel) && isEpubMediaType(type) -> downloads.add(url)
+                    (rel == THUMBNAIL_REL || rel == SHORT_THUMBNAIL_REL) && isFetchableCoverHref(href) -> thumbnail = url
+                    rel == IMAGE_REL && isFetchableCoverHref(href) -> image = url
+                    rel == "alternate" && type == "text/html" -> web = url
                 }
             }
-            if (epubHref != null && webHref != null) {
-                result[absolutize(feedUrl, epubHref)] = absolutize(feedUrl, webHref)
+            if (downloads.isEmpty()) continue
+            val description = (firstNonBlankChildText(entry, ATOM_NAMESPACE, "summary")
+                ?: firstNonBlankChildText(entry, ATOM_NAMESPACE, "content"))
+                ?.replace(HTML_TAG, " ")?.replace(WHITESPACE_RUN, " ")?.trim()?.ifEmpty { null }
+            val identifier = firstNonBlankChildText(entry, DC_TERMS_NS, "identifier")
+                ?: firstNonBlankChildText(entry, DC_ELEMENTS_NS, "identifier")
+            for (url in downloads) {
+                // Duplicate entries may provide only part of the metadata. Last supplied field wins.
+                val previous = byUrl[url]
+                byUrl[url] = EntryFields(thumbnail ?: image ?: previous?.cover, web ?: previous?.web,
+                    description ?: previous?.description, identifier ?: previous?.identifier)
             }
         }
-        return result
+        return byUrl
     }
 
     /**
@@ -291,44 +229,6 @@ class OpdsClient(
     /** Extract the numeric book id from a calibre-web acquisition href. Null on non-match. */
     private fun extractCalibreBookId(absoluteEpubHref: String): String? =
         CALIBRE_DOWNLOAD_REGEX.find(absoluteEpubHref)?.groupValues?.get(1)
-
-    /**
-     * Walk each Atom entry looking for `<dc:identifier>` (under either the
-     * `http://purl.org/dc/terms/` or `http://purl.org/dc/elements/1.1/`
-     * namespace). Returns a map keyed by the absolute acquisition href so
-     * the caller can join by epubDownloadHref. Entries with no identifier
-     * or only blank ones are skipped.
-     *
-     * Calibre-web's stock OPDS template emits the book uuid in the Atom
-     * `<id>`, not in `<dc:identifier>`. Other OPDS producers (some library
-     * exporters, koreader's CalibreSync, etc.) do emit `<dc:identifier>`,
-     * so this parser stays useful even if calibre-web users see nothing.
-     */
-    private fun parseDcIdentifiers(doc: Document?, feedUrl: String): Map<String, String> {
-        if (doc == null) return emptyMap()
-        val entries = doc.getElementsByTagNameNS("http://www.w3.org/2005/Atom", "entry")
-        val result = mutableMapOf<String, String>()
-        for (i in 0 until entries.length) {
-            val entry = entries.item(i) as org.w3c.dom.Element
-            val links = entry.getElementsByTagNameNS("http://www.w3.org/2005/Atom", "link")
-            var epubHref: String? = null
-            for (j in 0 until links.length) {
-                val el = links.item(j) as org.w3c.dom.Element
-                if (isAcquisitionRel(el.getAttribute("rel")) &&
-                    isEpubMediaType(el.getAttribute("type"))
-                ) {
-                    epubHref = el.getAttribute("href").takeIf { it.isNotBlank() }
-                    break
-                }
-            }
-            if (epubHref == null) continue
-            val dcId = firstNonBlankChildText(entry, DC_TERMS_NS, "identifier")
-                ?: firstNonBlankChildText(entry, DC_ELEMENTS_NS, "identifier")
-                ?: continue
-            result[absolutize(feedUrl, epubHref)] = dcId
-        }
-        return result
-    }
 
     private fun firstNonBlankChildText(
         entry: org.w3c.dom.Element,

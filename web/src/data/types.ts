@@ -130,6 +130,7 @@ export type CoverSelection = {
   content_hash: string
   cover_url: string | null
   follow_painting: boolean
+  painted?: boolean
   changed_at: number
   mutation_id: string
 }
@@ -154,6 +155,9 @@ export interface ReplicaSnapshot {
   highlights: Highlight[]
   pending: number
   readyToSync: boolean
+  unsyncedPassages?: Highlight[]
+  previousPositions?: Record<string, Progress>
+  isolatedEditions?: ReadonlySet<string>
 }
 
 export type SyncTransport = (path: string, init?: RequestInit) => Promise<Response>

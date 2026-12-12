@@ -1,0 +1,9 @@
+<resources>
+    <string name="progress_refreshed">Posizioni aggiornate %1$s</string>
+    <string name="sync_edition_held">Un conflitto tra edizioni mantiene alcune posizioni su questo dispositivo.</string>
+    <string name="sync_position_large">Una posizione è troppo grande per la sincronizzazione. Rimane su questo dispositivo.</string>
+    <string name="sync_retry_pending">Sincronizzazione interrotta. Nuovo tentativo automatico.</string>
+    <string name="restore_sign_in">Accedi di nuovo per ripristinare i libri.</string>
+    <string name="restore_progress_failed">Impossibile ripristinare le posizioni. I download sono al sicuro.</string>
+    <string name="restore_edition_changed">Edizioni modificate ignorate, %1$d. Scegli il file originale con Importa EPUB.</string>
+</resources>

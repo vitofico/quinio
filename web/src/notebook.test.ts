@@ -28,3 +28,34 @@ describe('portable notebook', () => {
     expect(matches({...original, deleted_at: 22}, '')).toBe(false)
   })
 })
+
+import golden from '../../contracts/notebook.v1.json'
+
+it('matches the Android quotation-only export verbatim as parsed JSON', () => {
+  const item = row('a16daed0-0e91-4efb-9077-c009d2e90000', {
+    book_title:'L’isola', book_author:'Ada Reader', text:'海 · Mañana 🌊', created_at:1,
+    document:{content_hash:'0123456789abcdef0123456789abcdef'},
+  })
+  expect(JSON.parse(notebook([item], 'json', false, false))).toEqual(golden)
+})
+
+it('preserves bounded Unicode quote context only by explicit choice', () => {
+  const items = Array.from({length:10}, (_, i) => row(crypto.randomUUID(), {
+    created_at:i, locator:JSON.stringify({href:'café', text:{before:'🌊'.repeat(90) + i,after:'後'}}),
+  }))
+  const data = JSON.parse(notebook(items, 'jsonld', false, true))
+  expect(data).toHaveLength(10)
+  expect([...data[0].target.selector.prefix]).toHaveLength(64)
+  expect(data[1].target.selector.prefix).not.toEqual(data[0].target.selector.prefix)
+  expect(data[0].target.selector.exact).toContain('第二行')
+  expect(data[0].target.source).toContain('#caf%C3%A9')
+  const redacted = notebook(items, 'jsonld', false, false)
+  expect(redacted).not.toMatch(/prefix|suffix|Privato|caf%C3/)
+})
+
+it('matches cross-field terms and preserves order inside a quoted phrase', () => {
+  const test = passageSearch(), item = row('one')
+  expect(test(item, '  seconda   libro ')).toBe(true)
+  expect(test(item, '"seconda riga" libro')).toBe(true)
+  expect(test(item, '"riga seconda"')).toBe(false)
+})

@@ -11,7 +11,7 @@ it('defaults off, records only an explicit local target and pauses feedback with
   const {rerender} = render(<ReadingGoals {...props} recording />)
   expect(screen.queryByRole('progressbar')).toBeNull()
   await waitFor(() => expect((screen.getByRole('checkbox', {name: 'Use a local minutes target', hidden: true}) as HTMLInputElement).disabled).toBe(false))
-  fireEvent.click(screen.getByText('Optional daily reading goal'))
+  fireEvent.click(screen.getByText('Reading goal'))
   fireEvent.click(screen.getByRole('checkbox', {name: 'Use a local minutes target'}))
   await screen.findByRole('progressbar', {name: 'Today’s reading goal'})
   expect(setPreference).toHaveBeenCalledWith('reading-goal-minutes', 15)

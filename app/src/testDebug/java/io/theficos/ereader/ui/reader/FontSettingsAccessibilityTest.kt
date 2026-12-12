@@ -25,7 +25,7 @@ class FontSettingsAccessibilityTest {
     @Test fun `reader preference switches have one named actionable node and size has a name`() {
         compose.setContent { MaterialTheme { FontSettingsSheet(ReaderPreferences(), {}, {}) } }
         val switch = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)
-        listOf("Use the book's paragraph styling", "Tap to turn pages", "Full-screen reading").forEach { label ->
+        listOf("Use the book's paragraph styling", "Tap to turn pages", "Full-screen reading", "Keep screen awake").forEach { label ->
             // Names are checked on the merged actionable node, never inferred from adjacent text.
             compose.onNodeWithText(label).performScrollTo().assert(switch)
             compose.onAllNodes(hasText(label) and switch).assertCountEquals(1)

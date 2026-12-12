@@ -15,7 +15,7 @@ both.
 
 ### `scripts/dgradle`
 
-`scripts/dgradle` runs Gradle inside `quire-build:latest`, an image
+`scripts/dgradle` runs Gradle inside `quire-build:<Dockerfile SHA-256>`, an image
 built from the project's `Dockerfile` (Eclipse Temurin 21 + Android cmdline
 tools, platform 35, build-tools 34.0.0).
 
@@ -29,16 +29,22 @@ scripts/dgradle lint
 First invocation builds the image (~5 minutes on Apple Silicon under Rosetta).
 The Gradle and Android caches live in named Docker volumes
 (`quire-gradle-cache`, `quire-android-cache`, `quire-m2-cache`) so rebuilds are
-fast.
+fast. A change to the Dockerfile selects a new local image while retaining
+the old image and named caches. Run
+`QUIRE_REFRESH_IMAGE=1 scripts/dgradle :app:assembleDebug` to refresh the base
+image explicitly. Offline signing selects the same Dockerfile-specific tag.
 
 Use `scripts/dgradle` rather than the host `./gradlew` — host JDK/SDK drift
 will produce confusing failures.
 
 ### Configuring the app
 
-The app needs no compile-time configuration. On first launch it asks
-the user for their calibre-web base URL, username, and password; those
-go into the Android Keystore and drive both OPDS browsing and sync.
+The app needs no compile-time configuration. On first launch choose
+**Read on this device** and import an EPUB. Close and reopen the book
+offline. Neither a catalog nor a Quinio account is required.
+For OPDS, add a catalog separately. For sync, use **Connect to my server**
+and sign into Quinio Server. Existing Calibre-Web deployments can use the
+[account migration guide](independent-login-migration.md).
 
 For host (non-Docker) builds you may need a `local.properties`
 pointing Gradle at your Android SDK:
@@ -83,8 +89,8 @@ scripts/dgradle test                         # all unit tests
 scripts/dgradle :core:identity:test          # one module
 ```
 
-Identity fixtures live in `core/identity/src/test/resources` and mirror the
-Python fixtures in `server/tests/`. If you change one, change the other.
+[Identity checks](../CONTRIBUTING.md#identity-rules-for-android-python-and-the-web)
+cover Android, Python and the browser using the same fixture set.
 
 ### Interface translations
 
@@ -141,7 +147,7 @@ source .venv/bin/activate
 ### Run
 
 ```sh
-uv run uvicorn quinio_server.main:app --reload
+uv run --no-sync uvicorn quinio_server.main:app --reload
 ```
 
 Listens on `http://localhost:8000`. Configuration is via environment variables;
@@ -178,9 +184,9 @@ it, and echoes it back on the response (including error responses).
 ### Tests
 
 ```sh
-uv run pytest                    # unit + integration
-uv run pytest tests/unit         # unit only
-uv run pytest -k progress        # filter
+uv run --no-sync pytest                    # unit + integration
+uv run --no-sync pytest tests/unit         # unit only
+uv run --no-sync pytest -k progress        # filter
 ```
 
 Integration tests spin up Postgres via testcontainers — Docker must be
@@ -254,24 +260,29 @@ tests/
   integration/       Real Postgres via testcontainers
 ```
 
-## CI
+## Continuous integration
 
-Android and server validation workflows in `.github/workflows/`:
+The [release matrix](release.md#release-process) lists the shared paths
+that trigger both Android and server builds. The actual workflow filters
+govern publication.
 
-- `android-ci.yaml` — fires on Android-relevant paths. Assembles debug APK,
-  runs release-tooling checks, `test` and `lint`, uploads the debug APK and tags
-  `vYYYY.MM.DD.<run>` on pushes to `main`. Its final job verifies and publishes
-  the signed APK, checksum and source identity record.
-- `server-ci.yaml` — fires on `server/**`. Runs `pytest` and `ruff`, plus a
-  three-mode boot smoke (full / sync-only / AI-only) that verifies each mode's
-  router set and migration heads against a fresh Postgres.
-
-`release-apk.yaml` is a manual repair workflow for missing assets on an existing
-tag; it never overwrites existing asset bytes.
-
-Both validation workflows use path filters so an Android-only change doesn't run server
-CI and vice versa. A consequence: server-only PRs do NOT cut a release —
-release tagging is gated on Android-relevant paths.
+- [Android](../.github/workflows/android-ci.yaml) assembles debug and optimized
+  artifacts, checks release tooling, JVM tests and lint. Changes to the
+  shared reader run [Chromium anchor tests](../.github/workflows/reader-browser.yaml).
+  Release builds also run an isolated optimized APK smoke on Android 35.
+- [Server](../.github/workflows/server-ci.yaml) runs PostgreSQL checks in full,
+  sync-only and AI-only modes plus web unit tests, Playwright and packaged
+  browser smokes. Shared reader assets trigger this workflow too.
+- [Handoff](../.github/workflows/reader-handoff.yaml) exercises Android,
+  Chromium and a real disposable server. It runs on handoff harness PRs,
+  weekly, manually and for every main Android release. Before merging a
+  locator change that misses those PR filters, dispatch this workflow on
+  the branch. Inspect both matrix entries and their diagnostic artifacts.
+  [What the handoff verifies](web-review-validation.md#real-androidbrowser-handoff).
+- [Converter](../.github/workflows/converter-ci.yaml) runs worker tests and
+  converts a synthetic PDF inside the isolated image before promotion.
+- [APK recovery](../.github/workflows/release-apk.yaml) repairs missing assets
+  on an existing tag without replacing existing bytes.
 
 ## Releases
 
@@ -322,8 +333,8 @@ to be replaced with a trimmed copy of the live root.
 
 - **Commit messages**: gitmoji + conventional commits, e.g.
   `:sparkles: feat: progress sync server (FastAPI + deploy)`.
-- **Identity rules** (Kotlin and Python) must stay in lockstep — fixture
-  parity is the only enforcement, so update both sides together.
+- **Identity rules** (Kotlin, Python and web) must stay in lockstep — fixture
+  parity is the only enforcement, so update all three together.
 - **Migrations are append-only.** Once a migration ships to any environment it
   is immutable; create a new one to change anything.
 

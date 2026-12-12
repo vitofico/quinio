@@ -1,5 +1,6 @@
 package io.theficos.ereader.ui.settings
 
+import io.theficos.ereader.ui.showRestoreResult
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -163,9 +164,10 @@ fun SettingsScreen(
                 is SettingsEvent.ProfileDeleteFailed ->
                     context.getString(R.string.settings_couldn_t_delete_reader_profile, event.message.asString(context))
                 is SettingsEvent.RestoreFinished -> {
-                    val s = event.summary
-                    if (s.failed > 0) context.getString(R.string.restore_partial, s.downloaded, s.requested, s.failed)
-                    else context.getString(R.string.restore_complete, s.downloaded, s.requested)
+                    snackbarHostState.showRestoreResult(
+                        context, event.summary, viewModel::restoreInProgressBooks, onQuireSignIn,
+                    )
+                    return@collect
                 }
                 is SettingsEvent.RestoreFailed -> context.getString(R.string.common_restore_failed, event.message)
             }
@@ -338,9 +340,17 @@ fun SettingsScreen(
                 } else {
                     val ts = syncState.lastSyncedAtMs
                     Text(
-                        if (ts == null) stringResource(R.string.common_not_synced_yet) else stringResource(R.string.common_last_synced, formatRelative(ts)),
+                        if (ts == null) stringResource(R.string.common_not_synced_yet) else stringResource(R.string.progress_refreshed, formatRelative(ts)),
                         style = MaterialTheme.typography.bodyMedium,
                     )
+                    syncState.syncErrorCode?.let { code ->
+                        val message = when (code) {
+                            409L -> R.string.sync_edition_held
+                            413L -> R.string.sync_position_large
+                            else -> R.string.sync_retry_pending
+                        }
+                        Text(stringResource(message), style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
                 Button(
                     onClick = { viewModel.syncNow(context) },

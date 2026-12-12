@@ -64,8 +64,14 @@ fun discussPassages(highlights: List<Highlight>): List<DiscussPassage> = highlig
     )
 }
 
-/** [clipped] when some passage text was shortened; [tooLarge] when the whole is still over the server's total. */
-data class DiscussDraft(val request: DiscussRequest, val clipped: Boolean, val tooLarge: Boolean)
+enum class ShortenedField { TEXT, NOTE, TITLE, AUTHORS }
+data class DiscussDraft(
+    val request: DiscussRequest,
+    val shortened: Map<Int, Set<ShortenedField>>,
+    val tooLarge: Boolean,
+) {
+    val clipped get() = shortened.isNotEmpty()
+}
 
 /**
  * The request for the next [question], within the server's limits. Long passages, notes, titles
@@ -79,17 +85,24 @@ fun discussDraft(
     includeNotes: Boolean,
     limits: DiscussLimits,
 ): DiscussDraft {
-    var clipped = false
+    val shortened = mutableMapOf<Int, Set<ShortenedField>>()
     val highlights = passages.map { p ->
         val text = p.text.clipCodePoints(limits.maxTextChars)
-        if (text != p.text) clipped = true
         DiscussHighlight(
             n = p.n,
             text = text,
             note = p.note?.takeIf { includeNotes }?.clipCodePoints(limits.maxNoteChars),
             title = p.title?.clipCodePoints(limits.maxTitleChars),
             authors = p.authors.take(limits.maxAuthors).map { it.clipCodePoints(limits.maxAuthorChars) },
-        )
+        ).also { sent ->
+            val changes = buildSet {
+                if (text != p.text) add(ShortenedField.TEXT)
+                if (includeNotes && sent.note != p.note) add(ShortenedField.NOTE)
+                if (sent.title != p.title) add(ShortenedField.TITLE)
+                if (sent.authors != p.authors) add(ShortenedField.AUTHORS)
+            }
+            if (changes.isNotEmpty()) shortened[p.n] = changes
+        }
     }
     val messages = exchanges.flatMap {
         listOf(DiscussMessage("reader", it.question), DiscussMessage("assistant", it.answer))
@@ -97,12 +110,16 @@ fun discussDraft(
     val total = highlights.sumOf { h ->
         h.text.codePointLength() + (h.note?.codePointLength() ?: 0) + (h.title?.codePointLength() ?: 0) + h.authors.sumOf { it.codePointLength() }
     } + messages.sumOf { it.content.codePointLength() }
-    return DiscussDraft(DiscussRequest(highlights, messages), clipped, total > limits.maxTotalChars)
+    return DiscussDraft(DiscussRequest(highlights, messages), shortened, total > limits.maxTotalChars)
 }
 
-/** The plain-text note that leaves Quire: question, answer, then the passages it used (all when it named none). */
-fun discussShareNote(exchange: DiscussExchange, passages: List<DiscussPassage>, heading: String): String {
-    val cited = if (exchange.cited.isEmpty()) passages else exchange.cited.mapNotNull { n -> passages.firstOrNull { it.n == n } }
+/** Excerpts and sources only. A model that cited nothing does not authorize exporting everything. */
+fun discussShareNote(
+    exchange: DiscussExchange, passages: List<DiscussPassage>, heading: String,
+    includeAll: Boolean = false, uncited: String = "No passages cited",
+): String {
+    val cited = if (includeAll) passages else exchange.cited.distinct().mapNotNull { n -> passages.firstOrNull { it.n == n } }
+    if (cited.isEmpty()) return listOf(exchange.question, "", exchange.answer, "", uncited).joinToString("\n")
     val lines = cited.mapIndexed { index, p ->
         val source = listOfNotNull(p.title, p.authors.joinToString(", ").takeIf { it.isNotEmpty() }).joinToString(", ")
         "${index + 1}. \"${p.text.excerpt(SHARE_EXCERPT_CHARS)}\"" + if (source.isNotEmpty()) " ($source)" else ""

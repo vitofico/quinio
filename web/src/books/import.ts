@@ -32,7 +32,7 @@ export async function importBook(replica: Replica, blob: Blob, options: ImportOp
   const parsed = await openEpub(blob)
   const m = parsed.metadata
   const cover = m.coverHref && parsed.bytes(m.coverHref)
-  const known = (await replica.snapshot()).books.find(b => b.key === parsed.identity.content_hash)
+  const known = await replica.importCandidate(parsed.identity.content_hash)
   const fetched = publicAcquisition(options.acquisition)
   const record: LocalBook = {
     ...parsed.identity, key: parsed.identity.content_hash, title: m.title, authors: m.authors,

@@ -34,7 +34,7 @@ data class DiscussionState(
     /** Empty while no discussion is open. */
     val passages: List<DiscussPassage> = emptyList(),
     val exchanges: List<DiscussExchange> = emptyList(),
-    val includeNotes: Boolean = true,
+    val includeNotes: Boolean = false,
     val draft: String = "",
     /** The question waiting for its answer. */
     val asking: String? = null,
@@ -83,6 +83,13 @@ class HighlightsDiscussionViewModel(
     fun setDraft(text: String) = _state.update { it.copy(draft = text) }
 
     fun setIncludeNotes(include: Boolean) = _state.update { if (it.notesLocked) it else it.copy(includeNotes = include) }
+
+    fun shorten(number: Int, excerpt: String) = _state.update { state ->
+        if (state.notesLocked || excerpt.isBlank()) state
+        else state.copy(passages = state.passages.map {
+            if (it.n == number && it.text.contains(excerpt)) it.copy(text = excerpt) else it
+        })
+    }
 
     fun ask(question: String) {
         val current = _state.value
@@ -141,14 +148,14 @@ class HighlightsDiscussionViewModel(
     /** A new conversation about the same passages, with the notes choice open again. */
     fun startAgain() {
         drop()
-        _state.update { DiscussionState(passages = it.passages, includeNotes = it.includeNotes) }
+        _state.update { DiscussionState(passages = it.passages) }
     }
 
     /** The latest answer as a note to send, or null before the first answer. */
-    fun shareNote(heading: String): String? {
+    fun shareNote(heading: String, all: Boolean = false, uncited: String = "No passages cited"): String? {
         val current = _state.value
         val latest = current.exchanges.lastOrNull() ?: return null
-        return discussShareNote(latest, current.passages, heading)
+        return discussShareNote(latest, current.passages, heading, all, uncited)
     }
 
     private fun drop() {

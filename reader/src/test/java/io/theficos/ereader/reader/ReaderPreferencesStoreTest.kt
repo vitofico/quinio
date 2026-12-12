@@ -21,6 +21,14 @@ class ReaderPreferencesStoreTest {
         it.update { ReaderPreferences() }
     }
 
+    @Test fun `screen stays awake by default and respects the device setting after reopening`() {
+        rawPrefs().edit().clear().commit()
+        val store = ReaderPreferencesStore(context())
+        assertThat(store.flow.value.keepScreenAwake).isTrue()
+        store.update { it.copy(keepScreenAwake = false) }
+        assertThat(ReaderPreferencesStore(context()).flow.value.keepScreenAwake).isFalse()
+    }
+
     @Test fun `default tapNavigationEnabled is true`() {
         val store = freshStore()
         assertThat(store.flow.value.tapNavigationEnabled).isTrue()

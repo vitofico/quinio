@@ -58,8 +58,8 @@ export function discussBody(
 const excerpt = (text: string) => (length(text) > 300 ? Array.from(text).slice(0, 300).join('').trimEnd() + '…' : text)
 
 /** The plain-text note that leaves Quinio: question, answer, then the passages it used. */
-export function shareNote(exchange: Exchange, passages: Passage[], heading: string) {
-  const cited = exchange.cited.length ? exchange.cited.flatMap((n) => passages.filter((p) => p.n === n)) : passages
+export function shareNote(exchange: Exchange, passages: Passage[], heading: string, all = false) {
+  const cited = all ? passages : exchange.cited.flatMap((n) => passages.filter((p) => p.n === n))
   const lines = cited.map((p, index) => {
     const source = [p.title, p.authors.join(', ')].filter(Boolean).join(', ')
     return `${index + 1}. "${excerpt(p.text)}"${source ? ` (${source})` : ''}`

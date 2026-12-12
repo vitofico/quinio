@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { type Highlight, type ShelfBook } from './data'
+import { type Replica, type Highlight, type ShelfBook } from './data'
 import type { DiscoveryRequest, DiscussLimits } from './discovery/api'
 import { interpolate } from './discovery/translation'
 import { Discussion } from './Discussion'
@@ -8,6 +8,7 @@ import { notebook, passageSearch } from './notebook'
 import { Icon } from './icons'
 
 type Props = {
+  storage?: Replica
   passages: Highlight[]
   books: ShelfBook[]
   t: (key: string) => string
@@ -31,10 +32,8 @@ function byBook(list: Highlight[]) {
   return [...groups.values()]
 }
 
-export function Passages({ passages, books, t, open, report, discuss }: Props) {
+export function Passages({ storage, passages, books, t, open, report, discuss }: Props) {
   const [query, setQuery] = useState('')
-  const [includeNotes, setIncludeNotes] = useState(true)
-  const [includeLocations, setIncludeLocations] = useState(true)
   const searchPassage = useRef(passageSearch()).current
   passages = passages.filter(item => item.deleted_at == null)
   const [selecting, setSelecting] = useState(false)
@@ -68,14 +67,6 @@ export function Passages({ passages, books, t, open, report, discuss }: Props) {
       return next
     })
   const checking = selecting && !discussing
-  function exportNotes(rows: Highlight[], format: 'json' | 'md') {
-    const url = URL.createObjectURL(new Blob([notebook(rows, format, includeNotes, includeLocations)], {type: format === 'json' ? 'application/json' : 'text/markdown;charset=utf-8'}))
-    const link = document.createElement('a')
-    link.href = url
-    link.download = 'quinio-notebook.' + format
-    link.click()
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-  }
   const list = (
     <div>
       <h1>{t('Highlights')}</h1>
@@ -104,16 +95,11 @@ export function Passages({ passages, books, t, open, report, discuss }: Props) {
           <p>{t('Select text while reading and choose Save highlight. Your passages and notes collect here.')}</p>
         </section>
       )}
-      {passages.length > 0 && <details>
-        <summary>{t('Export notebook')}</summary>
-        <p>{t('Exports the selected passages, or the current search results.')}</p>
-        <label><input type="checkbox" checked={includeNotes} onChange={event => setIncludeNotes(event.target.checked)} />{t('Include private comments')}</label>
-        <label><input type="checkbox" checked={includeLocations} onChange={event => setIncludeLocations(event.target.checked)} />{t('Include locations')}</label>
-        <div className="actions">
-          <button onClick={() => exportNotes(checking ? chosen : filtered, 'md')} disabled={checking && !chosen.length}>{t('Export Markdown')}</button>
-          <button onClick={() => exportNotes(checking ? chosen : filtered, 'json')} disabled={checking && !chosen.length}>{t('Export JSON')}</button>
-        </div>
-      </details>}
+      {passages.length > 0 && <>
+        {query && <button onClick={() => setQuery('')}>{t('Show all passages')}</button>}
+        {storage && <ReviewCards storage={storage} t={t} passages={checking ? chosen : filtered} />}
+        <ExportPreview t={t} rows={checking ? chosen : filtered} title={t('Export notebook')} />
+      </>}
       {/* The live region stays in place; only its text changes. */}
       <div className={checking ? 'tools select-bar' : undefined}>
         <span role="status">
@@ -141,18 +127,18 @@ export function Passages({ passages, books, t, open, report, discuss }: Props) {
           </button>
         </>)}
       </div>
-      {groups.map((group) => {
+      {groups.map((group, groupIndex) => {
         const first = group[0]
         const book = books.find((b) => b.key === first.document.content_hash)
         const source = [first.book_title, first.book_author].filter(Boolean).join(', ')
         return (
           <section className="quote-group" key={first.document.content_hash}>
-            <button className="ghost" aria-label={t('Export this book') + ': ' + (first.book_title || book?.title || '')} onClick={() => exportNotes(group, 'md')}>{t('Export this book')}</button>
+            <ExportPreview t={t} rows={group} title={t('Export this book') + ' · ' + (first.book_title || book?.title || '')} />
             <h2>
               {first.book_title || book?.title}
               {first.book_author && <small>{first.book_author}</small>}
             </h2>
-            {group.map((h) => (
+            {group.map((h, index) => (
               <article className="quote" key={h.id}>
                 {checking && selectable(h) && (
                   <label className="check">
@@ -170,6 +156,7 @@ export function Passages({ passages, books, t, open, report, discuss }: Props) {
                 <div className="actions">
                   <button
                     className="ghost"
+                    aria-label={[t('Copy as quote'), excerpt(h.text), groupIndex + 1, index + 1].join(' · ')}
                     onClick={async () => {
                       try {
                         await navigator.clipboard.writeText(h.text + ' — ' + source)
@@ -181,7 +168,8 @@ export function Passages({ passages, books, t, open, report, discuss }: Props) {
                     {t('Copy as quote')}
                   </button>
                   {book && (
-                    <button className="ghost" onClick={() => open(book, h)}>
+                    <button className="ghost" aria-label={[t(book.hasDownload ? 'Open passage' : 'Open your copy'), excerpt(h.text), groupIndex + 1, index + 1].join(' · ')}
+                      onClick={() => open(book, h)}>
                       {t(book.hasDownload ? 'Open passage' : 'Open your copy')}
                     </button>
                   )}
@@ -210,4 +198,66 @@ export function Passages({ passages, books, t, open, report, discuss }: Props) {
       )}
     </div>
   )
+}
+
+function ExportPreview({rows, title, t}: {rows: Highlight[]; title: string; t: Props['t']}) {
+  const [includeNotes, setIncludeNotes] = useState(false)
+  const [includeLocations, setIncludeLocations] = useState(false)
+  function exportNotes(rows: Highlight[], format: 'json' | 'md' | 'jsonld') {
+    const url = URL.createObjectURL(new Blob([notebook(rows, format, includeNotes, includeLocations)], {type: format === 'jsonld' ? 'application/ld+json' : format === 'json' ? 'application/json' : 'text/markdown;charset=utf-8'}))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'quinio-notebook.' + format
+    link.click()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+  return <details>
+    <summary>{title} ({rows.length})</summary>
+    <p>{t('Exports the selected passages, or the current search results.')}</p>
+    <label><input type="checkbox" checked={includeNotes} onChange={event => setIncludeNotes(event.target.checked)} />
+      {t('Include private comments')} ({rows.filter(row => row.comment).length})</label>
+    <label><input type="checkbox" checked={includeLocations} onChange={event => setIncludeLocations(event.target.checked)} />{t('Include locations')}</label>
+    <button onClick={() => {setIncludeLocations(false); setIncludeNotes(false)}}>{t('Quotations only')}</button>
+    <div className="actions">
+      <button onClick={() => exportNotes(rows, 'md')} disabled={!rows.length}>{t('Export Markdown')}</button>
+      <button onClick={() => exportNotes(rows, 'json')} disabled={!rows.length}>{t('Export JSON')}</button>
+      <button onClick={() => exportNotes(rows, 'jsonld')} disabled={!rows.length}>Web Annotation (JSON-LD)</button>
+    </div>
+  </details>
+}
+
+function ReviewCards({storage, passages, t}: {storage: Replica; passages: Highlight[]; t: Props['t']}) {
+  const [ids, setIds] = useState<string[]>()
+  const [reveal, setReveal] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const card = ids?.map(id => passages.find(p => p.id === id)).find(Boolean)
+  const key = 'passage-review'
+  async function review(delay?: number) {
+    setFailed(false)
+    setBusy(true)
+    setReveal(false)
+    try {
+      if (delay === undefined) {
+        const due = await storage.getPreference<Record<string, number>>(key)
+        setIds(passages.filter(p => p.text.trim() && (due?.[p.id] ?? 0) <= Date.now()).slice(0,5).map(p => p.id))
+      } else if (card) {
+        await storage.updatePreference<Record<string, number>>(key, old => ({...old, [card.id]: Date.now() + delay}))
+        setIds(ids => ids?.filter(id => id !== card.id))
+      }
+    } catch { setFailed(true) } finally { setBusy(false) }
+  }
+  return <section>
+    {!ids ? <button disabled={busy} onClick={() => void review()}>{t('Review up to five passages')}</button> : <>
+      {card ? <>
+        <blockquote>{card.text}</blockquote>
+        {reveal && <p>{card.book_title} · {card.comment}</p>}
+        <button disabled={busy} onClick={() => setReveal(true)}>{t('Reveal')}</button>
+        <button disabled={busy} onClick={() => void review(600_000)}>{t('Again in 10 minutes')}</button>
+        <button disabled={busy} onClick={() => void review(86_400_000)}>{t('Tomorrow')}</button>
+      </> : <p>{t('No more cards due')}</p>}
+      <button disabled={busy} onClick={() => setIds(undefined)}>{t('Close')}</button>
+    </>}
+    {failed && <p role="alert">{t('shelf.unavailable')}</p>}
+  </section>
 }

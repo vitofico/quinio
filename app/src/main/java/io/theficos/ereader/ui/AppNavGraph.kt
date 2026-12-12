@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -87,7 +88,7 @@ import io.theficos.ereader.ui.theme.AppTheme
 import io.theficos.quire.R
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 // The contextual label belongs to the first edition of What's new.
@@ -335,17 +336,30 @@ fun AppNavGraph(
                 },
             )
             val hostedAccount by container.credentialStore.accountFlow.collectAsState()
+            var recapBook by remember(hostedAccount) { mutableStateOf<io.theficos.ereader.core.model.Document?>(null) }
+            recapBook?.let { io.theficos.ereader.ui.library.LocalRecap(container, it) { recapBook = null } }
+            val pdfAvailable by androidx.compose.runtime.produceState(false, hostedAccount) {
+                value = false
+                if (hostedAccount?.quireServerUrlOrNull() != null) {
+                    value = container.conversionRepository.offer() is io.theficos.ereader.data.library.convert.ConversionOffer.Available
+                }
+            }
             MainScaffold(requestedTab = pendingTab, onTabRequestHandled = { pendingTab = null }) { tab, padding ->
+                if (tab == Tab.LIBRARY || tab == Tab.CATALOG) ArtworkRefresh(container)
                 when (tab) {
                     Tab.LIBRARY -> LibraryScreen(
+                            onQuireSignIn = { nav.navigate("quire-sign-in") { launchSingleTop = true } },
                         viewModel = libVm,
                         onOpenBook = openLibraryBook,
                         onShowDetails = { id -> nav.navigate("book/$id") },
                         onShowReadingStats = { nav.navigate("library/reading-stats") },
                         onNotebook = { nav.navigate("library/notebook") },
+                        onPlan = { nav.navigate("library/plan") },
+                        onRecap = { recapBook = it },
                         onShowInsights = { nav.navigate("library/insights") },
                         sideloadImporter = container.sideloadImporter,
                         conversions = container.conversionRepository,
+                        conversionAvailable = pdfAvailable,
                         onShowConversions = { nav.navigate("library/conversions") },
                         onHostedBooks = if (hostedAccount?.quireServerUrlOrNull() != null)
                             ({ nav.navigate("library/hosted-books") }) else null,
@@ -378,6 +392,18 @@ fun AppNavGraph(
                 }
             }
         }
+        composable("library/plan") {
+            val owner by container.highlightRepository.ownerScopes.collectAsState(initial = container.highlightRepository.ownerScope)
+            androidx.compose.runtime.key(owner) {
+                val books by remember { container.documentRepository.observeLibrary() }.collectAsState(emptyList())
+                InsetSurface {
+                    io.theficos.ereader.ui.library.ReadingPlanScreen(
+                        owner = owner, books = books, locator = { container.progressRepository.get(it)?.locator },
+                        onOpen = openLibraryBook, onBack = { nav.popBackStack() },
+                    )
+                }
+            }
+        }
         composable("library/notebook") {
             val owner by container.highlightRepository.ownerScopes.collectAsState(initial = container.highlightRepository.ownerScope)
             androidx.compose.runtime.key(owner) {
@@ -406,30 +432,7 @@ fun AppNavGraph(
             val vm: ReaderViewModel = viewModel(
                 factory = viewModelFactory {
                     initializer {
-                        ReaderViewModel(
-                            pauseClient = container.credentialStore.getAccount()?.let { account ->
-                                account.quireServerUrlOrNull()?.let { url ->
-                                    io.theficos.ereader.data.library.PauseClient(url, container.opdsHttp.quireHttpFor(account))
-                                }
-                            },
-                            documentId = docId,
-                            docs = container.documentRepository,
-                            progress = container.progressRepository,
-                            readium = container.readiumFactory,
-                            preferencesStore = container.readerPreferencesStore,
-                            bookmarks = container.memoryBookmarkDao,
-                            accountChanges = container.credentialStore.accountFlow.map { account ->
-                                account?.let { io.theficos.ereader.ui.reader.memoryAccountKey(it.baseUrl, it.subject) }
-                                    ?: io.theficos.ereader.di.DEVICE_MEMORY_KEY
-                            },
-                            accountKey = {
-                                container.credentialStore.getAccount()?.let {
-                                    io.theficos.ereader.ui.reader.memoryAccountKey(it.baseUrl, it.subject)
-                                } ?: io.theficos.ereader.di.DEVICE_MEMORY_KEY
-                            },
-                            highlightRepository = container.highlightRepository,
-                            stats = container.readingStats.forOwner(container.credentialStore.getAccount()?.detailsOwner()),
-                        )
+                        container.readerViewModel(docId)
                     }
                 },
             )
@@ -440,6 +443,13 @@ fun AppNavGraph(
             val features = container.notificationFeatures
             val entryKey = backStack.id
             val entryLifecycle = backStack.lifecycle
+            LaunchedEffect(entryLifecycle, vm) {
+                entryLifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    // One successful open per visible interval. A failed parse is not a read.
+                    vm.state.first { it is io.theficos.ereader.ui.reader.ReaderUiState.Open }
+                    features.onReaderOpened(docId)
+                }
+            }
             DisposableEffect(entryLifecycle) {
                 val observer = LifecycleEventObserver { _, event ->
                     when (event) {
@@ -475,6 +485,7 @@ fun AppNavGraph(
                     // Scoped to the reader's back-stack entry: built the first time the sheet
                     // opens (so no insight lookup runs for a book nobody asked about), kept
                     // while the book is open, and cleared with it.
+                    ArtworkRefresh(container)
                     BookDetailSheet(viewModel = bookDetailViewModel(container, docId), onDismiss = onDismiss)
                 },
                 discussion = discussion,
@@ -499,6 +510,7 @@ fun AppNavGraph(
                     vm.retry()
                 }
             }
+            ArtworkRefresh(container)
             BookDetailScreen(
                 viewModel = vm,
                 // Back from the book returns to wherever the details were opened from.
@@ -544,6 +556,7 @@ fun AppNavGraph(
                             initializer { checkNotNull(container.catalogDetailViewModelFactory.create(key)) }
                         },
                     )
+                    ArtworkRefresh(container)
                     CatalogDetailScreen(viewModel = vm, onBack = { nav.popBackStack() })
                 }
             }
@@ -718,3 +731,11 @@ private fun bookDetailViewModel(container: AppContainer, documentId: Long): Book
             initializer { container.bookDetailViewModelFactory.create(documentId) }
         },
     )
+
+@Composable
+private fun ArtworkRefresh(container: AppContainer) {
+    androidx.lifecycle.compose.LifecycleResumeEffect(container) {
+        container.showArtwork(true)
+        onPauseOrDispose { container.showArtwork(false) }
+    }
+}

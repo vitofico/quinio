@@ -563,3 +563,110 @@ async def test_hosted_book_id_points_at_own_ready_upload(app_under_test, unique_
             headers=headers,
         )
         assert deleted.json()["hosted_book_id"] == own
+
+
+async def test_library_revision_tracks_hosted_changes_and_removals(
+    app_under_test, unique_user, session
+):
+    from datetime import UTC, datetime
+
+    from sqlalchemy import select
+
+    from quinio_server.db.models import HostedBook, LibraryItem
+
+    path = "/library/v1/items"
+    async with AsyncClient(
+        transport=ASGITransport(app=app_under_test), base_url="http://test", auth=unique_user
+    ) as client:
+
+        async def scan(token):
+            response = await client.get(
+                path, params={"known_revision": token, "since": "1970-01-01T00:00:00Z"}
+            )
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        key = f"hosted-{uuid.uuid4()}"
+        assert (await client.put(path, json=_put_body(content_hash=key))).status_code == 200
+        initial = await scan("start")
+        assert not initial["unchanged"]
+        cache = await scan(initial["revision"])
+        assert cache["unchanged"] and cache["items"] == []
+        owner = await session.scalar(
+            select(LibraryItem.user_id).where(LibraryItem.content_hash == key)
+        )
+        now = datetime.now(UTC)
+        book = HostedBook(
+            id=uuid.uuid4(),
+            user_id=owner,
+            state="ready",
+            content_hash=key,
+            sha256="0" * 64,
+            bytes=20,
+            created_at=now,
+            updated_at=now,
+        )
+        session.add(book)
+        await session.commit()
+        hosted = await scan(initial["revision"])
+        assert hosted["items"][0]["hosted_book_id"] == str(book.id)
+        assert hosted["revision"] != initial["revision"]
+        removed = await client.request("DELETE", path, json={"item": {"content_hash": key}})
+        assert removed.status_code == 200, removed.text
+        final = await scan(hosted["revision"])
+        assert final["items"][0]["deleted_at"] is not None
+        assert "revision" not in (await client.get(path)).json()
+
+
+async def test_progress_only_change_skips_unchanged_5000_book_shelf(
+    app_under_test, unique_user, session
+):
+    library = "/library/v1/items"
+    progress = "/sync/v1/progress"
+    since = {"since": "1970-01-01T00:00:00Z"}
+    async with AsyncClient(
+        transport=ASGITransport(app=app_under_test), base_url="http://test", auth=unique_user
+    ) as client:
+        key = f"large-shelf-{uuid.uuid4()}"
+        assert (await client.put(library, json=_put_body(content_hash=key))).status_code == 200
+        owner = await session.scalar(
+            text("SELECT user_id FROM library_items WHERE content_hash=:key"), {"key": key}
+        )
+        await session.execute(
+            text("""
+                INSERT INTO library_items(user_id, content_hash, title)
+                SELECT :owner, 'row-' || n, 'Book ' || n FROM generate_series(1,4999) AS n
+            """),
+            {"owner": owner},
+        )
+        await session.execute(
+            text("""
+                WITH books AS (
+                    INSERT INTO documents(user_id, content_hash)
+                    SELECT user_id, content_hash FROM library_items WHERE user_id = :owner
+                    RETURNING pk
+                )
+                INSERT INTO progress(document_pk, locator, percent, client_updated_at)
+                SELECT pk, 'initial', 0.1, '2026-01-01T00:00:00Z' FROM books
+            """),
+            {"owner": owner},
+        )
+        await session.commit()
+        first = (await client.get(library, params={**since, "known_revision": "start"})).json()
+        assert len(first["items"]) == 200
+        snapshot = (await client.get(progress, params={**since, "cursor": "start"})).json()
+        assert len(snapshot["items"]) == 5000
+        delta = {**since, "cursor": snapshot["next_cursor"]}
+        assert (await client.get(progress, params=delta)).json()["items"] == []
+        edit = {
+            "document": {"content_hash": "row-1"},
+            "locator": "later",
+            "percent": 0.6,
+            "client_updated_at": "2026-02-01T00:00:00Z",
+        }
+        assert (await client.post(progress, json={"items": [edit]})).status_code == 200
+        changed = (await client.get(progress, params=delta)).json()
+        assert [row["locator"] for row in changed["items"]] == ["later"]
+        check = {**since, "known_revision": first["revision"]}
+        result = (await client.get(library, params=check)).json()
+        assert result["unchanged"] is True and result["items"] == []

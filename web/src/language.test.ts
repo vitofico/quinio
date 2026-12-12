@@ -33,3 +33,33 @@ it('resolves translations independently of English changes and supports old copy
     expect(translator('es')('Remove')).toBe('Quitar')
   } finally { messages['shelf.next'][0] = original }
 })
+
+import ts from 'typescript'
+import { readerStrings } from './reader/strings'
+
+it('resolves literal and conditional translation calls in the corresponding catalog', () => {
+  const sources = import.meta.glob(['./**/*.tsx', './**/*.ts', '!./**/*.test.*'], {query: '?raw', eager:true, import:'default'}) as Record<string, string>
+  const known = new Set([...Object.keys(messages), ...legacyCatalogs.flatMap(group => Object.keys(group))])
+  const issues: string[] = []
+  for (const [file, text] of Object.entries(sources)) {
+    const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest)
+    function check(node: ts.Expression) {
+      if (ts.isConditionalExpression(node)) { check(node.whenTrue); check(node.whenFalse); return }
+      if (!ts.isStringLiteralLike(node) || !node.text) return
+      if (file.startsWith('./reader/')) {
+        if (['de','es','it','fr'].some(lang => readerStrings(lang)(node.text) !== node.text)) return
+      } else if (known.has(node.text)) return
+      issues.push(file + ':' + (source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1) + ' ' + node.text)
+    }
+    function visit(node: ts.Node) {
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+        const arg = node.expression.text === 't' ? node.arguments[0] :
+          node.expression.text === 'interpolate' ? node.arguments[1] : undefined
+        if (arg) check(arg)
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(source)
+  }
+  expect(issues).toEqual([])
+})

@@ -90,9 +90,12 @@ design and [`../docs/sync-api.md`](../docs/sync-api.md) for the REST surface.
 
 ```sh
 cd server
-uv venv && source .venv/bin/activate
-uv pip install -e ".[dev]"
-uv run pytest
+uv sync --locked --extra dev --python 3.12
+uv run --no-sync pytest tests/unit
+uv run --no-sync ruff check .
+uv run --no-sync ruff format --check .
+uv run --no-sync ty check --baseline ty-baseline.json quinio_server quire_server tests
+uv run --no-sync pytest
 uv run uvicorn quinio_server.main:app --reload
 ```
 

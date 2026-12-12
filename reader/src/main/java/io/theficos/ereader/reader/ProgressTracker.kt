@@ -8,7 +8,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.util.Url
@@ -18,8 +19,12 @@ class ProgressTracker(
     private val scope: CoroutineScope,
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val debounceMs: Long = 1_000L,
+    private val writeScope: CoroutineScope = scope,
+    private val afterCommit: () -> Unit = {},
+    private val onSaveError: (Exception) -> Unit = {},
     private val observeAnchor: suspend (Locator) -> Locator? = { null },
 ) {
+    private val writes = Mutex()
     private val pending = MutableStateFlow<Pending?>(null)
     private var collectJob: Job? = null
     private var debounceJob: Job? = null
@@ -30,53 +35,79 @@ class ProgressTracker(
 
     fun attach(
         documentId: Long,
-        locatorUpdates: Flow<Locator>,
+        locatorUpdates: Flow<Locator>? = null,
         lastSpineHref: Url?,
         initialFinishedAt: Long?,
     ) {
         this.documentId = documentId
         this.lastSpineHref = lastSpineHref
         this.stickyFinishedAt = initialFinishedAt
-        collectJob = scope.launch {
-            locatorUpdates.collect { locator ->
-                val update = Pending(locator, nowMs())
-                pending.value = update
-                observationJob?.cancel()
-                observationJob = scope.launch {
-                    val anchor = try {
-                        observeAnchor(locator)
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        null
-                    }
-                    // An observation only refines the queued page. It cannot create
-                    // a later write or borrow another page's timestamp/progression.
-                    if (anchor != null && pending.value === update) {
-                        pending.value = update.copy(locator = resizeAnchor(locator, anchor))
-                    }
-                }
-                debounceJob?.cancel()
-                debounceJob = scope.launch {
-                    delay(debounceMs)
-                    flushOnce()
-                }
+        if (locatorUpdates != null) collectJob = scope.launch { locatorUpdates.collect { record(it) } }
+    }
+
+    /** Accept the locator synchronously. A lifecycle pause may be the very next main-thread event. */
+    fun record(locator: Locator) {
+        if (documentId < 0) return
+        val update = Pending(locator, nowMs())
+        pending.value = update
+        observationJob?.cancel()
+        observationJob = scope.launch {
+            val anchor = try {
+                observeAnchor(locator)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
             }
+            if (anchor != null) pending.compareAndSet(update, update.refined(resizeAnchor(locator, anchor)))
         }
+        debounceJob?.cancel()
+        debounceJob = scope.launch {
+            delay(debounceMs)
+            // Once started, a Room write must survive another gesture and ViewModel disposal.
+            launchWrite(sync = false)
+        }
+    }
+
+    fun flushForSync() {
+        debounceJob?.cancel()
+        launchWrite(sync = true)
     }
 
     fun detach() {
         collectJob?.cancel()
         observationJob?.cancel()
         debounceJob?.cancel()
-        runBlocking { flushOnce() }
+        if (pending.value != null) launchWrite(sync = true)
     }
 
-    private suspend fun flushOnce() {
-        val p = pending.value ?: return
-        pending.value = null
+    private var needsSync = false
+
+    private fun launchWrite(sync: Boolean) {
+        writeScope.launch {
+            // Retry short-lived storage failures with the latest uncommitted position.
+            for (attempt in 0..2) {
+                try {
+                    writes.withLock {
+                        pending.value?.let { savePosition(it) }
+                        if (sync && needsSync) {
+                            afterCommit()
+                            needsSync = false
+                        }
+                    }
+                    break
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    if (attempt == 2) onSaveError(failure)
+                    else delay(250L shl attempt)
+                }
+            }
+        }
+    }
+
+    private suspend fun savePosition(p: Pending) {
         val finishedAt = computeFinishedAt(p.locator, p.timestampMs)
-        stickyFinishedAt = finishedAt
         save(Progress(
             documentId = documentId,
             locator = serialize(p.locator),
@@ -86,6 +117,13 @@ class ProgressTracker(
             updatedAt = p.timestampMs,
             finishedAt = finishedAt,
         ))
+        stickyFinishedAt = finishedAt
+        needsSync = true
+        // A late anchor is a refinement of this turn, never a new edit.
+        while (true) {
+            val latest = pending.value ?: break
+            if (latest.turn !== p.turn || pending.compareAndSet(latest, null)) break
+        }
     }
 
     private fun computeFinishedAt(locator: Locator, nowMs: Long): Long? {
@@ -100,7 +138,9 @@ class ProgressTracker(
         return null
     }
 
-    private data class Pending(val locator: Locator, val timestampMs: Long)
+    private class Pending(val locator: Locator, val timestampMs: Long, val turn: Any = Any()) {
+        fun refined(anchor: Locator) = Pending(anchor, timestampMs, turn)
+    }
 
     companion object {
         private const val FINISHED_TOTAL_THRESHOLD = 0.98

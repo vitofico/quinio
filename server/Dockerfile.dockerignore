@@ -2,7 +2,7 @@
 **
 !web/
 !contracts/
-!contracts/conversion-recovery.v1.json
+!contracts/*.json
 !web/**
 !server/
 !server/pyproject.toml

@@ -270,6 +270,8 @@ private fun HighlightListCard(
                     Text(stringResource(if (expanded) R.string.reader_highlight_show_less else R.string.reader_highlight_show_more))
                 }
             }
+            if (highlight.exceedsSyncLimits) Text(stringResource(R.string.reader_highlight_local_only),
+                style = MaterialTheme.typography.labelMedium)
             highlight.comment?.takeIf { it.isNotBlank() }?.let { comment ->
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(stringResource(R.string.reader_highlight_comment), style = MaterialTheme.typography.labelLarge)

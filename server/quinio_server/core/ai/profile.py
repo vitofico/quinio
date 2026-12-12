@@ -24,7 +24,7 @@ from quinio_server.api.ai_schemas import (
     ReaderStats,
     _LLMRec,
 )
-from quinio_server.core.library_stats import library_counts
+from quinio_server.core.library_stats import library_counts, picked_insight
 from quinio_server.db.models import BookInsight, BookTheme, Document, LibraryItem, Progress
 
 logger = logging.getLogger(__name__)
@@ -624,52 +624,7 @@ async def _compute_reader_stats(session: AsyncSession, user_id: str) -> ReaderSt
         AuthorCount(name=author.name, count=author.count) for author in counts.top_authors
     ]
 
-    # --------------------------------------------------------------
-    # 4. finish_rate_by_theme — REJECT-(e) regression site.
-    #    Mirrors library.py:get_stats pick_priority — see coordinator
-    #    §3.4 REJECT (e). DO NOT change without updating get_stats too.
-    # --------------------------------------------------------------
-    pick_priority = case(
-        (
-            and_(
-                BookInsight.metadata_id.is_not(None),
-                BookInsight.metadata_id == LibraryItem.metadata_id,
-            ),
-            0,
-        ),
-        else_=1,
-    )
-
-    picked = (
-        select(
-            LibraryItem.pk.label("library_item_pk"),
-            LibraryItem.content_hash.label("library_item_content_hash"),
-            LibraryItem.user_id.label("library_item_user_id"),
-            BookInsight.id.label("book_insight_id"),
-        )
-        .select_from(LibraryItem)
-        .join(
-            BookInsight,
-            and_(
-                BookInsight.superseded_at.is_(None),
-                (
-                    (
-                        BookInsight.metadata_id.is_not(None)
-                        & (BookInsight.metadata_id == LibraryItem.metadata_id)
-                    )
-                    | (BookInsight.content_hash == LibraryItem.content_hash)
-                ),
-            ),
-        )
-        .where(
-            LibraryItem.user_id == user_id,
-            LibraryItem.deleted_at.is_(None),
-        )
-        .order_by(LibraryItem.pk, pick_priority, BookInsight.generated_at.desc())
-        .distinct(LibraryItem.pk)
-        .subquery("picked_insight")
-    )
-
+    picked = picked_insight(user_id)
     # For each picked (library_item, theme): is the book finished?
     # The picked CTE already carries user_id+content_hash so the JOIN to
     # documents stays user-scoped.

@@ -16,13 +16,15 @@ class ReaderPlacesStoreTest {
         prefs.edit().clear().commit()
         val store = ReaderPlacesStore(prefs)
         (1..3).forEach { store.save("edition", "a", "Map $it", "locator-$it", "id-$it") }
-        store.save("edition", "a", "References", "locator-2", "id-2")
+        store.rename("edition", "a", "id-2", "References")
         assertThat(store.places("edition", "a")).hasSize(3)
         assertThat(store.places("edition", "b")).isEmpty()
         assertThat(store.places("other", "a")).isEmpty()
         val reloaded = ReaderPlacesStore(prefs)
         assertThat(reloaded.places("edition", "a").single { it.id == "id-2" }.name).isEqualTo("References")
+        assertThat(reloaded.places("edition", "a").single { it.id == "id-2" }.locator).isEqualTo("locator-2")
         reloaded.remove("edition", "a", "id-2")
+        assertThat(runCatching { reloaded.rename("edition", "a", "id-2", "Stale") }.isFailure).isTrue()
         assertThat(reloaded.places("edition", "a").map { it.id }).containsExactly("id-1", "id-3")
     }
 }

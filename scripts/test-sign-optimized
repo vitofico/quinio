@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# The copy is disposable and never becomes a publication input.
+set -euo pipefail
+unsigned=${1:?unsigned optimized APK}
+output=${2:?temporary test APK}
+[[ "$unsigned" != "$output" && ! -e "$output" ]]
+tools="$ANDROID_HOME/build-tools/34.0.0"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+before=$(shasum -a 256 "$unsigned")
+export SMOKE_STORE_PASS
+SMOKE_STORE_PASS=$(openssl rand -hex 16)
+keytool -genkeypair -keystore "$work/smoke.p12" -alias smoke -storepass:env SMOKE_STORE_PASS \
+  -keyalg RSA -keysize 2048 -validity 1 -dname "CN=Disposable Reader Test"
+"$tools/apksigner" sign --ks "$work/smoke.p12" --ks-pass env:SMOKE_STORE_PASS --out "$output" "$unsigned"
+"$tools/apksigner" verify "$output"
+test "$before" = "$(shasum -a 256 "$unsigned")"
