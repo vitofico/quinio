@@ -84,8 +84,8 @@ function Marks({ book, t }: { book: ShelfBook; t: (s: string) => string }) {
     </small>
   )
 }
-function Meter({ percent }: { percent: number }) {
-  const label = new Intl.NumberFormat(document.documentElement.lang || 'en', {style:'percent'}).format(percent)
+function Meter({ percent, format }: { percent: number; format: Intl.NumberFormat }) {
+  const label = format.format(percent)
   return (
     <span className="meter">
       <span>
@@ -153,6 +153,8 @@ export function Shelf({
     },
     [data.books, data.progress, data.isolatedEditions],
   )
+  const language = document.documentElement.lang || 'en'
+  const percentFormat = useMemo(() => new Intl.NumberFormat(language, {style:'percent'}), [language])
   const continuation = nextVolume(rows)
   const recent = rows
     .filter(({ p }) => p && !p.finished_at && !p.abandoned_at && p.percent > 0)
@@ -279,7 +281,7 @@ export function Shelf({
                 <span>
                   <strong>{book.title}</strong>
                   <small>{authors(book)}</small>
-                  <Meter percent={p!.percent} />
+                  <Meter format={percentFormat} percent={p!.percent} />
                   {!book.hasDownload && <small>{t('Needs file')} · {t('Open your copy')}</small>}
                 </span>
               </button>
@@ -382,7 +384,7 @@ export function Shelf({
                 {p?.finished_at ? (
                   <small>{t('Finished')}</small>
                 ) : p?.abandoned_at ? <small>{t('Abandoned')}</small> : (
-                  !!p?.percent && <Meter percent={p.percent} />
+                  !!p?.percent && <Meter format={percentFormat} percent={p.percent} />
                 )}
               </button>
             ))}

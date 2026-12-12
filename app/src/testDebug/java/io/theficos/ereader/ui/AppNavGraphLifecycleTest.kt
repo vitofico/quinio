@@ -148,7 +148,7 @@ class AppNavGraphLifecycleTest {
         container = AppContainer(context).also {
             it.credentialStore.clear()
             it.welcomePreferencesStore.markCompleted()
-            it.whatsNewPreferencesStore.markSeen("previous-entry")
+            it.whatsNewPreferencesStore.markSeen("artwork-choices")
         }
         composeRule.setContent { AppNavGraph(container, AppTheme()) }
 
@@ -160,6 +160,35 @@ class AppNavGraphLifecycleTest {
         )
         composeRule.onNodeWithText(settings).performClick()
         composeRule.onNodeWithText(whatsNew).assert(unread).performClick()
+        assertThat(WHATS_NEW_LATEST_ENTRY_ID).isNotEqualTo("artwork-choices")
+        composeRule.onNodeWithText(context.getString(R.string.whats_new_explore_title)).assertExists()
+        composeRule.onNodeWithText(context.getString(
+            R.string.whats_new_explore_description,
+            context.getString(R.string.common_more),
+            context.getString(R.string.reader_navigate),
+            context.getString(R.string.reader_map),
+            context.getString(R.string.reader_past),
+        )).assertExists()
+        composeRule.onNodeWithText(context.getString(R.string.whats_new_passages_title)).assertExists()
+        composeRule.onNodeWithText(context.getString(
+            R.string.whats_new_passages_description,
+            context.getString(R.string.common_library_2),
+            context.getString(R.string.common_more),
+            context.getString(R.string.reader_notebook),
+            context.getString(R.string.edition_review),
+        )).assertExists()
+        composeRule.onNodeWithText(context.getString(R.string.whats_new_recovery_title)).assertExists()
+        composeRule.onNodeWithText(context.getString(
+            R.string.whats_new_recovery_description,
+            context.getString(R.string.common_library_2),
+            context.getString(R.string.common_more),
+            context.getString(R.string.plan_title),
+            context.getString(R.string.plan_check),
+            context.getString(R.string.common_settings),
+            context.getString(R.string.common_sync),
+            context.getString(R.string.library_restore_in_progress_books),
+        )).assertExists()
+        composeRule.onNodeWithText(context.getString(R.string.whats_new_artwork_title)).assertExists()
         composeRule.onNodeWithText(context.getString(R.string.whats_new_reading_pause_title)).assertExists()
         composeRule.onNodeWithText(context.getString(R.string.whats_new_highlights_title)).assertExists()
         composeRule.onNodeWithContentDescription(context.getString(R.string.common_back)).performClick()

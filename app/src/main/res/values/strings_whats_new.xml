@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="whats_new_explore_title">Explore without losing your place</string>
+    <string name="whats_new_explore_description">In a book, open %1$s → %2$s. Preview sections in %3$s or use %4$s to search only the text before your page.</string>
+    <string name="whats_new_passages_title">Bring your highlights to a new edition</string>
+    <string name="whats_new_passages_description">Open %1$s → %2$s → %4$s. Compare two downloaded editions and approve each match. Your originals stay intact. In the same menu, open %3$s to review or export passages.</string>
+    <string name="whats_new_recovery_title">Get ready to read offline</string>
+    <string name="whats_new_recovery_description">Open %1$s → %2$s → %3$s. Add books, then tap %4$s to check each file and saved chapter. Back online with your server, open %5$s → %6$s to retry progress updates. In %5$s, use %7$s to download books you started.</string>
     <string name="whats_new_artwork_title">Choose your library artwork</string>
     <string name="whats_new_artwork_description">Choose Original ink, Printed curves or Plain in Appearance. Any colour theme can use either artwork.</string>
     <string name="whats_new_title">What’s new</string>

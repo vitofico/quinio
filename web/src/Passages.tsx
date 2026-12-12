@@ -128,6 +128,8 @@ export function Passages({ storage, passages, books, t, open, report, discuss }:
           </button>
         </>)}
       </div>
+      {/* A query replaces the full notebook in one DOM operation. Refined queries reuse matching rows. */}
+      <div key={query.trim() ? 'matches' : 'notebook'}>
       {groups.map((group, groupIndex) => {
         const first = group[0]
         const book = byKey.get(first.document.content_hash)
@@ -180,6 +182,7 @@ export function Passages({ storage, passages, books, t, open, report, discuss }:
           </section>
         )
       })}
+      </div>
       {passages.length > 0 && !filtered.length && (
         <p className="muted">{t('No matching passages')}</p>
       )}
@@ -203,10 +206,11 @@ export function Passages({ storage, passages, books, t, open, report, discuss }:
 
 function ExportPreview({rows, title, t}: {rows: Highlight[]; title: string; t: Props['t']}) {
   const [expanded, setExpanded] = useState(false)
-  return <details onToggle={event => setExpanded(event.currentTarget.open)}>
-    <summary>{title} ({rows.length})</summary>
+  return <>
+    <button type="button" className="export-toggle" aria-expanded={expanded}
+      onClick={() => setExpanded(value => !value)}>{title} ({rows.length})</button>
     {expanded && <ExportChoices rows={rows} t={t} />}
-  </details>
+  </>
 }
 
 function ExportChoices({rows, t}: {rows: Highlight[]; t: Props['t']}) {

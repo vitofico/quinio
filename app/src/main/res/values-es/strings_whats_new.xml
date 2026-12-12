@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="whats_new_explore_title">Explora el libro sin perder la página</string>
+    <string name="whats_new_explore_description">En un libro, abre %1$s → %2$s. Usa %3$s para ver una vista previa de cada sección o %4$s para buscar solo en el texto anterior a la página actual.</string>
+    <string name="whats_new_passages_title">Lleva tus subrayados a una nueva edición</string>
+    <string name="whats_new_passages_description">Abre %1$s → %2$s → %4$s. Compara dos ediciones descargadas y confirma cada coincidencia. Los originales se conservan. En el mismo menú, abre %3$s para repasar o exportar pasajes.</string>
+    <string name="whats_new_recovery_title">Prepárate para leer sin conexión</string>
+    <string name="whats_new_recovery_description">Abre %1$s → %2$s → %3$s. Añade libros y pulsa %4$s para comprobar cada archivo y el capítulo guardado. Al volver a conectarte al servidor, abre %5$s → %6$s para reintentar la sincronización del progreso. En %5$s, elige %7$s para descargar los libros que ya empezaste.</string>
     <string name="whats_new_artwork_title">Elige la ilustración de tu biblioteca</string>
     <string name="whats_new_artwork_description">Elige Tinta original, Curvas impresas o Liso en Aspecto. Las dos ilustraciones se pueden combinar con cualquier tema de color.</string>
     <string name="whats_new_title">Novedades</string>

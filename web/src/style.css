@@ -1635,6 +1635,26 @@ label.check:has(> input[type='radio']) {
 }
 
 /* Highlights */
+.updates { padding-inline-start: 1.25rem; overflow-wrap: anywhere; }
+.updates li + li { margin-block-start: .55rem; }
+.export-toggle {
+  border: none;
+  padding-inline: 0;
+  color: var(--accent);
+  background: none;
+  text-align: start;
+}
+.export-toggle::before {
+  content: '';
+  display: inline-block;
+  inline-size: .45em;
+  block-size: .45em;
+  border-block-end: 2px solid currentColor;
+  border-inline-end: 2px solid currentColor;
+  transform: rotate(-45deg);
+  margin-inline: .2em .8em;
+}
+.export-toggle[aria-expanded="true"]::before { transform: rotate(45deg); }
 .quote-group {
   content-visibility: auto;
   contain-intrinsic-block-size: auto 48rem;

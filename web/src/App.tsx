@@ -1561,7 +1561,11 @@ function About({ t }: { t: (s: string) => string }) {
   return (
     <>
       <h3>{t('What’s new')}</h3>
-      <p>{t('Choose Original ink, Printed curves or Plain in Appearance. Any colour theme can use either artwork.')}</p>
+      <ul className="updates">
+        <li>{t('In Appearance, turn on the reading guide or save typography for just this edition.')}</li>
+        <li>{t('Open Contents to preview a section in Book map. In Find, use Past mentions to search only what comes before your place.')}</li>
+        <li>{t('In Highlights, review up to five passages offline or export quotations. Private comments and locations stay out unless you include them.')}</li>
+      </ul>
       {version && (
         <dl className="facts">
           <div><dt>{t('Version')}</dt><dd>{version}</dd></div>

@@ -1,1 +1,1 @@
-Read offline, share pause notes by choice, and keep books from your server on this device. This update improves reading across devices, accessibility and recovery after interrupted sync.
+Turn on the reading guide to follow dense pages. Preview sections in the book map or search earlier mentions without reading ahead. Review up to five highlights offline, export your notebook and choose whether to include private comments. Move reading lists between devices and recover an earlier reading position after offline changes.

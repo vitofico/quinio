@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="whats_new_explore_title">Esplora il libro senza perdere il segno</string>
+    <string name="whats_new_explore_description">Nel libro, apri %1$s → %2$s. Con %3$s puoi vedere le sezioni in anteprima. Con %4$s cerchi solo nel testo che precede la pagina attuale.</string>
+    <string name="whats_new_passages_title">Porta le evidenziazioni in una nuova edizione</string>
+    <string name="whats_new_passages_description">Apri %1$s → %2$s → %4$s. Confronta due edizioni scaricate e conferma ogni corrispondenza. Le evidenziazioni originali restano intatte. Nello stesso menu, apri %3$s per ripassare o esportare i brani.</string>
+    <string name="whats_new_recovery_title">Preparati a leggere senza connessione</string>
+    <string name="whats_new_recovery_description">Apri %1$s → %2$s → %3$s. Aggiungi i libri e tocca %4$s per verificare ogni file e il capitolo salvato. Una volta connesso al server, apri %5$s → %6$s per riprovare a sincronizzare i progressi. In %5$s, scegli %7$s per scaricare i libri già iniziati.</string>
     <string name="whats_new_artwork_title">Scegli lo sfondo della tua libreria</string>
     <string name="whats_new_artwork_description">Scegli Inchiostro originale, Curve stampate o Semplice in Aspetto. Entrambe le illustrazioni si abbinano a qualsiasi tema colore.</string>
     <string name="whats_new_title">Novità</string>

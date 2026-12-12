@@ -41,7 +41,7 @@ import io.theficos.ereader.ui.components.SectionLabel
 import io.theficos.quire.R
 
 // Change this when a new entry becomes the lead story. Editing copy keeps its ID.
-internal const val WHATS_NEW_LATEST_ENTRY_ID = "artwork-choices"
+internal const val WHATS_NEW_LATEST_ENTRY_ID = "reading-tools-and-recovery"
 
 @Composable
 internal fun WhatsNewSettingsRow(unread: Boolean, onOpen: () -> Unit) {
@@ -107,12 +107,48 @@ internal fun WhatsNewScreen(onBack: () -> Unit) {
             ) {
                 UpdateEntry(
                     group = stringResource(R.string.whats_new_latest),
-                    title = stringResource(R.string.whats_new_artwork_title),
-                    description = stringResource(R.string.whats_new_artwork_description),
+                    title = stringResource(R.string.whats_new_explore_title),
+                    description = stringResource(
+                        R.string.whats_new_explore_description,
+                        stringResource(R.string.common_more),
+                        stringResource(R.string.reader_navigate),
+                        stringResource(R.string.reader_map),
+                        stringResource(R.string.reader_past),
+                    ),
+                )
+                UpdateEntry(
+                    group = null,
+                    title = stringResource(R.string.whats_new_passages_title),
+                    description = stringResource(
+                        R.string.whats_new_passages_description,
+                        stringResource(R.string.common_library_2),
+                        stringResource(R.string.common_more),
+                        stringResource(R.string.reader_notebook),
+                        stringResource(R.string.edition_review),
+                    ),
+                )
+                UpdateEntry(
+                    group = null,
+                    title = stringResource(R.string.whats_new_recovery_title),
+                    description = stringResource(
+                        R.string.whats_new_recovery_description,
+                        stringResource(R.string.common_library_2),
+                        stringResource(R.string.common_more),
+                        stringResource(R.string.plan_title),
+                        stringResource(R.string.plan_check),
+                        stringResource(R.string.common_settings),
+                        stringResource(R.string.common_sync),
+                        stringResource(R.string.library_restore_in_progress_books),
+                    ),
                 )
                 HorizontalDivider()
                 UpdateEntry(
                     group = stringResource(R.string.whats_new_earlier),
+                    title = stringResource(R.string.whats_new_artwork_title),
+                    description = stringResource(R.string.whats_new_artwork_description),
+                )
+                UpdateEntry(
+                    group = null,
                     title = stringResource(R.string.whats_new_insight_language_title),
                     description = stringResource(R.string.whats_new_insight_language_description),
                 )
