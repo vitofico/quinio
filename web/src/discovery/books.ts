@@ -2,6 +2,7 @@ import type { InsightMetadata } from "./api";
 
 export type DiscoveryBook = {
   id: string;
+  metadataId?: string | null;
   title: string;
   author?: string | null;
   isbn?: string | null;

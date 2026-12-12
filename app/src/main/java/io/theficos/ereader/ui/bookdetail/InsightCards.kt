@@ -41,8 +41,8 @@ fun InsightSection(state: InsightUiState, onRetry: () -> Unit) {
         is InsightUiState.Error -> ErrorCard(state.message.asString(), onRetry)
         is InsightUiState.Loaded -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             state.payload.intro?.takeIf { it.isNotBlank() }?.let { IntroCard(it) }
-            state.payload.author?.let { AuthorCard(it) }
-            state.payload.series?.let { SeriesCard(it) }
+            state.payload.author?.let { AuthorCard(it, state.sources) }
+            state.payload.series?.let { SeriesCard(it, state.sources) }
             state.payload.analysis?.takeIf { it.isNotBlank() }?.let { AnalysisCard(it) }
             state.payload.contentWarnings?.takeIf { it.isNotEmpty() }?.let { ContentWarningsCard(it) }
             // PR-ε / schema v4 cards. Each gates on non-null + non-empty/non-blank;
@@ -104,13 +104,14 @@ private fun IntroCard(intro: String) {
 }
 
 @Composable
-private fun AuthorCard(a: AuthorInsight) {
+private fun AuthorCard(a: AuthorInsight, sources: List<Citation>) {
     if (a.bio.isNullOrBlank() && a.notableWorks.isNullOrEmpty()) return
     QuireCard(modifier = Modifier.fillMaxWidth()) {
         Column {
             Text(stringResource(R.string.common_about_the_author), style = MaterialTheme.typography.titleSmall)
             Spacer(Modifier.height(4.dp))
             a.bio?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            ClaimSources(a.sourceIds, sources)
             a.notableWorks?.takeIf { it.isNotEmpty() }?.let {
                 Spacer(Modifier.height(6.dp))
                 Text(stringResource(R.string.common_notable_works, it.joinToString(", ")), style = MaterialTheme.typography.bodySmall)
@@ -120,7 +121,7 @@ private fun AuthorCard(a: AuthorInsight) {
 }
 
 @Composable
-private fun SeriesCard(s: SeriesInsight) {
+private fun SeriesCard(s: SeriesInsight, sources: List<Citation>) {
     QuireCard(modifier = Modifier.fillMaxWidth()) {
         Column {
             Text(stringResource(R.string.common_series), style = MaterialTheme.typography.titleSmall)
@@ -129,6 +130,7 @@ private fun SeriesCard(s: SeriesInsight) {
                 stringResource(R.string.bookdetail_series_book, s.name, it)
             } ?: s.name
             Text(header, style = MaterialTheme.typography.bodyMedium)
+            ClaimSources(s.sourceIds, sources)
             s.context?.takeIf { it.isNotBlank() }?.let {
                 Spacer(Modifier.height(4.dp))
                 Text(it, style = MaterialTheme.typography.bodySmall)
@@ -304,4 +306,26 @@ private fun SourcesFooter(sources: List<Citation>) {
             }
         },
     )
+}
+
+internal fun claimSources(ids: List<Int>?, sources: List<Citation>): List<Citation> =
+    ids.orEmpty().distinct().filter { it in 1..sources.size }.map { sources[it - 1] }
+        .filter { it.kind != "model" }
+
+@Composable
+private fun ClaimSources(ids: List<Int>?, sources: List<Citation>) {
+    val cited = claimSources(ids, sources)
+    val handler = LocalUriHandler.current
+    if (cited.isEmpty()) Text(stringResource(R.string.claim_uncited), style = MaterialTheme.typography.bodySmall)
+    for (source in cited) {
+        val scope = stringResource(when (source.matchScope) {
+            "work" -> R.string.claim_work
+            "author" -> R.string.claim_author
+            else -> R.string.claim_unknown
+        })
+        val label = "$scope · ${source.title}"
+        val link = source.url?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+        if (link == null) Text(label, style = MaterialTheme.typography.bodySmall)
+        else TextButton(onClick = { handler.openUri(link) }) { Text(label) }
+    }
 }

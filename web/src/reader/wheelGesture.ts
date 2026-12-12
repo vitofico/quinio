@@ -56,6 +56,14 @@ export function wheelGesture() {
   }
 }
 
+export function wheelPixels(event: WheelEvent, doc: Document) {
+  const unit = event.deltaMode
+  const line = unit === 1 ? parseFloat(doc.defaultView?.getComputedStyle(doc.body).lineHeight ?? '') || 16 : 1
+  const x = event.deltaX * (unit === 2 ? doc.documentElement.clientWidth : line)
+  const y = event.deltaY * (unit === 2 ? doc.documentElement.clientHeight : line)
+  return {x, y}
+}
+
 /** Whether the content under the pointer would scroll itself in that direction. */
 export function scrollsInside(target: EventTarget | null, deltaX: number, deltaY: number): boolean {
   // The book is laid out in an iframe, whose nodes are not instances of this window's Element.
@@ -68,7 +76,9 @@ export function scrollsInside(target: EventTarget | null, deltaX: number, deltaY
     const room = vertical
       ? (deltaY > 0 ? node.scrollHeight - node.clientHeight - node.scrollTop : node.scrollTop)
       : (deltaX > 0 ? node.scrollWidth - node.clientWidth - node.scrollLeft : node.scrollLeft)
-    if (room > 0) return true
+    if (!vertical && style?.direction === 'rtl') {
+      if ((deltaX < 0 ? node.scrollWidth - node.clientWidth + node.scrollLeft : -node.scrollLeft) > 0) return true
+    } else if (room > 0) return true
   }
   return false
 }

@@ -413,28 +413,8 @@ class InsightOrchestrator:
                 "no canonical identity (metadata_id or content_hash) supplied "
                 "and no alias hint resolved to one"
             )
-        row = await self._cache_lookup(
-            session,
-            ident,
-            tone=tone,
-            language=language,
-            allow_backfill=True,
-            book_language=_bundle_language(bundle),
-        )
-        if row is not None:
-            await self._log_generation(
-                session,
-                book_insight_id=row.id,
-                subject=user_id,
-                tenant_id=tenant_id,
-                status="hit",
-                latency_ms=0,
-            )
-            await session.commit()
-            return self._row_to_response(row)
 
-        lock = await self._acquire_identity_lock(ident, tone=tone, language=language)
-        async with lock:
+        async def cache_hit() -> BookInsightResponse | None:
             row = await self._cache_lookup(
                 session,
                 ident,
@@ -454,6 +434,15 @@ class InsightOrchestrator:
                 )
                 await session.commit()
                 return self._row_to_response(row)
+            return None
+
+        if cached := await cache_hit():
+            return cached
+
+        lock = await self._acquire_identity_lock(ident, tone=tone, language=language)
+        async with lock:
+            if cached := await cache_hit():
+                return cached
 
             reservation = await self._reserve_budget(session, user_id=user_id, is_regen=False)
             await self._bucket.acquire()
@@ -746,6 +735,11 @@ class InsightOrchestrator:
                 position=bundle.series_position,
             )
 
+        for section in (payload.author, payload.series):
+            if section and section.source_ids:
+                section.source_ids = list(
+                    dict.fromkeys(n for n in section.source_ids if 1 <= n <= len(citations))
+                )
         sources = list(citations)
         sources.append(Citation(kind="model", title=self.model_id, snippet="generated"))
 

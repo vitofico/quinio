@@ -7,7 +7,7 @@ on:
   push:
     branches: [main]
     paths:
-      - "contracts/conversion-recovery.v1.json"
+      - "contracts/**"
       - "server/**"
       - "web/**"
       - "catalogs/**"
@@ -24,7 +24,7 @@ on:
       - "converter/tests/fixtures/worker-results.json"
   pull_request:
     paths:
-      - "contracts/conversion-recovery.v1.json"
+      - "contracts/**"
       - "server/**"
       - "web/**"
       - "catalogs/**"
@@ -167,13 +167,19 @@ jobs:
           pnpm test
           pnpm build
           pnpm exec playwright install --with-deps chromium firefox webkit
-          pnpm test:e2e
+          # Measure on an idle runner, preserving every browser project and timing budget.
+          status=0
+          pnpm test:e2e --workers=1 'performance[.]spec[.]ts' --output=test-results-perf || status=$?
+          pnpm test:e2e --grep-invert 'performance[.]spec[.]ts' || status=$?
+          exit "$status"
       - name: Retain failed browser diagnostics
         if: ${{ failure() && steps.web-tests.outcome == 'failure' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: web-browser-test-failures
-          path: web/test-results/
+          path: |
+            web/test-results/
+            web/test-results-perf/
           if-no-files-found: ignore
           retention-days: 3
       - name: Smoke packaged Quinio Web

@@ -9,6 +9,12 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface ProgressDao {
+    @Query("SELECT COALESCE(MAX(id), 0) FROM documents")
+    suspend fun latestDocumentId(): Long
+
+    @Query("SELECT contentHash FROM library_sync_state WHERE ownerScope = :scope AND conflictFingerprint IS NOT NULL")
+    suspend fun conflictedHashes(scope: String): List<String>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(progress: ProgressEntity)
 
@@ -47,15 +53,31 @@ interface ProgressDao {
         val existing = findByDocument(incoming.documentId, incoming.ownerScope)
         if (existing != null && (existing.updatedAt > incoming.updatedAt ||
             (existing.updatedAt == incoming.updatedAt && existing.localUpdatedAt > existing.syncedAt))) return
-        upsert(incoming.copy(id = existing?.id ?: 0L))
+        val same = existing?.locator == incoming.locator
+        val remember = existing != null && !same && existing.userPosition && existing.locator.isNotBlank()
+        upsert(incoming.copy(
+            id = existing?.id ?: 0L,
+            previousLocator = if (remember) existing?.locator else existing?.previousLocator,
+            previousPercent = if (remember) existing?.percent else existing?.previousPercent,
+            previousUntil = if (remember) System.currentTimeMillis() + 7 * 86_400_000L else existing?.previousUntil,
+            userPosition = same && existing?.userPosition == true,
+        ))
     }
+
+    @Query("UPDATE progress SET previousLocator = NULL, previousPercent = NULL, previousUntil = NULL WHERE previousUntil <= :now")
+    suspend fun expireHistory(now: Long)
+
+    @Query("UPDATE progress SET previousLocator = NULL, previousPercent = NULL, previousUntil = NULL WHERE ownerScope = :scope AND documentId = :documentId")
+    suspend fun dismissHistory(documentId: Long, scope: String)
 
     /** All local mutations advance the actual wire clock, atomically with the write. */
     @Transaction
     suspend fun saveLocal(incoming: ProgressEntity): ProgressEntity {
         val existing = findByDocument(incoming.documentId, incoming.ownerScope)
         val time = maxOf(1L, incoming.updatedAt, (existing?.updatedAt ?: -1L) + 1)
-        val saved = incoming.copy(id = existing?.id ?: 0L, updatedAt = time, localUpdatedAt = time, syncedAt = 0L)
+        val saved = incoming.copy(id = existing?.id ?: 0L, updatedAt = time, localUpdatedAt = time, syncedAt = 0L,
+            userPosition = incoming.locator.isNotBlank(),
+            previousLocator = null, previousPercent = null, previousUntil = null)
         upsert(saved)
         return saved
     }
@@ -93,7 +115,8 @@ interface ProgressDao {
         for (row in ownedBy("").filter { it.documentId in documentIds }) {
             val existing = findByDocument(row.documentId, scope)
             if (existing == null || row.updatedAt > existing.updatedAt) {
-                upsert(row.copy(id = existing?.id ?: 0L, ownerScope = scope, syncedAt = 0L))
+                upsert(row.copy(id = existing?.id ?: 0L, ownerScope = scope, syncedAt = 0L,
+                    previousLocator = null, previousPercent = null, previousUntil = null, userPosition = true))
             }
         }
     }
@@ -105,7 +128,10 @@ interface ProgressDao {
             for (row in ownedBy(previous)) {
                 val existing = findByDocument(row.documentId, scope)
                 if (existing == null || row.updatedAt > existing.updatedAt) {
-                    upsert(row.copy(id = existing?.id ?: 0L, ownerScope = scope, syncedAt = 0L))
+                    // The linked account acquires the current position only. The optional
+                    // local history belongs to its original owner until it expires.
+                    upsert(row.copy(id = existing?.id ?: 0L, ownerScope = scope, syncedAt = 0L,
+                        previousLocator = null, previousPercent = null, previousUntil = null))
                 }
             }
         }

@@ -154,9 +154,19 @@ async def push_highlights(
     if state is None:
         state = HighlightSyncState(user_id=user_id, revision=0)
         session.add(state)
+    # The validated batch contains at most 500 entries. Repeated IDs see earlier
+    # edits in input order without forcing an autoflush for each lookup.
+    rows = {
+        row.id: row
+        for row in await session.scalars(
+            select(Highlight).where(
+                Highlight.user_id == user_id, Highlight.id.in_({item.id for item in body.items})
+            )
+        )
+    }
     results = []
     for item in body.items:
-        row = await session.get(Highlight, (user_id, item.id))
+        row = rows.get(item.id)
         current = wire(row) if row is not None else None
         if current is not None:
             # Clients predating comments omit this field on every push.
@@ -187,11 +197,11 @@ async def push_highlights(
             if row is None:
                 row = Highlight(user_id=user_id, revision=state.revision, **fields)
                 session.add(row)
+                rows[row.id] = row
             else:
                 for name, value in fields.items():
                     setattr(row, name, value)
                 row.revision = state.revision
-            await session.flush()
         status = "accepted" if item == winner else "stale"
         results.append(HighlightPushResult(status=status, item=wire(row)))
     await session.commit()

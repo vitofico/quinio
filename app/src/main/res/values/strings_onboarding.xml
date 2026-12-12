@@ -20,9 +20,9 @@
     <string name="onboarding_username_or_password_rejected_by_the_server">"Username or password rejected by the server."</string>
     <string name="onboarding_this_server_asked_for_a_username_and">"This server asked for a username and password, but it has no catalog at /opds, so it probably isn\'t calibre-web. If it\'s Komga or another OPDS server, go back and enter its full catalog URL instead."</string>
     <string name="onboarding_unexpected_response_from_opds">"Unexpected response %1$s from /opds."</string>
-    <string name="onboarding_server_returned_200_but_the_response_didn">"Server returned 200 but the response didn\'t include a token."</string>
+    <string name="onboarding_server_returned_200_but_the_response_didn">Quinio couldn’t finish signing in. Check the Quinio server address or contact its operator. (200, missing token)</string>
     <string name="onboarding_email_or_password_rejected_by_the_server">"Email or password rejected by the server."</string>
-    <string name="onboarding_unexpected_response_from_auth_v1_login">"Unexpected response %1$s from /auth/v1/login."</string>
+    <string name="onboarding_unexpected_response_from_auth_v1_login">Quinio couldn’t finish signing in. Check the Quinio server address or contact its operator. (HTTP %1$s)</string>
     <string name="onboarding_that_doesn_t_look_like_a_valid">"That doesn\'t look like a valid URL. Start with http:// or https://."</string>
     <string name="onboarding_we_couldn_t_verify_the_server_s">"We couldn\'t verify the server\'s TLS certificate. Check the URL or your network. (%1$s)"</string>
     <string name="onboarding_we_couldn_t_resolve_that_hostname_check">"We couldn\'t resolve that hostname. Check the URL and your connection."</string>

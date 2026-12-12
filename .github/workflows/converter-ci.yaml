@@ -29,21 +29,22 @@ env:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: converter
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
       - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.13.13"
       - name: Set up Python
         run: uv python install 3.12
       - name: Install
         run: |
-          uv venv
-          uv pip install -e ".[dev]"
+          uv sync --locked --extra dev --python 3.12
       - name: Lint
-        run: uv run ruff check . && uv run ruff format --check .
+        run: uv run --no-sync ruff check . && uv run --no-sync ruff format --check .
       - name: Install Poppler and Calibre's runtime libraries
         run: |
           sudo apt-get update
@@ -74,7 +75,12 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         # The Calibre-Web acceptance tests need a local calibre-web-automated image; they
         # run on a developer machine (pytest -m docker).
-        run: uv run pytest -m "not docker" --junitxml="$RUNNER_TEMP/converter-junit.xml"
+        run: uv run --no-sync pytest -m "not docker" --junitxml="$RUNNER_TEMP/converter-junit.xml"
+      - name: Smoke PR worker with the deployed container settings
+        if: github.event_name == 'pull_request'
+        run: |
+          docker build --platform linux/amd64 -t quire-convert:pr .
+          QUINIO_WORKER_IMAGE=quire-convert:pr uv run --no-sync pytest tests/test_worker.py::test_packaged_worker_converts_a_fixture
       - name: Retain converter test results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -95,12 +101,19 @@ jobs:
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
       - uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd # v4
+      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.13.13"
+      - name: Install worker fixture dependencies
+        working-directory: converter
+        run: uv sync --locked --extra dev --python 3.12
       - uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/build-push-action@bcafcacb16a39f128d818304e6c9c0c18556b85f # v7
+        id: stage
         with:
           context: converter
           file: converter/Dockerfile
@@ -112,6 +125,14 @@ jobs:
           build-args: |
             CALIBRE_VERSION=${{ env.CALIBRE_VERSION }}
             CALIBRE_SHA512=${{ env.CALIBRE_SHA512 }}
-          tags: |
-            ghcr.io/${{ github.repository_owner }}/quire-convert:${{ github.sha }}
-            ghcr.io/${{ github.repository_owner }}/quire-convert:latest
+          tags: ghcr.io/${{ github.repository_owner }}/quire-convert:staging-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Run conversion in the staged image before publishing tags
+        working-directory: converter
+        env:
+          QUINIO_WORKER_IMAGE: ghcr.io/${{ github.repository_owner }}/quire-convert@${{ steps.stage.outputs.digest }}
+        run: uv run --no-sync pytest tests/test_worker.py::test_packaged_worker_converts_a_fixture
+      - name: Promote the tested image with attestations
+        env:
+          IMAGE: ghcr.io/${{ github.repository_owner }}/quire-convert
+          DIGEST: ${{ steps.stage.outputs.digest }}
+        run: docker buildx imagetools create -t "$IMAGE:$GITHUB_SHA" -t "$IMAGE:latest" "$IMAGE@$DIGEST"

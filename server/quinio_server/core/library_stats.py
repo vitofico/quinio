@@ -2,10 +2,10 @@
 
 from dataclasses import dataclass
 
-from sqlalchemy import and_, func, literal_column, select
+from sqlalchemy import and_, case, func, literal_column, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from quinio_server.db.models import Document, LibraryItem, Progress
+from quinio_server.db.models import BookInsight, Document, LibraryItem, Progress
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,13 +33,17 @@ async def library_counts(session: AsyncSession, user_id: str) -> LibraryCounts:
         )
     ) or 0
 
-    # 2a. finished_count: library_items JOIN documents JOIN progress, where
-    #     finished_at IS NOT NULL. The (user_id, content_hash) join is the
-    #     only correct way to bridge — library_items.pk and documents.pk are
-    #     independent identifiers.
-    finished_count = (
-        await session.scalar(
-            select(func.count())
+    # Finish marks take precedence. Reaching 100% alone never marks a book finished.
+    unfinished = Progress.finished_at.is_(None)
+    finished_count, in_progress_count, abandoned_count = (
+        await session.execute(
+            select(
+                func.count().filter(Progress.finished_at.is_not(None)),
+                func.count().filter(
+                    unfinished, Progress.abandoned_at.is_(None), Progress.percent > 0
+                ),
+                func.count().filter(unfinished, Progress.abandoned_at.is_not(None)),
+            )
             .select_from(LibraryItem)
             .join(
                 Document,
@@ -49,70 +53,9 @@ async def library_counts(session: AsyncSession, user_id: str) -> LibraryCounts:
                 ),
             )
             .join(Progress, Progress.document_pk == Document.pk)
-            .where(
-                LibraryItem.user_id == user_id,
-                LibraryItem.deleted_at.is_(None),
-                Progress.finished_at.is_not(None),
-            )
+            .where(LibraryItem.user_id == user_id, LibraryItem.deleted_at.is_(None))
         )
-    ) or 0
-
-    # 2b. in_progress_count: started but not finished AND not abandoned.
-    #     We do NOT cap at percent < 1: a book at percent=1 with finished_at
-    #     IS NULL still counts as in-progress ("not done until the device
-    #     says so"). PR-9 (Bundle 4) tightens this to require
-    #     `abandoned_at IS NULL` so the three count buckets
-    #     (`finished_count`, `in_progress_count`, `abandoned_count`) are
-    #     mutually disjoint. User-visible effect: a book marked abandoned
-    #     no longer counts as "Reading", matching the release-note framing
-    #     "Reading excludes Abandoned".
-    in_progress_count = (
-        await session.scalar(
-            select(func.count())
-            .select_from(LibraryItem)
-            .join(
-                Document,
-                and_(
-                    Document.user_id == LibraryItem.user_id,
-                    Document.content_hash == LibraryItem.content_hash,
-                ),
-            )
-            .join(Progress, Progress.document_pk == Document.pk)
-            .where(
-                LibraryItem.user_id == user_id,
-                LibraryItem.deleted_at.is_(None),
-                Progress.finished_at.is_(None),
-                Progress.abandoned_at.is_(None),
-                Progress.percent > 0,
-            )
-        )
-    ) or 0
-
-    # 2c. abandoned_count: library_items JOIN documents JOIN progress, where
-    #     abandoned_at IS NOT NULL. The XOR check constraint (PR-α migration
-    #     progress_002_abandoned_at) guarantees finished_at IS NULL for
-    #     these rows; we add the explicit predicate as belt-and-suspenders
-    #     against future relaxation of the constraint.
-    abandoned_count = (
-        await session.scalar(
-            select(func.count())
-            .select_from(LibraryItem)
-            .join(
-                Document,
-                and_(
-                    Document.user_id == LibraryItem.user_id,
-                    Document.content_hash == LibraryItem.content_hash,
-                ),
-            )
-            .join(Progress, Progress.document_pk == Document.pk)
-            .where(
-                LibraryItem.user_id == user_id,
-                LibraryItem.deleted_at.is_(None),
-                Progress.abandoned_at.is_not(None),
-                Progress.finished_at.is_(None),
-            )
-        )
-    ) or 0
+    ).one()
 
     # 3. top_authors: unnest the JSONB `authors` array via LATERAL and group.
     #    `jsonb_array_elements_text` returns typed text — no quoting weirdness.
@@ -149,4 +92,50 @@ async def library_counts(session: AsyncSession, user_id: str) -> LibraryCounts:
         in_progress_count=int(in_progress_count),
         abandoned_count=int(abandoned_count),
         top_authors=top_authors,
+    )
+
+
+def picked_insight(user_id: str):
+    """AI schema only. Prefer a metadata match, then the newest live insight."""
+    pick_priority = case(
+        (
+            and_(
+                BookInsight.metadata_id.is_not(None),
+                BookInsight.metadata_id == LibraryItem.metadata_id,
+            ),
+            0,
+        ),
+        else_=1,
+    )
+
+    return (
+        select(
+            LibraryItem.pk.label("library_item_pk"),
+            LibraryItem.content_hash.label("library_item_content_hash"),
+            LibraryItem.user_id.label("library_item_user_id"),
+            BookInsight.id.label("book_insight_id"),
+        )
+        .select_from(LibraryItem)
+        .join(
+            BookInsight,
+            and_(
+                BookInsight.superseded_at.is_(None),
+                (
+                    (
+                        BookInsight.metadata_id.is_not(None)
+                        & (BookInsight.metadata_id == LibraryItem.metadata_id)
+                    )
+                    | (BookInsight.content_hash == LibraryItem.content_hash)
+                ),
+            ),
+        )
+        .where(
+            LibraryItem.user_id == user_id,
+            LibraryItem.deleted_at.is_(None),
+        )
+        .order_by(
+            LibraryItem.pk, pick_priority, BookInsight.generated_at.desc(), BookInsight.id.desc()
+        )
+        .distinct(LibraryItem.pk)
+        .subquery("picked_insight")
     )

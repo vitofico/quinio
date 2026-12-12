@@ -83,6 +83,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.theficos.ereader.data.ai.DiscussLimits
 import io.theficos.ereader.data.ai.DiscussPassage
+import io.theficos.ereader.data.ai.ShortenedField
+import io.theficos.ereader.data.ai.discussDraft
 import io.theficos.ereader.data.ai.clipCodePoints
 import io.theficos.ereader.data.ai.excerpt
 import io.theficos.ereader.ui.UiText
@@ -96,6 +98,8 @@ internal fun HighlightsDiscussionScreen(viewModel: HighlightsDiscussionViewModel
     val limits by viewModel.limits.collectAsState()
     val context = LocalContext.current
     val heading = stringResource(R.string.discuss_passages_heading)
+    val uncited = stringResource(R.string.discuss_uncited)
+    var all by remember(state.exchanges) { mutableStateOf(false) }
     val title = stringResource(R.string.discuss_title)
     var notice by remember { mutableStateOf<UiText?>(null) }
     HighlightsDiscussionContent(
@@ -106,10 +110,13 @@ internal fun HighlightsDiscussionScreen(viewModel: HighlightsDiscussionViewModel
         onDraft = viewModel::setDraft,
         onAsk = { notice = null; viewModel.ask(it) },
         onIncludeNotes = viewModel::setIncludeNotes,
+        onShorten = viewModel::shorten,
+        includeAll = all,
+        onAll = { all = it },
         onCancel = viewModel::cancel,
         onStartAgain = { notice = null; viewModel.startAgain() },
         onShare = {
-            val note = viewModel.shareNote(heading) ?: return@HighlightsDiscussionContent
+            val note = viewModel.shareNote(heading, all, uncited) ?: return@HighlightsDiscussionContent
             val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, note)
             notice = try {
                 context.startActivity(Intent.createChooser(send, null))
@@ -119,7 +126,7 @@ internal fun HighlightsDiscussionScreen(viewModel: HighlightsDiscussionViewModel
             }
         },
         onCopy = {
-            val note = viewModel.shareNote(heading) ?: return@HighlightsDiscussionContent
+            val note = viewModel.shareNote(heading, all, uncited) ?: return@HighlightsDiscussionContent
             val clipboard = context.getSystemService(ClipboardManager::class.java)
             notice = if (clipboard == null) uiText(R.string.discuss_share_failed) else {
                 clipboard.setPrimaryClip(ClipData.newPlainText(title, note))
@@ -147,7 +154,13 @@ internal fun HighlightsDiscussionContent(
     onStartAgain: () -> Unit,
     onShare: () -> Unit,
     onCopy: () -> Unit,
+    onShorten: (Int, String) -> Unit = { _, _ -> },
+    includeAll: Boolean = false,
+    onAll: (Boolean) -> Unit = {},
 ) {
+    val preview = remember(state.passages, state.includeNotes, limits) {
+        limits?.let { discussDraft(state.passages, emptyList(), "", state.includeNotes, it) }
+    }
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var expanded by rememberSaveable { mutableStateOf(emptyList<Int>()) }
@@ -198,14 +211,38 @@ internal fun HighlightsDiscussionContent(
                         flash = if (flash == passage.n) flashes else 0,
                         onToggle = { expanded = if (passage.n in expanded) expanded - passage.n else expanded + passage.n },
                     )
+                    val sent = preview?.request?.highlights?.firstOrNull { it.n == passage.n }
+                    val changes = preview?.shortened?.get(passage.n).orEmpty()
+                    if (sent != null && changes.isNotEmpty()) {
+                        val fields = changes.map {
+                            stringResource(when (it) {
+                                ShortenedField.TEXT -> R.string.clip_passage
+                                ShortenedField.NOTE -> R.string.clip_note
+                                ShortenedField.TITLE -> R.string.clip_title
+                                ShortenedField.AUTHORS -> R.string.clip_authors
+                            })
+                        }
+                        Text(stringResource(R.string.clip_preview, fields.joinToString(", ")), style = MaterialTheme.typography.labelLarge)
+                        Text(listOfNotNull(sent.title, sent.authors.joinToString(", ").ifEmpty { null }, sent.text, sent.note)
+                            .joinToString("\n"), style = MaterialTheme.typography.bodyMedium)
+                        if (!state.notesLocked && ShortenedField.TEXT in changes) {
+                            var excerpt by remember(passage.text) { mutableStateOf(sent.text) }
+                            OutlinedTextField(value = excerpt, onValueChange = { excerpt = it },
+                                label = { Text(stringResource(R.string.clip_passage)) })
+                            TextButton(enabled = excerpt.isNotBlank() && passage.text.contains(excerpt) &&
+                                excerpt.codePointCount(0, excerpt.length) <= sent.text.codePointCount(0, sent.text.length),
+                                onClick = { onShorten(passage.n, excerpt) }) { Text(stringResource(R.string.clip_apply)) }
+                        }
+                    }
                 }
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (state.clipped) {
+                        if (state.clipped && preview?.clipped == true) {
                             Text(stringResource(R.string.discuss_clipped), style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if (state.hasNotes) {
+                            Text(stringResource(R.string.discuss_available_notes, state.passages.count { it.note != null }))
                             Row(
                                 Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
                                     value = state.includeNotes,
@@ -268,6 +305,12 @@ internal fun HighlightsDiscussionContent(
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (latest != null) {
+                            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                .toggleable(value = includeAll, role = Role.Checkbox, onValueChange = onAll),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(checked = includeAll, onCheckedChange = null)
+                                Text(stringResource(R.string.discuss_share_all))
+                            }
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(onClick = onShare) { Text(stringResource(R.string.discuss_share)) }
                                 OutlinedButton(onClick = onCopy) { Text(stringResource(R.string.discuss_copy)) }

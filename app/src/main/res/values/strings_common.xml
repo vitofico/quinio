@@ -160,7 +160,7 @@
     <string name="common_welcome_to_quire">"Welcome to Quinio"</string>
     <string name="common_connect_to_my_server">"Connect to my server"</string>
     <string name="common_sign_in_to_quinio_cloud">"Sign in to Quinio Cloud"</string>
-    <string name="common_skip_use_offline_only">"Skip — use offline only"</string>
+    <string name="common_skip_use_offline_only">Read on this device</string>
     <string name="common_font_size">"Font size: %1$s"</string>
     <string name="common_line_spacing">"Line spacing: %1$s"</string>
     <string name="common_page_margins">"Page margins: %1$s"</string>

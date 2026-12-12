@@ -33,4 +33,9 @@ data class ProgressEntity(
     // clears `finishedAt`, and the sync-pull path drops `abandonedAt` if the
     // server emits both flags on a legacy row (finished wins).
     val abandonedAt: Long? = null,
+    // Local only. The document FK and owner scope also govern recovery history.
+    val previousLocator: String? = null,
+    val previousPercent: Double? = null,
+    val previousUntil: Long? = null,
+    @ColumnInfo(defaultValue = "0") val userPosition: Boolean = false,
 )

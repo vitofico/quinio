@@ -1,0 +1,6 @@
+<resources>
+    <string name="reader_guide">Guide de lecture</string>
+    <string name="reader_guide_detail">Suivez une ligne sur la page. Alt + ↑ ou ↓ déplace le guide. Échap le masque.</string>
+    <string name="reader_guide_position">Position du guide %1$d %%</string>
+    <string name="reader_guide_thickness">Épaisseur du guide %1$d dp</string>
+</resources>

@@ -129,7 +129,10 @@ internal class ReaderHighlights(
 
     fun save(colour: HighlightColour, comment: String?) = change { book, editor ->
         when (editor) {
-            is HighlightEditor.New -> repository.create(book, editor.locator, editor.text, colour, comment)
+            is HighlightEditor.New -> {
+                val created = repository.create(book, editor.locator, editor.text, colour, comment)
+                if (created.exceedsSyncLimits) notify(uiText(R.string.reader_highlight_local_only))
+            }
             is HighlightEditor.Existing -> {
                 val original = editor.highlight
                 val colourChanged = colour != original.colour

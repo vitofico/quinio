@@ -14,6 +14,10 @@ import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Publication
 import org.readium.r2.shared.publication.services.search.search
 
+/** Bound the Find field without breaking a supplementary-plane character at the edge. */
+internal fun String.limitBookQuery(): String =
+    if (length <= 200 || codePointCount(0, length) <= 200) this else substring(0, offsetByCodePoints(0, 200))
+
 internal data class ReaderChapter(val title: String, val depth: Int, val locator: Locator)
 internal fun readerChapters(publication: Publication): List<ReaderChapter> = buildList {
     fun visit(links: List<Link>, depth: Int) {
@@ -29,21 +33,22 @@ internal fun currentChapterIndex(chapters: List<ReaderChapter>, current: Locator
     current ?: return -1
     val resource = current.href.toString().substringBefore('#')
     val candidates = chapters.indices.filter { chapters[it].locator.href.toString().substringBefore('#') == resource }
-    return candidates.lastOrNull { index ->
-        val fragments = chapters[index].locator.locations.fragments
-        fragments.isNotEmpty() && fragments.any { it in current.locations.fragments }
-    } ?: candidates.firstOrNull() ?: -1
+    fun fragments(locator: Locator): List<String> = locator.locations.fragments +
+        listOfNotNull(locator.href.toString().substringAfter('#', "").takeIf { it.isNotBlank() })
+    val known = fragments(current)
+    return candidates.firstOrNull { index -> fragments(chapters[index].locator).any { it in known } }
+        ?: candidates.singleOrNull { fragments(chapters[it].locator).isEmpty() } ?: -1
 }
 
 internal data class BookSearchState(
     val query: String = "", val results: List<Locator> = emptyList(),
     val busy: Boolean = false, val failed: Boolean = false, val truncated: Boolean = false,
+    val offset: Int = 0, val cancelled: Boolean = false,
 )
 
-/** Readium extracts searchable text and occurrence locators; no extra copy of the book is stored. */
 internal class ReaderBookSearch(
     private val scope: CoroutineScope,
-    private val searcher: suspend (Publication, String) -> List<Locator> = ::findBookMatches,
+    private val searcher: (suspend (Publication, String) -> List<Locator>)? = null,
     private val dispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.Default,
 ) {
     private val _state = MutableStateFlow(BookSearchState())
@@ -51,18 +56,31 @@ internal class ReaderBookSearch(
     private var work: Job? = null
     private var generation = 0
 
-    fun cancel() { generation++; work?.cancel(); _state.value = _state.value.copy(busy = false) }
+    fun cancel() {
+        generation++
+        work?.cancel()
+        if (_state.value.busy) _state.value = _state.value.copy(busy = false, cancelled = true)
+    }
 
-    fun search(publication: Publication, query: String) {
+    fun search(publication: Publication, query: String, offset: Int = 0) {
+        start(query, offset) { text, start ->
+            searcher?.invoke(publication, text)?.drop(start)?.take(MAX_RESULTS + 1)
+                ?: findBookMatches(publication, text, start)
+        }
+    }
+
+    fun start(query: String, offset: Int, lookup: suspend (String, Int) -> List<Locator>) {
         cancel()
-        val text = query.trim().take(200)
+        val text = query.trim().limitBookQuery()
         if (text.isEmpty()) { _state.value = BookSearchState(); return }
         val token = generation
-        _state.value = BookSearchState(query = text, busy = true)
+        _state.value = BookSearchState(query = text, busy = true, offset = offset)
         work = scope.launch {
             try {
-                val results = withContext(dispatcher) { searcher(publication, text) }
-                if (token == generation) _state.value = BookSearchState(text, results.take(MAX_RESULTS), truncated = results.size >= MAX_RESULTS)
+                val results = withContext(dispatcher) { lookup(text, offset) }
+                if (token == generation) _state.value = BookSearchState(
+                    text, results.take(MAX_RESULTS), truncated = results.size > MAX_RESULTS, offset = offset,
+                )
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { if (token == generation) _state.value = BookSearchState(query = text, failed = true) }
         }
@@ -71,16 +89,33 @@ internal class ReaderBookSearch(
     companion object { const val MAX_RESULTS = 200 }
 }
 
-internal suspend fun findBookMatches(publication: Publication, query: String): List<Locator> {
+/** Reopen on explicit paging so no iterator outlives the search or keeps the publication open. */
+internal suspend fun findBookMatches(
+    publication: Publication, query: String, offset: Int = 0, chapter: String? = null,
+): List<Locator> {
     val iterator = publication.search(query) ?: error("Search unavailable")
     try {
-        val found = mutableListOf<Locator>()
-        while (found.size < ReaderBookSearch.MAX_RESULTS) {
-            kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            val page = iterator.next() ?: break
-            val batch = page.getOrNull() ?: error("Search failed")
-            found += batch.locators
+        return collectMatches(offset, chapter) {
+            val page = iterator.next() ?: return@collectMatches null
+            page.getOrNull()?.locators ?: error("Search failed")
         }
-        return found
     } finally { iterator.close() }
+}
+
+internal suspend fun collectMatches(
+    offset: Int, chapter: String?, next: suspend () -> List<Locator>?,
+): List<Locator> {
+    val limit = if (chapter == null) ReaderBookSearch.MAX_RESULTS + 1 else 2
+    val found = mutableListOf<Locator>()
+    var skip = offset
+    while (true) {
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        val batch = next() ?: return found
+        for (locator in batch) {
+            if (chapter != null && locator.href.toString().substringBefore('#') != chapter) continue
+            if (skip > 0) { skip--; continue }
+            found += locator
+            if (found.size == limit) return found
+        }
+    }
 }

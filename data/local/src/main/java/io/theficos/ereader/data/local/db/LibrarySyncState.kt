@@ -38,6 +38,14 @@ interface LibrarySyncStateDao {
         if (current?.readdPending != true) put((current ?: LibrarySyncState(scope, hash)).copy(removed = true))
     }
 
+    /** Positive evidence only. A partial response cannot re-add a missing book. */
+    @Query("""
+        UPDATE library_sync_state SET removed = 0
+        WHERE ownerScope = :scope AND contentHash IN (:hashes)
+        AND removed = 1 AND readdPending = 0
+    """)
+    suspend fun markActive(scope: String, hashes: List<String>)
+
     @Transaction
     suspend fun recordConflict(scope: String, hash: String, fingerprint: String, submitted: LibrarySyncState?) {
         val current = find(scope, hash)

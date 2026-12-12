@@ -1,0 +1,6 @@
+<resources>
+    <string name="reader_guide">Lesehilfe</string>
+    <string name="reader_guide_detail">Eine Linie hilft beim Lesen. Alt + ↑ oder ↓ verschiebt sie. Escape blendet sie aus.</string>
+    <string name="reader_guide_position">Position der Lesehilfe %1$d %%</string>
+    <string name="reader_guide_thickness">Linienstärke %1$d dp</string>
+</resources>

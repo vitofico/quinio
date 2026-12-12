@@ -4,7 +4,8 @@ RUN npm install --global pnpm@9.15.9
 COPY web/package.json web/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY web/ ./
-COPY contracts/conversion-recovery.v1.json /app/contracts/conversion-recovery.v1.json
+COPY LICENSE NOTICE /app/
+COPY contracts/*.json /app/contracts/
 COPY core/identity/src/test/resources/identity/ /app/core/identity/src/test/resources/identity/
 COPY reader/src/main/assets/ /app/reader/src/main/assets/
 COPY branding/ /app/branding/

@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="whats_new_explore_title">Explore without losing your place</string>
+    <string name="whats_new_explore_description">In a book, open %1$s → %2$s. Preview sections in %3$s or use %4$s to search only the text before your page.</string>
+    <string name="whats_new_passages_title">Bring your highlights to a new edition</string>
+    <string name="whats_new_passages_description">Open %1$s → %2$s → %4$s. Compare two downloaded editions and approve each match. Your originals stay intact. In the same menu, open %3$s to review or export passages.</string>
+    <string name="whats_new_recovery_title">Get ready to read offline</string>
+    <string name="whats_new_recovery_description">Open %1$s → %2$s → %3$s. Add books, then tap %4$s to check each file and saved chapter. Back online with your server, open %5$s → %6$s to retry progress updates. In %5$s, use %7$s to download books you started.</string>
     <string name="whats_new_artwork_title">Choose your library artwork</string>
     <string name="whats_new_artwork_description">Choose Original ink, Printed curves or Plain in Appearance. Any colour theme can use either artwork.</string>
     <string name="whats_new_title">What’s new</string>
@@ -22,7 +28,7 @@
     <string name="whats_new_open_catalogs_title">Free books to start with</string>
     <string name="whats_new_open_catalogs_description">Add a free, legal catalog of classics with one tap in %1$s → %2$s, or from the Catalog tab when you have none yet. Those in your language come first.</string>
     <string name="whats_new_reading_stats_title">See how you read</string>
-    <string name="whats_new_reading_stats_description">Quinio now counts how long, when and how fast you read. It is kept on this device and in your phone’s own backup, never sent to Quinio’s server or to AI. See your streaks, your speed and how long a book has left in the library under %1$s → %2$s. You can turn it off in Settings.</string>
+    <string name="whats_new_reading_stats_description">Records time and pace on this device and in Android backup. Account sync and importing past activity are optional. Never sent to AI. See %1$s → %2$s.</string>
     <string name="whats_new_details_preview_title">See what improving details changes</string>
     <string name="whats_new_details_preview_description">In a book’s %1$s → %2$s, see each change beside the current details, keep the ones you want, and choose the cover: the book’s own, one from Open Library, or one drawn by Quinio.</string>
     <string name="whats_new_highlights_discuss_title">Think through your highlights</string>

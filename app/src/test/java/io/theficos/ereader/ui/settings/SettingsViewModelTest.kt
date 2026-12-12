@@ -8,6 +8,10 @@ import com.google.common.truth.Truth.assertThat
 import io.theficos.ereader.auth.AccountCredentials
 import io.theficos.ereader.auth.CalibreCredentialStore
 import io.theficos.ereader.auth.SavedCatalog
+import io.theficos.ereader.di.highlightScope
+import io.theficos.ereader.data.local.db.progressSyncKey
+import io.theficos.ereader.data.local.db.SyncStateEntity
+import kotlinx.coroutines.flow.first
 import io.theficos.ereader.data.ai.AiClient
 import io.theficos.ereader.data.ai.AiRepository
 import io.theficos.ereader.data.local.db.EReaderDatabase
@@ -302,4 +306,19 @@ class SettingsViewModelTest {
         assertThat(imported).isFalse()
     }
 
+    @Test fun `progress time observes the active account and delayed completion`() = runTest {
+        store.saveBasicAccount("https://one.example", "one", "pw")
+        val key = progressSyncKey(store.getAccount().highlightScope())
+        db.syncStateDao().set(SyncStateEntity(key, 1234L))
+        val vm = newViewModel()
+        vm.sync.first { it.lastSyncedAtMs == 1234L }
+        store.saveBasicAccount("https://two.example", "two", "pw")
+        vm.sync.first { it.lastSyncedAtMs == null }
+        val next = progressSyncKey(store.getAccount().highlightScope())
+        db.syncStateDao().set(SyncStateEntity(next, 5678L))
+        vm.sync.first { it.lastSyncedAtMs == 5678L }
+        store.saveBasicAccount("https://one.example", "one", "pw")
+        vm.sync.first { it.lastSyncedAtMs == 1234L }
+        Unit
+    }
 }

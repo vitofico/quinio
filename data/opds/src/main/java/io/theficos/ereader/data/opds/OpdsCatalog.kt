@@ -60,7 +60,11 @@ data class OpdsPublication(
     val calibreBookId: String? = null,
     /** The Atom entry's `<id>`, stable across fetches of the same book. Null when the feed gave none. */
     val entryId: String? = null,
-)
+    val authors: List<String> = listOfNotNull(author),
+    val group: String? = null,
+) {
+    val byline: String? get() = authors.joinToString(", ").ifBlank { null }
+}
 
 data class OpdsSearchLink(
     /** Raw href from the feed; may be relative and may contain `{searchTerms}`. */

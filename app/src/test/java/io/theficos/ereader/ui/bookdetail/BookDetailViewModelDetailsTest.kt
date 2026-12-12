@@ -35,7 +35,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -117,7 +116,9 @@ class BookDetailViewModelDetailsTest {
         try {
             runTest { viewModels.forEach { it.viewModelScope.coroutineContext[Job]?.cancelAndJoin() } }
         } finally {
-            repositoryScope.cancel()
+            // Repository jobs may still be reading Room after their view model is gone.
+            // Drain them before closing the database or starting the next test.
+            runBlocking { repositoryScope.coroutineContext[Job]?.cancelAndJoin() }
             runCatching { server.shutdown() }
             db.close()
             Dispatchers.resetMain()

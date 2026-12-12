@@ -1,22 +1,31 @@
 # Release process
 
-Push-driven. Pushes to `main` that touch Android-relevant paths
-(`app/**`, `auth/**`, `core/**`, `data/**`, `reader/**`, root Gradle
-files, or the workflow itself) trigger `android-ci.yaml`. The `plan`
-job bumps `VERSION_NAME` in `gradle.properties` to the next CalVer
-(`YYYY.MM.DD.<run>`) and `VERSION_CODE` to one above its current
-value, or to `yyMMdd*1000` on a new day. Each Gradle job recreates
-that exact bot commit and checks its SHA.
-The debug and optimized release builds, unit tests and lint run in parallel.
-After all checks pass, `build` pushes the commit and tag atomically.
-It verifies the remote tag, commit and unsigned APK digest, signs
-the optimized APK with apksigner and verifies it before publication.
+See the [Android push filters](../.github/workflows/android-ci.yaml) and
+[server push filters](../.github/workflows/server-ci.yaml) before deciding
+what a merge on `main` will release.
 
-Server-only PRs (everything under `server/**`) **do not cut a release**
-— the path filter excludes them. A batch of stacked server PRs that
-lands without any Android-relevant change produces no APK and no tag;
-the next Android-relevant push picks up the next CalVer slot. This is
-intentional and matches CalVer's "calendar + run number" semantics.
+| Example path | Android APK | Server image |
+|---|---|---|
+| `server/quinio_server/api/books.py` | No | Yes |
+| `server/tests/fixtures/**` | Yes | Yes |
+| `reader/src/main/assets/**` | Yes | Yes |
+| `catalogs/**` or `contracts/**` | Yes | Yes |
+| `scripts/ci-version` | Yes | No |
+
+The plan sets `VERSION_NAME` to `YYYY.MM.DD.<run>` and `VERSION_CODE` to the
+larger of the previous code plus one and `yyMMdd*1000`. It also moves a
+[reviewed pending release note](../fastlane/metadata/android/en-US/changelogs/README.md)
+to its version code when present. Build jobs reproduce the same commit.
+
+Debug assembly, optimized assembly, unit tests, lint and both
+[handoff clients](web-review-validation.md#real-androidbrowser-handoff)
+run for a release. The optimized smoke job verifies the candidate digest
+and uses a disposable, independently signed copy on a clean emulator.
+It imports a synthetic EPUB offline and reopens it after a cold start.
+A failed or missing handoff or optimized smoke blocks tagging.
+The release job pushes the commit and tag atomically, checks the remote
+source and APK digest, signs the original optimized APK with apksigner and
+verifies the result before publication.
 
 ### Merges that land while a release is building
 
@@ -148,7 +157,7 @@ scripts/sign-release /absolute/private/signing-directory
 # app/build/outputs/apk/release/app-release.apk
 ```
 
-This uses the already-built `quire-build:latest` image with networking disabled,
+This uses the already-built `quire-build:<Dockerfile SHA-256>` image with networking disabled,
 a read-only filesystem, dropped capabilities and no repository/cache mounts.
 Only the unsigned APK, private signing files (read-only) and a temporary output
 directory are mounted. It checks the signature, expected certificate and actual

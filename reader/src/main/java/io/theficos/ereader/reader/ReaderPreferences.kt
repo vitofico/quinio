@@ -110,6 +110,7 @@ data class ReaderPreferences(
     // those controls only take effect when this is false (the default).
     val usePublisherStyles: Boolean = false,
     val immersiveReading: Boolean = true,
+    val keepScreenAwake: Boolean = true,
 ) {
     init {
         require(fontScale in 0.5..2.0) { "fontScale out of range: $fontScale" }

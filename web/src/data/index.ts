@@ -1,9 +1,11 @@
+import { samePause, writePause, type PauseSharing } from '../reader/pauseSharing'
+import type { PauseBookmark } from '../reader/preferences'
 import { detailsSignature, rollbackDetailsFields } from './detailsHistory'
-import { pushPlan, progressPullPlan, progressAcknowledgements, highlightAcknowledgements } from './replay'
-import { clearStorage, openStorage, result, transaction, type Store } from './storage'
+import { type ReadingBatch, pushPlan, progressPullPlan, progressAcknowledgements, highlightAcknowledgements } from './replay'
+import { clearStorage, openStorage, pausePending, prefixRange, result, transaction, type Store } from './storage'
 import { EditionConflict, SyncError, type BookDetails, type CoverEdit, type CoverSelection, type Highlight, type LocalBook, type Progress, type ReadingRecording, type ReadingSession, type ReplicaSnapshot, type ShelfBook, type SyncTransport } from './types'
 import {
-  compareTimestamps, libraryEntry, newerProgress, requestJson,
+  boundedRequest, compareTimestamps, libraryEntry, newerProgress, requestJson,
   type HighlightsPull, type HighlightsPush, type LibraryPull, type LibraryRow,
   type Mutation, type ProgressPull, type ProgressPush, type Queued,
 } from './wire'
@@ -11,9 +13,11 @@ import {
 export * from './types'
 
 export type DetailsHistoryEntry = {id: string; key: string; at: number; before?: BookDetails; after: BookDetails;
-  beforeCover?: StoredBlob; afterCoverUrl?: string | null; beforeCoverUrl?: string | null}
+  beforeCover?: StoredBlob; afterCoverUrl?: string | null; beforeCoverUrl?: string | null
+  beforeFollow?: boolean; appliedMutation?: string | null}
 
 type StoredBlob = { bytes: ArrayBuffer; type: string }
+type LocalHighlight = Highlight & {syncRefused?: boolean}
 type StoredBook = Omit<LocalBook, 'cover'> & { cover?: LocalBook['cover'] | StoredBlob }
 type LocalRecord = { book: StoredBook; localOnly: boolean }
 
@@ -21,8 +25,16 @@ async function encodeBlob(blob: Blob): Promise<StoredBlob> {
   return { bytes: await blob.arrayBuffer(), type: blob.type }
 }
 
+// Snapshot records retain object identity while the durable revision is unchanged.
+const decoded = new WeakMap<StoredBlob, Blob>()
 function decodeBlob(blob: StoredBlob | Blob): Blob {
-  return blob instanceof Blob ? blob : new Blob([blob.bytes], { type: blob.type })
+  if (blob instanceof Blob) return blob
+  let image = decoded.get(blob)
+  if (!image) {
+    image = new Blob([blob.bytes], {type: blob.type})
+    decoded.set(blob, image)
+  }
+  return image
 }
 
 function decodeBook(book: StoredBook): LocalBook {
@@ -34,6 +46,20 @@ type BookOptions = { localOnly?: boolean; matchKey?: string; reading?: ImportedR
 type Listener = () => void
 export interface CommentVersion { comment: string; updated_at: number; retained_at: number }
 type GetStore = (name: Store) => IDBObjectStore
+const libraryRevision = 'library-revision'
+const previousPosition = 'previous-position:'
+const localPosition = 'local-position:'
+type PreviousPosition = {position: Progress; expires: number}
+type PendingPause = {key: string; id: string; bookmark: PauseBookmark | null; revision: number; conflict?: boolean}
+
+export function canSyncHighlight(h: Pick<Highlight,'locator'|'text'|'comment'> & Partial<Pick<Highlight, 'book_title' | 'book_author' | 'document'>>) {
+  const valid = (value: string, limit: number) => value.length <= limit || Array.from(value).length <= limit
+  return !!h.text?.trim() && !!h.locator?.trim() && valid(h.text, 262144) && valid(h.locator, 262144) &&
+    valid(h.comment ?? '', 16384) && valid(h.book_title ?? '', 16384) && valid(h.book_author ?? '', 16384) &&
+    (!h.document || (!!h.document.content_hash.trim() && valid(h.document.content_hash, 1024))) &&
+    new TextEncoder().encode(JSON.stringify({items: [h]})).length <= 1048576
+}
+
 const epoch = '1970-01-01T00:00:00.000Z'
 const libraryPageSize = 200
 const highlightCursor = 'cursor:highlights'
@@ -78,6 +104,10 @@ export async function openReplica(
   const db = await openStorage(namespace)
   try {
     await transaction(db, ['settings'], 'readwrite', async store => {
+      const settings = store('settings')
+      const range = prefixRange(previousPosition)
+      const [old, keys] = await Promise.all([result<PreviousPosition[]>(settings.getAll(range)), result(settings.getAllKeys(range))])
+      await Promise.all(keys.filter((_, i) => old[i].expires <= Date.now()).map(key => result(settings.delete(key))))
       const request = store('settings').openCursor(IDBKeyRange.bound('highlight-history:', 'highlight-history:\uffff'))
       let cursor = await result(request)
       while (cursor) {
@@ -100,6 +130,7 @@ export class Replica {
   private readonly lockName: string
   private running?: Promise<void>
   private coversSupported = true
+  private readonly pauseRequests = new Map<string, AbortController>()
   private readonly snapshotCache = new Map<string, {revision: string; value: unknown}>()
 
   constructor(
@@ -125,14 +156,14 @@ export class Replica {
     return transaction(this.db, names, 'readonly', action)
   }
 
-  private async write<T>(names: Store[], action: (store: GetStore) => Promise<T>): Promise<T> {
+  private async write<T>(names: Store[], action: (store: GetStore) => Promise<T>, mutated: Store[] = names): Promise<T> {
     this.assertActive()
     const value = await transaction(this.db, [...new Set<Store>([...names, 'settings'])], 'readwrite', async store => {
       const output = await action(store)
       // Versions commit in the same transaction as data. Snapshot caches can be
       // reused across tabs only after checking these durable store revisions.
       const revision = crypto.randomUUID()
-      await Promise.all(names.map(name => result(store('settings').put(revision, 'snapshot-revision:' + name))))
+      await Promise.all(mutated.map(name => result(store('settings').put(revision, 'snapshot-revision:' + name))))
       return output
     })
     if (!this.controller.signal.aborted) {
@@ -210,12 +241,16 @@ export class Replica {
           cached('progress', 'all', () => result<Progress[]>(store('progress').getAll())),
           cached('highlights', 'all', () => result<Highlight[]>(store('highlights').getAll())),
           cached('localProgress', 'all', () => result<Progress[]>(store('localProgress').getAll())),
-          cached('localHighlights', 'all', () => result<Highlight[]>(store('localHighlights').getAll())),
+          cached('localHighlights', 'all', () => result<LocalHighlight[]>(store('localHighlights').getAll())),
           cached('queue', 'all', () => result<Queued[]>(store('queue').getAll())),
+        ])
+        const [pauses, previous] = await Promise.all([
+          result<PendingPause[]>(store('settings').getAll(prefixRange(pausePending))),
+          result<PreviousPosition[]>(store('settings').getAll(prefixRange(previousPosition))),
         ])
         const covers = new Map(coverKeys.map((key, index) => [String(key).slice('cover:'.length), coverBlobs[index]]))
         const details = new Map(detailKeys.map((key, index) => [String(key).slice('details:'.length), detailRecords[index]]))
-        return { covers, details, selectedCovers, local, downloads, library, progress, highlights, localProgress, localHighlights, queue }
+        return { pauses, previous, covers, details, selectedCovers, local, downloads, library, progress, highlights, localProgress, localHighlights, queue }
       },
     )
     this.assertActive()
@@ -246,7 +281,8 @@ export class Replica {
     }
     const blockedKeys = new Set(data.queue.filter(blockedEdition).map(entry => entry.key))
     const progress = new Map([...data.progress, ...data.localProgress].map((row) => [row.document.content_hash, row]))
-    const highlights = new Map([...data.highlights, ...data.localHighlights].map((row) => [row.id, row]))
+    const highlights = new Map(data.highlights.map(row => [row.id, row]))
+    for (const {syncRefused, ...row} of data.localHighlights) highlights.set(row.id, row)
     for (const cover of data.selectedCovers) {
       const book = books.get(cover.content_hash)
       if (book && !book.localOnly) book.sharedCover = cover.cover_url
@@ -273,15 +309,47 @@ export class Replica {
       const book = books.get(key)
       if (book) book.details = details
     }
+    const unsyncedPassages = data.localHighlights.filter(h => h.deleted_at == null && h.syncRefused)
     return {
       books: [...books.values()],
       progress: [...progress.values()],
+      isolatedEditions: new Set([...data.localProgress.map(row => row.document.content_hash),
+        ...data.local.filter(row => row.localOnly).map(row => row.book.key),
+        ...data.queue.filter(blockedEdition).map(row => row.key.slice('library:'.length))]),
       highlights: [...highlights.values()].filter((row) => row.deleted_at == null),
-      pending: data.queue.length,
-      readyToSync: data.queue.some(entry => entry.kind === 'cover' ? this.coversSupported : !blockedKeys.has(
+      unsyncedPassages,
+      previousPositions: Object.fromEntries(data.previous.filter(row => row.expires > Date.now())
+        .map(row => [row.position.document.content_hash, row.position])),
+      pending: data.queue.length + data.pauses.length + unsyncedPassages.length,
+      readyToSync: data.pauses.some(row => !row.conflict) || data.queue.some(entry => entry.kind === 'cover' ? this.coversSupported && !blockedKeys.has('library:' + entry.value.content_hash) : !blockedKeys.has(
         entry.kind === 'library' ? entry.key : `library:${entry.value.document.content_hash}`,
       )),
     }
+  }
+
+  /** The shelf fields an importer needs, without reading unrelated books or their covers. */
+  importCandidate(key: string) {
+    return this.read(['books', 'library', 'queue', 'epubs', 'settings'], async store => {
+      const [local, row, pending, file, cover] = await Promise.all([
+        result<LocalRecord | undefined>(store('books').get(key)),
+        result<LibraryRow | undefined>(store('library').get(key)),
+        result<Queued | undefined>(store('queue').get('library:' + key)),
+        result(store('epubs').getKey(key)),
+        result<StoredBlob | undefined>(store('settings').get('cover:' + key)),
+      ])
+      const mutation = pending?.kind === 'library' ? pending.value : undefined
+      if (mutation?.deleted || (row?.deleted_at && !local?.localOnly && !mutation)) return
+      const remote = row?.deleted_at ? undefined : row
+      if (!remote && !local) return
+      const book = local && decodeBook(local.book)
+      return {
+        opds_href: book?.opds_href ?? remote?.opds_href,
+        catalog_id: book?.catalog_id !== undefined ? book.catalog_id : remote?.catalog_id,
+        hosted_book_id: remote?.hosted_book_id,
+        cover: book?.cover ?? (cover && decodeBlob(cover)),
+        localOnly: local?.localOnly ?? false, hasDownload: file !== undefined,
+      }
+    })
   }
 
   async putBook(book: LocalBook, epub?: Blob, options: BookOptions = {}): Promise<void> {
@@ -301,8 +369,8 @@ export class Replica {
       const localOnly = options.localOnly ?? (priorBook?.localOnly || !this.syncEnabled)
       if (!localOnly && book.metadata_id) {
         const [local, remote] = await Promise.all([
-          result<LocalRecord[]>(store('books').getAll()),
-          result<LibraryRow[]>(store('library').getAll()),
+          result<LocalRecord[]>(store('books').index('metadata').getAll(book.metadata_id)),
+          result<LibraryRow[]>(store('library').index('metadata').getAll(book.metadata_id)),
         ])
         const otherEdition = (candidate: StoredBook) => candidate.key !== book.key && candidate.metadata_id === book.metadata_id
         const existing = local.find((row) => !row.localOnly && otherEdition(row.book))?.book ??
@@ -314,6 +382,7 @@ export class Replica {
       if (localOnly) {
         await this.restoreLocalReading(store, book.key)
       } else {
+        if (!priorBook || priorBook.localOnly) await result(store('settings').delete(progressCursor))
         // Covers and descriptions are local enrichment and never enter the outbox.
         const { cover: _cover, description: _description, ...mirror } = book
         const prior: Queued | undefined = await result(store('queue').get(`library:${book.key}`))
@@ -386,17 +455,25 @@ export class Replica {
   }
 
   async removeBook(key: string): Promise<void> {
-    await this.write(['books', 'epubs', 'library', 'queue', 'settings'], async (store) => {
+    await this.write(['books', 'epubs', 'library', 'queue', 'settings', 'localProgress', 'localHighlights'], async (store) => {
       const [local, remote] = await Promise.all([
         result<LocalRecord | undefined>(store('books').get(key)),
         result<LibraryRow | undefined>(store('library').get(key)),
       ])
-      if (this.syncEnabled && (!local?.localOnly || remote)) {
+      const admission = await result<Queued | undefined>(store('queue').get('library:' + key))
+      // Removing an unadmitted local edition cannot implicitly approve its edits.
+      const unadmitted = admission?.kind === 'library' && !admission.value.deleted &&
+        (blockedEdition(admission) || !remote || !!remote.deleted_at)
+      if (unadmitted) await this.restoreLocalReading(store, key)
+      if (this.syncEnabled && !blockedEdition(admission) && (!local?.localOnly || remote)) {
         const version = Math.max(local?.book.identity_hash_version ?? 1, remote?.identity_hash_version ?? 1)
         await this.enqueue(store, { kind: 'library', value: { key, deleted: true, identity_hash_version: version } }, key)
       }
       await Promise.all([
         result(store('books').delete(key)), result(store('epubs').delete(key)),
+        result(store('settings').delete(previousPosition + key)),
+        result(store('settings').delete(localPosition + key)),
+        result(store('settings').delete(pausePending + key)),
         result(store('settings').delete(`bookmark:${key}`)),
         result(store('settings').delete(`bookmark:positions:${key}`)),
         result(store('settings').delete(`bookmark:relinks:${key}`)),
@@ -421,8 +498,12 @@ export class Replica {
         ? { ...progress, client_updated_at: new Date(Date.parse(previous) + 1).toISOString() }
         : progress
       if (destination === 'localProgress') await result(store(destination).put(value, key))
-      else await this.enqueue(store, { kind: 'progress', value }, key)
-    })
+      else {
+        await this.enqueue(store, { kind: 'progress', value }, key)
+        await result(store('settings').put(value.client_updated_at, localPosition + key))
+      }
+      await result(store('settings').delete(previousPosition + key))
+    }, ['queue', 'localProgress'])
   }
 
   putHighlight(highlight: Highlight): Promise<void> {
@@ -436,8 +517,75 @@ export class Replica {
       } : highlight
       await rememberComment(store, current, value)
       if (destination === 'localHighlights') await result(store(destination).put(value, highlight.id))
-      else await this.enqueue(store, { kind: 'highlight', value }, highlight.id)
+      else if (!canSyncHighlight(value)) {
+        await result(store('localHighlights').put({...value, syncRefused: true}, highlight.id))
+        await result(store('queue').delete('highlight:' + highlight.id))
+      } else {
+        await result(store('localHighlights').delete(highlight.id))
+        await this.enqueue(store, { kind: 'highlight', value }, highlight.id)
+      }
+    }, ['queue', 'localHighlights'])
+  }
+
+  /** Copy and its local undo receipt commit together. Never remove an edited copy. */
+  async copyPassage(source: Highlight, target: ShelfBook, locator: string): Promise<void> {
+    if (target.key === source.document.content_hash || !canSyncHighlight({...source, locator})) throw new Error('Invalid copy')
+    const now = Date.now()
+    const value: Highlight = {...source, id: crypto.randomUUID(), locator,
+      book_title: target.title, book_author: target.author ?? target.authors?.join(', '),
+      document: {content_hash: target.key, metadata_id: target.localOnly ? null : target.metadata_id,
+        identity_hash_version: target.identity_hash_version ?? 1}, created_at: now, updated_at: now, deleted_at: null}
+    if (!canSyncHighlight(value)) throw new Error('Invalid copy')
+    const receipt = 'passage-copy:' + target.key + ':' + source.id
+    await this.write(['books', 'epubs', 'localHighlights', 'queue', 'highlights'], async store => {
+      const current = await result<LocalRecord | undefined>(store('books').get(target.key))
+      if (!current || current.localOnly !== target.localOnly || await result(store('epubs').getKey(target.key)) === undefined ||
+        await result(store('settings').get(receipt))) throw new Error('Copy unavailable')
+      const previous = await this.storedHighlight(store, source.id)
+      if (!previous || previous.deleted_at || source.updated_at !== previous.updated_at ||
+        previous.document.content_hash !== source.document.content_hash) throw new Error('Passage changed')
+      if (current.localOnly || !this.syncEnabled) await result(store('localHighlights').put(value, value.id))
+      else await this.enqueue(store, {kind: 'highlight', value}, value.id)
+      await result(store('settings').put({id: value.id, at: now}, receipt))
+    }, ['localHighlights', 'queue'])
+  }
+
+  private async storedHighlight(store: GetStore, id: string) {
+    const queued = await result<Queued | undefined>(store('queue').get('highlight:' + id))
+    return queued?.kind === 'highlight' ? queued.value :
+      await result<Highlight | undefined>(store('localHighlights').get(id)) ??
+      await result<Highlight | undefined>(store('highlights').get(id))
+  }
+
+  copiedPassages(key: string) {
+    const prefix = 'passage-copy:' + key + ':'
+    return this.read(['settings'], async store => {
+      const keys = await result(store('settings').getAllKeys(prefixRange(prefix)))
+      return keys.map(item => String(item).slice(prefix.length))
     })
+  }
+
+  async undoPassageCopy(key: string, sourceId: string) {
+    const receipt = 'passage-copy:' + key + ':' + sourceId
+    await this.write(['localHighlights', 'highlights', 'queue'], async store => {
+      const copy = await result<{id: string; at: number} | undefined>(store('settings').get(receipt))
+      if (!copy) return
+      const previous = await this.storedHighlight(store, copy.id)
+      if (previous && !previous.deleted_at) {
+        if (previous.updated_at !== copy.at || previous.document.content_hash !== key) throw new Error('Passage changed')
+        if (await result(store('localHighlights').getKey(copy.id)) !== undefined) {
+          await result(store('localHighlights').delete(copy.id))
+        } else {
+          const now = Math.max(Date.now(), copy.at + 1)
+          await this.enqueue(store, {kind: 'highlight', value: {...previous, updated_at: now, deleted_at: now}}, copy.id)
+        }
+      }
+      await result(store('settings').delete(receipt))
+    }, ['localHighlights','queue'])
+  }
+
+  async dismissPreviousPosition(key: string) {
+    await this.write(['settings'], async store => { await result(store('settings').delete(previousPosition + key)) }, [])
   }
 
   async commentHistory(id: string): Promise<CommentVersion[]> {
@@ -556,18 +704,34 @@ export class Replica {
    * `details.cover_url`. Local only, like every cover. The image is kept apart
    * so a snapshot does not load every one.
    */
+  private async coverState(store: GetStore, key: string) {
+    const remote = await result<CoverSelection | undefined>(store('settings').get(sharedCoverPrefix + key))
+    const pending = await result<Queued | undefined>(store('queue').get('cover:' + key))
+    const current = pending?.kind === 'cover' ? pending.value : remote
+    const queue = async (edit: CoverEdit) => {
+      if (!this.syncEnabled || (await result<LocalRecord | undefined>(store('books').get(key)))?.localOnly) return null
+      const mutation_id = crypto.randomUUID()
+      const changed_at = Math.max(Date.now(), (remote?.changed_at ?? 0) + 1, (current?.changed_at ?? 0) + 1)
+      await this.enqueue(store, {kind: 'cover', value: {
+        content_hash: key, cover_url: edit.url, follow_painting: !!edit.followPainting, changed_at, mutation_id,
+      }}, key)
+      return mutation_id
+    }
+    return {current, queue}
+  }
+
   async setDetails(key: string, details: BookDetails, cover?: Blob, edit?: CoverEdit): Promise<void> {
     const image = cover && await encodeBlob(cover)
     await this.write(['settings', 'queue', 'books'], async (store) => {
       const before = await result<BookDetails | undefined>(store('settings').get(`details:${key}`))
+      const selection = await this.coverState(store, key)
+      const appliedMutation = edit ? await selection.queue(edit) : null
       if (detailsSignature(before) !== detailsSignature(details)) {
         const history = await result<DetailsHistoryEntry[] | undefined>(store('settings').get('details-history')) ?? []
-        const selected = await result<CoverSelection | undefined>(store('settings').get(sharedCoverPrefix + key))
-        const pending = await result<Queued | undefined>(store('queue').get(`cover:${key}`))
-        const beforeCoverUrl = pending?.kind === 'cover' ? pending.value.cover_url : selected?.cover_url
+        const beforeCoverUrl = selection.current?.cover_url
         history.unshift({id: crypto.randomUUID(), key, at: Date.now(), before, after: details,
           beforeCover: await result<StoredBlob | undefined>(store('settings').get(`foundCover:${key}`)),
-          beforeCoverUrl, afterCoverUrl: edit ? edit.url : beforeCoverUrl})
+          beforeCoverUrl, afterCoverUrl: edit ? edit.url : beforeCoverUrl, appliedMutation, beforeFollow: selection.current?.follow_painting})
         // Bounded local undo history, including enough cover bytes for offline restoration.
         let coverBytes = 0
         const bounded = history.slice(0, 50).filter(entry => {
@@ -579,19 +743,7 @@ export class Replica {
       await result(store('settings').put(details, `details:${key}`))
       if (image) await result(store('settings').put(image, `foundCover:${key}`))
       else if (!details.cover_url) await result(store('settings').delete(`foundCover:${key}`))
-      if (edit && this.syncEnabled) {
-        const local = await result<LocalRecord | undefined>(store('books').get(key))
-        if (local?.localOnly) return
-        const remote = await result<CoverSelection | undefined>(store('settings').get(sharedCoverPrefix + key))
-        const pending = await result<Queued | undefined>(store('queue').get(`cover:${key}`))
-        const changed_at = Math.max(Date.now(), (remote?.changed_at ?? 0) + 1,
-          (pending?.kind === 'cover' ? pending.value.changed_at : 0) + 1)
-        await this.enqueue(store, { kind: 'cover', value: {
-          content_hash: key, cover_url: edit.url, follow_painting: !!edit.followPainting,
-          changed_at, mutation_id: crypto.randomUUID(),
-        } }, key)
-      }
-    })
+    }, ['settings', 'queue'])
   }
 
   detailsHistory(): Promise<DetailsHistoryEntry[]> {
@@ -615,19 +767,15 @@ export class Replica {
         restored.cover_choice = entry.before?.cover_choice
         if (entry.beforeCover) await result(store('settings').put(entry.beforeCover, `foundCover:${key}`))
         else await result(store('settings').delete(`foundCover:${key}`))
-        const selected = await result<CoverSelection | undefined>(store('settings').get(sharedCoverPrefix + key))
-        const pending = await result<Queued | undefined>(store('queue').get(`cover:${key}`))
-        const currentUrl = pending?.kind === 'cover' ? pending.value.cover_url : selected?.cover_url
-        const local = await result<LocalRecord | undefined>(store('books').get(key))
-        if (this.syncEnabled && !local?.localOnly && currentUrl === entry.afterCoverUrl && currentUrl !== entry.beforeCoverUrl) {
-          await this.enqueue(store, {kind: 'cover', value: {content_hash: key, cover_url: entry.beforeCoverUrl ?? null,
-            follow_painting: false, changed_at: Math.max(Date.now(), (selected?.changed_at ?? 0) + 1,
-              pending?.kind === 'cover' ? pending.value.changed_at + 1 : 0), mutation_id: crypto.randomUUID()}}, key)
-        }
+        const selection = await this.coverState(store, key)
+        const owns = entry.appliedMutation === undefined
+          ? selection.current?.cover_url === entry.afterCoverUrl && entry.afterCoverUrl !== entry.beforeCoverUrl
+          : !!entry.appliedMutation && selection.current?.mutation_id === entry.appliedMutation
+        if (owns) await selection.queue({url: entry.beforeCoverUrl ?? null, followPainting: entry.beforeFollow})
       }
       await result(store('settings').put(restored, `details:${key}`))
       await result(store('settings').put(history.filter(entry => entry.id !== id), 'details-history'))
-    })
+    }, ['settings', 'queue'])
   }
 
   /** The image `setDetails` kept for a book. */
@@ -662,15 +810,77 @@ export class Replica {
     return this.read(['settings'], (store) => result(store('settings').get(`bookmark:${key}`)))
   }
 
-  setBookmark<T>(key: string, value: T | null): Promise<void> {
-    return this.setSetting(`bookmark:${key}`, value)
+  updateBookmark<T>(key: string, edit: (previous: T | undefined) => T): Promise<T> {
+    return this.write(['settings'], async store => {
+      const settings = store('settings')
+      const next = edit(await result(settings.get('bookmark:' + key)))
+      await result(settings.put(next, 'bookmark:' + key))
+      return next
+    }, [])
+  }
+
+  setBookmark<T>(key: string, value: T | null, onlyIfSharing = false): Promise<void> {
+    const sharingKey = key.startsWith('pause-sync:') ? key.slice('pause-sync:'.length) : undefined
+    if (sharingKey && !(value as PauseSharing | null)?.enabled) this.pauseRequests.get(sharingKey)?.abort()
+    return this.write(['settings'], async store => {
+      const settings = store('settings')
+      if (sharingKey && onlyIfSharing) {
+        const previous = await result<PauseSharing | undefined>(settings.get('bookmark:' + key))
+        if (!previous?.enabled || previous.revision > (value as PauseSharing).revision) return
+      }
+      if (value == null) await result(settings.delete('bookmark:' + key))
+      else await result(settings.put(value, 'bookmark:' + key))
+      if (sharingKey) {
+        const sharing = value as PauseSharing | null
+        const local = await result<PauseBookmark | undefined>(settings.get('bookmark:' + sharingKey))
+        if (!sharing?.enabled || samePause(local ?? null, sharing.baseline)) {
+          await result(settings.delete(pausePending + sharingKey))
+        } else {
+          await result(settings.put({key: sharingKey, id: crypto.randomUUID(), bookmark: local ?? null,
+            revision: sharing.revision}, pausePending + sharingKey))
+        }
+      } else if (!key.includes(':')) {
+        const sharing = await result<PauseSharing | undefined>(settings.get('bookmark:pause-sync:' + key))
+        if (sharing?.enabled) {
+          const pending: PendingPause = {key, id: crypto.randomUUID(), bookmark: value as PauseBookmark | null, revision: sharing.revision}
+          await result(settings.put(pending, pausePending + key))
+        }
+      }
+    }, [])
+  }
+
+  private async flushPause(transport: SyncTransport, row: PendingPause) {
+    if (row.conflict) return
+    const stop = new AbortController()
+    this.pauseRequests.set(row.key, stop)
+    try {
+      const current = await this.read(['settings'], store => result<PendingPause | undefined>(store('settings').get(pausePending + row.key)))
+      if (current?.id !== row.id || stop.signal.aborted) return
+      const reply = await boundedRequest(this.controller.signal, signal => {
+        signal.addEventListener('abort', () => stop.abort(signal.reason), {once: true})
+        return writePause(transport, row.key, row.bookmark, row.revision, stop.signal)
+      })
+      if (stop.signal.aborted) return
+      await this.write(['settings'], async store => {
+        const settings = store('settings')
+        const pending = await result<PendingPause | undefined>(settings.get(pausePending + row.key))
+        if (pending?.id !== row.id) return
+        if (reply.conflict && !samePause(reply.state.bookmark, row.bookmark)) {
+          await result(settings.put({...pending, conflict: true}, pausePending + row.key))
+          return
+        }
+        await result(settings.put({enabled: true, baseline: reply.state.bookmark, revision: reply.state.revision},
+          'bookmark:pause-sync:' + row.key))
+        await result(settings.delete(pausePending + row.key))
+      }, [])
+    } finally { this.pauseRequests.delete(row.key) }
   }
 
   private setSetting(key: string, value: unknown): Promise<void> {
     return this.write(['settings'], async (store) => {
       if (value == null) await result(store('settings').delete(key))
       else await result(store('settings').put(value, key))
-    })
+    }, key.startsWith('cover:') ? ['settings'] : [])
   }
 
   sync(): Promise<void> {
@@ -692,6 +902,7 @@ export class Replica {
         await action()
       } catch (error) {
         this.assertActive()
+        if (error instanceof DOMException && error.name === 'TimeoutError') throw error
         if (error instanceof SyncError && [401, 403].includes(error.status)) throw error
         failure ??= error
       }
@@ -721,61 +932,121 @@ export class Replica {
         pushedLibrary.set(entry.key, entry.id)
       })
     }
-    for (const batch of plan.reading) {
-      await attempt(async () => {
-        // Recheck every mutation after admission and immediately before sending.
-        const eligible = await this.read(['queue'], async store => {
-          const ids = new Set<string>()
-          for (const entry of batch.entries) {
-            const current: Queued | undefined = await result(store('queue').get(entry.key))
-            if (current?.id !== entry.id) continue
-            const library: Queued | undefined = await result(store('queue').get('library:' + entry.value.document.content_hash))
-            if (blockedEdition(library) || library?.kind === 'library' && !library.value.deleted && pushedLibrary.get(library.key) !== library.id) continue
-            ids.add(entry.id)
-          }
-          return ids
-        })
-        if (!eligible.size) return
-        if (batch.kind === 'progress') {
-          const entries = batch.entries.filter(entry => eligible.has(entry.id))
-          const response = await send<ProgressPush>('/sync/v1/progress', entries.map(entry => entry.value))
-          pushedProgress.push(...progressAcknowledgements(entries, response))
-        } else {
-          const entries = batch.entries.filter(entry => eligible.has(entry.id))
-          const response = await send<HighlightsPush>('/sync/v1/highlights', entries.map(entry => entry.value))
-          const acknowledgements = highlightAcknowledgements(entries, response)
-          if (acknowledgements.some(({entry, winner}) => entry.value.comment !== undefined && !Object.hasOwn(winner, 'comment'))) {
-            throw new SyncError(409, 'highlight_comments_unsupported')
-          }
-          await this.write(['highlights', 'queue', 'settings'], async store => {
-            for (const {entry, winner} of acknowledgements) {
-              await rememberComment(store, entry.value, winner)
-              await result(store('highlights').put(winner, winner.id))
-              await this.acknowledge(store, entry)
-            }
-          })
+    const quarantine = async (entries: Extract<Queued, {kind: 'highlight'}>[]) => {
+      if (!entries.length) return
+      await this.write(['queue', 'localHighlights'], async store => {
+        for (const entry of entries) {
+          const latest = await result<Queued | undefined>(store('queue').get(entry.key))
+          if (latest?.id !== entry.id) continue
+          await result(store('localHighlights').put({...entry.value, syncRefused: true}, entry.value.id))
+          await result(store('queue').delete(entry.key))
         }
       })
     }
+    const pushReading = async (batch: ReadingBatch): Promise<void> => {
+      // Recheck every mutation after admission and immediately before sending.
+      const eligible = await this.read(['queue'], async store => {
+        const ids = new Set<string>()
+        for (const entry of batch.entries) {
+          const current: Queued | undefined = await result(store('queue').get(entry.key))
+          if (current?.id !== entry.id) continue
+          const library: Queued | undefined = await result(store('queue').get('library:' + entry.value.document.content_hash))
+          if (blockedEdition(library) || library?.kind === 'library' && !library.value.deleted && pushedLibrary.get(library.key) !== library.id) continue
+          ids.add(entry.id)
+        }
+        return ids
+      })
+      if (!eligible.size) return
+      if (batch.kind === 'progress') {
+        const entries = batch.entries.filter(entry => eligible.has(entry.id))
+        try {
+          const response = await send<ProgressPush>('/sync/v1/progress', entries.map(entry => entry.value))
+          pushedProgress.push(...progressAcknowledgements(entries, response))
+        } catch (error) {
+          if (!(error instanceof SyncError) || error.status !== 409 || error.code !== 'metadata_id_conflict') throw error
+          const rejected = entries.find(entry => entry.value.document.content_hash === error.bookKey)
+          if (!rejected) throw error
+          const hash = rejected.value.document.content_hash
+          await this.write(['queue', 'books', 'localProgress', 'localHighlights'], async store => {
+            const latest = await result<Queued | undefined>(store('queue').get(rejected.key))
+            if (latest?.id !== rejected.id) return
+            const local = await result<LocalRecord | undefined>(store('books').get(hash))
+            if (!local || local.localOnly) return this.restoreLocalReading(store, hash)
+            const {cover, description, ...book} = local.book
+            await this.enqueue(store, {kind: 'library', value: {key: hash, deleted: false, editionConflict: true, book}}, hash)
+          }, ['queue', 'localProgress', 'localHighlights'])
+          failure ??= error
+          await pushReading({kind: 'progress', entries: entries.filter(entry => entry !== rejected)})
+        }
+      } else {
+        const candidates = batch.entries.filter(entry => eligible.has(entry.id))
+        const entries = candidates.filter(entry => canSyncHighlight(entry.value))
+        await quarantine(candidates.filter(entry => !entries.includes(entry)))
+        if (!entries.length) return
+        let response: HighlightsPush
+        try {
+          response = await send<HighlightsPush>('/sync/v1/highlights', entries.map(entry => entry.value))
+        } catch (error) {
+          if (!(error instanceof SyncError) || ![413, 422].includes(error.status)) throw error
+          if (entries.length === 1) return quarantine(entries)
+          const half = Math.floor(entries.length / 2)
+          await pushReading({kind: 'highlight', entries: entries.slice(0, half)})
+          return pushReading({kind: 'highlight', entries: entries.slice(half)})
+        }
+        const acknowledgements = highlightAcknowledgements(entries, response)
+        if (acknowledgements.some(({entry, winner}) => entry.value.comment !== undefined && !Object.hasOwn(winner, 'comment'))) {
+          throw new SyncError(409, 'highlight_comments_unsupported')
+        }
+        await this.write(['highlights', 'queue', 'settings'], async store => {
+          for (const {entry, winner} of acknowledgements) {
+            await rememberComment(store, entry.value, winner)
+            await result(store('highlights').put(winner, winner.id))
+            await this.acknowledge(store, entry)
+          }
+        }, ['highlights', 'queue'])
+      }
+    }
+    for (const batch of plan.reading) await attempt(() => pushReading(batch))
 
     await attempt(async () => {
       const savedCursor = await this.read(['settings'], store => result<string | undefined>(store('settings').get(progressCursor)))
-      const pull = progressPullPlan(savedCursor, pushedProgress.length > 0)
+      const submittedByHash = new Map(pushedProgress.map(({entry}) => [entry.value.document.content_hash, entry.value]))
+      const pull = progressPullPlan(savedCursor, pushedProgress.some(({ack}) => ack.status === 'stale'))
+      let repaired = pull.cursor === 'start'
       let response: ProgressPull
       try {
         response = await send<ProgressPull>(pull.path)
       } catch (error) {
         if (pull.cursor === 'start' || !(error instanceof SyncError) || error.code !== 'progress_cursor_reset_required') throw error
         response = await send<ProgressPull>(pull.repair)
+        repaired = true
+      }
+      if (!repaired && pushedProgress.length) {
+        const rows = new Map(response.items.map(row => [row.document.content_hash, row]))
+        const incomplete = pushedProgress.some(({ack}) => {
+          const winner = rows.get(ack.document.content_hash)
+          return !winner || compareTimestamps(winner.client_updated_at, ack.server_client_updated_at) < 0
+        })
+        if (incomplete) response = await send<ProgressPull>(pull.repair)
       }
       if (response.next_cursor !== undefined && !/^v1:\d{1,19}$/.test(response.next_cursor)) throw new Error('Invalid progress cursor')
       await this.write(['progress', 'queue', 'settings'], async (store) => {
         for (const row of response.items) {
           const key = row.document.content_hash
           const current = await result<Progress | undefined>(store('progress').get(key))
+          const submitted = submittedByHash.get(key)
+          const candidate = submitted ?? current
+          if (candidate && candidate.locator !== row.locator && compareTimestamps(candidate.client_updated_at, row.client_updated_at) <= 0) {
+            const authored = await result<string | undefined>(store('settings').get(localPosition + key))
+            if (authored && compareTimestamps(authored, candidate.client_updated_at) === 0) {
+              await result(store('settings').put({position: candidate, expires: Date.now() + 7 * 86400000}, previousPosition + key))
+              await result(store('settings').delete(localPosition + key))
+            }
+          }
           await result(store('progress').put(newerProgress(current, row), key))
         }
-        if (response.next_cursor) await result(store('settings').put(response.next_cursor, progressCursor))
+        const activeCursor = await result<string | undefined>(store('settings').get(progressCursor))
+        if (response.next_cursor && activeCursor === savedCursor) await result(store('settings').put(response.next_cursor, progressCursor))
         else await result(store('settings').delete(progressCursor))
         const byHash = new Map(response.items.map((row) => [row.document.content_hash, row]))
         for (const { entry, ack } of pushedProgress) {
@@ -784,15 +1055,22 @@ export class Replica {
             await this.acknowledge(store, entry)
           }
         }
-      })
+      }, ['progress', 'queue'])
     })
 
     await attempt(async () => {
-      // Scan from a fixed lower bound, including tombstones. Concurrent changes may
-      // shift offset pages. Replaying the entire scan on each run avoids missed rows
-      // becoming permanent, and missing rows never imply deletion.
+      // Only a stable, complete scan can validate future short reads.
+      const known = !plan.library.length && await this.read(['settings'], store => result<string | undefined>(store('settings').get(libraryRevision)))
+      let stable: string | undefined
       for (let offset = 0; ; offset += libraryPageSize) {
-        const page = await send<LibraryPull>(`/library/v1/items?since=${epoch}&limit=${libraryPageSize}&offset=${offset}`)
+        const token = offset === 0 && known ? known : 'start'
+        const page = await send<LibraryPull>(`/library/v1/items?since=${epoch}&limit=${libraryPageSize}&offset=${offset}&known_revision=${encodeURIComponent(token)}`)
+        if (page.unchanged) {
+          if (offset === 0 && known && page.revision === known) return
+          throw new Error('Invalid library revision')
+        }
+        if (offset === 0) stable = page.revision
+        else if (stable !== page.revision) stable = undefined
         await this.write(['library'], async (store) => {
           for (const row of page.items) {
             const key = row.content_hash
@@ -805,6 +1083,8 @@ export class Replica {
         if (page.items.length < libraryPageSize) break
       }
       await this.write(['queue'], async (store) => {
+        if (stable) await result(store('settings').put(stable, libraryRevision))
+        else await result(store('settings').delete(libraryRevision))
         for (const entry of queue) {
           if (pushedLibrary.get(entry.key) === entry.id) await this.acknowledge(store, entry)
         }
@@ -814,7 +1094,8 @@ export class Replica {
     await attempt(async () => {
       let cursor = await this.read(['settings'], (store) => result<string | undefined>(store('settings').get(highlightCursor))) ?? '0'
       let reset = false
-      let resetRows: Map<string, Highlight> | undefined
+      // Keep old rows and cursor intact until the last reset page arrives.
+      const staged = new Map<string, Highlight>()
       for (;;) {
         let page: HighlightsPull
         try {
@@ -828,27 +1109,32 @@ export class Replica {
         if (!/^\d{1,19}$/.test(page.next_cursor) || (page.has_more && BigInt(page.next_cursor) <= BigInt(cursor))) {
           throw new Error('Highlight cursor did not advance')
         }
+        if (reset) {
+          for (const row of page.items) staged.set(row.id, row)
+          if (page.has_more) { cursor = page.next_cursor; continue }
+        }
         await this.write(['highlights', 'settings', 'queue'], async (store) => {
-          if (reset && cursor === '0') {
-            const previous: Highlight[] = await result(store('highlights').getAll())
-            resetRows = new Map(previous.map(row => [row.id, row]))
-            await result(store('highlights').clear())
+          if (reset) {
+            for (const key of await result(store('highlights').getAllKeys())) {
+              if (!staged.has(String(key))) await result(store('highlights').delete(key))
+            }
           }
-          for (const row of page.items) {
-            const previous: Highlight | undefined = await result(store('highlights').get(row.id)) ?? resetRows?.get(row.id)
-            resetRows?.delete(row.id)
+          for (const row of reset ? staged.values() : page.items) {
+            const previous: Highlight | undefined = await result(store('highlights').get(row.id))
             await rememberComment(store, previous, row)
             const queued: Queued | undefined = await result(store('queue').get(`highlight:${row.id}`))
             if (queued?.kind === 'highlight') await rememberComment(store, queued.value, row)
             await result(store('highlights').put(row, row.id))
           }
           await result(store('settings').put(page.next_cursor, highlightCursor))
-        })
+        }, ['highlights'])
         if (!page.has_more) break
         cursor = page.next_cursor
       }
     })
 
+    const pauses = await this.read(['settings'], store => result<PendingPause[]>(store('settings').getAll(prefixRange(pausePending))))
+    for (const pause of pauses) await attempt(() => this.flushPause(transport, pause))
     await attempt(() => this.syncCoversNow(transport))
     if (failure) throw failure
   }
@@ -865,8 +1151,9 @@ export class Replica {
     if (!this.coversSupported) return
     const send = <T>(path: string, edit?: CoverSelection) =>
       requestJson<T>(transport, path, this.controller.signal, edit)
-    const pending = (await this.read(['queue'], store => result<Queued[]>(store('queue').getAll())))
-      .filter(entry => entry.kind === 'cover')
+    const queue = await this.read(['queue'], store => result<Queued[]>(store('queue').getAll()))
+    const blocked = new Set(queue.filter(blockedEdition).map(row => row.key))
+    const pending = queue.filter((entry): entry is Extract<Queued, {kind: 'cover'}> => entry.kind === 'cover' && !blocked.has('library:' + entry.value.content_hash))
     const selections = new Map<string, CoverSelection>()
     let after: string | undefined
     try {
@@ -886,7 +1173,19 @@ export class Replica {
       this.notify()
       return
     }
-    if (!selections.size && !pending.length) return
+    if (!pending.length) {
+      const changed = await this.read(['settings'], async store => {
+        if (!selections.size) return false
+        const local = await result<CoverSelection[]>(store('settings').getAll(sharedCoverRange()))
+        const saved = new Map(local.map(item => [item.content_hash, item]))
+        return [...selections.values()].some(item => {
+          const old = saved.get(item.content_hash)
+          return !old || old.mutation_id !== item.mutation_id || old.cover_url !== item.cover_url ||
+            old.changed_at !== item.changed_at || old.follow_painting !== item.follow_painting || old.painted !== item.painted
+        })
+      })
+      if (!changed) return
+    }
     await this.write(['settings', 'queue'], async (store) => {
       for (const item of selections.values()) {
         await result(store('settings').put(item, sharedCoverPrefix + item.content_hash))

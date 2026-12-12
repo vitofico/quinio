@@ -61,7 +61,8 @@ class SyncWorker(
         return when (outcome) {
             is SyncResult.Success -> Result.success()
             is SyncResult.NetworkFailure -> Result.retry()
-            is SyncResult.HttpFailure -> Result.retry()
+            is SyncResult.HttpFailure ->
+                if (outcome.code == 413 || outcome.code == 409) Result.failure() else Result.retry()
             is SyncResult.Unauthorized -> Result.failure()
         }
     }
@@ -88,12 +89,18 @@ object SyncEnqueuer {
      *  backed-off retry of the same work so the tap actually does something. `false` for
      *  ambient triggers (library resume, reader pause), where deduping is fine.
      */
-    fun enqueue(context: Context, expedited: Boolean = false, replaceExisting: Boolean = false) {
+    fun enqueue(context: Context, expedited: Boolean = false, replaceExisting: Boolean = false) =
+        schedule(context, expedited, if (replaceExisting) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP)
+
+    /** A running sync may already have read its snapshot before the last page was saved. */
+    fun enqueueAfterCommit(context: Context) =
+        schedule(context, expedited = true, policy = ExistingWorkPolicy.APPEND_OR_REPLACE)
+
+    private fun schedule(context: Context, expedited: Boolean, policy: ExistingWorkPolicy) {
         val req = OneTimeWorkRequestBuilder<SyncWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .apply { if (expedited) setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST) }
             .build()
-        val policy = if (replaceExisting) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
         WorkManager.getInstance(context.applicationContext)
             .enqueueUniqueWork(UNIQUE_NAME, policy, req)
     }

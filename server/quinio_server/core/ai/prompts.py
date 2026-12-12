@@ -31,7 +31,8 @@ from quinio_server.core.ai.themes import CONTROLLED_THEMES
 # model not to describe a work it does not recognise (gpt-oss:120b wrote a full
 # analysis of a made-up book). Cached v8 rows have no curiosities, so they
 # regenerate.
-PROMPT_VERSION = "9"
+# v10: numbered source references for author and series sections.
+PROMPT_VERSION = "10"
 
 # pr-β (Bundle 3, coordinator §3.1 / §3.2). Separate cache namespace from
 # ``PROMPT_VERSION`` (which is keyed on the per-book ``book_insights`` PK);
@@ -421,14 +422,18 @@ def compose_user_prompt(
     if citations:
         lines.append("")
         lines.append("## External sources (use these to ground your answer)")
-        for c in citations:
+        lines.append(
+            "For author and series, use source_ids with only the numbered sources "
+            "supporting each section. Omit IDs for unsupported interpretations."
+        )
+        for index, c in enumerate(citations, 1):
             label = {
                 "wikipedia": "Wikipedia",
                 "openlibrary": "OpenLibrary",
                 "opf": "OPF metadata",
                 "model": "Model knowledge",
             }.get(c.kind, c.kind.capitalize())
-            lines.append(f"- {label}: {c.title}")
+            lines.append(f"- {label}: {c.title} [source {index}]")
             if c.snippet:
                 lines.append(f"  > {c.snippet.strip()}")
 

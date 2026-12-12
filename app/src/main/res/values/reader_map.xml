@@ -1,0 +1,10 @@
+<resources>
+    <string name="reader_map">Book map</string>
+    <string name="reader_map_passages">Highlights</string>
+    <string name="reader_map_jump">Jump</string>
+    <string name="reader_map_hint">Choose a section to preview it without leaving your page.</string>
+    <string name="reader_map_unavailable">No text preview available.</string>
+    <string name="reader_past">Past mentions</string>
+    <string name="reader_past_hint">Search earlier chapters and the text before the verified page anchor. An uncertain anchor excludes this chapter.</string>
+    <string name="reader_map_chapter_marks">In this chapter · %1$s %2$d · %3$s %4$d</string>
+</resources>

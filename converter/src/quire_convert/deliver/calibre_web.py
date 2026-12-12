@@ -30,6 +30,7 @@ import html
 import http.cookiejar
 import json
 import logging
+import os
 import re
 import tempfile
 import time
@@ -37,6 +38,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO, Literal, Protocol
@@ -112,7 +114,7 @@ class Http:
         method: str,
         path: str,
         *,
-        body: bytes | None = None,
+        body: bytes | Iterator[bytes] | None = None,
         headers: dict[str, str] | None = None,
         sink: BinaryIO | None = None,
     ) -> Response:
@@ -149,8 +151,8 @@ def _copy(src: BinaryIO, sink: BinaryIO, limit: int) -> None:
 
 
 def _multipart(
-    fields: dict[str, str], file_field: str, filename: str, data: bytes
-) -> tuple[bytes, dict[str, str]]:
+    fields: dict[str, str], file_field: str, filename: str, data: BinaryIO
+) -> tuple[Iterator[bytes], dict[str, str]]:
     boundary = uuid.uuid4().hex
     parts = [
         f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode()
@@ -160,8 +162,24 @@ def _multipart(
         f'--{boundary}\r\nContent-Disposition: form-data; name="{file_field}"; '
         f'filename="{filename}"\r\nContent-Type: application/epub+zip\r\n\r\n'.encode()
     )
-    body = b"".join([*parts, data, f"\r\n--{boundary}--\r\n".encode()])
-    return body, {"Content-Type": f"multipart/form-data; boundary={boundary}"}
+    closing = f"\r\n--{boundary}--\r\n".encode()
+    size = os.fstat(data.fileno()).st_size
+
+    def chunks() -> Iterator[bytes]:
+        yield from parts
+        remaining = size
+        while remaining:
+            chunk = data.read(min(remaining, 1 << 20))
+            if not chunk:
+                raise OSError("EPUB shortened during upload")
+            remaining -= len(chunk)
+            yield chunk
+        yield closing
+
+    return chunks(), {
+        "Content-Type": f"multipart/form-data; boundary={boundary}",
+        "Content-Length": str(sum(map(len, parts)) + size + len(closing)),
+    }
 
 
 _CSRF_INPUT = re.compile(r"<input\b[^>]*\bname=\"csrf_token\"[^>]*>")
@@ -255,8 +273,9 @@ class CalibreWeb:
         return identity, digest
 
     def _upload(self, fields: dict[str, str], file_field: str, epub: Path, name: str) -> None:
-        body, headers = _multipart(fields, file_field, name, epub.read_bytes())
-        resp = self.http.request("POST", "/upload", body=body, headers=headers)
+        with epub.open("rb") as stream:
+            body, headers = _multipart(fields, file_field, name, stream)
+            resp = self.http.request("POST", "/upload", body=body, headers=headers)
         if resp.status == 403:
             raise CatalogError(f"user {self.user!r} has no upload permission on this catalog")
         if resp.status == 404:

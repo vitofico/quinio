@@ -22,6 +22,49 @@ class OpdsClientTest {
     private lateinit var client: OpdsClient
     private lateinit var okHttp: OkHttpClient
 
+    @Test fun mixedGroupsKeepEditionOrderAndLocalizedBylines() {
+        val bytes = resource("/opds-mixed.json").encodeToByteArray()
+        fun localized(tag: String) = parseOpds2(bytes, server.url("/"), java.util.Locale.forLanguageTag(tag))
+        val feed = localized("es-MX")
+        assertThat(feed.title).isEqualTo("Mi biblioteca")
+        assertThat(feed.publications.map { it.title }).containsExactly("One", "Dos", "Trois").inOrder()
+        assertThat(feed.publications[0].byline).isEqualTo("Anna")
+        assertThat(feed.publications[1].author).isEqualTo("Anna")
+        assertThat(feed.publications[1].byline).isEqualTo("Anna, Bruno, Carla")
+        assertThat(feed.publications[1].group).isEqualTo("Group A")
+        assertThat(feed.publications[2].byline).isNull()
+        assertThat(localized("it").publications[1].title).isEqualTo("Due")
+        assertThat(localized("de").publications[1].title).isEqualTo("Two")
+    }
+
+    @Test fun atomMetadataFollowsEitherAcquisition() = runTest {
+        val books = listOf("book.epub", "alternate.epub")
+        for (order in listOf(books, books.reversed())) {
+            val xml = """
+                <feed xmlns="http://www.w3.org/2005/Atom" xmlns:dc="http://purl.org/dc/terms/">
+                  <id>urn:feed</id><title>Books</title><updated>2025-01-01T00:00:00Z</updated>
+                  <entry><title>Book</title><id>urn:book</id><updated>2025-01-01T00:00:00Z</updated>
+                    <dc:identifier>urn:isbn:123</dc:identifier><summary>A short summary</summary>
+                    <link rel="http://opds-spec.org/acquisition" type="application/epub+zip" href="${order[0]}"/>
+                    <link rel="http://opds-spec.org/acquisition" type="application/pdf" href="book.pdf"/>
+                    <link rel="http://opds-spec.org/image/thumbnail" type="image/jpeg" href="thumb.jpg"/>
+                    <link rel="alternate" type="text/html" href="details"/>
+                    <link rel="http://opds-spec.org/acquisition" type="application/epub+zip" href="${order[1]}"/>
+                  </entry>
+                </feed>
+            """.trimIndent()
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest) = MockResponse().setBody(xml)
+            }
+            val publication = client.fetch(server.url("/books/feed").toString()).publications.single()
+            assertThat(publication.epubDownloadHref).isIn(books.map { server.url("/books/$it").toString() })
+            assertThat(publication.coverUrl).isEqualTo(server.url("/books/thumb.jpg").toString())
+            assertThat(publication.webUrl).isEqualTo(server.url("/books/details").toString())
+            assertThat(publication.description).isEqualTo("A short summary")
+            assertThat(publication.opdsDcId).isEqualTo("urn:isbn:123")
+        }
+    }
+
     @Before fun setUp() {
         server = MockWebServer().apply { start() }
         val creds = AccountCredentials.Basic(server.url("/").toString().trimEnd('/'), "u", "p")

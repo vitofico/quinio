@@ -40,7 +40,7 @@ fun validateEpubContainer(file: File): Boolean = try {
 } catch (_: SAXException) { false
 } catch (_: Exception) { false }
 
-private fun newSafeDocumentBuilder(): javax.xml.parsers.DocumentBuilder {
+internal fun newSafeDocumentBuilder(): javax.xml.parsers.DocumentBuilder {
     val factory = DocumentBuilderFactory.newInstance().apply {
         isNamespaceAware = true
         runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }

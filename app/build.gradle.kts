@@ -119,6 +119,7 @@ android {
     }
     testOptions { unitTests.isIncludeAndroidResources = true }
     // The open catalogs Quire suggests, shared with Quire Web: one file at the repository root.
+    sourceSets["test"].resources.srcDir(rootProject.file("contracts"))
     sourceSets["main"].assets.srcDir(rootProject.file("catalogs"))
     sourceSets["androidTest"].assets.srcDir(rootProject.file("reader/src/test/resources/highlights"))
     // Don't embed dependency-metadata in the APK / bundle. AGP 8.x writes

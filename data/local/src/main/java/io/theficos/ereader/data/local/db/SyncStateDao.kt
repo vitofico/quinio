@@ -5,13 +5,30 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 
+import kotlinx.coroutines.flow.Flow
+
+fun progressSyncKey(scope: String) = if (scope.isEmpty()) "progress" else "progress:$scope"
+
 @Dao
 interface SyncStateDao {
     @Query("SELECT lastPulledAt FROM sync_state WHERE tableName = :tableName")
     suspend fun lastPulled(tableName: String): Long?
 
+    @Query("SELECT lastPulledAt FROM sync_state WHERE tableName = :tableName")
+    fun observeLastPulled(tableName: String): Flow<Long?>
+
+    @Query("DELETE FROM sync_state WHERE tableName = :key")
+    suspend fun clear(key: String)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun set(state: SyncStateEntity)
+
+    @androidx.room.Transaction
+    suspend fun recordProgress(key: String, serverTime: Long, cursor: Long?, documents: Long) {
+        set(SyncStateEntity(key, serverTime))
+        set(SyncStateEntity("$key:documents", documents))
+        if (cursor != null) set(SyncStateEntity("$key:cursor", cursor)) else clear("$key:cursor")
+    }
 
     @Query("DELETE FROM sync_state")
     suspend fun clearAll()

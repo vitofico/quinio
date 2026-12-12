@@ -20,9 +20,9 @@
     <string name="onboarding_username_or_password_rejected_by_the_server">"Il server ha rifiutato il nome utente o la password."</string>
     <string name="onboarding_this_server_asked_for_a_username_and">"Questo server richiede nome utente e password, ma non ha un catalogo su /opds, quindi probabilmente non è calibre-web. Se è Komga o un altro server OPDS, torna indietro e inserisci l’URL completo del catalogo."</string>
     <string name="onboarding_unexpected_response_from_opds">"Risposta imprevista %1$s da /opds."</string>
-    <string name="onboarding_server_returned_200_but_the_response_didn">"Il server ha restituito 200, ma la risposta non include un token."</string>
+    <string name="onboarding_server_returned_200_but_the_response_didn">Quinio non ha potuto completare l’accesso. Controlla l’indirizzo del server Quinio o contatta chi lo gestisce. (200, token assente)</string>
     <string name="onboarding_email_or_password_rejected_by_the_server">"Il server ha rifiutato l’email o la password."</string>
-    <string name="onboarding_unexpected_response_from_auth_v1_login">"Risposta imprevista %1$s da /auth/v1/login."</string>
+    <string name="onboarding_unexpected_response_from_auth_v1_login">Quinio non ha potuto completare l’accesso. Controlla l’indirizzo del server Quinio o contatta chi lo gestisce. (HTTP %1$s)</string>
     <string name="onboarding_that_doesn_t_look_like_a_valid">"Questo URL non sembra valido. Deve iniziare con http:// o https://."</string>
     <string name="onboarding_we_couldn_t_verify_the_server_s">"Impossibile verificare il certificato TLS del server. Controlla l’URL o la rete. (%1$s)"</string>
     <string name="onboarding_we_couldn_t_resolve_that_hostname_check">"Impossibile risolvere il nome host. Controlla l’URL e la connessione."</string>

@@ -1017,3 +1017,31 @@ async def test_generate_skips_anchor_check_when_open_library_is_disabled(
     out = await _generate_with_anchors(session, orch, "anc-off")
     assert len(out.payload.comparative_anchors) == 2
     assert orch.retriever.works_checked == []
+
+
+@pytest.mark.asyncio
+async def test_generation_only_links_retrieved_sources(session, make_orchestrator, monkeypatch):
+    from quinio_server.api.ai_schemas import Citation
+
+    orch = make_orchestrator()
+    orch.ai.next_payload.update(
+        {
+            "author": {"bio": "A writer", "source_ids": [1, 0, 1, 2, 99]},
+            "series": {"name": "A series", "source_ids": [2]},
+        }
+    )
+
+    async def sources(*args):
+        return [Citation(kind="wikipedia", title="Writer", match_scope="author")]
+
+    monkeypatch.setattr(orch, "_retrieve", sources)
+    result = await orch.generate(
+        session,
+        DocumentIdentity(content_hash="source-test"),
+        MetadataBundle(title="Novel", author="Writer"),
+        user_id="test",
+    )
+    assert result.payload.author.source_ids == [1]
+    assert result.sources[0].match_scope == "author"
+    assert result.payload.series.source_ids == []
+    assert "[source 1]" in orch.ai.calls[0]["user"]

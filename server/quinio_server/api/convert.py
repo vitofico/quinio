@@ -13,10 +13,8 @@ account's job looks exactly like a missing one.
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import logging
 import os
-import time
 from datetime import timedelta
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
@@ -28,6 +26,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from quinio_server.api.no_store import NoStoreRoute
+from quinio_server.api.upload import receive
 from quinio_server.config import Settings, get_settings
 from quinio_server.core import convert
 from quinio_server.core.auth import current_user_id
@@ -39,11 +38,6 @@ logger = logging.getLogger(__name__)
 MEDIA_TYPE = "application/pdf"
 # A PDF starts with its header within the first KiB and ends with %%EOF.
 SIGNATURE_WINDOW = 1024
-WRITE_BATCH = 1 << 20
-# A body that sends nothing for this long is dropped (408).
-BODY_IDLE_S = 60.0
-FLUSH_S = 15.0
-
 router = APIRouter(tags=["convert"], route_class=NoStoreRoute)
 
 Owner = Annotated[str, Depends(current_user_id)]
@@ -244,7 +238,9 @@ async def upload_source(
     await session.close()
 
     try:
-        problem = await _receive(request, part, expected, sha256)
+        problem = await receive(
+            request, part, expected, sha256, window=SIGNATURE_WINDOW, signature=_pdf
+        )
         if problem == "upload_timed_out":
             raise HTTPException(status.HTTP_408_REQUEST_TIMEOUT, problem)
         if problem is not None:
@@ -269,58 +265,10 @@ async def upload_source(
     return _view(job)
 
 
-async def _receive(request: Request, part, expected: int, sha256: str) -> str | None:
-    """Stream the body to ``part``; the refusal code, or None when it is the PDF
-    the job was created for. Writes at least every ``FLUSH_S`` while bytes
-    arrive, so the part file shows the upload is alive (``Folder.begin_upload``)."""
-    digest = hashlib.sha256()
-    received = 0
-    head = b""
-    tail = b""
-    pending: list[bytes] = []
-    buffered = 0
-    flushed = time.monotonic()
-    body = aiter(request.stream())
-    fh = await asyncio.to_thread(open, part, "wb")
-    try:
-        while True:
-            try:
-                chunk = await asyncio.wait_for(anext(body), BODY_IDLE_S)
-            except StopAsyncIteration:
-                break
-            except TimeoutError:
-                return "upload_timed_out"
-            if not chunk:
-                continue
-            received += len(chunk)
-            if received > expected:
-                return "size_mismatch"
-            digest.update(chunk)
-            pending.append(chunk)
-            buffered += len(chunk)
-            if len(head) < SIGNATURE_WINDOW:
-                head = (head + chunk)[:SIGNATURE_WINDOW]
-            tail = (tail + chunk)[-SIGNATURE_WINDOW:]
-            if buffered >= WRITE_BATCH or time.monotonic() - flushed >= FLUSH_S:
-                await asyncio.to_thread(_write, fh, pending)
-                pending.clear()
-                buffered = 0
-                flushed = time.monotonic()
-        await asyncio.to_thread(_write, fh, pending)
-    finally:
-        await asyncio.to_thread(fh.close)
-    if received != expected:
-        return "size_mismatch"
-    if digest.hexdigest() != sha256:
-        return "checksum_mismatch"
+def _pdf(head: bytes, tail: bytes) -> str | None:
     if b"%PDF-" not in head or b"%%EOF" not in tail:
         return "not_a_pdf"
     return None
-
-
-def _write(fh, chunks: list[bytes]) -> None:
-    fh.write(b"".join(chunks))
-    fh.flush()
 
 
 @router.get("/jobs")

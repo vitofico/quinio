@@ -43,35 +43,27 @@ internal class ReaderTapDispatcher(context: Context) : FrameLayout(context) {
             return false
         }
 
-        override fun onSingleTapUp(e: MotionEvent): Boolean {
-            val w = width.toFloat()
-            if (w <= 0f) return false
-            val frac = e.x / w
-            // While the controls show, a tap on the page puts them away rather than turning it:
-            // it is most likely a reach for a control that missed.
-            if (chromeVisible) {
-                onToggleChrome()
-            } else if (tapNavigationEnabled) {
-                when {
-                    frac < 0.33f -> onPrev()
-                    frac > 0.67f -> onNext()
-                    else -> onToggleChrome()
-                }
-            } else if (frac in 0.33f..0.67f) {
-                onToggleChrome()
-            }
-            return true
-        }
     })
 
+    // Readium invokes this only after checking links, decorations, selection and preventDefault.
+    // Never act on raw UP, which must reach the publication before it can claim a tap.
+    fun unhandledTap(x: Float, rtl: Boolean): Boolean {
+        if (selectionModeEnabled || !observeCurrentGesture || width <= 0) return false
+        observeCurrentGesture = false
+        val fraction = x / width
+        when {
+            chromeVisible || fraction in 0.33f..0.67f -> onToggleChrome()
+            !tapNavigationEnabled -> return false
+            (fraction < 0.33f) == rtl -> onNext()
+            else -> onPrev()
+        }
+        return true
+    }
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
-            observeCurrentGesture = !selectionModeEnabled
-        }
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) observeCurrentGesture = !selectionModeEnabled
         if (!selectionModeEnabled && observeCurrentGesture) gesture.onTouchEvent(ev)
-        if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
-            observeCurrentGesture = false
-        }
+        if (ev.actionMasked == MotionEvent.ACTION_CANCEL) observeCurrentGesture = false
         return super.dispatchTouchEvent(ev)
     }
 }

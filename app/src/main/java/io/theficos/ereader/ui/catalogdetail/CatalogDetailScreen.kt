@@ -80,7 +80,7 @@ fun CatalogDetailScreen(
             BookHeader(
                 coverSource = catalogCoverRequest(pub.coverUrl),
                 title = pub.title,
-                author = pub.author,
+                author = pub.byline,
                 series = null,
                 modifier = Modifier.padding(vertical = 8.dp),
             )

@@ -3,15 +3,21 @@ import type { OpdsFeed, OpdsLink, OpdsPublication } from './opds'
 type ObjectValue = Record<string, unknown>
 const object = (value: unknown): ObjectValue => value && typeof value === 'object' && !Array.isArray(value) ? value as ObjectValue : {}
 const objects = (value: unknown): ObjectValue[] => Array.isArray(value) ? value.map(object) : []
-function text(value: unknown): string {
+function localizedText(value: unknown, locale: string): string {
   if (typeof value === 'string') return value
   const localized = object(value)
+  const entries = Object.entries(localized).filter((entry): entry is [string, string] => typeof entry[1] === 'string' && !!entry[1].trim())
+  for (const tag of [locale.toLowerCase(), locale.toLowerCase().split('-')[0]]) {
+    const match = entries.find(([key]) => key.toLowerCase() === tag)
+    if (match) return match[1]
+  }
   return typeof localized.en === 'string' ? localized.en : Object.values(localized).find((v): v is string => typeof v === 'string') ?? ''
 }
 const relations = (link: ObjectValue) => Array.isArray(link.rel) ? link.rel : [link.rel]
 
 /** OPDS 2 plain EPUB acquisition, mapped to the same reader model as Atom catalogs. */
-export function parseOpds2Feed(source: string, url: string, resolve: (href: string) => string | null): OpdsFeed {
+export function parseOpds2Feed(source: string, url: string, resolve: (href: string) => string | null, locale = 'en'): OpdsFeed {
+  const text = (value: unknown) => localizedText(value, locale)
   const root = object(JSON.parse(source))
   if (!root.metadata || (!Array.isArray(root.publications) && !Array.isArray(root.navigation) &&
       !Array.isArray(root.groups) && !Array.isArray(root.links))) throw new Error('Expected an OPDS JSON feed')
@@ -23,17 +29,23 @@ export function parseOpds2Feed(source: string, url: string, resolve: (href: stri
     return target ? [{title: text(link.title) || target, href: target}] : []
   })
   const groups = objects(root.groups)
-  const entries = Array.isArray(root.publications) ? objects(root.publications) :
-    groups.length ? groups.flatMap(group => objects(group.publications)) :
-      links.some(link => relations(link).some(rel => typeof rel === 'string' && rel.startsWith('http://opds-spec.org/acquisition'))) ? [root] : []
+  const entries = [
+    ...objects(root.publications).map(entry => ({entry, group: ''})),
+    ...groups.flatMap(group => objects(group.publications).map(entry => ({entry, group: text(object(group.metadata).title)}))),
+  ]
+  if (!entries.length && links.some(link => relations(link).some(rel =>
+    typeof rel === 'string' && rel.startsWith('http://opds-spec.org/acquisition')))) entries.push({entry: root, group: ''})
+  const seen = new Set<string>()
   let unsupportedAcquisitions = 0
   const publications: OpdsPublication[] = []
-  for (const entry of entries) {
+  for (const {entry, group} of entries) {
     const metadata = object(entry.metadata), entryLinks = objects(entry.links)
     const acquisition = entryLinks.find(link => ['application/epub+zip', 'application/epub'].includes(String(link.type).split(';')[0]) &&
       relations(link).some(rel => rel === 'http://opds-spec.org/acquisition' || rel === 'http://opds-spec.org/acquisition/open-access'))
     const epubHref = href(acquisition)
     if (!epubHref) { unsupportedAcquisitions++; continue }
+    if (seen.has(epubHref)) continue
+    seen.add(epubHref)
     const author = metadata.author
     const authors = (Array.isArray(author) ? author : author === undefined ? [] : [author]).flatMap(value => {
       const name = typeof value === 'string' ? value : text(object(value).name)
@@ -41,7 +53,7 @@ export function parseOpds2Feed(source: string, url: string, resolve: (href: stri
     })
     const image = objects(entry.images).find(link => /^image\//.test(String(link.type))) ?? objects(entry.images)[0]
     const language = Array.isArray(metadata.language) ? metadata.language[0] : metadata.language
-    publications.push({id: text(metadata.identifier) || epubHref, title: text(metadata.title) || 'Untitled', authors,
+    publications.push({...(group ? {group} : {}), id: text(metadata.identifier) || epubHref, title: text(metadata.title) || 'Untitled', authors,
       description: text(metadata.description).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() || null,
       epubHref, coverHref: href(image), detailHref: href(entryLinks.find(link => relations(link).includes('alternate'))),
       metadataId: text(metadata.identifier) || null, calibreBookId: null,

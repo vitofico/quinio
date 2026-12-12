@@ -1,6 +1,16 @@
 import type { Epub } from '../books/epub'
 import { chapterSearchText } from './publication'
-import { findMatches } from './search'
+import { findMatches, searchableText } from './search'
+
+export interface SearchBoundary { index: number; prefix: string }
+
+/** Capture only text before the verified point, never a suffix from a later page. */
+export function pastBoundary(index: number, doc?: Document, range?: Range): SearchBoundary {
+  if (!doc || !range || !doc.body.contains(range.startContainer)) return {index, prefix: ''}
+  const {text, chunks} = searchableText(doc.body)
+  const start = chunks.find(chunk => chunk.node === range.startContainer)
+  return {index, prefix: start ? text.slice(0, start.start + range.startOffset) : ''}
+}
 
 export interface BookMatch { index: number; occurrence: number; context: string }
 /** One cache per open edition, bounded by characters. Oversized chapters are never retained. */
@@ -23,8 +33,9 @@ export function bookSearch(epub: Epub, budget = 2_000_000) {
     return value
   }
   return {
-    chapter(index: number, query: string, limit: number): BookMatch[] {
-      const content = text(index)
+    chapter(index: number, query: string, limit: number, boundary?: SearchBoundary): BookMatch[] {
+      if (boundary && index > boundary.index) return []
+      const content = boundary && index === boundary.index ? boundary.prefix : text(index)
       return findMatches(content, query, limit).map((hit, occurrence) => ({
         index, occurrence,
         context: content.slice(Math.max(0, hit.start - 65), hit.end + 95).replace(/\s+/g, ' ').trim(),

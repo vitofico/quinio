@@ -29,22 +29,7 @@ import io.theficos.ereader.ui.theme.QuireTheme
 import io.theficos.ereader.ui.localizedDescription
 import io.theficos.quire.R
 
-/**
- * First-launch landing screen. Three paths, in the order specified by the
- * monetization spec:
- *
- *   1. **Connect to my server** — primary action. Goes to [ConnectServerScreen],
- *      which auto-detects calibre-web vs `quinio_server` Native auth.
- *   2. **Sign in to Quinio Cloud** — secondary. Quinio Cloud is not built yet
- *      so this leads to a "coming soon" placeholder.
- *   3. **Skip — use offline only** — small text link at the bottom. Persists
- *      the `welcomeCompleted` flag so we don't re-prompt the user on every
- *      launch.
- *
- * Sideload (A-3) is mounted on LibraryScreen and is available regardless of
- * which path the user chose; we don't surface it here to keep the choice
- * cognitively light.
- */
+/** Both local reading and server setup work on the first launch. */
 @Composable
 fun WelcomeScreen(
     onConnectServer: () -> Unit,
@@ -87,19 +72,12 @@ fun WelcomeScreen(
                 }
                 Spacer(modifier = Modifier.height(12.dp))
                 OutlinedButton(
-                    onClick = onCloudSignIn,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .localizedDescription(R.string.common_sign_in_to_quinio_cloud),
-                ) {
-                    Text(stringResource(R.string.common_sign_in_to_quinio_cloud))
-                }
-                Spacer(modifier = Modifier.height(24.dp))
-                TextButton(
                     onClick = onSkipOffline,
-                    modifier = Modifier.localizedDescription(R.string.onboarding_skip_and_use_quire_offline_only),
-                ) {
-                    Text(stringResource(R.string.common_skip_use_offline_only))
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(stringResource(R.string.common_skip_use_offline_only)) }
+                Spacer(modifier = Modifier.height(16.dp))
+                TextButton(onClick = onCloudSignIn) {
+                    Text(stringResource(R.string.onboarding_quinio_cloud_is_coming_soon))
                 }
             }
         }

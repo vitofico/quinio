@@ -12,6 +12,7 @@ const MAX_COVER_SIZE = 8 * 1024 * 1024
 const EPUB_TYPE = 'application/epub+zip'
 
 export interface OpdsPublication {
+  group?: string
   id: string
   title: string
   authors: string[]
@@ -123,8 +124,8 @@ function hrefOf(link: Element | undefined, base: string, relayed?: string): stri
   }
 }
 
-export function parseOpdsFeed(source: string, url: string, relayed?: string): OpdsFeed {
-  if (source.trimStart().startsWith('{')) return parseOpds2Feed(source, url, href => safeUrl(href, url, relayed)?.href ?? null)
+export function parseOpdsFeed(source: string, url: string, relayed?: string, locale = globalThis.document?.documentElement.lang || "en"): OpdsFeed {
+  if (source.trimStart().startsWith('{')) return parseOpds2Feed(source, url, href => safeUrl(href, url, relayed)?.href ?? null, locale)
   const root = xmlDocument(source).documentElement
   if (!['feed', 'entry'].includes(root.localName) || (root.namespaceURI && root.namespaceURI !== ATOM)) {
     throw new Error('Expected an OPDS Atom feed')

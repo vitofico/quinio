@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="edition_review">Markierungen zwischen Ausgaben kopieren</string>
+    <string name="edition_explain">Wähle zwei heruntergeladene Bücher. Der Vergleich erfolgt lokal. Nur bestätigte Kopien kommen ins Notizbuch und können synchronisiert werden. Die ursprünglichen Markierungen und die Leseposition bleiben erhalten.</string>
+    <string name="edition_from">Ursprüngliche Ausgabe</string>
+    <string name="edition_to">Neue Ausgabe</string>
+    <string name="edition_compare">Passagen vergleichen</string>
+    <string name="edition_failed">Prüfe beide Downloads und vergleiche erneut. Nur unveränderte Kopien lassen sich rückgängig machen.</string>
+    <string name="edition_empty">Lade zwei Ausgaben herunter und markiere eine Passage im Original.</string>
+    <string name="edition_undo">Kopie rückgängig machen</string>
+    <string name="edition_copy">Markierung und Notiz kopieren</string>
+    <string name="edition_history">Kopien auf diesem Gerät</string>
+    <string name="edition_multiple">Mehrere Treffer</string>
+    <string name="edition_no_match">Kein bestätigter Treffer</string>
+</resources>

@@ -1,5 +1,8 @@
 package io.theficos.ereader.ui
 
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -98,6 +101,39 @@ class AppNavGraphLifecycleTest {
             assertThat(model.viewModelScope.coroutineContext[Job]?.isActive).isFalse()
         }
     }
+    @Test fun `offline welcome exposes import and stays completed on a fresh navigation graph`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        FakeAndroidKeyStore.setup()
+        container = AppContainer(context).also {
+            it.credentialStore.clear()
+            it.welcomePreferencesStore.reset()
+        }
+        val launch = mutableIntStateOf(0)
+        lateinit var nav: NavHostController
+        composeRule.setContent {
+            key(launch.intValue) {
+                nav = rememberNavController()
+                AppNavGraph(container, AppTheme(), nav)
+            }
+        }
+        composeRule.onNodeWithText(context.getString(R.string.common_skip_use_offline_only)).performClick()
+        repeat(2) { attempt ->
+            if (attempt == 1) composeRule.runOnIdle { launch.intValue++ }
+            composeRule.waitForIdle()
+            composeRule.waitUntil(10_000) {
+                composeRule.onAllNodes(hasText(context.getString(R.string.common_import_epub)))
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.runOnIdle {
+                assertThat(nav.currentDestination?.route).isEqualTo("home")
+                assertThat(nav.previousBackStackEntry).isNull()
+                assertThat(container.welcomePreferencesStore.isCompleted()).isTrue()
+                assertThat(container.credentialStore.getAccount()).isNull()
+                assertThat(container.credentialStore.catalogSession()).isNull()
+            }
+        }
+    }
+
     @Test fun `successful reauthentication from a cold home removes the completed connection and old home`() {
         assertSuccessfulConnectionReplacesBackStack(startAtHome = true)
     }
@@ -112,7 +148,7 @@ class AppNavGraphLifecycleTest {
         container = AppContainer(context).also {
             it.credentialStore.clear()
             it.welcomePreferencesStore.markCompleted()
-            it.whatsNewPreferencesStore.markSeen("previous-entry")
+            it.whatsNewPreferencesStore.markSeen("artwork-choices")
         }
         composeRule.setContent { AppNavGraph(container, AppTheme()) }
 
@@ -124,6 +160,35 @@ class AppNavGraphLifecycleTest {
         )
         composeRule.onNodeWithText(settings).performClick()
         composeRule.onNodeWithText(whatsNew).assert(unread).performClick()
+        assertThat(WHATS_NEW_LATEST_ENTRY_ID).isNotEqualTo("artwork-choices")
+        composeRule.onNodeWithText(context.getString(R.string.whats_new_explore_title)).assertExists()
+        composeRule.onNodeWithText(context.getString(
+            R.string.whats_new_explore_description,
+            context.getString(R.string.common_more),
+            context.getString(R.string.reader_navigate),
+            context.getString(R.string.reader_map),
+            context.getString(R.string.reader_past),
+        )).assertExists()
+        composeRule.onNodeWithText(context.getString(R.string.whats_new_passages_title)).assertExists()
+        composeRule.onNodeWithText(context.getString(
+            R.string.whats_new_passages_description,
+            context.getString(R.string.common_library_2),
+            context.getString(R.string.common_more),
+            context.getString(R.string.reader_notebook),
+            context.getString(R.string.edition_review),
+        )).assertExists()
+        composeRule.onNodeWithText(context.getString(R.string.whats_new_recovery_title)).assertExists()
+        composeRule.onNodeWithText(context.getString(
+            R.string.whats_new_recovery_description,
+            context.getString(R.string.common_library_2),
+            context.getString(R.string.common_more),
+            context.getString(R.string.plan_title),
+            context.getString(R.string.plan_check),
+            context.getString(R.string.common_settings),
+            context.getString(R.string.common_sync),
+            context.getString(R.string.library_restore_in_progress_books),
+        )).assertExists()
+        composeRule.onNodeWithText(context.getString(R.string.whats_new_artwork_title)).assertExists()
         composeRule.onNodeWithText(context.getString(R.string.whats_new_reading_pause_title)).assertExists()
         composeRule.onNodeWithText(context.getString(R.string.whats_new_highlights_title)).assertExists()
         composeRule.onNodeWithContentDescription(context.getString(R.string.common_back)).performClick()

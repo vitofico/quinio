@@ -1,11 +1,11 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { openReplica, type Replica, type ShelfBook } from './data'
 
 type Item = {book: ShelfBook; existing: boolean; conflict: boolean}
 type Outcome = {id: string; title: string; message: string; failed?: boolean}
 
 /** Originals stay in the guest library. Existing account reading data is never replaced. */
-export function GuestImport({destination, t}: {destination: Replica; t: (s: string) => string}) {
+export function GuestImport({destination, t, initialOpen}: {initialOpen?: boolean; destination: Replica; t: (s: string) => string}) {
   const [books, setBooks] = useState<Item[]>([])
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [reading, setReading] = useState(false)
@@ -81,7 +81,7 @@ export function GuestImport({destination, t}: {destination: Replica; t: (s: stri
     } catch (error) { setMessage(error instanceof Error ? error.message : String(error)) }
     finally { guest?.close(); setOutcomes(completed); setBusy(false) }
   }
-  return <details onToggle={event => {
+  return <details open={initialOpen} onToggle={event => {
     if (event.currentTarget.open) void load().catch(error => setMessage(String(error)))
   }}>
     <summary>{t('Copy local books to this account')}</summary>
@@ -109,4 +109,33 @@ export function GuestImport({destination, t}: {destination: Replica; t: (s: stri
     {outcomes.length > 0 && <ul aria-label={t('Copy results')}>{outcomes.map(item => <li key={item.id}>{item.title}: {t(item.message)}</li>)}</ul>}
     {message && <p role="status">{t(message)}</p>}
   </details>
+}
+
+export function GuestPrompt({destination, t}: {destination: Replica; t: (s: string) => string}) {
+  const [visible, show] = useState(false)
+  const [preview, setPreview] = useState(false)
+  useEffect(() => {
+    let cancelled = false
+    async function inspect() {
+      if (await destination.getPreference('guest-prompt-seen') || cancelled) return
+      const local = await openReplica(JSON.stringify([location.origin, 'local', '']))
+      try {
+        const [guest, account] = await Promise.all([local.snapshot(), destination.snapshot()])
+        const downloaded = new Set(account.books.filter(b => b.hasDownload).map(b => b.key))
+        if (!cancelled) show(guest.books.some(b => b.hasDownload && !downloaded.has(b.key)))
+      } finally { local.close() }
+    }
+    void inspect().catch(() => {})
+    return () => { cancelled = true }
+  }, [destination])
+  if (!visible) return null
+  return <aside className="notice">
+    <p>{t('Preview the copies below. Existing account progress and passages stay unchanged. Original local books are kept.')}</p>
+    {preview ? <GuestImport destination={destination} t={t} initialOpen /> :
+      <button onClick={() => setPreview(true)}>{t('Copy local books to this account')}</button>}
+    <button onClick={() => {
+      show(false)
+      void destination.updatePreference('guest-prompt-seen', () => true).catch(() => {})
+    }}>{t('Dismiss')}</button>
+  </aside>
 }

@@ -1,0 +1,9 @@
+<resources>
+    <string name="progress_refreshed">Positions refreshed %1$s</string>
+    <string name="sync_edition_held">An edition conflict keeps one or more positions on this device.</string>
+    <string name="sync_position_large">A position is too large to sync. It stays on this device.</string>
+    <string name="sync_retry_pending">Progress sync interrupted. Retrying automatically.</string>
+    <string name="restore_sign_in">Sign in again to restore your books.</string>
+    <string name="restore_progress_failed">Could not restore reading positions. Your downloads are safe.</string>
+    <string name="restore_edition_changed">Skipped %1$d changed editions. Use Import EPUB to choose an original file.</string>
+</resources>

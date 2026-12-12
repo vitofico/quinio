@@ -532,3 +532,80 @@ def test_review_pages_link_only_existing_exact_source_anchors(tmp_path):
         {"page": 1, "label": None, "href": "OEBPS/ch.xhtml#good"},
         {"page": 2, "label": "ii"},
     ]
+
+
+CHECK_NOTICES = Path(__file__).resolve().parents[1] / "scripts" / "check_notices.py"
+
+
+def test_relocated_notice_identifies_affected_tool(tmp_path):
+    (tmp_path / "INDEX").write_text(
+        "quire-convert 1.0 quire-convert-LICENSE\nCalibre 9.19 calibre-LICENSE\n"
+    )
+    (tmp_path / "quire-convert-LICENSE").write_text("converter terms")
+    (tmp_path / "moved-calibre-LICENSE").write_text("tool terms")
+    result = subprocess.run(
+        [sys.executable, CHECK_NOTICES, tmp_path], capture_output=True, text=True
+    )
+    assert result.returncode != 0
+    assert "Calibre missing notice" in result.stderr
+
+
+@pytest.mark.docker
+def test_packaged_worker_converts_a_fixture(tmp_path, fixture_pdfs):
+    """Run exactly the image awaiting promotion, under Compose's resource limits."""
+    image = os.environ.get("QUINIO_WORKER_IMAGE")
+    if not image:
+        pytest.skip("set QUINIO_WORKER_IMAGE to the staging image")
+    subprocess.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--network=none",
+            "--read-only",
+            "-i",
+            image,
+            "python",
+            "-",
+            "/licenses",
+        ],
+        input=CHECK_NOTICES.read_bytes(),
+        check=True,
+        timeout=120,
+    )
+    root = make_root(tmp_path)
+    name = queue_job(root, data=fixture_pdfs["bridge"][0].read_bytes(), time_limit_s=600)
+    # The disposable synthetic job is mounted by UID 1000 in the worker.
+    for directory in (root, *root.rglob("*")):
+        directory.chmod(0o777 if directory.is_dir() else 0o644)
+    subprocess.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--init",
+            "--network=none",
+            "--read-only",
+            "--tmpfs=/tmp:size=512m",
+            "--cap-drop=ALL",
+            "--security-opt=no-new-privileges",
+            "--memory=3g",
+            "--cpus=2",
+            "--pids-limit=256",
+            "-v",
+            f"{root}:/jobs",
+            image,
+            "quire-convert",
+            "worker",
+            "--jobs",
+            "/jobs",
+            "--once",
+        ],
+        check=True,
+        timeout=720,
+    )
+    result = result_of(root, name)
+    assert result["outcome"] in ("ready", "review"), result
+    epub = root / "done" / name / "book.epub"
+    assert hashlib.sha256(epub.read_bytes()).hexdigest() == result["epub"]["sha256"]
+    assert first_identifier(epub) == result["epub"]["rendition_id"]

@@ -4,11 +4,12 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_serializer
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from quinio_server.api.edition_identity import check_bindings, lock_editions, reject_edition
 from quinio_server.core.auth import current_user_id
-from quinio_server.db.models import Document, Progress
+from quinio_server.db.models import Document, LibraryItem, Progress
 from quinio_server.db.session import get_session
 
 logger = logging.getLogger(__name__)
@@ -148,10 +149,20 @@ async def push_progress(
     # Serialize identity resolution and LWW decisions for this user's batch.
     # A row lock cannot protect a document that has not been created yet.
     # The transaction lock works across processes and is released on rollback.
-    await session.execute(
-        text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
-        {"key": "progress:" + user_id},
-    )
+    await lock_editions(session, user_id)
+    bindings: dict[str, str] = {}
+    for item in body.items:
+        ident = item.document
+        if ident.metadata_id:
+            bindings.setdefault(ident.metadata_id, ident.content_hash)
+    # Check first claimants against both stores before resolving ties in the
+    # incoming batch. Otherwise a rejected edition could displace a known one.
+    await check_bindings(session, user_id, LibraryItem, bindings)
+    await check_bindings(session, user_id, Document, bindings)
+    for item in body.items:
+        ident = item.document
+        if ident.metadata_id and bindings[ident.metadata_id] != ident.content_hash:
+            reject_edition(ident.metadata_id, bindings[ident.metadata_id], ident.content_hash)
     results: list[ProgressPushResult] = []
     for item in body.items:
         doc = await _resolve_or_create_document(session, user_id, item.document)

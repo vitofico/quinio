@@ -31,8 +31,8 @@ class OnboardingComposeTest {
             )
         }
         composeRule.onNodeWithText("Connect to my server").assertIsDisplayed()
-        composeRule.onNodeWithText("Sign in to Quinio Cloud").assertIsDisplayed()
-        composeRule.onNodeWithText("Skip — use offline only").assertIsDisplayed()
+        composeRule.onNodeWithText("Quinio Cloud is coming soon").assertIsDisplayed()
+        composeRule.onNodeWithText("Read on this device").assertIsDisplayed()
     }
 
     @Test fun welcome_screen_skip_fires_callback() {
@@ -44,7 +44,7 @@ class OnboardingComposeTest {
                 onSkipOffline = { skipped = true },
             )
         }
-        composeRule.onNodeWithText("Skip — use offline only").performClick()
+        composeRule.onNodeWithText("Read on this device").performClick()
         assert(skipped) { "Skip callback did not fire" }
     }
 

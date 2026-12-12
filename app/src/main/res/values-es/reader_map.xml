@@ -1,0 +1,10 @@
+<resources>
+    <string name="reader_map">Mapa del libro</string>
+    <string name="reader_map_passages">Subrayados</string>
+    <string name="reader_map_jump">Ir</string>
+    <string name="reader_map_hint">Elige una sección para verla sin salir de la página.</string>
+    <string name="reader_map_unavailable">Vista previa no disponible.</string>
+    <string name="reader_past">Menciones anteriores</string>
+    <string name="reader_past_hint">Busca en capítulos anteriores y antes del punto verificado de la página. Si hay dudas, se excluye este capítulo.</string>
+    <string name="reader_map_chapter_marks">En este capítulo · %1$s %2$d · %3$s %4$d</string>
+</resources>

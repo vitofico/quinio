@@ -39,6 +39,7 @@ fun FontSettingsSheet(
     onDismiss: () -> Unit,
     editionOnly: Boolean = false,
     onEditionOnly: (Boolean) -> Unit = {},
+    guideControls: @Composable () -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
@@ -59,6 +60,7 @@ fun FontSettingsSheet(
                 checked = editionOnly,
                 onCheckedChange = onEditionOnly,
             )
+            guideControls()
             val sizeLabel = stringResource(R.string.common_font_size, "%.1fx".format(prefs.fontScale))
             Text(sizeLabel, style = MaterialTheme.typography.bodyMedium)
             Slider(
@@ -154,6 +156,12 @@ fun FontSettingsSheet(
                 description = stringResource(R.string.reader_tap_left_or_right_edges_to_flip),
                 checked = prefs.tapNavigationEnabled,
                 onCheckedChange = { onChange(prefs.copy(tapNavigationEnabled = it)) },
+            )
+            SettingsSwitchRow(
+                title = stringResource(R.string.reader_keep_awake),
+                description = stringResource(R.string.reader_keep_awake_detail),
+                checked = prefs.keepScreenAwake,
+                onCheckedChange = { onChange(prefs.copy(keepScreenAwake = it)) },
             )
             SettingsSwitchRow(
                 title = stringResource(R.string.common_full_screen_reading),

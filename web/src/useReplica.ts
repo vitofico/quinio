@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   openReplica,
   type Replica,
@@ -17,12 +17,15 @@ export function useReplica(
   request: SyncTransport | undefined,
   report: (message: string) => void,
   syncEnabled: boolean,
+  showingCovers = true,
 ) {
   const [replica, setReplica] = useState<Replica | null>(null)
   const [snapshot, setSnapshot] = useState(empty)
   const [busy, setBusy] = useState(false)
   // The browser's storage did not open, so nothing that waits for it will come.
   const [unavailable, setUnavailable] = useState(false)
+  const ready = useMemo<{attempt?: Promise<Replica>}>(() => ({}), [namespace, request, report, syncEnabled])
+  const storage = () => ready.attempt ?? Promise.reject(new Error('Storage is unavailable.'))
   const failures = useRef(0)
   const running = useRef<Promise<void> | null>(null)
   useEffect(() => {
@@ -30,6 +33,10 @@ export function useReplica(
     let db: Replica | undefined,
       unsubscribe: (() => void) | undefined,
       serial = 0
+    let succeed!: (value: Replica) => void, fail!: (error: Error) => void
+    ready.attempt = new Promise<Replica>((resolve, reject) => { succeed = resolve; fail = reject })
+    // A user might never attempt an import.
+    void ready.attempt.catch(() => {})
     setReplica(null)
     setSnapshot(empty)
     setUnavailable(false)
@@ -51,19 +58,24 @@ export function useReplica(
           })
         })
         await refresh()
-        if (!closed) setReplica(value)
+        if (!closed) { setReplica(value); succeed(value) }
       })
       .catch((e) => {
         if (closed) return
+        unsubscribe?.()
+        db?.close()
+        fail(new Error('Storage is unavailable.'))
         setUnavailable(true)
         report(String(e))
       })
     return () => {
       closed = true
+      ready.attempt = undefined
+      fail(new DOMException('Storage closed', 'AbortError'))
       unsubscribe?.()
       db?.close()
     }
-  }, [namespace, request, report, syncEnabled])
+  }, [namespace, request, report, syncEnabled, ready])
   /** `fresh`: a sync already running may have missed a change just made, so one more follows it. */
   const sync = useCallback(async (fresh = false) => {
     if (fresh) await running.current?.catch(() => undefined)
@@ -91,7 +103,7 @@ export function useReplica(
   useEffect(() => {
     if (!replica || !request) return
     const run = () => {
-      void sync().catch((e) => report(String(e)))
+      void sync().catch((e) => report(e instanceof DOMException && e.name === 'TimeoutError' ? e.message : String(e)))
     }
     run()
     const visible = () => {
@@ -99,26 +111,34 @@ export function useReplica(
     }
     window.addEventListener('online', run)
     document.addEventListener('visibilitychange', visible)
-    const coverRefresh = window.setInterval(() => {
-      if (document.visibilityState === 'visible' && navigator.onLine) {
-        void replica.syncCovers().catch(() => undefined)
-      }
-    }, 60_000)
     return () => {
       window.removeEventListener('online', run)
       document.removeEventListener('visibilitychange', visible)
-      window.clearInterval(coverRefresh)
     }
   }, [sync, request, replica, report])
+  const previous = useRef(showingCovers)
+  useEffect(() => {
+    const returning = showingCovers && !previous.current
+    previous.current = showingCovers
+    if (!replica || !request || !showingCovers) return
+    const refresh = () => {
+      if (document.visibilityState === 'visible' && navigator.onLine) {
+        void replica.syncCovers().catch(() => undefined)
+      }
+    }
+    if (returning) refresh()
+    const timer = window.setInterval(refresh, 60_000)
+    return () => window.clearInterval(timer)
+  }, [replica, request, showingCovers])
   useEffect(() => {
     if (!snapshot.readyToSync || !request || busy || !navigator.onLine) return
     const id = setTimeout(
       () => {
-        void sync().catch((e) => report(String(e)))
+        void sync().catch((e) => report(e instanceof DOMException && e.name === 'TimeoutError' ? e.message : String(e)))
       },
       Math.min(60000, 1100 * 2 ** Math.min(6, failures.current)),
     )
     return () => clearTimeout(id)
   }, [busy, snapshot.readyToSync, sync, request, report])
-  return { replica, snapshot, sync, busy, unavailable }
+  return { replica, storage, snapshot, sync, busy, unavailable }
 }

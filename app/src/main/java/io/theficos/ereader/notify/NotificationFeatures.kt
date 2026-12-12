@@ -42,10 +42,11 @@ class NotificationFeatures(
     /** A reader screen ([key], its back-stack entry) came on screen with [bookId]. */
     fun onReaderShown(key: String, bookId: Long) {
         synchronized(shownReaders) { shownReaders[key] = bookId }
-        // What the reading reminder goes by: a book actually opened here, not progress writes
-        // such as marking a book finished or abandoned.
-        store.lastRead = LastRead(Instant.now(), bookId)
         quiet.onReaderShown(key)
+    }
+
+    fun onReaderOpened(bookId: Long) {
+        store.lastRead = LastRead(Instant.now(), bookId)
     }
 
     fun onReaderHidden(key: String) {

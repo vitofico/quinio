@@ -1,10 +1,15 @@
 package io.theficos.ereader.ui.library
 
 import android.net.Uri
+import io.theficos.ereader.core.model.Document
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import io.theficos.ereader.ui.showRestoreResult
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -125,18 +130,24 @@ private val IMPORT_MIME_FILTER: Array<String> = arrayOf(
 @Composable
 fun LibraryScreen(
     viewModel: LibraryViewModel,
+    onQuireSignIn: () -> Unit = {},
     onOpenBook: (documentId: Long) -> Unit,
     onShowDetails: (documentId: Long) -> Unit = {},
     onShowReadingStats: () -> Unit = {},
     onShowInsights: () -> Unit = {},
     onNotebook: () -> Unit = {},
+    onPlan: () -> Unit = {},
+    onEditionReview: () -> Unit = {},
+    onRecap: ((Document) -> Unit)? = null,
     onHostedBooks: (() -> Unit)? = null,
     sideloadImporter: SideloadImporter? = null,
     conversions: ConversionRepository? = null,
+    conversionAvailable: Boolean = false,
     onShowConversions: () -> Unit = {},
     contentPadding: PaddingValues,
 ) {
     val context = LocalContext.current
+    val importLabel = stringResource(if (conversionAvailable) R.string.library_file_formats else R.string.common_import_epub)
     LaunchedEffect(Unit) { SyncEnqueuer.enqueue(context, expedited = true) }
 
     val loadedShelf by viewModel.shelf.collectAsState()
@@ -176,9 +187,10 @@ fun LibraryScreen(
                 }
                 LibraryEvent.CopyKept -> context.getString(R.string.restart_guard)
                 is LibraryEvent.RestoreFinished -> {
-                    val s = event.summary
-                    if (s.failed > 0) context.getString(R.string.restore_partial, s.downloaded, s.requested, s.failed)
-                    else context.getString(R.string.restore_complete, s.downloaded, s.requested)
+                    snackbarHostState.showRestoreResult(
+                        context, event.summary, viewModel::restoreInProgressBooks, onQuireSignIn,
+                    )
+                    return@collect
                 }
                 is LibraryEvent.RestoreFailed -> context.getString(R.string.common_restore_failed, event.message)
             }
@@ -239,7 +251,10 @@ fun LibraryScreen(
         Box(modifier = Modifier.fillMaxSize()) {
             EmptyState(
                 modifier = Modifier.padding(contentPadding),
+                onPlan = onPlan,
                 onImport = launchPicker,
+                importLabel = importLabel,
+                showPdfHint = conversions != null && !conversionAvailable,
                 canRestore = canRestore,
                 restoreRunning = restoreRunning,
                 restoreProgress = restoreProgress,
@@ -265,14 +280,9 @@ fun LibraryScreen(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                LibraryHeader(actionCount = if (launchPicker != null) 5 else 4) {
+                LibraryHeader(actionCount = 4) {
                     IconButton(onClick = { searchActive = true }) {
                         Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.common_search))
-                    }
-                    launchPicker?.let { picker ->
-                        IconButton(onClick = picker) {
-                            Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.common_import_epub))
-                        }
                     }
                     var sortMenuOpen by rememberSaveable { mutableStateOf(false) }
                     val currentSort by viewModel.sort.collectAsState()
@@ -363,6 +373,14 @@ fun LibraryScreen(
                                 text = { Text(stringResource(R.string.reader_notebook)) },
                                 onClick = { moreMenuOpen = false; onNotebook() },
                             )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.plan_title)) },
+                                onClick = { moreMenuOpen = false; onPlan() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.edition_review)) },
+                                onClick = { moreMenuOpen = false; onEditionReview() },
+                            )
                             onHostedBooks?.let { openHosted ->
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.hosted_books_title)) },
@@ -398,6 +416,19 @@ fun LibraryScreen(
                     }
                 }
             }
+            launchPicker?.let { picker ->
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Column {
+                        TextButton(onClick = picker) {
+                            Icon(Icons.Filled.Add, contentDescription = null)
+                            Text(importLabel, Modifier.padding(start = 8.dp))
+                        }
+                        if (conversions != null && !conversionAvailable) {
+                            Text(stringResource(R.string.library_pdf_hint), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
             if (conversionRows.showsBanner) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     ConversionsBanner(conversionRows, onShowConversions)
@@ -405,7 +436,12 @@ fun LibraryScreen(
             }
             recent.forEach { row ->
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    ContinueReadingCard(row = row, onClick = { onOpenBook(row.document.id) })
+                    Column {
+                        ContinueReadingCard(row = row, onClick = { onOpenBook(row.document.id) })
+                        if (onRecap != null && row.document.identity.contentHash != null) {
+                            TextButton(onClick = { onRecap(row.document) }) { Text(stringResource(R.string.plan_recap)) }
+                        }
+                    }
                 }
             }
             if (seriesCandidates.isNotEmpty()) {
@@ -457,6 +493,7 @@ fun LibraryScreen(
                 Column(
                     modifier = Modifier.combinedClickable(
                         onClick = { onOpenBook(row.document.id) },
+                        onLongClickLabel = stringResource(R.string.library_more_book, row.shown.title),
                         onLongClick = { menuFor = row },
                     ),
                 ) {
@@ -535,6 +572,9 @@ fun LibraryScreen(
                             .padding(top = 6.dp)
                             .semantics { contentDescription = spokenTitle },
                     )
+                    IconButton(onClick = { menuFor = row }, modifier = Modifier.align(Alignment.End)) {
+                        Icon(Icons.Filled.MoreVert, stringResource(R.string.library_more_book, row.shown.title))
+                    }
                 }
             }
             if (items.isEmpty() && shelf.hiddenCount > 0) {
@@ -571,7 +611,7 @@ fun LibraryScreen(
             onDismissRequest = { menuFor = null },
             sheetState = sheetState,
         ) {
-            Column(modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+            Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
                 if (row.sharing?.removed == true) {
                     TextButton(onClick = {
                         menuFor = null
@@ -708,6 +748,9 @@ fun LibraryScreen(
 
 @Composable
 private fun EmptyState(
+    onPlan: () -> Unit,
+    importLabel: String,
+    showPdfHint: Boolean,
     modifier: Modifier = Modifier,
     onImport: (() -> Unit)? = null,
     canRestore: Boolean = false,
@@ -716,12 +759,13 @@ private fun EmptyState(
     onRestore: () -> Unit = {},
     banner: @Composable () -> Unit = {},
 ) {
-    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val showArtwork = maxHeight >= 440.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale
         Column(
-            modifier = Modifier.padding(horizontal = 24.dp),
+            modifier = Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            when (LocalBackgroundStyle.current) {
+            if (showArtwork) when (LocalBackgroundStyle.current) {
                 BackgroundStyle.ORIGINAL ->
                     MarbledInk(Modifier.size(width = 256.dp, height = 144.dp).padding(bottom = 16.dp))
                 BackgroundStyle.CURVES ->
@@ -749,9 +793,14 @@ private fun EmptyState(
                     modifier = Modifier.padding(top = 16.dp),
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = null)
-                    Text(text = stringResource(R.string.common_import_epub), modifier = Modifier.padding(start = 8.dp))
+                    Text(text = importLabel, modifier = Modifier.padding(start = 8.dp))
                 }
             }
+            if (showPdfHint && onImport != null) {
+                Text(stringResource(R.string.library_pdf_hint), style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
+            }
+            TextButton(onClick = onPlan) { Text(stringResource(R.string.plan_title)) }
             banner()
             // Task 6: empty-state restore prompt — only when an account is
             // connected and the library is empty (reconnected on a new device).

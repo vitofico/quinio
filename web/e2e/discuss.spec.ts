@@ -72,7 +72,7 @@ async function connect(page: Page, { discuss = true, bookDetails = true } = {}) 
   // Three passages from two books, straight into this account's browser storage.
   await page.evaluate(async ({ dune, swan }) => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open(`quire-web:${JSON.stringify([location.origin, 'connected', 'native', 'reader'])}`, 1)
+      const request = indexedDB.open(`quire-web:${JSON.stringify([location.origin, 'connected', 'native', 'reader'])}`)
       request.onsuccess = () => resolve(request.result)
       request.onerror = () => reject(request.error)
     })
@@ -124,6 +124,9 @@ test('select passages across books, ask, follow up, see an error, then leave not
   await expect(panel.getByRole('heading', { name: 'Think it through' })).toBeFocused()
   await expect(panel.locator('.discuss-passages li')).toHaveCount(2)
 
+  const consent = panel.getByRole('checkbox', {name:'Include my notes'})
+  await expect(consent).not.toBeChecked()
+  await consent.check()
   await panel.getByRole('button', { name: 'What connects these?' }).click()
   const log = panel.getByRole('log')
   await expect(log.getByText('Both warn against letting one force rule you.')).toBeVisible()
@@ -179,7 +182,7 @@ test('select passages across books, ask, follow up, see an error, then leave not
   // A fresh conversation, this time without the notes.
   await opener.click()
   await expect(log.getByText('Both warn')).toHaveCount(0)
-  await panel.getByRole('checkbox', { name: 'Include my notes' }).uncheck()
+  await expect(panel.getByRole('checkbox', { name: 'Include my notes' })).not.toBeChecked()
   await expect(panel.getByText('the selected passages and the books’ titles and authors')).toBeVisible()
   await panel.getByRole('button', { name: 'Where do they disagree?' }).click()
   await expect(log.getByText('Without the note: still about control.')).toBeVisible()
@@ -223,7 +226,7 @@ test('notebook selection remains available without the discussion feature, while
   await expect(page.locator('.quote')).toHaveCount(3)
   await page.getByRole('button', { name: 'Select', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Think it through' })).toHaveCount(0)
-  await expect(page.getByText('Export notebook', { exact: true })).toBeVisible()
+  await expect(page.getByText('Export notebook (0)', { exact: true })).toBeVisible()
 })
 
 test('Select on a server without book details, which stay hidden', async ({ page }) => {

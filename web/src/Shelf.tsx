@@ -1,29 +1,30 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { type Replica, type ReplicaSnapshot, type ShelfBook, type Progress } from './data'
 import { ReadingLists, EditionComparison } from './ReadingLists'
 import { Icon } from './icons'
 import { foundCover, originLabel, withDetails } from './details'
+const Recap = lazy(() => import('./Recap').then(m => ({default:m.Recap})))
 export const authors = (book: ShelfBook) =>
   book.authors?.join(', ') || book.author || ''
-export function findProgress(book: ShelfBook, rows: Progress[]) {
+export function findProgress(book: ShelfBook, rows: Progress[], isolated?: ReadonlySet<string>) {
   return (
     rows.find((row) => row.document.content_hash === book.key) ??
-    (!book.localOnly && book.metadata_id
-      ? rows.find((row) => row.document.metadata_id === book.metadata_id)
+    (!book.localOnly && !book.editionConflict && book.metadata_id
+      ? rows.find(row => row.document.metadata_id === book.metadata_id && !isolated?.has(row.document.content_hash))
       : undefined)
   )
 }
 /** Preserve first-match fallback for duplicate metadata identifiers. */
-export function indexProgress(rows: Progress[]) {
+export function indexProgress(rows: Progress[], isolated?: ReadonlySet<string>) {
   const byHash = new Map<string, Progress>()
   const byMetadata = new Map<string, Progress>()
   for (const row of rows) {
     const { content_hash: hash, metadata_id: id } = row.document
     if (hash && !byHash.has(hash)) byHash.set(hash, row)
-    if (id && !byMetadata.has(id)) byMetadata.set(id, row)
+    if (id && !isolated?.has(hash) && !byMetadata.has(id)) byMetadata.set(id, row)
   }
   return (book: ShelfBook) => byHash.get(book.key) ??
-    (!book.localOnly && book.metadata_id ? byMetadata.get(book.metadata_id) : undefined)
+    (!book.localOnly && !book.editionConflict && book.metadata_id ? byMetadata.get(book.metadata_id) : undefined)
 }
 // A book without artwork gets a steady colour of its own, so a shelf of them is not one block.
 const tint = (title: string) =>
@@ -83,12 +84,12 @@ function Marks({ book, t }: { book: ShelfBook; t: (s: string) => string }) {
     </small>
   )
 }
-function Meter({ percent }: { percent: number }) {
-  const label = Math.round(percent * 100) + '%'
+function Meter({ percent, format }: { percent: number; format: Intl.NumberFormat }) {
+  const label = format.format(percent)
   return (
     <span className="meter">
       <span>
-        <i style={{ width: label }} />
+        <i style={{ width: Math.round(percent * 100) + '%' }} />
       </span>
       <small>{label}</small>
     </span>
@@ -130,6 +131,7 @@ export function Shelf({
 }: Props) {
   const importLabel = t(pdf ? 'Import EPUB or PDF' : 'Import EPUB')
   const [search, setSearch] = useState('')
+  const [recapId, setRecap] = useState<string>()
   const compact = view === 'list'
   const grid = useRef<HTMLDivElement>(null)
   const [windowStart, setWindowStart] = useState<{key?: string; all?: boolean}>({key: returnBook})
@@ -141,7 +143,7 @@ export function Shelf({
   }, [windowStart])
   const rows = useMemo(
     () => {
-      const lookup = indexProgress(data.progress)
+      const lookup = indexProgress(data.progress, data.isolatedEditions)
       return data.books.map((book) => ({
         book: withDetails(book),
         // Labels compare the shown values with the book's own.
@@ -149,17 +151,20 @@ export function Shelf({
         p: lookup(book),
       }))
     },
-    [data.books, data.progress],
+    [data.books, data.progress, data.isolatedEditions],
   )
+  const language = document.documentElement.lang || 'en'
+  const percentFormat = useMemo(() => new Intl.NumberFormat(language, {style:'percent'}), [language])
+  const continuation = nextVolume(rows)
   const recent = rows
     .filter(({ p }) => p && !p.finished_at && !p.abandoned_at && p.percent > 0)
     .sort((a, b) =>
       b.p!.client_updated_at.localeCompare(a.p!.client_updated_at),
     )
     .slice(0, 3)
-  const [collection, setCollection] = useState<string[]>()
+  const [collection, setCollection] = useState<{name: string; keys: string[]}>()
   useEffect(() => setCollection(undefined), [replica])
-  const members = useMemo(() => collection && new Set(collection), [collection])
+  const members = useMemo(() => collection && new Set(collection.keys), [collection])
   const conflicts = data.books.filter(book => book.editionConflict)
   const matches = rows
     .filter(({ book, p }) => {
@@ -249,19 +254,25 @@ export function Shelf({
           <strong>{t('Resolve edition conflicts')}</strong>
           <ul>
             {conflicts.map(book => (
-              <li key={book.key}><EditionComparison {...{ book, data, t }} /></li>
+              <li key={book.key}><EditionComparison {...{ book, data, t, replica }} /></li>
             ))}
           </ul>
         </section>
       )}
+      {continuation.length > 0 && <section>
+        <h2 className="eyebrow">{t('Next in series')}</h2>
+        {continuation.map(book => <button key={book.key} onClick={() => details(book.key)}>
+          {book.series_name} · {book.series_index} · {book.title} · {book.language || book.key.slice(0, 6)}
+        </button>)}
+      </section>}
       {recent.length > 0 && (
         <section aria-label={t('Continue reading')}>
           <h2 className="eyebrow">{t('Continue reading')}</h2>
           <div className="keep">
             {recent.map(({ book, p }) => (
+              <div key={book.key}>
               <button
                 className="keep-card"
-                key={book.key}
                 onClick={() =>
                   book.hasDownload ? read(book.key) : details(book.key)
                 }
@@ -270,9 +281,18 @@ export function Shelf({
                 <span>
                   <strong>{book.title}</strong>
                   <small>{authors(book)}</small>
-                  <Meter percent={p!.percent} />
+                  <Meter format={percentFormat} percent={p!.percent} />
+                  {!book.hasDownload && <small>{t('Needs file')} · {t('Open your copy')}</small>}
                 </span>
               </button>
+              {replica && book.hasDownload && p?.document.content_hash === book.key && <>
+                <button className="link" aria-expanded={recapId === book.key} onClick={() => setRecap(recapId === book.key ? undefined : book.key)}>
+                  {t('Where I left off')} · {book.title}
+                </button>
+                {recapId === book.key && <Suspense fallback={null}><Recap storage={replica} locator={p.locator}
+                  bookId={book.key} highlights={data.highlights} t={t} /></Suspense>}
+              </>}
+              </div>
             ))}
           </div>
         </section>
@@ -363,8 +383,8 @@ export function Shelf({
                 </span>
                 {p?.finished_at ? (
                   <small>{t('Finished')}</small>
-                ) : (
-                  !!p?.percent && <Meter percent={p.percent} />
+                ) : p?.abandoned_at ? <small>{t('Abandoned')}</small> : (
+                  !!p?.percent && <Meter format={percentFormat} percent={p.percent} />
                 )}
               </button>
             ))}
@@ -375,4 +395,22 @@ export function Shelf({
       )}
     </>
   )
+}
+
+export function nextVolume(rows: {book: ShelfBook; p?: Progress}[]) {
+  const last = rows.reduce<typeof rows[number] | undefined>((latest, row) =>
+    row.p?.finished_at && row.book.series_name?.trim() && row.book.series_index != null &&
+    row.p.finished_at > (latest?.p?.finished_at ?? '') ? row : latest, undefined)
+  if (!last) return []
+  let index = Infinity
+  const result: ShelfBook[] = []
+  for (const {book, p} of rows) {
+    const n = book.series_index
+    if (book.series_name !== last.book.series_name || n == null || n <= last.book.series_index! ||
+        n > index || p?.finished_at || p?.abandoned_at) continue
+    if (n < index) result.length = 0
+    index = n
+    result.push(book)
+  }
+  return result
 }

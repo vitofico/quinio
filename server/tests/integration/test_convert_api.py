@@ -596,9 +596,9 @@ async def test_one_upload_per_job_at_a_time(service, app, folder, session):
 
 
 async def test_a_quiet_upload_is_dropped(service, app, folder, session, monkeypatch):
-    from quinio_server.api import convert as convert_api
+    from quinio_server.api import upload as upload_api
 
-    monkeypatch.setattr(convert_api, "BODY_IDLE_S", 0.2)
+    monkeypatch.setattr(upload_api, "BODY_IDLE_S", 0.2)
     async with service() as client:
         heartbeat(folder)
         auth = await bearer(app)
@@ -682,3 +682,25 @@ async def test_failed_cancel_cleanup_keeps_global_reservation(
         await sweep(app)
         assert not folder.source(UUID(key)).exists()
         assert (await create(client, second)).status_code == 201
+
+
+async def test_reconciles_only_due_jobs(service, app, folder, session, monkeypatch):
+    visited = []
+    original = convert._reconcile_safely
+
+    def track(folder, settings, job, at):
+        visited.append(job.id)
+        return original(folder, settings, job, at)
+
+    async with service(convert_max_active_per_owner=5) as client:
+        heartbeat(folder)
+        auth = await bearer(app)
+        ready = await queued(client, auth, key="key-00000001")
+        claim(folder, ready)
+        publish(folder, ready)
+        await sweep(app)
+        await create(client, auth, key="key-00000002")
+        waiting = await queued(client, auth, PDF + b"\n", key="key-00000003")
+        monkeypatch.setattr(convert, "_reconcile_safely", track)
+        await sweep(app)
+        assert visited == [UUID(waiting)]

@@ -1,7 +1,7 @@
 import { useEffect, useState, type CSSProperties } from 'react'
 import type { Replica } from '../data'
 import {
-  fonts, pageLayouts, paletteNames, palettes, sanitizePreferences, type Font, type Palette, type ReaderPreferences,
+  fonts, pageLayouts, paletteNames, pagePalette, sanitizePreferences, shownValue, type Font, type ReaderPreferences,
 } from '../reader/preferences'
 import { readerStrings } from '../reader/strings'
 import { Setting, type Translate } from './Settings'
@@ -32,6 +32,19 @@ export function ReadingDefaults({ store, unavailable, lang, t }: {
     )
     return () => { live = false }
   }, [store])
+  useEffect(() => {
+    if (prefs?.font !== 'serif') return
+    const controller = new AbortController()
+    let release: (() => void) | undefined
+    void import('../reader/fonts').then(module => module.loadReaderFonts(controller.signal)).then(fonts => {
+      if (controller.signal.aborted) { fonts.release(); return }
+      const style = document.createElement('style')
+      style.textContent = fonts.css
+      document.head.append(style)
+      release = () => { style.remove(); fonts.release() }
+    }).catch(() => { /* Keep the same serif fallback as the reader when assets are unavailable. */ })
+    return () => { controller.abort(); release?.() }
+  }, [prefs?.font])
   if (unavailable && !store) return <p role="alert">{t('Storage is unavailable.')}</p>
   if (failed && !prefs) return <p role="alert">{failed}</p>
   if (!store || !prefs) return <p className="hint" aria-busy="true">{t('Loading…')}</p>
@@ -60,7 +73,7 @@ export function ReadingDefaults({ store, unavailable, lang, t }: {
       )}
     </Setting>
   )
-  const palette = palettes[prefs.palette]
+  const palette = pagePalette(prefs)
   return (
     <>
       <p className="hint">{t('How books open in this browser. You can also change these while reading, under Appearance.')}</p>
@@ -86,7 +99,8 @@ export function ReadingDefaults({ store, unavailable, lang, t }: {
       <Setting label={reader('Palette')}>
         {({ id, describedBy }) => (
           <select id={id} aria-describedby={describedBy} value={prefs.palette}
-            onChange={(event) => change({ palette: event.target.value as Palette })}>
+            onChange={(event) => change({ palette: event.target.value as ReaderPreferences['palette'] })}>
+            <option value="auto">{reader('Follow app theme')}</option>
             {Object.entries(paletteNames).map(([name, label]) => (
               <option key={name} value={name}>{reader(label)}</option>
             ))}
@@ -103,9 +117,10 @@ export function ReadingDefaults({ store, unavailable, lang, t }: {
           </select>
         )}
       </Setting>
-      {range('size', 'Text size', 14, 36, 1, prefs.size + ' px')}
-      {range('spacing', 'Line spacing', 1.2, 2.4, 0.1, prefs.spacing.toFixed(1))}
-      {range('margin', 'Margins', 12, 64, 1, prefs.margin + ' px')}
+      {prefs.font === 'publisher' && <p className="hint">{reader('Publisher fonts vary by book.')}</p>}
+      {range('size', 'Text size', 14, 36, 1, shownValue('size', prefs.size, lang))}
+      {range('spacing', 'Line spacing', 1.2, 2.4, 0.05, shownValue('spacing', prefs.spacing, lang))}
+      {range('margin', 'Margins', 12, 64, 1, shownValue('margin', prefs.margin, lang))}
       {failed && <p role="alert">{failed}</p>}
     </>
   )

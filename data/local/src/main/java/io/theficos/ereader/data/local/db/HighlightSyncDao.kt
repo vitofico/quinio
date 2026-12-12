@@ -9,7 +9,21 @@ import androidx.room.Transaction
 /** Account partitioning is part of the primary key, including on downloaded-file-free rows. */
 @Dao
 abstract class HighlightSyncDao {
-    @Query("SELECT * FROM highlights WHERE ownerScope = :scope AND (syncedAt IS NULL OR syncedAt != updatedAt) AND (:supportsComments OR (comment IS NULL AND NOT commentCleared)) ORDER BY id LIMIT :limit")
+    @Query("SELECT DISTINCT contentHash FROM highlights WHERE ownerScope = :scope AND (syncedAt IS NULL OR syncedAt != updatedAt)")
+    abstract suspend fun pendingHashes(scope: String): List<String>
+
+    // Keep unrepresentable annotations local and exportable. Apply limits before LIMIT so
+    // even a full page of old oversized rows cannot starve the next sendable annotation.
+    @Query("""
+        SELECT * FROM highlights WHERE ownerScope = :scope
+        AND (syncedAt IS NULL OR syncedAt != updatedAt)
+        AND (:supportsComments OR (comment IS NULL AND NOT commentCleared))
+        AND length(locator) <= 262144 AND length(text) <= 262144
+        AND length(bookTitle) <= 16384 AND length(contentHash) <= 1024
+        AND (bookAuthor IS NULL OR length(bookAuthor) <= 16384)
+        AND (comment IS NULL OR length(comment) <= 16384)
+        ORDER BY id LIMIT :limit
+    """)
     abstract suspend fun dirty(scope: String, supportsComments: Boolean = true, limit: Int = 500): List<HighlightEntity>
 
     suspend fun unowned(): List<HighlightEntity> = ownedBy("")

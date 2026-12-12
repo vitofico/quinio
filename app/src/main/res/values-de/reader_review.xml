@@ -1,0 +1,21 @@
+<resources>
+    <string name="reader_keep_awake">Bildschirm eingeschaltet lassen</string>
+    <string name="reader_keep_awake_detail">Deaktivieren, um beim Lesen die Bildschirmzeit deines Geräts zu verwenden.</string>
+    <string name="reader_speech_empty">Dieser Abschnitt enthält keinen lesbaren Text. Versuche einen anderen Abschnitt.</string>
+    <string name="reader_speech_read_failed">Der Text dieses Abschnitts konnte nicht gelesen werden. Versuche es erneut.</string>
+    <string name="reader_speech_engine_failed">Die Sprachausgabe konnte nicht gestartet werden. Versuche es erneut.</string>
+    <string name="reader_speech_no_voice">Installiere in den Android-Spracheinstellungen eine Offline-Stimme für diese Sprache.</string>
+    <string name="reader_search_cancelled">Suche abgebrochen. Starte die Suche erneut.</string>
+    <string name="reader_matches_previous">Vorherige Treffer</string>
+    <string name="reader_matches_next">Weitere Treffer</string>
+    <string name="reader_previous_progress">Synchronisiert · %1$s (%2$d %%)\nVorher · %3$s (%4$d %%)</string>
+    <string name="reader_keep_synced">Synchronisierte Position behalten</string>
+    <string name="reader_highlight_local_only">Diese Stelle ist zu groß für die Synchronisierung. Sie bleibt auf diesem Gerät und kann exportiert werden.</string>
+    <string name="reader_progress_save_failed">Die Position konnte nicht gespeichert oder synchronisiert werden. Versuche es erneut.</string>
+    <string name="reader_reference">Leseverweis</string>
+    <string name="reader_reference_copy">Verweis kopieren</string>
+    <string name="reader_reference_open">Verweis öffnen</string>
+    <string name="reader_reference_copied">Verweis kopiert</string>
+    <string name="reader_reference_other">Dieser Verweis gehört zu einer anderen Ausgabe.</string>
+    <string name="reader_reference_invalid">Prüfe den Verweis und versuche es erneut.</string>
+</resources>

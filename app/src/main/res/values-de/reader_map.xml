@@ -1,0 +1,10 @@
+<resources>
+    <string name="reader_map">Buchübersicht</string>
+    <string name="reader_map_passages">Markierungen</string>
+    <string name="reader_map_jump">Springen</string>
+    <string name="reader_map_hint">Wähle einen Abschnitt zur Vorschau, ohne deine Seite zu verlassen.</string>
+    <string name="reader_map_unavailable">Keine Textvorschau verfügbar.</string>
+    <string name="reader_past">Bisherige Erwähnungen</string>
+    <string name="reader_past_hint">Suche in früheren Kapiteln und vor der bestätigten Seitenposition. Ist sie unklar, wird dieses Kapitel ausgelassen.</string>
+    <string name="reader_map_chapter_marks">In diesem Kapitel · %1$s %2$d · %3$s %4$d</string>
+</resources>

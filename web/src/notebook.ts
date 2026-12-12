@@ -11,8 +11,25 @@ export function notebookEntries(passages: Highlight[], privateNotes = true, loca
     created_at: item.created_at, colour: item.colour,
   }))
 }
-export function notebook(passages: Highlight[], format: 'json' | 'md', privateNotes = true, locations = true) {
+export function notebook(passages: Highlight[], format: 'json' | 'md' | 'jsonld', privateNotes = true, locations = true) {
   const entries = notebookEntries(passages, privateNotes, locations)
+  if (format === 'jsonld') return JSON.stringify(entries.map(entry => {
+    let locator
+    try { locator = entry.locator && JSON.parse(entry.locator) } catch { /* Quote still identifies the passage. */ }
+    const href = typeof locator?.href === 'string' ? '#' + encodeURIComponent(locator.href) : ''
+    const context = locator?.text
+    return {
+      '@context': 'http://www.w3.org/ns/anno.jsonld', type: 'Annotation',
+      id: 'urn:uuid:' + entry.id, motivation: 'highlighting',
+      target: {
+        source: 'urn:quinio:edition:' + entry.edition + href,
+        selector: {type: 'TextQuoteSelector', exact: entry.text,
+          ...(typeof context?.before === 'string' ? {prefix: [...context.before].slice(-64).join('')} : {}),
+          ...(typeof context?.after === 'string' ? {suffix: [...context.after].slice(0, 64).join('')} : {})},
+      },
+      ...(entry.comment ? {body: {type: 'TextualBody', value: entry.comment, purpose: 'commenting'}} : {}),
+    }
+  }), null, 2)
   if (format === 'json') return JSON.stringify({format: 'quinio-notebook', version: 1, passages: entries}, null, 2)
   return '# Quinio\n\n' + entries.map(item =>
     `## ${item.title.replace(/[\r\n]/g, ' ')}${item.author ? ' — ' + item.author.replace(/[\r\n]/g, ' ') : ''}\n\n` +
@@ -24,6 +41,7 @@ export function notebook(passages: Highlight[], format: 'json' | 'md', privateNo
 
 /** Cached only for an immutable passage object; edits and deletions naturally invalidate it. */
 export function passageSearch() {
+  let last = '', tokens: string[] = []
   const fields = new WeakMap<Highlight, string>()
   return (item: Highlight, query: string) => {
     if (item.deleted_at != null) return false
@@ -32,6 +50,10 @@ export function passageSearch() {
       field = [item.text, item.comment, item.book_title, item.book_author].join(' ').toLocaleLowerCase()
       fields.set(item, field)
     }
-    return field.includes(query)
+    if (query !== last) {
+      last = query
+      tokens = Array.from(query.toLocaleLowerCase().matchAll(/"([^"]+)"|(\S+)/gu), m => m[1] ?? m[2])
+    }
+    return tokens.every(token => field.includes(token))
   }
 }

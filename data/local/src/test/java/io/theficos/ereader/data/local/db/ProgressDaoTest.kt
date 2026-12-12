@@ -212,4 +212,30 @@ class ProgressDaoTest {
         assertThat(dirty.map { it.documentId }).containsExactly(docId)
     }
 
+    @Test fun `losing a local position keeps one account scoped alternative without making it dirty`() = runTest {
+        val id = newDoc()
+        val one = dao.saveLocal(ProgressEntity(documentId = id, ownerScope = "A", locator = "left",
+            percent = .3, updatedAt = 10, localUpdatedAt = 10, syncedAt = 0))
+        dao.markSyncedIfUnchanged(one)
+        val remote = one.copy(updatedAt = 20, localUpdatedAt = 20, syncedAt = 20,
+            locator = "right", percent = .7, userPosition = false)
+        dao.applyPulledIfNewer(remote)
+        dao.applyPulledIfNewer(remote)
+        val saved = requireNotNull(dao.findByDocument(id, "A"))
+        assertThat(saved.locator).isEqualTo("right")
+        assertThat(saved.previousLocator).isEqualTo("left")
+        assertThat(saved.previousPercent).isEqualTo(.3)
+        assertThat(dao.findByDocument(id, "B")).isNull()
+        dao.transferOwnership(listOf("A"), "B")
+        val migrated = requireNotNull(dao.findByDocument(id, "B"))
+        assertThat(migrated.locator).isEqualTo("right")
+        assertThat(migrated.previousLocator).isNull()
+        assertThat(migrated.previousPercent).isNull()
+        assertThat(migrated.previousUntil).isNull()
+        assertThat(dao.findByDocument(id, "A")?.previousLocator).isEqualTo("left")
+        assertThat(dao.dirty("A")).isEmpty()
+        dao.expireHistory(requireNotNull(saved.previousUntil))
+        assertThat(dao.findByDocument(id, "A")?.previousLocator).isNull()
+        assertThat(dao.dirty("A")).isEmpty()
+    }
 }

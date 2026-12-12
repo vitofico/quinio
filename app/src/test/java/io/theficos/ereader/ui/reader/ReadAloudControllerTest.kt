@@ -126,4 +126,39 @@ class ReadAloudControllerTest {
         assertThat(controller.state.value.interrupted).isTrue()
         assertThat(engine.speaks).isEqualTo(0)
     }
+
+    @Test fun `text and engine failures remain distinct across chapter changes and retry`() {
+        controller.load("", "en-US")
+        assertThat(controller.state.value.problem).isEqualTo(SpeechProblem.EMPTY)
+        controller.load(null, "en-US")
+        assertThat(controller.state.value.problem).isEqualTo(SpeechProblem.READ_FAILED)
+        controller.load("Bonjour.", "zz")
+        assertThat(controller.state.value.problem).isEqualTo(SpeechProblem.NO_VOICE)
+        engine.onInitListener.onInit(TextToSpeech.ERROR)
+        shadowOf(Looper.getMainLooper()).idle()
+        controller.load("Next chapter.", "en-US")
+        assertThat(controller.state.value.problem).isEqualTo(SpeechProblem.ENGINE)
+        assertThat(controller.state.value.ready).isFalse()
+        controller.retryEngine()
+        assertThat(engine.isShutdown).isTrue()
+        val second = Shadow.extract<ControlledSpeechShadow>(ShadowTextToSpeech.getLastTextToSpeechInstance())
+        second.onInitListener.onInit(TextToSpeech.SUCCESS)
+        engine.onInitListener.onInit(TextToSpeech.ERROR)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertThat(controller.state.value.ready).isTrue()
+        assertThat(second.speaks).isEqualTo(0)
+        controller.play()
+        assertThat(second.sentence).isEqualTo("Next chapter.")
+        assertThat(second.speaks).isEqualTo(1)
+    }
+
+    @Test fun `committing a speed after interruption preserves the explicit pause`() {
+        controller.play()
+        controller.interrupt()
+        controller.speed(1.75f)
+        assertThat(controller.state.value.speed).isEqualTo(1.75f)
+        assertThat(controller.state.value.interrupted).isTrue()
+        assertThat(controller.state.value.playing).isFalse()
+        assertThat(engine.speaks).isEqualTo(1)
+    }
 }

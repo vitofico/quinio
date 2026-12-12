@@ -1,4 +1,4 @@
-import type { Highlight } from './types'
+import {SyncError, type Highlight} from './types'
 import type { HighlightsPush, ProgressPush, Queued } from './wire'
 type LibraryEdit = Extract<Queued, {kind: 'library'}>
 type ProgressEdit = Extract<Queued, {kind: 'progress'}>
@@ -30,9 +30,15 @@ export function progressAcknowledgements(entries: ProgressEdit[], response: Prog
   const remaining = new Set(entries)
   return response.results.map(ack => {
     if (!ack.document || !['accepted', 'stale'].includes(ack.status) || !Number.isFinite(Date.parse(ack.server_client_updated_at))) throw new Error('Invalid progress acknowledgement')
-    const entry = [...remaining].find(item => item.value.document.content_hash === ack.document.content_hash ||
-      !!item.value.document.metadata_id && item.value.document.metadata_id === ack.document.metadata_id)
-    if (!entry) throw new Error('Unexpected progress acknowledgement')
+    const entry = [...remaining].find(item => item.value.document.content_hash === ack.document.content_hash)
+    if (!entry) {
+      // A legacy server can resolve by metadata alone. That is not confirmation
+      // that the sent edition was stored. Keep it recoverable on this device.
+      const collision = [...remaining].find(item =>
+        !!item.value.document.metadata_id && item.value.document.metadata_id === ack.document.metadata_id)
+      if (collision) throw new SyncError(409, 'metadata_id_conflict', collision.value.document.content_hash)
+      throw new Error('Unexpected progress acknowledgement')
+    }
     remaining.delete(entry)
     return {entry, ack}
   })
@@ -49,8 +55,8 @@ export function highlightAcknowledgements(entries: HighlightEdit[], response: Hi
 }
 
 /** A successful push can be stale, so its follow-up must repair from the full snapshot. */
-export function progressPullPlan(savedCursor: string | undefined, pushed: boolean) {
-  const cursor = pushed || !savedCursor ? 'start' : savedCursor
+export function progressPullPlan(savedCursor: string | undefined, stale: boolean) {
+  const cursor = stale || !savedCursor ? 'start' : savedCursor
   const repair = '/sync/v1/progress?since=1970-01-01T00:00:00.000Z&cursor=start'
   return {cursor, repair, path: cursor === 'start' ? repair : '/sync/v1/progress?since=1970-01-01T00:00:00.000Z&cursor=' + encodeURIComponent(cursor)}
 }

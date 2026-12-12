@@ -542,8 +542,19 @@ async def sweep(
     started = time.monotonic()
     # Snapshot IDs without retaining a DB connection during the whole sweep.
     async with factory() as session:
+        at = now()
         identifiers = (
-            await session.scalars(select(ConvertJob.id).where(ConvertJob.state.in_(HOLDING)))
+            await session.scalars(
+                select(ConvertJob.id).where(
+                    ConvertJob.state.in_(HOLDING),
+                    or_(
+                        ConvertJob.state.in_(("queued", "running")),
+                        ConvertJob.expires_at <= at,
+                        (ConvertJob.state == "created")
+                        & (ConvertJob.created_at <= at - UPLOAD_WINDOW),
+                    ),
+                )
+            )
         ).all()
     for key in identifiers:
         # Release the global lock between jobs so one batch of completions does

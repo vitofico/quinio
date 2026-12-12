@@ -26,3 +26,7 @@ screen builds a personal reader profile from your finished books and
 suggests further reads (both from your own library and via OpenLibrary
 discovery). No AI request leaves your network until you explicitly opt
 in, and a single tap in Settings deletes the cached profile.
+
+Scanning a barcode or entering an ISBN looks up that ISBN on Open Library
+and may fetch a cover. This works independently of AI opt-in. Opening a local
+EPUB for offline reading requires neither an account nor an ISBN lookup.

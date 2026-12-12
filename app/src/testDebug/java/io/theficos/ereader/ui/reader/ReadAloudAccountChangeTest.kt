@@ -61,4 +61,25 @@ class ReadAloudAccountChangeTest {
         assertThat(loaded).containsExactly("a", "b").inOrder()
         compose.onNodeWithText("Next section").assertIsEnabled()
     }
+
+    @Test fun `a denied move does not reload and a chapter change loads once`() {
+        var loads = 0
+        val chapter = mutableStateOf("one")
+        compose.setContent {
+            MaterialTheme {
+                ReadAloudSheet(
+                    chapterKey = chapter.value,
+                    load = { loads++; "Sentence $loads." to "en-US" },
+                    moveSection = { false },
+                    onDismiss = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Next section").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        compose.runOnIdle {
+            assertThat(loads).isEqualTo(1)
+            chapter.value = "two"
+        }
+        compose.runOnIdle { assertThat(loads).isEqualTo(2) }
+    }
 }

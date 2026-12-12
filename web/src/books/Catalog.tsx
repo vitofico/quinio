@@ -338,7 +338,7 @@ export function Catalog({
           <button type="button" className="catalog-book" onClick={() => setSelected(book)} disabled={loading}>
             <Cover client={client} publication={book} />
             <span className="who">
-              <strong>{book.title}</strong>
+              <strong>{book.title}</strong>{book.group && <small>{book.group}</small>}
               {book.authors.length > 0 && <small>{book.authors.join(', ')}</small>}
             </span>
           </button>

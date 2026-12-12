@@ -322,3 +322,58 @@ async def test_progress_cursor_returns_late_offline_edit_and_supports_snapshot_r
         ahead = await client.get(path, params={**params, "cursor": "v1:9999999999999999999"})
         assert ahead.status_code == 409
         assert ahead.json()["detail"] == "progress_cursor_reset_required"
+
+
+@pytest.mark.parametrize("library_first", [False, True])
+async def test_progress_rejects_mismatched_hash_before_mutation(app_under_test, library_first):
+    path = "/sync/v1/progress"
+    a = {"metadata_id": "edition-probe", "content_hash": "old-hash"}
+    b = {**a, "content_hash": "incoming-hash"}
+    original = {
+        "document": a,
+        "locator": "original",
+        "percent": 0.2,
+        "client_updated_at": "2026-01-01T10:00:00Z",
+    }
+    replacement = {
+        **original,
+        "document": b,
+        "locator": "wrong",
+        "client_updated_at": "2026-01-01T11:00:00Z",
+    }
+    async with AsyncClient(
+        transport=ASGITransport(app=app_under_test),
+        base_url="http://test",
+        auth=("alice", "alicepass"),
+    ) as client:
+        if library_first:
+            saved = await client.put(
+                "/library/v1/items", json={"item": {**a, "title": "Original", "authors": []}}
+            )
+        else:
+            saved = await client.post(path, json={"items": [original]})
+        assert saved.status_code == 200, saved.text
+        other = {**original, "document": {"content_hash": "other"}}
+        for batch in ([other, replacement], [replacement, original], [original, replacement]):
+            response = await client.post(path, json={"items": batch})
+            assert response.status_code == 409, response.text
+            assert response.json()["detail"]["incoming_identity_hash"] == "incoming-hash"
+        assert (await client.post(path, json={"items": [original]})).status_code == 200
+        items = (await client.get(path, params={"since": "1970-01-01T00:00:00Z"})).json()["items"]
+        assert [row["locator"] for row in items] == ["original"]
+        # A progress-only edition also fences a subsequent library admission.
+        conflict = await client.post(
+            "/library/v1/sync",
+            json={
+                "items": [
+                    {
+                        "identity_hash": b["content_hash"],
+                        "metadata_id": b["metadata_id"],
+                        "status": "present",
+                        "title": "Rejected",
+                        "authors": [],
+                    }
+                ]
+            },
+        )
+        assert conflict.status_code == 409, conflict.text

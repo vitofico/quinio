@@ -1,5 +1,16 @@
 name: Real Android and browser handoff
 on:
+  workflow_call:
+    inputs:
+      source:
+        required: true
+        type: string
+      timestamp:
+        required: true
+        type: string
+      commit:
+        required: true
+        type: string
   schedule:
     - cron: '25 3 * * 2'
   workflow_dispatch:
@@ -9,10 +20,13 @@ on:
       - "app/src/androidTest/**/HandoffInstrumentedTest.kt"
       - "web/e2e/live/**"
       - "scripts/*handoff*.py"
+      - "scripts/android-reader-smoke.py"
+      - "scripts/start-reader-emulator"
+      - "web/playwright.handoff.config.ts"
 permissions:
   contents: read
 concurrency:
-  group: reader-handoff-${{ github.ref }}
+  group: reader-handoff-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   handoff:
@@ -37,10 +51,33 @@ jobs:
       QUINIO_HANDOFF_PASSWORD: disposable-only-Handoff-123
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          ref: ${{ inputs.source || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require this release candidate for the server and browser
+        if: inputs.commit != ''
+        env:
+          EXPECTED: ${{ inputs.commit }}
+          BUILD_TIMESTAMP: ${{ inputs.timestamp }}
+        run: |
+          bash scripts/ci-version "$BUILD_TIMESTAMP"
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
         with:
-          ref: ${{ matrix.client == 'current' && github.sha || matrix.client }}
+          ref: ${{ matrix.client == 'current' && (inputs.source || github.sha) || matrix.client }}
           path: handoff-client
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require the same candidate in the current Android job
+        if: matrix.client == 'current' && inputs.commit != ''
+        working-directory: handoff-client
+        env:
+          EXPECTED: ${{ inputs.commit }}
+          BUILD_TIMESTAMP: ${{ inputs.timestamp }}
+        run: |
+          bash scripts/ci-version "$BUILD_TIMESTAMP"
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
       - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5
         with:
           distribution: temurin
@@ -73,31 +110,25 @@ jobs:
           pnpm --dir web exec playwright install --with-deps chromium
       - name: Boot disposable emulator
         run: |
-          sudo chown "$(id -u)" /dev/kvm
-          export ANDROID_USER_HOME="$RUNNER_TEMP/quinio-android"
-          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
-          mkdir -p "$ANDROID_AVD_HOME"
-          echo no | avdmanager create avd --force --name handoff --package 'system-images;android-35;google_apis;x86_64'
-          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx handoff
-          adb start-server
-          "$ANDROID_HOME/emulator/emulator" -avd handoff -no-window -no-audio -no-snapshot -no-boot-anim -memory 2048 -cores 2 -gpu swiftshader_indirect -feature -Vulkan > emulator.log 2>&1 &
-          emulator_pid=$!
-          for i in $(seq 1 90); do
-            kill -0 "$emulator_pid" || { tail -50 emulator.log; exit 1; }
-            if adb get-state 2>/dev/null | grep -q '^device$'; then break; fi
-            sleep 2
-          done
-          adb get-state | grep -q '^device$'
-          for i in $(seq 1 120); do
-            if adb shell getprop sys.boot_completed | tr -d '\r' | grep -q '^1$'; then break; fi
-            sleep 2
-          done
-          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
-          adb shell input keyevent 82
+          bash scripts/start-reader-emulator
           adb install handoff-client/app/build/outputs/apk/debug/app-debug.apk
           adb install handoff-client/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
       - name: Exchange real offline annotation, note and position
         run: python3 scripts/run-live-handoff.py
+      - name: Verify that passive Android reopen preserves the synced position
+        if: matrix.client == 'current'
+        run: |
+          set -o pipefail
+          timeout 150s adb shell am instrument -w -e class io.theficos.ereader.PassiveReopenInstrumentedTest \
+            io.theficos.quire.debug.test/androidx.test.runner.AndroidJUnitRunner \
+            | tee handoff-results/android-passive.log
+          grep -Fq 'OK (1 test)' handoff-results/android-passive.log
+          if grep -Fq 'FAILURES' handoff-results/android-passive.log; then exit 1; fi
+      - name: Check the returned chapter and visible passage
+        run: QUINIO_TEST_AVD=disposable python3 scripts/android-reader-smoke.py handoff
+      - name: Create a highlight with the Android toolbar and comment picker
+        if: matrix.client == 'current'
+        run: QUINIO_TEST_AVD=disposable python3 scripts/android-reader-smoke.py highlight
       - name: Retain failure evidence
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

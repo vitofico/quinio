@@ -26,7 +26,11 @@ pnpm --dir web exec tsc --noEmit
 QUINIO_READER_BENCHMARK=1 pnpm --dir web exec vitest run src/reader/reader.benchmark.test.ts
 ```
 
-A local synthetic 200-chapter, five-query comparison measured repeated parse work at 640 ms and the bounded cached search at 88 ms. This is a desktop/jsdom observation, not a mobile latency guarantee. A separate 30-query normalization workload measured approximately 1,020/13,001 ms at 5,000/50,000 passages before caching and 980/6,714 ms after caching. Actual browser search remains covered by the existing performance fixture.
+The benchmark compares identical ordered results and snippet contexts across
+200 synthetic chapters and five queries. Four rounds alternate the default cache
+and a zero budget, reporting both median times in the platform temporary directory
+or `QUINIO_BENCHMARK_OUTPUT`. Desktop jsdom timings do not predict phone latency.
+A separate 30-query normalization workload measured approximately 1,020/13,001 ms at 5,000/50,000 passages before caching and 980/6,714 ms after caching. Actual browser search remains covered by the existing performance fixture.
 
 The production build emits `bundle-metrics.json` with sizes for each asset, including fonts and images. The release candidate measured 204,976 bytes of gzipped startup JavaScript and 2,255,463 bytes of precached files. The limits are 210,000 and 4,000,000 bytes respectively.
 
@@ -36,8 +40,11 @@ The illustrated EPUB test uses an on-disk 32 MiB fixture. Playwright buffer uplo
 
 ## Real Android/browser handoff
 
-`.github/workflows/reader-handoff.yaml` runs on changes to the handoff tests, weekly and on explicit dispatch. It uses a disposable PostgreSQL instance, current packaged server/browser, an Android 35 emulator and both current and pinned `v2026.12.10.423` client production code. The current test-only bridge is added to the older checkout; production sources remain pinned.
+`.github/workflows/reader-handoff.yaml` runs on changes to the handoff tests, weekly, on explicit dispatch and before Android tagging on main. It uses a disposable PostgreSQL instance, current packaged server/browser, an Android 35 emulator and both current and pinned `v2026.12.10.423` client production code. The current test-only bridge is added to the older checkout; production sources remain pinned.
 
-The bridge imports the identical synthetic EPUB, opens its actual Readium view, captures the installed structural-anchor script's result, and saves an offline annotation through production repositories. Removing `adb reverse` cuts the actual loopback transport (Wi-Fi toggles alone would not). After reconnect, the current browser imports the same archive, resolves the Android passage, changes its comment and chapter, and waits for real server state. Android is disconnected again, then reconnected to verify exact text, note and position. API replies are not mocked. The bridge bypasses the platform text-selection toolbar; ordinary reader UI suites continue covering that surface.
+The bridge imports the identical synthetic EPUB, opens its actual Readium view, captures the installed structural-anchor script's result, and saves an offline annotation through production repositories. Removing `adb reverse` cuts the actual loopback transport (Wi-Fi toggles alone would not). After reconnect, the current browser imports the same archive, resolves the Android passage, changes its comment and chapter, and waits for real server state. Android is disconnected again, then reconnected to verify exact text, note and position. API replies are not mocked. After reconnect, an emulator UI check opens the book to the second chapter
+and follows the returned note back to the original passage. The deterministic
+bridge bypasses the selection toolbar. A separate current-client test uses the
+toolbar, edits a comment, saves it, and reopens the notebook offline.
 
 Local static checks do not qualify the emulator lane. Before release, verify both matrix entries passed for the candidate. Dispatch the workflow if the pull request did not trigger it. Retain the instrumentation logs and Playwright traces on failure; all accounts, credentials and data in this lane are disposable and must never target an operator's server.

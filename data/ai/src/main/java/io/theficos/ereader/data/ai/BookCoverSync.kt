@@ -34,7 +34,19 @@ internal data class CoverSelectionPage(val items: List<CoverSelection>, val next
 internal data class CoverSelectionUpload(val items: List<CoverSelection>)
 
 /** Keeps explicit edits across restarts and scopes both pending edits and the shelf cache to the account. */
-class BookCoverSync(private val preferences: SharedPreferences) {
+class BookCoverSync(
+    private val preferences: SharedPreferences,
+    initiallyVisible: Boolean = true,
+    private val connected: () -> Boolean = { true },
+) {
+    @Volatile private var visible = initiallyVisible
+
+    fun setVisible(show: Boolean) {
+        if (visible == show) return
+        visible = show
+        refresh()
+    }
+
     @Serializable
     private data class Cache(
         val remote: Map<String, CoverSelection> = emptyMap(),
@@ -71,6 +83,12 @@ class BookCoverSync(private val preferences: SharedPreferences) {
             publish(owner, read(owner))
         }
         while (true) {
+            // Foreground pulls stop as soon as the last artwork screen is gone. Pending edits
+            // still retry without that screen. A network callback wakes the loop on reconnect.
+            if (!connected() || (!visible && lock.withLock { read(owner).pending.isEmpty() })) {
+                wake.receive()
+                continue
+            }
             try {
                 sync(owner, client)
             } catch (e: CancellationException) {

@@ -33,8 +33,7 @@ class DownloadStorageBudget(
     private suspend fun inventory(account: StorageOwner?): StorageBudgetPreview {
         val documents = db.documentDao().allDocuments()
         val progress = db.progressDao().ownedBy(account?.scope.orEmpty()).associateBy { it.documentId }
-        val pendingHighlights = db.highlightSyncDao().ownedBy(account?.scope.orEmpty())
-            .filter { it.syncedAt == null || it.syncedAt != it.updatedAt }.map { it.contentHash }.toSet()
+        val pendingHighlights = db.highlightSyncDao().pendingHashes(account?.scope.orEmpty()).toSet()
         val states = db.librarySyncStateDao().forOwner(account?.scope.orEmpty()).associateBy { it.contentHash }
         val otherReaders = if (account == null) emptySet() else
             db.documentDao().storageProtectedHashes(account.scope, account.memoryKey).toSet()

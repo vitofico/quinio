@@ -1,19 +1,29 @@
 # Sync API
 
-REST surface of the `quinio-server` server. Endpoints live under
-prefixes — `/sync/v1` (progress, highlights + planned bookmarks), `/library/v1`
-(per-user library mirror, including the Phase 0 push-model
-`POST /library/v1/sync` bulk endpoint), `/ai/v1` (optional book insights
-and reader profile), `/agent/v1` (read-only highlights), `/catalogs/v1`
-(book catalogs saved to a Quinio account), and the unprefixed
-`/health` / `/readyz` operational probes. All request and response bodies are JSON. Authenticated
-endpoints accept the same credential as calibre-web by default; see
-[Authentication](#authentication) for the Phase 0 pluggable backend.
+Android and Quinio Web exchange JSON progress, highlights and library
+metadata through `/sync/v1` and `/library/v1`. Optional features include
+`/ai/v1` for insights and profiles and `/agent/v1` for read-only highlights.
+Operational probes live at `/health` and `/readyz`.
+
+Ordinary sync does not transfer EPUB files. [Hosted books](#hosted-books-booksv1)
+accept raw EPUB uploads and stream EPUB downloads. [PDF conversion](#pdf-conversion-convertv1)
+accepts PDFs and returns EPUBs. The browser also uses [saved catalogs](#saved-catalogs-catalogsv1)
+through the server. These operations have their own content types and limits.
 
 For the rationale behind the conflict-resolution model, see
 [`architecture.md`](architecture.md).
 
 ## Authentication
+
+`QUINIO_SERVER_AUTH_BACKEND` selects the account system for sync and library
+requests. The default `calibreweb` backend validates a Calibre-Web login.
+With `native`, Android uses a Quinio account session and a browser can use
+its signed-in web session. The `transition` backend supports the
+[independent-login migration](independent-login-migration.md). Migrated
+accounts keep their previous reading data. Standalone accounts have their
+own scope independent of OPDS logins.
+
+### Calibre-Web deployments
 
 ```
 Authorization: Basic <base64(username:password)>
@@ -26,23 +36,15 @@ with the incoming `Authorization` header and treats `200` as
 authenticated, `401` as not. Results are TTL-cached (60 s positive,
 10 s negative).
 
-The `user_id` recorded on every persisted row is the lowercased
-calibre-web username extracted from the Basic header. The system is
-multi-user from day one.
+The legacy reading-data scope is the lowercase Calibre-Web username.
 
 A failed lookup returns `401`. If calibre-web is unreachable the server
 returns `503`.
 
-### AI auth mode (PR-B, 2026-05-16)
+### AI authentication
 
-`/sync/v1/*` and `/library/v1/*` always use the Basic auth flow above.
-`/ai/v1/*` routes go through an `AiAuthenticator` seam that selects the
-verifier per the `QUINIO_SERVER_AI_AUTH_MODE` env var:
-
-| Mode (`QUINIO_SERVER_AI_AUTH_MODE`) | Header                            | Principal                              |
-| ------------------------------- | --------------------------------- | -------------------------------------- |
-| `basic` (default)               | `Authorization: Basic …`          | `tenant_id="local"`, `auth_mode=basic` |
-| `token`                         | `Authorization: Bearer <jwt-ish>` | claims from token; `auth_mode=token`   |
+AI requests normally use the configured account backend. The legacy
+`QUINIO_SERVER_AI_AUTH_MODE=token` selects a separate bearer verifier.
 
 Token mode is a stub for the hosted-AI future: HMAC-SHA256 over `header.payload`
 with header `{alg=HS256, kid}` and payload claims `{iss, aud, exp, iat, sub,
@@ -73,12 +75,10 @@ the implementation.
 
 ## Push model
 
-Phase 0 (2026-05-22) pins the data-flow shape that Quinio Cloud will reuse:
-**the Android client is the only thing that touches local EPUB files and
-the user's calibre-web instance.** The server consumes whatever the client
-chooses to push; the new `POST /library/v1/sync` endpoint exists to make
-that a first-class flow. Existing per-item `PUT /library/v1/items` and
-`POST /sync/v1/progress` paths remain shipped and unchanged.
+The original Phase 0 description covered Android uploads of library
+metadata. Both clients now handle EPUBs locally and can send metadata to
+`POST /library/v1/sync`. The per-item `PUT /library/v1/items` and
+`POST /sync/v1/progress` paths remain available.
 
 Outbound-call posture, by surface:
 
@@ -220,12 +220,11 @@ Every per-document request identifies its document by composite key:
 }
 ```
 
-At least one of `metadata_id` or `content_hash` must be present. The server
-applies the same lookup precedence as the client:
-
-1. If `metadata_id` is present → match by `metadata_id`.
-2. Else → match by `content_hash`.
-3. Else → create a new record (push paths only; pulls 404).
+Progress and library writes require the content hash. Include
+`identity_hash_version` when known (default `1`). A metadata ID is optional
+and may be learned later for the same hash. A shared metadata ID does
+not authorize attaching a position to a different edition. Check the
+local content hash and hash version before applying a saved position.
 
 ## Progress
 
@@ -235,6 +234,13 @@ Push current progress for one or more documents. Conflict resolution is
 record-level last-writer-wins on `client_updated_at`. Pushes for the same
 user serialize in one transaction, including first-time document creation,
 so concurrent devices cannot overwrite newer progress with an older state.
+
+A metadata ID bound to another hash in progress, library history or the
+same batch causes the entire push to fail with HTTP 409. The response
+`detail` contains `error: "metadata_id_conflict"`, `metadata_id`,
+`existing_identity_hash` and `incoming_identity_hash`. Retain the rejected
+row locally and retry the other rows. For HTTP 413, split the batch and
+retry each half. A single oversized position stays pending locally.
 
 ```http
 POST /sync/v1/progress
@@ -627,8 +633,17 @@ there is none. Another account's upload of the same book never shows here.
 ### `GET /library/v1/items`
 
 ```
-GET /library/v1/items[?since=<ISO8601>][&limit=200][&offset=0]
+GET /library/v1/items[?since=<ISO8601>][&limit=200][&offset=0][&known_revision=start]
 ```
+
+To check a cached shelf, start a complete scan with `known_revision=start`
+and `since=1970-01-01T00:00:00Z` to include removals. Store the first
+page's `revision` per account only after successfully applying all pages.
+Send that opaque value as `known_revision` on the next first page. When
+`unchanged=true`, the empty `items` array means to keep the cached shelf.
+The revision covers library rows, removals and ready hosted book links.
+Repeat the scan if its revision changes during pagination. Older servers
+omit the revision fields and require the complete scan.
 
 - Without `since`: returns alive rows only (`deleted_at IS NULL`) —
   reconcile-pass shape.
@@ -2665,6 +2680,23 @@ After a refusal the book stays `pending`, so the app can simply upload again.
 ### `GET /books/v1/books`
 
 `{"books": [<book>, ...]}` with every book of the account, newest first.
+That legacy response is unchanged when you omit `limit`.
+
+For bounded pages, pass `limit` from 1 through 500. Android uses 100. Each
+paged book also includes a nullable `title` from the account's active library
+record. Pass the opaque, URL-encoded `next_cursor` back with a limit until
+the server returns null. A malformed cursor or a cursor without a limit
+returns 422. For five books, reading two per page gives the following
+sequence. The example abbreviates the book records and cursors.
+
+```text
+GET /books/v1/books?limit=2
+{"books":[{"id":"a","title":"First"},{"id":"b","title":null}],"next_cursor":"C1"}
+GET /books/v1/books?limit=2&cursor=C1
+{"books":[{"id":"c","title":null},{"id":"d","title":"Fourth"}],"next_cursor":"C2"}
+GET /books/v1/books?limit=2&cursor=C2
+{"books":[{"id":"e","title":null}],"next_cursor":null}
+```
 
 ### `GET /books/v1/books/{id}/content`
 

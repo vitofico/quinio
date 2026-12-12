@@ -21,7 +21,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         BookWordCountEntity::class,
         LibrarySyncState::class,
     ],
-    version = 19,
+    version = 20,
     exportSchema = true,
 )
 abstract class EReaderDatabase : RoomDatabase() {
@@ -356,6 +356,16 @@ abstract class EReaderDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_19_20 = object : Migration(19, 20) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE progress ADD COLUMN previousLocator TEXT")
+                db.execSQL("ALTER TABLE progress ADD COLUMN previousPercent REAL")
+                db.execSQL("ALTER TABLE progress ADD COLUMN previousUntil INTEGER")
+                db.execSQL("ALTER TABLE progress ADD COLUMN userPosition INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE progress SET userPosition = 1 WHERE localUpdatedAt > syncedAt")
+            }
+        }
+
         fun build(context: Context): EReaderDatabase =
             Room.databaseBuilder(context, EReaderDatabase::class.java, "ereader.db")
                 .addMigrations(
@@ -377,6 +387,7 @@ abstract class EReaderDatabase : RoomDatabase() {
                     MIGRATION_16_17,
                     MIGRATION_17_18,
                     MIGRATION_18_19,
+                    MIGRATION_19_20,
                 )
                 .build()
     }

@@ -23,7 +23,7 @@ async function seedShelf(seed: Page, bookCount: number, passageCount: number) {
   await expect(seed.getByRole('button', { name: 'Import EPUB' })).toBeEnabled()
   await seed.evaluate(async ({ bookCount, passageCount }) => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open(`quire-web:${JSON.stringify([location.origin, 'local', ''])}`, 1)
+      const request = indexedDB.open(`quire-web:${JSON.stringify([location.origin, 'local', ''])}`)
       request.onsuccess = () => resolve(request.result)
       request.onerror = () => reject(request.error)
     })

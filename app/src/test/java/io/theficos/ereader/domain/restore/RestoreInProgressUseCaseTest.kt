@@ -114,4 +114,33 @@ class RestoreInProgressUseCaseTest {
         ).run()
         assertThat(applied.map { it.document.contentHash }).containsExactly("h1", "h2")
     }
+
+    @Test fun `a different edition cannot receive a position and a concurrent duplicate counts as existing`() = runTest {
+        val applied = mutableListOf<ProgressItemDto>()
+        val result = useCase(
+            mirror = listOf(item("a", "https://s/a"), item("b", "https://s/b")),
+            prog = listOf(progress("a"), progress("b")),
+            onDownload = { if (it.identity.contentHash == "a") throw EditionChanged() else throw EditionAlreadyPresent() },
+            applied = applied,
+        ).run()
+        assertThat(result.downloaded).isEqualTo(0)
+        assertThat(result.editionMismatch).isEqualTo(1)
+        assertThat(result.skippedExisting).isEqualTo(1)
+        assertThat(applied.single().document.contentHash).isEqualTo("b")
+    }
+
+    @Test fun `failed progress reads and writes are distinct from an empty restore`() = runTest {
+        fun restore(failure: Exception? = null, saveFails: Boolean = false) = RestoreInProgressUseCase(
+            fetchLibraryItems = { emptyList() },
+            fetchInProgress = { if (failure != null) throw failure else emptyList() },
+            isPresent = { false }, downloadAndInsert = {},
+            applyPositions = { if (saveFails) error("Disk full") },
+        )
+        assertThat(restore().run().progressFailed).isFalse()
+        assertThat(restore(RestoreLoginRequired()).run().signInRequired).isTrue()
+        assertThat(restore(java.io.IOException()).run().progressFailed).isTrue()
+        assertThat(restore(saveFails = true).run().progressFailed).isTrue()
+        val cancelled = kotlinx.coroutines.CancellationException()
+        assertThat(runCatching { restore(cancelled).run() }.exceptionOrNull()).isSameInstanceAs(cancelled)
+    }
 }

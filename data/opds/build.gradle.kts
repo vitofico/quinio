@@ -17,6 +17,7 @@ android {
         isCoreLibraryDesugaringEnabled = true
     }
     kotlinOptions { jvmTarget = "21" }
+    sourceSets["test"].resources.srcDir(rootProject.file("contracts"))
     testOptions { unitTests.isIncludeAndroidResources = true }
 }
 

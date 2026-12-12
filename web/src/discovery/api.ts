@@ -36,8 +36,8 @@ type Citation = { kind: string; title: string; url?: string | null; snippet: str
 export type Insight = {
   payload: {
     intro?: string;
-    author?: { bio?: string; notable_works?: string[] };
-    series?: { name: string; position?: number | null; context?: string };
+    author?: { source_ids?: number[] | null; bio?: string; notable_works?: string[] };
+    series?: { source_ids?: number[] | null; name: string; position?: number | null; context?: string };
     analysis?: string;
     content_warnings?: string[];
     themes?: string[];
@@ -56,6 +56,7 @@ export type Insight = {
 };
 
 export type Recommendation = {
+  identity?: InsightIdentity | null;
   title: string;
   author: string;
   rationale: string;

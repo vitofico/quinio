@@ -172,4 +172,26 @@ class ReaderStatsWiringTest {
 
         assertThat(recorded.single().progressionRead).isWithin(1e-9).of(0.005)
     }
+
+    @Test fun `passive navigator emissions preserve an abandoned position and a backward gesture writes`() = runTest {
+        val progress = ProgressRepository(db.progressDao())
+        val locator = here.copy(locations = Locator.Locations(totalProgression = 0.2))
+        progress.save(io.theficos.ereader.core.model.Progress(
+            documentId = 1, locator = io.theficos.ereader.reader.ProgressTracker.serialize(locator),
+            percent = 0.2, updatedAt = 50L, abandonedAt = 50L,
+        ))
+        val before = progress.get(1)
+        open()
+        vm.onNavigatorPosition(locator)
+        vm.onNavigatorPosition(here.copy(locations = Locator.Locations(totalProgression = 0.21)))
+        testScheduler.advanceTimeBy(1200)
+        vm.onReaderPaused()
+        testScheduler.runCurrent()
+        assertThat(progress.get(1)).isEqualTo(before)
+        vm.recognizeReadingGesture()
+        vm.onNavigatorPosition(here.copy(locations = Locator.Locations(totalProgression = 0.1)))
+        vm.onReaderPaused()
+        val saved = progress.observe(1).first { it?.percent == 0.1 }
+        assertThat(saved?.abandonedAt).isNull()
+    }
 }

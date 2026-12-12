@@ -42,7 +42,15 @@ function ActivityChart({title, buckets, duration, t}: {
   </figure>
 }
 
-export function ReadingStatisticsPanel({storage, sync, t}: {storage: Replica; sync?: ReadingActivitySync; t: Translate}) {
+export function ReadingStatisticsPanel({storage, sync, t, ids, open}: {ids?: Set<string>; open?: (key: string) => void; storage: Replica; sync?: ReadingActivitySync; t: Translate}) {
+  const [hideStreak, setHideStreak] = useState(false)
+  useEffect(() => {
+    let live = true
+    void storage.getPreference<boolean>('hide-streaks').then(v => {
+      if (live) setHideStreak(v === true)
+    }).catch(() => { if (live) setFailed(true) })
+    return () => { live = false }
+  }, [storage])
   const heading = useId()
   const syncNote = useId()
   const [recording, setRecording] = useState<ReadingRecording>()
@@ -123,10 +131,10 @@ export function ReadingStatisticsPanel({storage, sync, t}: {storage: Replica; sy
   const metrics: [string, string][] = [
     ['Today', duration(stats.today)], ['Last 7 days', duration(stats.weekSeconds)],
     ['Last 30 days', duration(stats.monthSeconds)], ['Total time', duration(stats.total)],
-    ['Current streak', dayCount.format(stats.currentStreak)], ['Longest streak', dayCount.format(stats.longest)],
   ]
+  if (!hideStreak) metrics.push(['Current streak', dayCount.format(stats.currentStreak)], ['Longest streak', dayCount.format(stats.longest)])
   if (stats.pace !== undefined) {
-    metrics.push(['Estimated pace', interpolate(t, '{count} words/min', {count: stats.pace.toLocaleString(locale)})])
+    metrics.push(['Estimated pace', interpolate(t, '{count} text units/min', {count: stats.pace.toLocaleString(locale)})])
   }
   return <section className="discovery-panel panel reading-statistics" aria-labelledby={heading}>
     <h3 id={heading}>{t('Reading statistics')}</h3>
@@ -150,7 +158,12 @@ export function ReadingStatisticsPanel({storage, sync, t}: {storage: Replica; sy
       <dl className="discovery-stats reading-metrics">
         {metrics.map(([label, value]) => <div key={label}><dt>{t(label)}</dt><dd>{value}</dd></div>)}
       </dl>
-      <p className="hint">{t('Reading for five minutes counts toward a streak.')}</p>
+      {stats.pace !== undefined && <p className="hint">{t('Estimated from character counts. Writing systems differ.')}</p>}
+      <label><input type="checkbox" checked={hideStreak} onChange={e => {
+        const hidden = e.target.checked
+        void storage.setPreference('hide-streaks', hidden).then(() => setHideStreak(hidden)).catch(() => setFailed(true))
+      }} />{t('Hide streaks')}</label>
+      {!hideStreak && <p className="hint">{t('Reading for five minutes counts toward a streak.')}</p>}
       <div className="reading-period">
         <label>{t('Activity period')} <select value={period} onChange={event => setPeriod(event.target.value as typeof period)}>
           <option value="week">{t('Last 7 days')}</option>
@@ -173,13 +186,13 @@ export function ReadingStatisticsPanel({storage, sync, t}: {storage: Replica; sy
         <summary>{t('Time by book')}</summary>
         <dl className="reading-chart-values">
           {stats.books.map(([key, book]) => <div key={key}>
-            <dt>{book.title}</dt>
+            <dt>{open && ids?.has(key) ? <button className="link" onClick={() => open(key)}>{book.title}</button> : book.title}</dt>
             <dd>{duration(book.seconds)} · {interpolate(t, book.sessions === 1 ? '{count} session' : '{count} sessions', {count: book.sessions.toLocaleString(locale)})}</dd>
           </div>)}
         </dl>
       </details>
     </> : recording?.enabled && <p>{t('Open a book and read for at least 30 seconds to start seeing your activity.')}</p>}
-    <ReadingGoals storage={storage} seconds={stats.today} recording={recording?.enabled === true} t={t} />
+    <ReadingGoals storage={storage} seconds={stats.today} weekSeconds={stats.weekSeconds} recording={recording?.enabled === true} t={t} />
     {sessions.length > 0 && <ReadingHistoryRemoval sessions={sessions} account={shared?.enabled === true} disabled={sync?.busy} t={t}
       remove={async ids => {
         if (shared?.enabled && sync) await sync.remove(ids)

@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="whats_new_explore_title">Im Buch stöbern und die Leseposition behalten</string>
+    <string name="whats_new_explore_description">Öffne im Buch %1$s → %2$s. Unter „%3$s“ kannst du dir Abschnitte vorab ansehen. Mit „%4$s“ durchsuchst du nur den Text vor der aktuellen Seite.</string>
+    <string name="whats_new_passages_title">Markierungen in eine neue Ausgabe übernehmen</string>
+    <string name="whats_new_passages_description">Öffne %1$s → %2$s → %4$s. Vergleiche zwei heruntergeladene Ausgaben und bestätige jeden Treffer einzeln. Die Originale bleiben erhalten. Im selben Menü findest du unter „%3$s“ die Optionen zum Wiederholen und Exportieren von Passagen.</string>
+    <string name="whats_new_recovery_title">Offline lesen vorbereiten</string>
+    <string name="whats_new_recovery_description">Öffne %1$s → %2$s → %3$s. Füge Bücher hinzu und tippe auf „%4$s“, um jede Datei und das gespeicherte Kapitel zu prüfen. Sobald dein Server erreichbar ist, kannst du unter %5$s → %6$s den Lesefortschritt erneut abgleichen. Unter %5$s lädt „%7$s“ angefangene Bücher herunter.</string>
     <string name="whats_new_artwork_title">Wähle die Gestaltung deiner Bibliothek</string>
     <string name="whats_new_artwork_description">Wähle Originaltinte, Gedruckte Kurven oder Schlicht unter Darstellung. Beide Illustrationen lassen sich mit jedem Farbthema kombinieren.</string>
     <string name="whats_new_title">Was gibt’s Neues?</string>
@@ -22,7 +28,7 @@
     <string name="whats_new_open_catalogs_title">Kostenlose Bücher für den Anfang</string>
     <string name="whats_new_open_catalogs_description">Füge unter %1$s → %2$s mit einem Tippen einen kostenlosen, legalen Katalog mit Klassikern hinzu, oder im Tab „Katalog“, solange du noch keinen hast. Kataloge in deiner Sprache stehen oben.</string>
     <string name="whats_new_reading_stats_title">Sieh, wie du liest</string>
-    <string name="whats_new_reading_stats_description">Quinio zählt jetzt, wie lange, wann und wie schnell du liest. Das bleibt auf diesem Gerät und in der Sicherung deines Telefons und wird nie an den Quinio-Server oder an KI gesendet. Serien, Tempo und die verbleibende Zeit eines Buchs findest du in der Bibliothek unter %1$s → %2$s. In den Einstellungen lässt es sich ausschalten.</string>
+    <string name="whats_new_reading_stats_description">Erfasst Zeit und Tempo hier und im Android-Backup. Synchronisierung und Import früherer Daten sind optional. Keine Weitergabe an KI. Siehe %1$s → %2$s.</string>
     <string name="whats_new_details_preview_title">Sieh, was das Verbessern der Angaben ändert</string>
     <string name="whats_new_details_preview_description">Unter %1$s → %2$s in einem Buch siehst du jede Änderung neben den aktuellen Angaben, behältst die gewünschten und wählst das Cover: das des Buchs, eins von Open Library oder eins, das Quinio zeichnet.</string>
     <string name="whats_new_highlights_discuss_title">Markierungen durchdenken</string>

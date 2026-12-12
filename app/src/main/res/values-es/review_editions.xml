@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="edition_review">Copiar subrayados entre ediciones</string>
+    <string name="edition_explain">Elige dos libros descargados. La comparación es local. Solo las copias que apruebes entrarán en el cuaderno y podrán sincronizarse. Los subrayados originales y tu posición de lectura no cambian.</string>
+    <string name="edition_from">Edición original</string>
+    <string name="edition_to">Nueva edición</string>
+    <string name="edition_compare">Comparar pasajes</string>
+    <string name="edition_failed">Comprueba ambas descargas y vuelve a comparar. Solo puedes deshacer las copias que no hayan cambiado.</string>
+    <string name="edition_empty">Descarga dos ediciones y subraya un pasaje en la original.</string>
+    <string name="edition_undo">Deshacer copia</string>
+    <string name="edition_copy">Copiar subrayado y nota</string>
+    <string name="edition_history">Copias en este dispositivo</string>
+    <string name="edition_multiple">Varias coincidencias</string>
+    <string name="edition_no_match">Sin coincidencias verificadas</string>
+</resources>

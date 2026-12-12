@@ -162,7 +162,7 @@
     <string name="common_welcome_to_quire">"Bienvenue dans Quinio"</string>
     <string name="common_connect_to_my_server">"Me connecter à mon serveur"</string>
     <string name="common_sign_in_to_quinio_cloud">"Se connecter à Quinio Cloud"</string>
-    <string name="common_skip_use_offline_only">"Passer et utiliser hors ligne"</string>
+    <string name="common_skip_use_offline_only">Lire sur cet appareil</string>
     <string name="common_font_size">"Taille du texte : %1$s"</string>
     <string name="common_line_spacing">"Interligne : %1$s"</string>
     <string name="common_page_margins">"Marges de page : %1$s"</string>

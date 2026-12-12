@@ -179,4 +179,45 @@ class ProgressTrackerTest {
         assertThat(saved).hasSize(1)
         assertThat(saved.last().finishedAt).isEqualTo(4242L)
     }
+
+    @Test fun `pause before debounce commits and enqueues after the screen dies`() = runTest {
+        val screen = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.test.StandardTestDispatcher(testScheduler))
+        val log = mutableListOf<String>()
+        val tracker = ProgressTracker(
+            save = { log += "save ${it.percent}" }, scope = screen, writeScope = backgroundScope,
+            afterCommit = { log += "sync" },
+        )
+        tracker.attach(1, lastSpineHref = null, initialFinishedAt = null)
+        tracker.record(locatorAt("/ch1", 0.2))
+        advanceTimeBy(100)
+        tracker.flushForSync()
+        screen.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        tracker.detach()
+        runCurrent()
+        assertThat(log).containsExactly("save 0.2", "sync").inOrder()
+    }
+
+    @Test fun `a delayed write cannot lose a later turn on disposal or a transient error`() = runTest {
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var fail = true
+        val log = mutableListOf<String>()
+        val tracker = ProgressTracker(
+            save = {
+                release.await()
+                if (it.percent == 0.25 && fail) { fail = false; error("try again") }
+                log += "save ${it.percent}"
+            }, scope = backgroundScope, afterCommit = { log += "sync" },
+        )
+        tracker.attach(1, lastSpineHref = null, initialFinishedAt = null)
+        tracker.record(locatorAt("/ch1", 0.5))
+        advanceTimeBy(1100)
+        tracker.record(locatorAt("/ch1", 0.25))
+        tracker.detach()
+        runCurrent()
+        assertThat(log).isEmpty()
+        release.complete(Unit)
+        advanceTimeBy(400)
+        runCurrent()
+        assertThat(log).containsExactly("save 0.5", "save 0.25", "sync").inOrder()
+    }
 }

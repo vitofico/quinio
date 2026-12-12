@@ -92,8 +92,11 @@ describe('shareNote', () => {
     )
   })
 
-  it('lists every passage when the answer cites none', () => {
-    const note = shareNote({ question: 'Q', answer: 'A', cited: [] }, [passage(1, 'One'), passage(2, 'Two')], 'Passages')
+  it('shares no passages by default for uncited answers', () => {
+    expect(shareNote({ question: 'Q', answer: 'A', cited: [] }, [passage(1, 'One')], 'Uncited')).toBe('Q\n\nA\n\nUncited')
+  })
+  it('lists every passage when explicitly requested', () => {
+    const note = shareNote({ question: 'Q', answer: 'A', cited: [] }, [passage(1, 'One'), passage(2, 'Two')], 'Passages', true)
     expect(note.split('\n').slice(-2)).toEqual(['1. "One" (Dune, Frank Herbert)', '2. "Two" (Dune, Frank Herbert)'])
   })
 })
@@ -135,6 +138,28 @@ describe('the Highlights selection and the conversation panel', () => {
     highlight('h3', 'x', 'All happy families are alike.', { book_title: 'Anna Karenina' }),
   ]
   const t = (key: string) => key
+
+  it('isolates five offline cards, hides the answer and schedules only reviewed IDs', async () => {
+    const rows = Array.from({length:7}, (_,i) => highlight(String(i),'d','Quote '+i,{comment:'Note '+i}))
+    const due: Record<string,number> = {'0':Date.now()+100_000}
+    const storage = {getPreference:async()=>due, updatePreference:async (_:string,fn:(v:typeof due)=>typeof due)=>Object.assign(due,fn(due))}
+    render(<Passages storage={storage as unknown as import('./data').Replica} books={[dune]} passages={rows} t={t} open={vi.fn()} report={vi.fn()} />)
+    fireEvent.click(screen.getByText('Review up to five passages'))
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog.textContent).toContain('Quote 1')
+    expect(dialog.textContent).not.toContain('Note 1')
+    fireEvent.click(screen.getByText('Reveal'))
+    expect(dialog.textContent).toContain('Note 1')
+    for(let i=1;i<=5;i++) {
+      fireEvent.click(screen.getByText('Tomorrow'))
+      await waitFor(()=>expect(dialog.textContent).not.toContain('Quote '+i))
+    }
+    expect(dialog.textContent).toContain('No more cards due')
+    expect(due['5']).toBeGreaterThan(Date.now()+86_000_000)
+    expect(due['6']).toBeUndefined()
+    fireEvent.click(screen.getByText('Close'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
 
   function page(request: DiscoveryRequest, passages = three, limits = defaultLimits) {
     const props = { books: [dune], t, open: () => {}, report: () => {} }

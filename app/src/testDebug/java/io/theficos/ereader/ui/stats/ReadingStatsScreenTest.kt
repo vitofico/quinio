@@ -9,6 +9,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performScrollToNode
 import io.theficos.ereader.data.library.LibraryHttpException
 import io.theficos.ereader.data.library.LibraryStatsResponse
@@ -112,6 +114,29 @@ class ReadingStatsScreenTest {
         shows("Today")
         shows("Books finished")
         absent("YOUR LIBRARY")
+    }
+
+    @Test
+    fun `a weekly goal keeps the daily value and pauses without recording`() {
+        val first = session.copy(activeSeconds = 1800, startedAt = session.startedAt - 86_400_000, endedAt = session.endedAt - 86_400_000)
+        val repo = fixedReadingStatsRepository(listOf(first, session.copy(activeSeconds = 1800)))
+        val vm = withoutServer(repo)
+        show(vm)
+        composeRule.onNodeWithText("Local reading goal").performScrollTo().performClick()
+        composeRule.onNodeWithText("Target in minutes").performTextReplacement("20")
+        composeRule.onNodeWithText("Use the last 7 days").performClick()
+        composeRule.onNodeWithText("Target in minutes").performTextReplacement("60")
+        composeRule.onNodeWithText("60 of 60 minutes").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Goal reached").assertIsDisplayed()
+        composeRule.runOnIdle { repo.setRecording(false) }
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            // The stats calculation posts its result back to Robolectric's paused main looper.
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            vm.state.value?.recording == false
+        }
+        composeRule.onNodeWithText("Goal paused while recording is off").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Use the last 7 days").performClick()
+        composeRule.onNodeWithText("20").performScrollTo().assertIsDisplayed()
     }
 
     @Test

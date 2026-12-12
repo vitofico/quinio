@@ -47,6 +47,12 @@ try {
   await page.getByRole("button", { name: "Contents", exact: true }).click();
   await page.getByRole("button", { name: "Second chapter", exact: true }).click();
   await expect(chapter.getByRole("heading", { name: "Second chapter" })).toBeVisible();
+  const notices = cacheEntries.find(path => path.startsWith("/quire/assets/notices-"))
+  assert(notices)
+  const responseText = await page.evaluate(async path => (await fetch(path)).text(), notices)
+  for (const expected of ["Bundled browser fonts", "Lora", "Literata", "react-dom@", "scheduler@"]) {
+    assert(responseText.includes(expected))
+  }
   console.log("An offline Chromium restart reopened the EPUB and changed chapters without caching the private API.");
 } finally {
   await context?.close();

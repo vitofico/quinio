@@ -1,0 +1,21 @@
+<resources>
+    <string name="reader_keep_awake">Keep screen awake</string>
+    <string name="reader_keep_awake_detail">Turn off to use your device’s screen timeout while reading.</string>
+    <string name="reader_speech_empty">This section has no readable text. Try another section.</string>
+    <string name="reader_speech_read_failed">Could not read the text of this section. Try again.</string>
+    <string name="reader_speech_engine_failed">The speech engine could not start playback. Try again.</string>
+    <string name="reader_speech_no_voice">Install an offline voice for this language in Android speech settings.</string>
+    <string name="reader_search_cancelled">Search cancelled. Search again to retry.</string>
+    <string name="reader_matches_previous">Previous matches</string>
+    <string name="reader_matches_next">More matches</string>
+    <string name="reader_previous_progress">Synced · %1$s (%2$d%%)\nPrevious · %3$s (%4$d%%)</string>
+    <string name="reader_keep_synced">Keep synced position</string>
+    <string name="reader_highlight_local_only">This passage is too large to sync. It stays on this device and can be exported.</string>
+    <string name="reader_progress_save_failed">Could not save or sync your position. Please try again.</string>
+    <string name="reader_reference">Reading reference</string>
+    <string name="reader_reference_copy">Copy reference</string>
+    <string name="reader_reference_open">Open reference</string>
+    <string name="reader_reference_copied">Reference copied</string>
+    <string name="reader_reference_other">This reference belongs to a different edition.</string>
+    <string name="reader_reference_invalid">Check the reference and try again.</string>
+</resources>

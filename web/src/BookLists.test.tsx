@@ -1,0 +1,68 @@
+import 'fake-indexeddb/auto'
+import {useState} from 'react'
+import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react'
+import {afterEach, expect, it, vi} from 'vitest'
+import {openReplica, type Replica, type ShelfBook} from './data'
+import {ReadingLists} from './ReadingLists'
+import {WantToRead} from './discovery/WantToRead'
+
+afterEach(cleanup)
+
+it('keeps the active collection through new searches and resumes only unattempted offline items', async () => {
+  const keys = ['1','2','3','4','5']
+  let saved = {queue: keys, collections: [{name:'Trains', keys:['1','2']}], searches:[]}
+  const replica = {
+    getPreference: async () => saved,
+    updatePreference: async (_key:string, change: (old:typeof saved) => typeof saved) => {
+      saved = structuredClone(change(saved)); return saved
+    },
+    getEpub: async () => undefined,
+  } as unknown as Replica
+  const rows = keys.map(key => ({book: {key, title:key, hosted_book_id:key, localOnly:false, synced:true, hasDownload:false}}))
+  let release!: () => void
+  const stalled = new Promise<void>(resolve => {release = resolve})
+  const prepare = vi.fn(async (book:ShelfBook) => {if (book.key === '2') await stalled})
+  function Library() {
+    const [selected, select] = useState<{name:string;keys:string[]}>()
+    return <ReadingLists {...{replica, rows, selected, select, prepare}} matches={rows} t={key=>key} search="Train"
+      filter="All books" sort="Title" read={vi.fn()} details={vi.fn()} restore={vi.fn()} />
+  }
+  render(<Library />)
+  fireEvent.click(await screen.findByText('shelf.lists'))
+  const collection = await screen.findByText('Trains (2)')
+  fireEvent.click(collection)
+  fireEvent.click(screen.getByLabelText('shelf.moveDown 1'))
+  await waitFor(() => expect(saved.queue[0]).toBe('2'))
+  fireEvent.click(screen.getByText('shelf.saveSearch'))
+  await screen.findByText('Train · All books · Title')
+  expect(collection.getAttribute('aria-pressed')).toBe('true')
+  fireEvent.click(screen.getByText('shelf.allResults'))
+  fireEvent.click(screen.getByText('shelf.prepare'))
+  await waitFor(() => expect(prepare).toHaveBeenCalledTimes(2))
+  fireEvent.click(screen.getByText('Stop after this book'))
+  release()
+  const resume = await screen.findByText('Resume offline preparation (3)')
+  expect(prepare).toHaveBeenCalledTimes(2)
+  expect(screen.getAllByText(/Needs file/)).toHaveLength(2)
+  fireEvent.click(resume)
+  await waitFor(() => expect(screen.getAllByText(/Needs file/)).toHaveLength(5))
+  expect(prepare.mock.calls.map(([book]) => book.key)).toEqual(keys)
+})
+
+it('merges stale wish list tabs by ISBN without dropping an edition link', async () => {
+  const id = crypto.randomUUID()
+  const replicas = await Promise.all([openReplica(id),openReplica(id),openReplica(id)])
+  try {
+    const books = [{id:'owned',title:'A',isbn:'9780141036144'}, {id:'other',title:'B',isbn:'9780140449136'}]
+    render(<>{replicas.map((storage,index) => <WantToRead key={index} storage={storage} t={key=>key}
+      metadata={books[index % 2]} books={books} />)}</>)
+    await waitFor(() => expect(screen.getAllByText('Save for later').every(b=>!(b as HTMLButtonElement).disabled)).toBe(true))
+    for (const button of screen.getAllByText('Save for later')) fireEvent.click(button)
+    await waitFor(() => expect(screen.getAllByText('Saved for later')).toHaveLength(3))
+    fireEvent.click(screen.getAllByText('Link imported edition')[0])
+    await screen.findByText('Open book')
+    const second = screen.getAllByText('B')[0].closest('li')!
+    fireEvent.click(Array.from(second.querySelectorAll('button')).find(b => b.textContent === 'Remove')!)
+    await waitFor(async () => expect(await replicas[2].getPreference('want-to-read')).toMatchObject([{title:'A',bookId:'owned'}]))
+  } finally { replicas.forEach(r=>r.close()) }
+})

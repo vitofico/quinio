@@ -24,6 +24,7 @@ class ReaderPreferencesStore(context: Context) {
             .putString(KEY_FONT_FAMILY, next.fontFamily.name)
             .putFloat(KEY_LINE_SPACING, next.lineSpacing.toFloat())
             .putBoolean(KEY_TAP_NAVIGATION, next.tapNavigationEnabled)
+            .putBoolean(KEY_KEEP_AWAKE, next.keepScreenAwake)
             .putFloat(KEY_PAGE_MARGINS, next.pageMargins.toFloat())
             // NaN is the "unset / use book default" sentinel for the nullable knobs.
             .putFloat(KEY_PARAGRAPH_INDENT, next.paragraphIndent?.toFloat() ?: Float.NaN)
@@ -56,6 +57,7 @@ class ReaderPreferencesStore(context: Context) {
             fontFamily = family,
             lineSpacing = lineSpacing,
             tapNavigationEnabled = tap,
+            keepScreenAwake = prefs.getBoolean(KEY_KEEP_AWAKE, true),
             pageMargins = pageMargins,
             paragraphIndent = paragraphIndent,
             paragraphSpacing = paragraphSpacing,
@@ -69,6 +71,7 @@ class ReaderPreferencesStore(context: Context) {
         const val KEY_THEME = "theme"
         const val KEY_FONT_FAMILY = "font_family"
         const val KEY_LINE_SPACING = "line_spacing"
+        const val KEY_KEEP_AWAKE = "keep_screen_awake"
         const val KEY_TAP_NAVIGATION = "tap_navigation_enabled"
         const val KEY_PAGE_MARGINS = "page_margins"
         const val KEY_PARAGRAPH_INDENT = "paragraph_indent"

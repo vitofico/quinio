@@ -220,6 +220,42 @@ describe("AI panels", () => {
     await waitFor(() => expect(screen.queryByText(/Written in/)).toBeNull());
   });
 
+  it('keeps interpretations collapsed and restricts author and series references to supplied IDs', async () => {
+    const account = mockAccount({enabled:true})
+    const request = vi.fn<DiscoveryRequest>((path, init) => path === '/ai/v1/insights/lookup'
+      ? Promise.resolve(response({...result,payload:{author:{bio:'A writer',source_ids:[1,1,3]},series:{name:'Series A',source_ids:[0,2]},analysis:'Spoiler'}}))
+      : account(path,init))
+    render(<InsightPanel request={request} identity={sample} metadata={{title:'Book'}} />)
+    fireEvent.click(await screen.findByText('Get insight'))
+    await screen.findByText('A writer')
+    expect(screen.getAllByText('Sources (1)')).toHaveLength(2)
+    expect(screen.getAllByText('No supporting source supplied')).toHaveLength(1)
+    const details = screen.getByText('Spoiler').closest('details')!
+    expect(details.open).toBe(false)
+    const count = request.mock.calls.length
+    fireEvent.click(screen.getByText(/Show interpretation/))
+    expect(details.open).toBe(true)
+    expect(request.mock.calls.length).toBe(count)
+  })
+
+  it('opens one exact edition and leaves a matching title for the reader to choose locally', async () => {
+    const account = mockAccount({enabled:true})
+    const request = vi.fn<DiscoveryRequest>((path, init) => path === '/ai/v1/profile' ? Promise.resolve(response({
+      payload:{narrative:'A reader', language:'en', stats:{total_books:2,finished_count:0,in_progress_count:2,abandoned_count:0},
+        in_library_recommendations:[{title:'First',identity:{content_hash:'b'}},{title:'Second'}]},
+      generated_at:result.generated_at,model_id:'test',
+    })) : account(path,init))
+    const onOpenBook = vi.fn()
+    render(<ReaderProfilePanel request={request} library={{onOpenBook,books:[{id:'a',title:'Second'},{id:'b',title:'First'}]}} />)
+    fireEvent.click(await screen.findByText('Open book'))
+    expect(onOpenBook).toHaveBeenCalledWith('b')
+    fireEvent.click(screen.getByText('Search library'))
+    const count = request.mock.calls.length
+    fireEvent.click(screen.getByRole('button',{name:/Second/}))
+    expect(onOpenBook).toHaveBeenLastCalledWith('a')
+    expect(request.mock.calls.length).toBe(count)
+  })
+
   it("requires confirmation for deleting a saved profile even when AI is opted out", async () => {
     const account = mockAccount();
     const request = vi.fn<DiscoveryRequest>(async (path, init) => {

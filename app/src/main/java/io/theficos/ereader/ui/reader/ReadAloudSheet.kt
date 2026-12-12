@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -59,10 +61,11 @@ internal fun ReadAloudSheet(
     moveSection: suspend (Int) -> Boolean = { false },
     openSentence: suspend (String) -> Boolean = { false },
     accountScope: String = "device-local",
+    canMove: (Int) -> Boolean = { true },
 ) {
     // Account changes discard the complete speech session, including suspended section moves.
     key(accountScope) {
-        ReadAloudAccountSheet(chapterKey, load, onDismiss, moveSection, openSentence, accountScope)
+        ReadAloudAccountSheet(chapterKey, load, onDismiss, moveSection, openSentence, accountScope, canMove)
     }
 }
 
@@ -73,6 +76,7 @@ private fun ReadAloudAccountSheet(
     moveSection: suspend (Int) -> Boolean,
     openSentence: suspend (String) -> Boolean,
     accountScope: String,
+    canMove: (Int) -> Boolean,
 ) {
     val context = LocalContext.current
     val controller = remember(accountScope) { ReadAloudController(context) }
@@ -94,65 +98,88 @@ private fun ReadAloudAccountSheet(
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer); context.unregisterReceiver(noisy); controller.close() }
     }
-    DisposableEffect(chapterKey, controller) { controller.unload(); onDispose { controller.pause() } }
-    LaunchedEffect(chapterKey, accountScope) {
-        // Stop the previous chapter before waiting for a WebView round trip.
-        controller.unload()
-        if (!moving) { val source = load(); controller.load(source?.first.orEmpty(), source?.second) }
+    var retry by remember(chapterKey) { mutableStateOf(0) }
+    // A denied move leaves chapterKey unchanged. Keep the controller paused on its sentence.
+    DisposableEffect(chapterKey, controller) { onDispose { controller.unload() } }
+    LaunchedEffect(chapterKey, accountScope, retry, moving) {
+        if (!moving && !controller.state.value.ready && controller.state.value.sentence.isEmpty()) {
+            val source = load()
+            controller.load(source?.first, source?.second)
+        }
     }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(stringResource(R.string.reader_read_aloud), style = MaterialTheme.typography.titleLarge)
-            Text(stringResource(R.string.reader_read_aloud_detail))
-            if (!state.ready && !state.unavailable) Text(stringResource(R.string.common_loading))
-            if (state.unavailable) Text(stringResource(R.string.reader_voice_unavailable), color = MaterialTheme.colorScheme.error)
-            SpokenSentence(state.sentence, state.speaking)
-            if (state.interrupted) Text(stringResource(R.string.reader_speech_interrupted))
-            var voicesExpanded by remember(accountScope, chapterKey) { mutableStateOf(false) }
-            val uiLocale = LocalConfiguration.current.locales[0]
-            Text(stringResource(R.string.reader_speech_offline_voice), style = MaterialTheme.typography.labelLarge)
-            Box {
-                TextButton(onClick = { voicesExpanded = true }, enabled = state.voices.isNotEmpty() && !moving) {
-                    val chosen = state.voices.indexOfFirst { it.id == state.selectedVoice }
-                    Text(if (chosen < 0) stringResource(R.string.reader_speech_offline_voice) else
-                        stringResource(R.string.reader_speech_voice_choice,
-                            Locale.forLanguageTag(state.voices[chosen].language).getDisplayName(uiLocale), chosen + 1))
-                }
-                DropdownMenu(expanded = voicesExpanded, onDismissRequest = { voicesExpanded = false }) {
-                    state.voices.forEachIndexed { index, voice ->
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.reader_speech_voice_choice, Locale.forLanguageTag(voice.language).getDisplayName(uiLocale), index + 1)) },
-                            onClick = { controller.voice(voice.id); voicesExpanded = false },
-                            modifier = Modifier.semantics { selected = voice.id == state.selectedVoice },
-                        )
-                    }
-                }
-            }
-            if (moveFailed) Text(stringResource(R.string.reader_speech_navigation_failed), color = MaterialTheme.colorScheme.error)
-            TextButton(onClick = { scope.launch {
-                controller.pause(); moving = true; moveFailed = false
-                try { if (openSentence(state.sentence)) onDismiss() else moveFailed = true }
-                finally { moving = false }
-            } }, enabled = state.sentence.isNotBlank() && !moving) { Text(stringResource(R.string.reader_speech_open_sentence)) }
+        Column(Modifier.fillMaxWidth().fillMaxHeight(0.9f).navigationBarsPadding().padding(16.dp)) {
             Row {
-                listOf(-1 to R.string.reader_speech_previous_section, 1 to R.string.reader_speech_next_section).forEach { (offset, label) ->
-                    TextButton(onClick = { scope.launch {
-                        controller.pause(); moving = true; moveFailed = false
-                        try {
-                            if (moveSection(offset)) { val source = load(); controller.load(source?.first.orEmpty(), source?.second) }
-                            else { moveFailed = true; val source = load(); controller.load(source?.first.orEmpty(), source?.second) }
-                        } finally { moving = false }
-                    } }, enabled = !moving) { Text(stringResource(label)) }
+                TextButton(onClick = controller::play, enabled = state.ready && !state.playing && !moving, modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.reader_speech_play))
                 }
-            }
-            Row {
-                TextButton(onClick = controller::play, enabled = state.ready && !state.playing && !moving) { Text(stringResource(R.string.reader_speech_play)) }
                 TextButton(onClick = controller::pause, enabled = state.playing) { Text(stringResource(R.string.reader_speech_pause)) }
             }
-            val speedLabel = stringResource(R.string.reader_speech_speed, state.speed)
-            Text(speedLabel)
-            Slider(value = state.speed, onValueChange = controller::speed, valueRange = 0.75f..2f, steps = 4,
-                modifier = Modifier.semantics { contentDescription = speedLabel })
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(stringResource(R.string.reader_read_aloud), style = MaterialTheme.typography.titleLarge)
+                Text(stringResource(R.string.reader_read_aloud_detail))
+                if (!state.ready && !state.unavailable) Text(stringResource(R.string.common_loading))
+                state.problem?.let { problem ->
+                    Text(stringResource(when (problem) {
+                        SpeechProblem.EMPTY -> R.string.reader_speech_empty
+                        SpeechProblem.READ_FAILED -> R.string.reader_speech_read_failed
+                        SpeechProblem.ENGINE -> R.string.reader_speech_engine_failed
+                        SpeechProblem.NO_VOICE -> R.string.reader_speech_no_voice
+                    }), color = MaterialTheme.colorScheme.error)
+                    TextButton(onClick = {
+                        if (problem == SpeechProblem.ENGINE || problem == SpeechProblem.NO_VOICE) controller.retryEngine()
+                        else retry++
+                    }, enabled = !moving) { Text(stringResource(R.string.common_retry)) }
+                }
+                if (state.sentence.isNotBlank()) SpokenSentence(state.sentence, state.speaking)
+                if (state.interrupted) Text(stringResource(R.string.reader_speech_interrupted))
+                var voicesExpanded by remember(accountScope, chapterKey) { mutableStateOf(false) }
+                val uiLocale = LocalConfiguration.current.locales[0]
+                Text(stringResource(R.string.reader_speech_offline_voice), style = MaterialTheme.typography.labelLarge)
+                Box {
+                    TextButton(onClick = { voicesExpanded = true }, enabled = state.voices.isNotEmpty() && !moving) {
+                        val chosen = state.voices.indexOfFirst { it.id == state.selectedVoice }
+                        Text(if (chosen < 0) stringResource(R.string.reader_speech_offline_voice) else
+                            stringResource(R.string.reader_speech_voice_choice,
+                                Locale.forLanguageTag(state.voices[chosen].language).getDisplayName(uiLocale), chosen + 1))
+                    }
+                    DropdownMenu(expanded = voicesExpanded, onDismissRequest = { voicesExpanded = false }) {
+                        state.voices.forEachIndexed { index, voice ->
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.reader_speech_voice_choice, Locale.forLanguageTag(voice.language).getDisplayName(uiLocale), index + 1)) },
+                                onClick = { controller.voice(voice.id); voicesExpanded = false },
+                                modifier = Modifier.semantics { selected = voice.id == state.selectedVoice },
+                            )
+                        }
+                    }
+                }
+                if (moveFailed) Text(stringResource(R.string.reader_speech_navigation_failed), color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = { scope.launch {
+                    controller.pause(); moving = true; moveFailed = false
+                    try { if (openSentence(state.sentence)) onDismiss() else moveFailed = true }
+                    finally { moving = false }
+                } }, enabled = state.sentence.isNotBlank() && !moving) { Text(stringResource(R.string.reader_speech_open_sentence)) }
+                Row {
+                    listOf(-1 to R.string.reader_speech_previous_section, 1 to R.string.reader_speech_next_section).forEach { (offset, label) ->
+                        TextButton(onClick = { scope.launch {
+                            controller.pause(); moving = true; moveFailed = false
+                            try {
+                                moveFailed = !moveSection(offset)
+                            } finally { moving = false }
+                        } }, enabled = !moving && canMove(offset), modifier = Modifier.weight(1f)) { Text(stringResource(label)) }
+                    }
+                }
+                var preview by remember { mutableStateOf<Float?>(null) }
+                val speed = preview ?: state.speed
+                val speedLabel = stringResource(R.string.reader_speech_speed, speed)
+                Text(speedLabel)
+                Slider(value = speed, onValueChange = { preview = it }, valueRange = 0.75f..2f, steps = 4,
+                    onValueChangeFinished = {
+                        preview?.let(controller::speed)
+                        preview = null
+                    },
+                    modifier = Modifier.semantics { contentDescription = speedLabel })
+            }
         }
     }
 }
@@ -168,6 +195,10 @@ internal fun SpokenSentence(sentence: String, speaking: Boolean) {
             selected = speaking; stateDescription = description
         },
     ) {
-        Text(sentence, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(12.dp))
+        key(sentence) {
+            Text(sentence, style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.heightIn(max = (LocalConfiguration.current.screenHeightDp / 3).dp)
+                    .verticalScroll(rememberScrollState()).padding(12.dp))
+        }
     }
 }

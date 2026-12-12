@@ -46,4 +46,22 @@ class AccountProgressMigrationTest {
             db.query("PRAGMA foreign_key_check").use { assertThat(it.count).isEqualTo(0) }
         }
     }
+
+    @Test fun `19 to 20 adds local recovery history without marking remote positions as local`() {
+        val name = "account-progress-20.db"
+        helper.createDatabase(name, 19).use { db ->
+            db.execSQL("INSERT INTO documents (id, contentHash, title, downloadUrl, localPath, downloadedAt) VALUES (1, 'hash', 'Book', '', '', 1)")
+            db.execSQL("INSERT INTO progress (documentId, ownerScope, locator, percent, updatedAt, localUpdatedAt, syncedAt) VALUES (1, 'A', 'mine', .5, 10, 10, 0), (1, 'B', 'remote', .3, 10, 10, 10)")
+        }
+        helper.runMigrationsAndValidate(name, 20, true, EReaderDatabase.MIGRATION_19_20).use { db ->
+            db.query("SELECT locator, previousLocator, userPosition FROM progress ORDER BY ownerScope").use { rows ->
+                assertThat(rows.moveToFirst()).isTrue()
+                assertThat(rows.getString(0)).isEqualTo("mine")
+                assertThat(rows.isNull(1)).isTrue()
+                assertThat(rows.getInt(2)).isEqualTo(1)
+                assertThat(rows.moveToNext()).isTrue()
+                assertThat(rows.getInt(2)).isEqualTo(0)
+            }
+        }
+    }
 }

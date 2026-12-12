@@ -1,18 +1,25 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type KeyboardEvent } from 'react'
-import type { CommentVersion, Replica } from '../data'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { canSyncHighlight, type CommentVersion, type Replica } from '../data'
 import type { Epub } from '../books/epub'
-import { aligned, captureRange, chapterProgress, currentPage, displayRange, pageCount, parseLocator, readAnchor, resolveRange, showElement, showPage, startOf, viewportRange, type Locator } from './anchors'
+import { aligned, captureRange, chapterProgress, currentPage, displayRange, pageCount, parseLocator, scrolling, resolveRange, showElement, showPage, startOf, viewportRange, type Locator } from './anchors'
 import { chapterShell, readerSandbox, jumpFragment, mountChapter } from './publication'
-import { chapterStyles, pageLayouts, paletteNames, palettes, sanitizePreferences, type PauseBookmark, type ReaderPreferences } from './preferences'
+import { BookMap } from './BookMap'
+import { ReadingBreak } from './ReadingBreak'
+import { Reference, readingReference, referenceBlocks } from './Reference'
+import { Appearance } from './Appearance'
+import { BookPosition } from './BookPosition'
+import { NamedBookmarks, targetName } from './NamedBookmarks'
+import { currentSection, indexPassages, navigation } from './navigation'
+import { chapterStyles, pagePalette, editionType, type EditionType, sanitizePreferences, type PauseBookmark, type ReaderPreferences } from './preferences'
 import { PauseSync } from './PauseSync'
 import type { PauseRequest } from './pauseSharing'
 import { positionCapture, pageDirection } from './positionCapture'
-import { bookSearch, type BookMatch } from './bookSearch'
+import { bookSearch, pastBoundary, type SearchBoundary, type BookMatch } from './bookSearch'
 import { findMatches, matchRange, searchableText } from './search'
 import { loadReaderFonts } from './fonts'
 import { readerStrings } from './strings'
 import { clickTurn } from './clickTurn'
-import { scrollsInside, wheelGesture } from './wheelGesture'
+import { scrollsInside, wheelGesture, wheelPixels } from './wheelGesture'
 import { useReadingSession, wordsInView } from './useReadingSession'
 import { Icon, type IconName } from '../icons'
 import { ask } from '../ask'
@@ -37,7 +44,7 @@ interface Props {
   locator?: string | null
   highlights?: ReaderHighlight[]
   jumpTo?: ReaderHighlight | null
-  onProgress(locator: string, progression: number): void | Promise<void>
+  onProgress(locator: string, progression: number, reachedEnd: boolean): void | Promise<void>
   onCreateHighlight(input: { locator: string; text: string; colour: ReaderColour; comment: string | null }): void | Promise<void>
   onEditHighlight?(id: string, patch: { colour?: ReaderColour; comment?: string | null; locator?: string }): void | Promise<void>
   onDeleteHighlight?(id: string): void | Promise<void>
@@ -51,13 +58,13 @@ interface Destination {
   locator?: Locator
   fragment?: string
   fraction?: number
+  block?: number
   find?: { query: string; occurrence: number }
   highlight?: ReaderHighlight
   keepProgress?: boolean
 }
 
 type Panel = 'contents' | 'find' | 'passages' | 'type' | 'pause'
-interface NamedBookmark { id: string; name: string; locator: string }
 type ChapterDoc = { doc: Document; index: number }
 type HighlightWindow = Window & {
   Highlight?: new (...ranges: Range[]) => object
@@ -66,15 +73,6 @@ type HighlightWindow = Window & {
 
 const emptyHighlights: ReaderHighlight[] = []
 const clamp = (value: number) => Math.min(1, Math.max(0, Number.isFinite(value) ? value : 0))
-
-function normalizedHref(href: string) {
-  const path = href.split('#', 1)[0].replace(/^\/+|^\.\//g, '')
-  try { return decodeURIComponent(path) } catch { return path }
-}
-
-function resourceIndex(epub: Epub, href: string) {
-  return epub.spine.findIndex(chapter => normalizedHref(chapter.href) === normalizedHref(href))
-}
 
 function locatorAt(epub: Epub, index: number, fraction: number): Locator {
   const chapter = epub.spine[index]
@@ -111,24 +109,6 @@ function restoreLegacy(doc: Document, locator: Locator): boolean {
     && fragments.some((value: unknown) => typeof value === 'string' && !!jumpFragment(doc, value))
 }
 
-function comparePassages(epub: Epub, first: ReaderHighlight, second: ReaderHighlight) {
-  const a = parseLocator(first.locator)
-  const b = parseLocator(second.locator)
-  const firstIndex = a ? resourceIndex(epub, a.href) : -1
-  const secondIndex = b ? resourceIndex(epub, b.href) : -1
-  const chapterDifference = (firstIndex < 0 ? Infinity : firstIndex) - (secondIndex < 0 ? Infinity : secondIndex)
-  if (chapterDifference) return chapterDifference
-  const x = readAnchor(a)?.start
-  const y = readAnchor(b)?.start
-  if (!Array.isArray(x?.path) || !Array.isArray(y?.path)) return 0
-  for (let i = 0; i < Math.min(x.path.length, y.path.length); i++) {
-    if (x.path[i] !== y.path[i]) return x.path[i] - y.path[i]
-  }
-  if (x.path.length < y.path.length) return x.offset <= y.path[x.path.length] ? -1 : 1
-  if (x.path.length > y.path.length) return y.offset <= x.path[y.path.length] ? 1 : -1
-  return x.offset - y.offset
-}
-
 export default function Reader({
   epub, readerStorage, bookId, title, author, locator, highlights = emptyHighlights, jumpTo,
   onProgress, onCreateHighlight, onEditHighlight, onDeleteHighlight, onBack, locale, pauseRequest,
@@ -138,17 +118,30 @@ export default function Reader({
   const option = (value: string) => t(value[0].toUpperCase() + value.slice(1).toLowerCase())
   const [preferences, setPreferences] = useState(() => sanitizePreferences(undefined))
   const preferencesRef = useRef(preferences)
-  preferencesRef.current = preferences
   const [pause, setPause] = useState<PauseBookmark>()
   const [note, setNote] = useState('')
-  const [bookmarks, setBookmarks] = useState<NamedBookmark[]>([])
-  const [bookmarkName, setBookmarkName] = useState('')
+  const globalPreferences = useRef(preferences)
+  const editionOverride = useRef<EditionType | null>(null)
+  const [edition, setEdition] = useState(false)
+  const [zoom, setZoom] = useState(1)
+  const [quiet, setQuiet] = useState(false)
+  const quietRef = useRef(false)
+  quietRef.current = quiet
+  const [guide, setGuide] = useState(false)
+  const [guideLine, setGuideLine] = useState(50)
+  const [guideWidth, setGuideWidth] = useState(2)
+  const navigationIndex = useMemo(() => navigation(epub), [epub])
+  const {resource, adjacent} = navigationIndex
+  const passages = useMemo(() => indexPassages(resource, highlights), [resource, highlights])
+  const oversized = useMemo(() => new Set(highlights.filter(item => !canSyncHighlight(item)).map(item => item.id)), [highlights])
   const [relinking, setRelinking] = useState<ReaderHighlight | null>(null)
   const [commentVersions, setCommentVersions] = useState<Record<string, CommentVersion[]>>({})
   const [relinkUndo, setRelinkUndo] = useState<Record<string, string>>({})
   const [settingsReady, setSettingsReady] = useState(false)
   const [panel, setPanel] = useState<Panel | null>(null)
   const [notice, setNotice] = useState('')
+  const externalTrigger = useRef<HTMLElement | null>(null)
+  const externalCancel = useRef<HTMLButtonElement>(null)
   const [external, setExternal] = useState<string | null>(null)
   // `low`: the selection leaves more room above it than below, so the bars are drawn over the top.
   const [selected, setSelected] = useState<{ range: Range; quote: string; low: boolean } | null>(null)
@@ -157,15 +150,20 @@ export default function Reader({
   const [editing, setEditing] = useState<string | null>(null)
   const [openedPassage, setOpenedPassage] = useState<ReaderHighlight | null>(null)
   const [busy, setBusy] = useState(false)
+  const [mapOpen, setMapOpen] = useState(false)
+  const [boundary, setBoundary] = useState<SearchBoundary>()
   const [query, setQuery] = useState('')
   const search = useMemo(() => bookSearch(epub), [epub])
-  const [searchResults, setSearchResults] = useState<BookMatch[]>([])
+  const [batch, setBatch] = useState<{query: string; results: BookMatch[]; boundary?: SearchBoundary}>({query: '', results: []})
+  const matchingBatch = batch.query === query && batch.boundary === boundary
+  const searchResults = matchingBatch ? batch.results : []
   const [searchLimit, setSearchLimit] = useState(1000)
   const [searchMore, setSearchMore] = useState(false)
   const [searchSkipped, setSearchSkipped] = useState(0)
   const [resultPage, setResultPage] = useState(0)
   const capture = useRef(positionCapture()).current
-  const [searchPending, setSearchPending] = useState(false)
+  const [scanning, setSearchPending] = useState(false)
+  const searchPending = scanning || (!!query.trim() && !matchingBatch)
   const [result, setResult] = useState(-1)
   const frame = useRef<HTMLIFrameElement>(null)
   const reader = useRef<HTMLElement>(null)
@@ -190,19 +188,57 @@ export default function Reader({
   const wheelTurn = useRef(wheelGesture())
   const [loaded, setLoaded] = useState(false)
   const [active, setActive] = useState<ChapterDoc | null>(null)
+  const [mountFailure, setMountFailure] = useState(false)
+  const [retry, setRetry] = useState(0)
   const [destination, setDestination] = useState<Destination>(() => {
     const saved = parseLocator(locator)
-    const index = saved ? resourceIndex(epub, saved.href) : 0
-    return {index: Math.max(0, index), locator: index >= 0 ? saved : undefined, keepProgress: true}
+    const index = saved ? resource(saved.href) : navigationIndex.first
+    return {index: index >= 0 ? index : navigationIndex.first, locator: index >= 0 ? saved : undefined, keepProgress: true}
   })
   const [progress, setProgress] = useState(() => clamp(parseLocator(locator)?.locations?.totalProgression ?? 0))
   const index = destination.index
   const rtl = pageDirection(epub.pageProgression, active?.doc.defaultView?.getComputedStyle(active.doc.body).direction)
   const recordTurn = useReadingSession(readerStorage, bookId, title, !!active)
 
+  useLayoutEffect(() => {
+    // Firefox can finish the frame's Enter activation after the parent has
+    // rendered. Move focus out of the frame and check once more on the next
+    // paint, without stealing focus if the reader chose another control.
+    const host = reader.current
+    const chapter = frame.current
+    const trigger = externalTrigger.current
+    if (!host || !chapter || !trigger) return
+    const focus = () => {
+      if (external) {
+        externalCancel.current?.focus({preventScroll: true})
+      } else if (trigger.isConnected && trigger.ownerDocument === chapter.contentDocument) {
+        chapter.focus({preventScroll: true})
+        trigger.focus({preventScroll: true})
+      }
+    }
+    if (!external) externalTrigger.current = null
+    focus()
+    const request = requestAnimationFrame(() => {
+      const current = document.activeElement
+      if (current === host || current === document.body ||
+          (current === chapter && (external || chapter.contentDocument?.activeElement !== trigger))) focus()
+    })
+    return () => cancelAnimationFrame(request)
+  }, [external])
+
+  function dismissExternal() {
+    // Wait until React has removed inert from the publication before restoring focus.
+    setExternal(null)
+  }
+
+  function applyStyles(sheet: HTMLStyleElement, prefs: ReaderPreferences) {
+    sheet.ownerDocument.documentElement.toggleAttribute('data-quire-scroll', prefs.layout === 'scroll')
+    sheet.textContent = readerFonts.current + chapterStyles(prefs)
+  }
+
   // The same frame is kept mounted while reading. Its document contains only
   // the inert shell, trusted stylesheet and sanitized publication nodes.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const doc = frame.current?.contentDocument
     if (!loaded || !doc?.body) return
     let dispose: (() => void) | undefined
@@ -210,9 +246,11 @@ export default function Reader({
       const stylesheet = doc.createElement('style')
       doc.head.append(stylesheet)
       style.current = stylesheet
-      stylesheet.textContent = readerFonts.current + chapterStyles(preferencesRef.current)
+      applyStyles(stylesheet, preferencesRef.current)
       dispose = mountChapter(doc, epub, epub.spine[index].href)
       doc.title = title
+      setMountFailure(false)
+      setZoom(1)
       setActive({doc, index})
       return () => {
         dispose?.()
@@ -223,10 +261,13 @@ export default function Reader({
     } catch {
       dispose?.()
       style.current?.remove()
-      setNotice(t('Chapter unavailable'))
+      doc.body.replaceChildren()
+      warm.current = undefined
+      setMountFailure(true)
+      pendingNavigation.current = false
       setActive(null)
     }
-  }, [loaded, epub, index, title])
+  }, [loaded, epub, index, title, retry])
 
   const callbacks = useRef({ onProgress, t })
   callbacks.current = { onProgress, t }
@@ -236,18 +277,22 @@ export default function Reader({
     void Promise.all([
       readerStorage.getPreference<ReaderPreferences>('reader'),
       readerStorage.getBookmark<PauseBookmark>(bookId),
-      readerStorage.getBookmark<NamedBookmark[]>('positions:' + bookId),
+      readerStorage.getPreference<EditionType>('reader-edition:' + bookId),
       readerStorage.getBookmark<Record<string, string>>('relinks:' + bookId),
-    ]).then(([storedPreferences, bookmark, positions, undo]) => {
+    ]).then(([storedPreferences, bookmark, overrides, undo]) => {
       if (cancelled) return
-      const next = sanitizePreferences(storedPreferences)
+      globalPreferences.current = sanitizePreferences(storedPreferences)
+      editionOverride.current = editionType(overrides)
+      setEdition(!!editionOverride.current)
+      const next = {...globalPreferences.current, ...editionOverride.current}
+      // A cached font can finish in this same turn, before React commits the state update.
+      preferencesRef.current = next
       const doc = frame.current?.contentDocument
-      if (style.current) style.current.textContent = readerFonts.current + chapterStyles(next)
+      if (style.current) applyStyles(style.current, next)
       if (doc && warm.current && doc.body.contains(warm.current.startContainer)) displayRange(doc, warm.current)
       setPreferences(next)
       setPause(bookmark)
       setNote(bookmark?.note ?? '')
-      setBookmarks(positions ?? [])
       setRelinkUndo(undo ?? {})
     }).catch(() => {
       if (!cancelled) setNotice(callbacks.current.t('Could not load reader settings'))
@@ -269,7 +314,7 @@ export default function Reader({
       readerFonts.current = fonts.css
       const doc = frame.current?.contentDocument
       if (!doc || !style.current) return
-      style.current.textContent = fonts.css + chapterStyles(preferencesRef.current)
+      applyStyles(style.current, preferencesRef.current)
       void doc.fonts.load(`${preferencesRef.current.size}px "Quinio Literata"`).then(() => {
         const range = warm.current
         if (!controller.signal.aborted && !pendingNavigation.current && range && doc.body.contains(range.startContainer)) {
@@ -290,10 +335,10 @@ export default function Reader({
     return warm.current
   }
 
-  async function saveLocation(next: Locator) {
+  async function saveLocation(next: Locator, end = false) {
     const total = next.locations?.totalProgression ?? 0
     setProgress(total)
-    await callbacks.current.onProgress(JSON.stringify(next), total)
+    await callbacks.current.onProgress(JSON.stringify(next), total, end)
   }
 
   async function report(doc: Document, refine = false) {
@@ -304,8 +349,9 @@ export default function Reader({
     if (token !== captureSequence.current || frame.current?.contentDocument !== doc || pendingNavigation.current) return
     const next = viewport ?? base
     latest.current = next
-    if (refine && !viewport) return
-    try { await saveLocation(next) }
+    const end = index === navigationIndex.last && (pageCount(doc) === 1 || chapterProgress(doc) >= 1)
+    if (refine && !viewport && !end) return
+    try { await saveLocation(next, end) }
     catch { setNotice(callbacks.current.t('Could not save reading position')) }
   }
 
@@ -316,23 +362,30 @@ export default function Reader({
     pendingNavigation.current = true
     intentional.current = false
     setSelected(null)
+    externalTrigger.current = null
     setExternal(null)
     setNotice('')
+    if (target.index === index && mountFailure) setRetry(value => value + 1)
+    setDestination(target)
+  }
+
+  // Validate a new chapter before replacing the durable position. Commit before
+  // paint so an immediate close need not wait for asynchronous DOM refinement.
+  useLayoutEffect(() => {
+    if (!active || active.index !== index || mountFailure) return
+    const target = destination
     if (!target.keepProgress) {
-      // Start durable storage on the user's input event. The destination must
-      // survive an immediate reload even before its exact DOM range is available.
       const provisional = target.locator ?? locatorAt(epub, target.index, clamp(target.fraction ?? 0))
       const location = target.fragment
         ? {...provisional, locations: {...provisional.locations, fragments: [target.fragment]}}
         : provisional
-      void saveLocation(location).catch(() => setNotice(callbacks.current.t('Could not save reading position')))
+      void saveLocation(location, target.index === navigationIndex.last && pageCount(active.doc) === 1).catch(() => setNotice(callbacks.current.t('Could not save reading position')))
     }
-    setDestination(target)
-  }
+  }, [active, destination, index, mountFailure])
 
   async function openHighlight(item: ReaderHighlight) {
     const saved = parseLocator(item.locator)
-    const target = saved ? resourceIndex(epub, saved.href) : -1
+    const target = saved ? resource(saved.href) : -1
     setOpenedPassage(item)
     if (target < 0 || !saved) {
       setPanel('passages')
@@ -386,6 +439,12 @@ export default function Reader({
         displayRange(doc, exact)
         shown = exact
         if (destination.highlight) paint(doc, 'quire-active', [exact])
+      } else if (destination.block !== undefined) {
+        const element = referenceBlocks(doc)[destination.block]
+        if (element) {
+          showElement(doc, element)
+          shown = startOf(doc, element)
+        } else setNotice(callbacks.current.t('Reference unavailable'))
       } else if (destination.find) {
         const { text, chunks } = searchableText(doc.body)
         const match = findMatches(text, destination.find.query, destination.find.occurrence + 1)[destination.find.occurrence]
@@ -400,12 +459,27 @@ export default function Reader({
         if (element) shown = startOf(doc, element)
         else if (!(target && restoreLegacy(doc, target))) {
           const fraction = clamp(target?.locations?.progression ?? destination.fraction ?? 0)
-          showPage(doc, Math.round(fraction * (pageCount(doc) - 1)))
+          if (scrolling(doc) && doc.scrollingElement) {
+            doc.scrollingElement.scrollTop = fraction * (doc.scrollingElement.scrollHeight - doc.scrollingElement.clientHeight)
+          } else showPage(doc, Math.round(fraction * (pageCount(doc) - 1)))
           if (target) setNotice(callbacks.current.t('Restored approximate position'))
         }
       }
+      if (destination.find && !shown) setNotice(callbacks.current.t('Passage location unavailable'))
+      if (shown && (destination.highlight || destination.find) && !relinking && window.matchMedia?.('(max-width: 670px)').matches) {
+        setPanel(null)
+        reader.current?.focus({preventScroll: true})
+      }
       warm.current = shown ?? viewportRange(doc)
       pendingNavigation.current = false
+      // In WebKit a fresh iframe font can resolve before its metrics actually
+      // repaginate the chapter. Confirm the landing on the next painted layout.
+      if (shown) {
+        await doc.fonts?.ready
+        await new Promise(resolve => requestAnimationFrame(resolve))
+        if (cancelled || pendingNavigation.current || warm.current !== shown || !doc.body.contains(shown.startContainer)) return
+        displayRange(doc, shown)
+      }
       if (!destination.keepProgress) void report(doc, true)
     }
     const request = requestAnimationFrame(() => void restore())
@@ -416,12 +490,8 @@ export default function Reader({
     if (!active) return
     let cancelled = false
     const { doc, index: chapter } = active
-    const items = highlights.filter(item => {
-      const saved = parseLocator(item.locator)
-      return saved && resourceIndex(epub, saved.href) === chapter
-    })
-    void Promise.all(items.map(async item => {
-      const saved = parseLocator(item.locator)!
+    const items = passages.byChapter.get(chapter) ?? []
+    void Promise.all(items.map(async ({item, saved}) => {
       return { colour: item.colour, range: await resolveRange(doc, saved, item.text) }
     })).then(resolved => {
       if (cancelled) return
@@ -434,7 +504,7 @@ export default function Reader({
       cancelled = true
       for (const item of colours) paint(doc, 'quire-' + item.toLowerCase(), [])
     }
-  }, [active, highlights, epub])
+  }, [active, passages])
 
   function page(direction: number) {
     const doc = active?.doc
@@ -442,15 +512,15 @@ export default function Reader({
     const current = currentPage(doc)
     const pages = pageCount(doc)
     if ((direction > 0 && current >= pages - 1) || (direction < 0 && current <= 0)) {
-      const next = index + direction
+      const next = adjacent(index, direction)
       if (next >= 0 && next < epub.spine.length) {
         recordTurn(direction > 0 ? () => wordsInView(doc, pages) : undefined)
         go({index: next, fraction: direction > 0 ? 0 : 1})
       }
-      else if (direction > 0 && index === epub.spine.length - 1) {
+      else if (direction > 0 && index === navigationIndex.last) {
         const completion = locatorAt(epub, index, 1)
         latest.current = completion
-        saveLocation(completion)
+        saveLocation(completion, true)
           .catch(() => setNotice(callbacks.current.t('Could not save reading position')))
       }
       return
@@ -462,7 +532,7 @@ export default function Reader({
     // Persist on the turn itself: a reload may precede the scroll refinement.
     const provisional = baseLocator(doc)
     latest.current = provisional
-    void saveLocation(provisional).catch(() => setNotice(callbacks.current.t('Could not save reading position')))
+    void saveLocation(provisional, index === navigationIndex.last && chapterProgress(doc) >= 1).catch(() => setNotice(callbacks.current.t('Could not save reading position')))
   }
 
   function turnFromEdge(direction: number) {
@@ -483,20 +553,47 @@ export default function Reader({
     panelTrigger.current?.focus()
   }
 
+  function toggleQuiet() {
+    if (selected || external || panel || mountFailure) return
+    reader.current?.focus({preventScroll: true})
+    setQuiet(!quiet)
+  }
+
   function keyAction(event: globalThis.KeyboardEvent | KeyboardEvent) {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented) return
-    if (event.key === 'Escape' && (panel || external)) {
+    if (event.defaultPrevented) return
+    const target = event.target as Element | null
+    if (guide && event.altKey && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
       event.preventDefault()
-      if (panel) closePanel()
-      setOpenedPassage(null)
-      setExternal(null)
+      setGuideLine(value => Math.max(2, Math.min(98, value + (event.key === 'ArrowDown' ? 3 : -3))))
       return
     }
-    const target = event.target as Element | null
-    if (target?.matches?.('input,textarea,select,button,a,[contenteditable]')) return
+    if (event.altKey || event.ctrlKey || event.metaKey) return
+    if (event.key === 'Escape' && (panel || external)) {
+      event.preventDefault()
+      if (external) dismissExternal()
+      else closePanel()
+      setOpenedPassage(null)
+      return
+    }
+    if (event.key === 'Escape' && (guide || quiet)) {
+      event.preventDefault()
+      if (guide) setGuide(false)
+      else toggleQuiet()
+      return
+    }
+    if (target?.closest?.('input,textarea,select,button,a,summary,audio,video,[contenteditable]')) return
+    if (event.key.toLowerCase() === 'f' && !event.shiftKey && !panel && !external && !selected) {
+      event.preventDefault()
+      toggleQuiet()
+      return
+    }
+    if (external) return
     if (event.shiftKey && event.key !== ' ') return
     const keys: Record<string, number> = {PageDown: 1, PageUp: -1, ArrowRight: rtl ? -1 : 1, ArrowLeft: rtl ? 1 : -1, ArrowDown: 1, ArrowUp: -1, ' ': event.shiftKey ? -1 : 1}
     if (event.key in keys) {
+      const sideways = event.key === 'ArrowLeft' || event.key === 'ArrowRight'
+      if (scrollsInside(target, sideways ? (event.key === 'ArrowLeft' ? -1 : 1) : 0, sideways ? 0 : keys[event.key])) return
+      if (active?.doc.documentElement.dataset.zoom) return
       event.preventDefault()
       page(keys[event.key])
     }
@@ -508,7 +605,7 @@ export default function Reader({
     let resizeFrame = 0
     let width = doc.documentElement.clientWidth
     let height = doc.documentElement.clientHeight
-    let touch: { x: number; y: number } | undefined
+    let touch: { x: number; y: number; target: EventTarget | null; nested: Array<[Element, number]> } | undefined
     const deliberate = () => { intentional.current = true }
     const scroll = () => {
       // Focus moves and find-in-page can scroll part way: settle on a whole page.
@@ -520,11 +617,24 @@ export default function Reader({
         } else showPage(doc, currentPage(doc)) // A resize puts the remembered passage back itself.
       }
       if (pendingNavigation.current || !intentional.current) return
+      if (scrolling(doc)) {
+        remember(doc)
+        recordTurn()
+      }
       const token = captureSequence.current
       capture.schedule(() => {
         if (!intentional.current || token !== captureSequence.current) return
         intentional.current = false
         void report(doc)
+      })
+    }
+    // A font swap can repaginate the iframe without resizing its viewport.
+    // Wait for the new layout and use the latest passage if a user turned meanwhile.
+    const reanchor = () => {
+      cancelAnimationFrame(resizeFrame)
+      resizeFrame = requestAnimationFrame(() => {
+        const range = warm.current
+        if (!pendingNavigation.current && range && doc.body.contains(range.startContainer)) displayRange(doc, range)
       })
     }
     const resize = () => {
@@ -536,11 +646,7 @@ export default function Reader({
       if (pendingNavigation.current) return
       intentional.current = false
       capture.cancel()
-      cancelAnimationFrame(resizeFrame)
-      resizeFrame = requestAnimationFrame(() => {
-        const range = warm.current
-        if (!pendingNavigation.current && range && doc.body.contains(range.startContainer)) displayRange(doc, range)
-      })
+      reanchor()
     }
     const selectionChanged = () => {
       const selection = doc.getSelection()
@@ -573,7 +679,12 @@ export default function Reader({
     }
     const clickPage = (event: MouseEvent) => {
       const turn = edgeTurn(event)
-      if (!turn || dismissing || doc.getSelection()?.toString()) return
+      if (dismissing || doc.getSelection()?.toString() || doc.documentElement.dataset.zoom) return
+      if (!turn) {
+        if (quietRef.current && event.clientX >= doc.documentElement.clientWidth / 3 &&
+            event.clientX <= doc.documentElement.clientWidth * 2 / 3) setQuiet(false)
+        return
+      }
       turnFromEdge(turn)
     }
     const link = (event: MouseEvent) => {
@@ -585,10 +696,12 @@ export default function Reader({
       event.preventDefault()
       const href = item.getAttribute('data-quire-link')!
       if (item.hasAttribute('data-quire-external')) {
+        externalTrigger.current = item as HTMLElement
+        reader.current?.focus({preventScroll: true})
         setExternal(href)
         return
       }
-      const target = resourceIndex(epub, href)
+      const target = resource(href)
       if (target < 0) return
       const base = baseLocator(doc)
       const range = viewportRange(doc)
@@ -606,7 +719,14 @@ export default function Reader({
     }
     const startTouch = (event: TouchEvent) => {
       const first = event.touches[0]
-      touch = event.touches.length === 1 && first ? { x: first.clientX, y: first.clientY } : undefined
+      touch = undefined
+      if (event.touches.length === 1 && first && !doc.documentElement.dataset.zoom) {
+        const nested: Array<[Element, number]> = []
+        for (let node = event.target as Element | null; node && node !== doc.body; node = node.parentElement) {
+          if (node.scrollWidth > node.clientWidth) nested.push([node, node.scrollLeft])
+        }
+        touch = {x: first.clientX, y: first.clientY, target: event.target, nested}
+      }
       deliberate()
     }
     const endTouch = (event: TouchEvent) => {
@@ -614,16 +734,22 @@ export default function Reader({
       if (touch && first && !doc.getSelection()?.toString()) {
         const deltaX = first.clientX - touch.x
         const deltaY = first.clientY - touch.y
-        if (Math.abs(deltaX) > 65 && Math.abs(deltaY) < 35) {
+        if (Math.abs(deltaX) > 65 && Math.abs(deltaY) < 35 &&
+          !touch.nested.some(([node, start]) => node.scrollLeft !== start) &&
+          !scrollsInside(touch.target, -deltaX, -deltaY)) {
           turnFromEdge(deltaX < 0 ? 1 : -1)
         }
       }
       touch = undefined
     }
+    const cancelTouch = () => { touch = undefined }
     const wheel = (event: WheelEvent) => {
       // One wheel or trackpad gesture turns one page, however many events it sends.
-      if (event.ctrlKey || scrollsInside(event.target, event.deltaX, event.deltaY)) return
-      const swipe = wheelTurn.current(event.deltaX, event.deltaY, event.timeStamp)
+      if (event.ctrlKey || doc.documentElement.dataset.zoom) return
+      const {x, y} = wheelPixels(event, doc)
+      if (scrollsInside(event.target, x, y)) return
+      if (scrolling(doc)) { deliberate(); return }
+      const swipe = wheelTurn.current(x, y, event.timeStamp)
       if (!swipe) return
       if (swipe.sideways) turnFromEdge(swipe.turn)
       else page(swipe.turn)
@@ -634,11 +760,13 @@ export default function Reader({
     doc.addEventListener('pointerdown', press, { passive: true })
     doc.addEventListener('touchstart', startTouch, { passive: true })
     doc.addEventListener('touchend', endTouch, { passive: true })
+    doc.addEventListener('touchcancel', cancelTouch)
     doc.addEventListener('selectionchange', selectionChanged)
     doc.addEventListener('click', link)
     doc.addEventListener('mousedown', mouseDown)
     doc.addEventListener('keydown', key)
     doc.defaultView?.addEventListener('resize', resize)
+    doc.fonts?.addEventListener('loadingdone', reanchor)
     return () => {
       capture.flush()
       cancelAnimationFrame(resizeFrame)
@@ -647,11 +775,13 @@ export default function Reader({
       doc.removeEventListener('pointerdown', press)
       doc.removeEventListener('touchstart', startTouch)
       doc.removeEventListener('touchend', endTouch)
+      doc.removeEventListener('touchcancel', cancelTouch)
       doc.removeEventListener('selectionchange', selectionChanged)
       doc.removeEventListener('click', link)
       doc.removeEventListener('mousedown', mouseDown)
       doc.removeEventListener('keydown', key)
       doc.defaultView?.removeEventListener('resize', resize)
+      doc.fonts?.removeEventListener('loadingdone', reanchor)
     }
   }, [active, epub, index])
 
@@ -667,7 +797,7 @@ export default function Reader({
     setSearchMore(false)
     setSearchSkipped(0)
     if (!query.trim()) {
-      setSearchResults([])
+      setBatch({query, boundary, results: []})
       setSearchPending(false)
       return
     }
@@ -678,47 +808,85 @@ export default function Reader({
     let scheduled: number
     function scan() {
       const item = epub.spine[chapter]
-      if (!item || results.length >= searchLimit) {
-        setSearchResults(results)
-        setSearchMore(results.length >= searchLimit)
+      if (!item || (boundary && chapter > boundary.index) || results.length > searchLimit) {
+        setBatch({query, boundary, results: results.slice(0, searchLimit)})
+        setSearchMore(results.length > searchLimit)
         setSearchSkipped(skipped)
         setSearchPending(false)
         return
       }
       try {
-        results.push(...search.chapter(chapter, query, searchLimit - results.length))
+        results.push(...search.chapter(chapter, query, 1 + searchLimit - results.length, boundary))
       } catch { skipped++ }
       chapter++
       scheduled = window.setTimeout(scan, 0)
     }
     scheduled = window.setTimeout(scan, 200)
     return () => clearTimeout(scheduled)
-  }, [epub, query, search, searchLimit])
+  }, [epub, query, search, searchLimit, boundary])
 
   function openResult(next: number) {
+    if (searchPending || !matchingBatch || !searchResults[next]) return
     setResult(next)
     setResultPage(Math.floor(next / 50))
     const hit = searchResults[next]
     go({index: hit.index, find: { query, occurrence: hit.occurrence }, keepProgress: true})
   }
   function find(direction: number) {
-    if (!searchResults.length) return
+    if (searchPending || !searchResults.length) return
     const start = result < 0 ? (direction > 0 ? -1 : 0) : result
     const next = (start + direction + searchResults.length) % searchResults.length
     openResult(next)
   }
 
-  function changePreferences(patch: Partial<ReaderPreferences>) {
-    const next = { ...preferencesRef.current, ...patch }
+  function refreshAppearance() {
+    const next = {...globalPreferences.current, ...editionOverride.current}
     preferencesRef.current = next
     const doc = active?.doc
     const range = doc && (warm.current ?? remember(doc))
     intentional.current = false
-    if (style.current) style.current.textContent = readerFonts.current + chapterStyles(next)
+    if (style.current) applyStyles(style.current, next)
     if (range && doc?.body.contains(range.startContainer)) displayRange(doc, range)
     setPreferences(next)
-    void readerStorage.setPreference('reader', next).catch(() => setNotice(t('Could not save reading preferences')))
   }
+
+  function saveAppearance(local: boolean) {
+    refreshAppearance()
+    void readerStorage.setPreference(local ? 'reader-edition:' + bookId : 'reader',
+      local ? editionOverride.current : globalPreferences.current)
+      .catch(() => setNotice(t('Could not save reading preferences')))
+  }
+
+  function changePreferences(patch: Partial<ReaderPreferences>) {
+    const local = !!editionOverride.current && !('layout' in patch || 'palette' in patch)
+    if (local) editionOverride.current = {...editionOverride.current, ...patch}
+    else globalPreferences.current = {...globalPreferences.current, ...patch}
+    saveAppearance(local)
+  }
+
+  function toggleEdition(enabled: boolean) {
+    editionOverride.current = enabled ? {} : null
+    setEdition(enabled)
+    saveAppearance(true)
+  }
+
+  function magnify(ratio: number) {
+    if (!active) return
+    const doc = active.doc
+    if (ratio === 1) delete doc.documentElement.dataset.zoom
+    else doc.documentElement.dataset.zoom = String(ratio)
+    doc.dispatchEvent(new Event('quire-zoom'))
+    setZoom(ratio)
+    if (ratio > 1 && window.matchMedia?.('(max-width: 670px)').matches) closePanel()
+  }
+
+  useEffect(() => {
+    const observer = new MutationObserver(() => {
+      if (preferencesRef.current.palette === 'auto' && settingsReady) refreshAppearance()
+    })
+    observer.observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']})
+    return () => observer.disconnect()
+  }, [active, settingsReady])
 
   async function copyQuote(text: string) {
     try {
@@ -734,7 +902,9 @@ export default function Reader({
       const { doc } = active
       const captured = await captureRange(doc, baseLocator(doc), selected.range, selected.quote)
       if (!captured) throw new Error('Selection changed')
-      await onCreateHighlight({ locator: JSON.stringify(captured), text: selected.quote, colour, comment: comment.trim() || null })
+      const input = {locator: JSON.stringify(captured), text: selected.quote, colour, comment: comment.trim() || null}
+      await onCreateHighlight(input)
+      if (!canSyncHighlight(input)) setNotice(t('Saved locally. This passage is too large to sync.'))
       doc.getSelection()?.removeAllRanges()
       setSelected(null)
       setComment('')
@@ -756,19 +926,12 @@ export default function Reader({
     finally { setBusy(false) }
   }
 
-  async function storeNamed(rows: NamedBookmark[]) {
-    setBusy(true)
-    try { await readerStorage.setBookmark('positions:' + bookId, rows); setBookmarks(rows); return true }
-    catch { setNotice(t('Could not save bookmark')); return false }
-    finally { setBusy(false) }
-  }
-  async function saveNamedBookmark() {
-    if (!active || !bookmarkName.trim()) return
+  async function bookmarkPosition() {
+    if (!active) return
     const range = warm.current ?? viewportRange(active.doc)
     const base = baseLocator(active.doc)
     const exact = range ? await captureRange(active.doc, base, range, range.toString(), true) : undefined
-    const saved = await storeNamed([...bookmarks, {id: crypto.randomUUID(), name: bookmarkName.trim(), locator: JSON.stringify(exact ?? base)}])
-    if (saved) setBookmarkName('')
+    return exact ?? base
   }
   async function relinkPassage() {
     if (!relinking || !active || result < 0 || !onEditHighlight) return
@@ -828,7 +991,7 @@ export default function Reader({
   function returnToPause() {
     const target = parseLocator(pause?.locator)
     if (!target) return
-    const targetIndex = resourceIndex(epub, target.href)
+    const targetIndex = resource(target.href)
     if (targetIndex < 0) {
       setNotice(t('Pause location unavailable'))
       return
@@ -839,7 +1002,7 @@ export default function Reader({
 
   function backFromLink() {
     const target = history.current.pop()
-    if (target) go({index: resourceIndex(epub, target.href), locator: target})
+    if (target) go({index: resource(target.href), locator: target})
   }
 
   function toggle(next: Panel, trigger: HTMLButtonElement) {
@@ -853,12 +1016,6 @@ export default function Reader({
     setOpenedPassage(null)
   }
 
-  function seek(event: ChangeEvent<HTMLInputElement>) {
-    const value = Number(event.target.value) / 100
-    const target = Math.min(epub.spine.length - 1, Math.floor(value * epub.spine.length))
-    go({ index: target, fraction: value * epub.spine.length - target })
-  }
-
   async function fullscreen() {
     try {
       if (document.fullscreenElement === reader.current) await document.exitFullscreen()
@@ -866,11 +1023,14 @@ export default function Reader({
     } catch { setNotice(t('Fullscreen unavailable')) }
   }
 
+  const chapterSection = panel === 'contents'
+    ? currentSection(navigationIndex.sections.get(index), active?.doc, warm.current)
+    : undefined
   const toc = (items: Epub['toc']): React.ReactNode => <ol className="qr-toc">
     {items.map((item, position) => {
-      const target = resourceIndex(epub, item.href)
+      const target = resource(item.href)
       return <li key={position}>
-        <button type="button" aria-current={target === index ? 'location' : undefined} disabled={target < 0}
+        <button type="button" aria-current={item === chapterSection ? 'location' : undefined} disabled={target < 0}
           onClick={() => { go({index: target, fragment: item.href.split('#')[1]}); closePanel() }}>{item.title}</button>
         {item.children.length ? toc(item.children) : null}
       </li>
@@ -886,11 +1046,25 @@ export default function Reader({
   const panelName = panel === 'contents' ? 'Contents' : panel === 'find' ? 'Find' : panel === 'type' ? 'Appearance'
     : panel === 'pause' ? 'Pause & return' : 'Passages'
   const fixed = active?.doc.documentElement.hasAttribute('data-quire-fixed')
-  const palette = palettes[preferences.palette]
+  const palette = pagePalette(preferences)
+  const hidden = quiet && !panel && !selected && !external && !mountFailure
   const leftLabel = t(rtl ? 'Next page' : 'Previous page')
   const rightLabel = t(rtl ? 'Previous page' : 'Next page')
 
-  return <section className="qr-reader" ref={reader} tabIndex={-1} onKeyDown={keyAction}
+  function adjacentAction(direction: number) {
+    if (!mountFailure) { page(direction); return }
+    const next = adjacent(index, direction)
+    if (next >= 0) go({index: next, fraction: direction > 0 ? 0 : 1})
+  }
+  function footerButton(side: -1 | 1) {
+    const direction = rtl ? -side : side
+    const name = t(direction > 0 ? 'Next' : 'Previous')
+    return <button type="button" className="qr-tool" aria-label={name} title={name}
+      disabled={mountFailure && adjacent(index, direction) < 0}
+      onClick={() => adjacentAction(direction)}><Icon name={side < 0 ? 'back' : 'next'} /></button>
+  }
+
+  return <section className={hidden ? 'qr-reader qr-quiet' : 'qr-reader'} ref={reader} tabIndex={-1} onKeyDown={keyAction}
     style={{'--qr-page': palette.background, '--qr-page-ink': palette.text} as CSSProperties} aria-label={t('Reader')}>
     <header className="qr-bar">
       <button type="button" className="qr-tool" aria-label={t('Close book')} title={t('Close book')} onClick={() => { capture.flush(); onBack() }}><Icon name="back" /></button>
@@ -898,23 +1072,50 @@ export default function Reader({
       <div className="qr-tools">
         {tools.map(([name, icon, label]) => <button key={name} type="button" className="qr-tool" aria-label={t(label)} title={t(label)}
           aria-pressed={panel === name} onClick={event => toggle(name, event.currentTarget)}><Icon name={icon} /><span>{t(label)}</span></button>)}
+        <button type="button" className="qr-tool" aria-keyshortcuts="f" aria-label={t('Hide controls')}
+          disabled={!!panel || !!selected || !!external || mountFailure} title={t('Hide controls') + ' (F)'} onClick={toggleQuiet}>◫</button>
         {document.fullscreenEnabled && <button type="button" className="qr-tool" aria-label={t('Fullscreen')} title={t('Fullscreen')}
           onClick={() => void fullscreen()}><Icon name="expand" /></button>}
       </div>
     </header>
     <div className="qr-body">
-      <div className="qr-pages">
+      {hidden && <button className="qr-reveal" type="button" aria-keyshortcuts="f" onClick={toggleQuiet}>{t('Show controls')}</button>}
+      {zoom > 1 && fixed && <button type="button" className="qr-fit" onClick={() => magnify(1)}>{t('Fit page')}</button>}
+      {mountFailure && <div className="qr-failure" role="alert">
+        <p>{t('Chapter unavailable')} · {index + 1}</p>
+        <div className="qr-actions">
+          <button type="button" disabled={adjacent(index, -1) < 0} onClick={() => adjacentAction(-1)}>{t('Previous chapter')}</button>
+          <button type="button" onClick={() => setRetry(value => value + 1)}>{t('Retry')}</button>
+          <button type="button" disabled={adjacent(index, 1) < 0} onClick={() => adjacentAction(1)}>{t('Skip chapter')}</button>
+        </div>
+      </div>}
+      <div className="qr-pages" aria-hidden={mountFailure} inert={mountFailure || !!external}>
         <button type="button" className="qr-page-edge" aria-label={leftLabel} title={leftLabel}
           onClick={() => clickGutter(-1)}><Icon name="back" /></button>
         <iframe className={`qr-frame${!fixed && preferences.layout === 'auto' ? ' qr-frame-spread' : ''}`}
           title={title} ref={frame} sandbox={readerSandbox} srcDoc={chapterShell}
           onLoad={() => setLoaded(true)} referrerPolicy="no-referrer" />
+        {guide && !fixed && !mountFailure && <span aria-hidden="true" className="qr-guide"
+          style={{top: guideLine + '%', height: guideWidth + 'px', background: palette.link}} />}
         <button type="button" className="qr-page-edge" aria-label={rightLabel} title={rightLabel}
           onClick={() => clickGutter(1)}><Icon name="next" /></button>
       </div>
       {panel && <aside className="qr-panel" aria-label={t(panelName)}>
         <header><h2 tabIndex={-1} ref={panelHeading}>{t(panelName)}</h2><button type="button" aria-label={t('Close panel')} onClick={closePanel}>×</button></header>
-        {panel === 'contents' && (epub.toc.length ? toc(epub.toc) : <ol className="qr-toc">
+        {panel === 'contents' && <>
+          <Reference epub={epub} t={t}
+            current={() => active ? readingReference(epub, index, active.doc, warm.current) : ''}
+            jump={(target, block) => { go({index: target, block}); closePanel() }} />
+          <button type="button" aria-pressed={mapOpen} onClick={() => setMapOpen(open => !open)}>{t('Book map')}</button>
+          {mapOpen && <BookMap epub={epub} storage={readerStorage} bookId={bookId} t={t}
+            nav={navigationIndex} highlights={passages.sorted}
+            jump={(target, fragment, mark) => {
+              if (mark?.highlight) void openHighlight(mark.highlight)
+              else go({index: target, fragment, locator: mark?.locator})
+              closePanel()
+            }} />}
+        </>}
+        {panel === 'contents' && !mapOpen && (epub.toc.length ? toc(epub.toc) : <ol className="qr-toc">
           {epub.spine.map((chapter, position) => <li key={chapter.href}>
             <button type="button" aria-current={position === index ? 'location' : undefined}
               onClick={() => { go({index: position}); closePanel() }}>{t('Chapter')} {position + 1}</button>
@@ -922,22 +1123,29 @@ export default function Reader({
         </ol>)}
         {panel === 'find' && <form onSubmit={event => { event.preventDefault(); find(1) }}>
           <label>{t('Find in book')} <input type="search" ref={findInput} value={query} readOnly={!!relinking} onChange={event => { setQuery(event.target.value); setSearchLimit(1000) }} /></label>
-          <p role="status">{searchPending ? t('Searching…') : query.trim() ? `${result + 1} / ${searchResults.length}` : ''}</p>
+          {!relinking && <label><input type="checkbox" checked={!!boundary} disabled={!active}
+            onChange={event => {
+              setSearchLimit(1000)
+              setBoundary(event.target.checked ? pastBoundary(index, active?.doc, warm.current) : undefined)
+            }} />{t('Past mentions')}</label>}
+          <p role="status">{searchPending ? t('Searching…') : !query.trim() ? '' :
+            !searchResults.length ? t('No matches') : result < 0 ? t('Matches') + ' · ' + searchResults.length :
+              (result + 1) + ' / ' + searchResults.length}</p>
           <div className="qr-actions">
             <button type="button" disabled={searchPending || !searchResults.length} onClick={() => find(-1)}>{t('Previous')}</button>
             <button type="submit" disabled={searchPending || !searchResults.length}>{t('Next')}</button>
           </div>
-          {searchSkipped > 0 && <p role="status">{t('Some chapters could not be searched')}: {searchSkipped}</p>}
-          {searchMore && <><p role="status">{t('Search limit reached. Continue to search the rest of the book.')}</p><button type="button" disabled={searchPending} onClick={() => setSearchLimit(value => value + 1000)}>{t('Find more results')}</button></>}
+          {matchingBatch && searchSkipped > 0 && <p role="status">{t('Some chapters could not be searched')}: {searchSkipped}</p>}
+          {matchingBatch && searchMore && <><p role="status">{t('Search limit reached. Continue to search the rest of the book.')}</p><button type="button" disabled={searchPending} onClick={() => setSearchLimit(value => value + 1000)}>{t('Find more results')}</button></>}
           <ol className="qr-search-results" start={resultPage * 50 + 1}>
             {searchResults.slice(resultPage * 50, (resultPage + 1) * 50).map((hit, offset) => <li key={`${hit.index}:${hit.occurrence}`}>
-              <button type="button" aria-current={result === resultPage * 50 + offset ? 'location' : undefined} onClick={() => openResult(resultPage * 50 + offset)}>
+              <button type="button" disabled={searchPending} aria-current={result === resultPage * 50 + offset ? 'location' : undefined} onClick={() => openResult(resultPage * 50 + offset)}>
                 <strong>{t('Chapter')} {hit.index + 1}</strong><br />{hit.context}
               </button>
             </li>)}
           </ol>
           <div className="qr-actions">
-            {resultPage > 0 && <button type="button" onClick={() => setResultPage(value => value - 1)}>{t('Previous results')}</button>}
+            {matchingBatch && resultPage > 0 && <button type="button" onClick={() => setResultPage(value => value - 1)}>{t('Previous results')}</button>}
             {(resultPage + 1) * 50 < searchResults.length && <button type="button" onClick={() => setResultPage(value => value + 1)}>{t('Next results')}</button>}
           </div>
           {relinking && <div className="qr-fields">
@@ -946,21 +1154,18 @@ export default function Reader({
             <button type="button" onClick={() => setRelinking(null)}>{t('Cancel relink')}</button>
           </div>}
         </form>}
-        {settingsReady && panel === 'type' && <div className="qr-fields">
-          {!fixed && <label>{t('Page layout')} <select value={preferences.layout}
-            onChange={event => changePreferences({layout: event.target.value as ReaderPreferences['layout']})}>
-            {Object.entries(pageLayouts).map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
-          </select></label>}
-          <label>{t('Palette')} <select value={preferences.palette} onChange={event => changePreferences({palette: event.target.value as ReaderPreferences['palette']})}>
-            {Object.entries(paletteNames).map(([item, label]) => <option key={item} value={item}>{t(label)}</option>)}
-          </select></label>
-          <label>{t('Font')} <select value={preferences.font} onChange={event => changePreferences({font: event.target.value as ReaderPreferences['font']})}>
-            <option value="serif">{t('Serif')}</option><option value="sans">{t('Sans serif')}</option><option value="mono">{t('Monospace')}</option><option value="publisher">{t('Publisher font')}</option>
-          </select></label>
-          <label>{t('Text size')} <input type="range" min="14" max="36" value={preferences.size} onChange={event => changePreferences({size: +event.target.value})} /></label>
-          <label>{t('Line spacing')} <input type="range" min="1.2" max="2.4" step="0.1" value={preferences.spacing} onChange={event => changePreferences({spacing: +event.target.value})} /></label>
-          <label>{t('Margins')} <input type="range" min="12" max="64" value={preferences.margin} onChange={event => changePreferences({margin: +event.target.value})} /></label>
-        </div>}
+        {settingsReady && panel === 'type' && <>
+          <Appearance preferences={preferences} lang={locale ?? document.documentElement.lang} doc={active?.doc}
+            edition={edition} setEdition={toggleEdition} change={changePreferences} zoom={zoom} setZoom={magnify} />
+          {!fixed && <div className="qr-fields">
+            <label className="qr-check"><input type="checkbox" checked={guide} onChange={event => setGuide(event.target.checked)} />{t('Reading guide')}</label>
+            {guide && <>
+              <label>{t('Guide position')} <input type="range" min="2" max="98" step="1" value={guideLine} onChange={event => setGuideLine(+event.target.value)} /></label>
+              <label>{t('Guide thickness')} <input type="range" min="1" max="8" value={guideWidth} onChange={event => setGuideWidth(+event.target.value)} /></label>
+              <p>{t('Move with Alt + ↑ or ↓. Escape turns the guide off.')}</p>
+            </>}
+          </div>}
+        </>}
         {settingsReady && panel === 'pause' && <div className="qr-fields">
           {pause?.passage && <blockquote>{pause.passage}</blockquote>}
           <label>{t('Private note')} <textarea value={note} onChange={event => setNote(event.target.value)} maxLength={4000} /></label>
@@ -974,22 +1179,16 @@ export default function Reader({
           </div>
           <PauseSync storage={readerStorage} bookId={bookId} local={pause ?? null} request={pauseRequest} t={t}
             apply={async mark => { await readerStorage.setBookmark(bookId, mark); setPause(mark ?? undefined); setNote(current => current === (pause?.note ?? '') ? mark?.note ?? '' : current) }} />
-          <h3>{t('Named bookmarks')}</h3>
-          <label>{t('Bookmark name')} <input value={bookmarkName} maxLength={120} onChange={event => setBookmarkName(event.target.value)} /></label>
-          <button type="button" disabled={busy || !active || !bookmarkName.trim()} onClick={() => void saveNamedBookmark()}>{t('Add bookmark')}</button>
-          {bookmarks.map(mark => <div className="qr-fields" key={mark.id}>
-            <label>{t('Bookmark name')} <input value={mark.name} maxLength={120} onChange={event => setBookmarks(rows => rows.map(row => row.id === mark.id ? {...row, name: event.target.value} : row))} /></label>
-            <div className="qr-actions">
-              <button type="button" disabled={busy || !mark.name.trim()} onClick={() => void storeNamed(bookmarks)}>{t('Save name')}</button>
-              <button type="button" onClick={() => { const target = parseLocator(mark.locator); if (target) go({index: resourceIndex(epub, target.href), locator: target}); closePanel() }}>{t('Go to bookmark')}</button>
-              <button type="button" disabled={busy} onClick={() => void storeNamed(bookmarks.filter(row => row.id !== mark.id))}>{t('Remove bookmark')}</button>
-            </div>
-          </div>)}
+          <ReadingBreak key={index} epub={epub} replica={readerStorage} bookId={bookId} locator={active ? baseLocator(active.doc) : undefined} t={t} />
+          <NamedBookmarks storage={readerStorage} bookId={bookId} t={t} capture={active ? bookmarkPosition : undefined}
+            jump={raw => { const target = parseLocator(raw); if (target) go({index: resource(target.href), locator: target}); closePanel() }} />
         </div>}
         {panel === 'passages'  && <div className="qr-passages">
           {openedPassage && <blockquote>{openedPassage.text}</blockquote>}
-          {!highlights.length && <p>{t('No saved passages')}</p>}
-          {[...highlights].sort((a, b) => comparePassages(epub, a, b)).map(item => <article key={item.id}>
+          {!highlights.length && <><p>{t('No saved passages')}</p>
+            <p>{t('On pages with selectable text, select a passage and choose Save highlight.')}</p></>}
+          {passages.sorted.map((item, i) => <article key={item.id} aria-label={targetName(t('Passages'), item.text, i)}>
+            {oversized.has(item.id) && <p>{t('Saved locally. This passage is too large to sync.')}</p>}
             <blockquote>{item.text}</blockquote>
             {item.comment && <p>{item.comment}</p>}
             {editing === item.id ? <div className="qr-fields">
@@ -1000,20 +1199,20 @@ export default function Reader({
                 <button type="button" onClick={() => setEditing(null)}>{t('Cancel')}</button>
               </div>
             </div> : <div className="qr-actions">
-              <button type="button" onClick={() => void openHighlight(item)}>{t('Go to passage')}</button>
-              <button type="button" onClick={() => void copyQuote(item.text)}>{t('Copy quote')}</button>
-              {onEditHighlight && <button type="button" onClick={() => { setRelinking(item); setQuery(item.text); setSearchLimit(1000); setPanel('find') }}>{t('Find candidates')}</button>}
-              {onEditHighlight && relinkUndo[item.id] && <button type="button" disabled={busy} onClick={() => void undoRelink(item)}>{t('Undo relink')}</button>}
-              {onEditHighlight && <button type="button" onClick={() => {
+              <button type="button" aria-label={passages.sorted.length > 1 ? targetName(t('Go to passage'), item.text, i) : undefined} onClick={() => void openHighlight(item)}>{t('Go to passage')}</button>
+              <button type="button" aria-label={passages.sorted.length > 1 ? targetName(t('Copy quote'), item.text, i) : undefined} onClick={() => void copyQuote(item.text)}>{t('Copy quote')}</button>
+              {onEditHighlight && <button type="button" aria-label={passages.sorted.length > 1 ? targetName(t('Find candidates'), item.text, i) : undefined} onClick={() => { setRelinking(item); setBoundary(undefined); setQuery(item.text); setSearchLimit(1000); setPanel('find') }}>{t('Find candidates')}</button>}
+              {onEditHighlight && relinkUndo[item.id] && <button type="button" disabled={busy} aria-label={passages.sorted.length > 1 ? targetName(t('Undo relink'), item.text, i) : undefined} onClick={() => void undoRelink(item)}>{t('Undo relink')}</button>}
+              {onEditHighlight && <button type="button" aria-label={passages.sorted.length > 1 ? targetName(t('Edit'), item.text, i) : undefined} onClick={() => {
                 setEditing(item.id)
                 setComment(item.comment ?? '')
                 setColour(colours.find(value => value === item.colour) ?? 'YELLOW')
               }}>{t('Edit')}</button>}
-              {onEditHighlight && <button type="button" onClick={async () => {
+              {onEditHighlight && <button type="button" aria-label={passages.sorted.length > 1 ? targetName(t('Previous comments (30 days)'), item.text, i) : undefined} onClick={async () => {
                 try { setCommentVersions(rows => ({...rows, [item.id]: []})); const versions = await readerStorage.commentHistory(item.id); setCommentVersions(rows => ({...rows, [item.id]: versions})) }
                 catch { setNotice(t('Could not load comment history')) }
               }}>{t('Previous comments (30 days)')}</button>}
-              {onDeleteHighlight && <button type="button" className="danger" disabled={busy} onClick={async () => {
+              {onDeleteHighlight && <button type="button" className="danger" disabled={busy} aria-label={passages.sorted.length > 1 ? targetName(t('Delete'), item.text, i) : undefined} onClick={async () => {
                 if (await ask(t('Delete this passage?'), {confirm: t('Delete'), cancel: t('Cancel'), destructive: true})) void updatePassage(item, true)
               }}>{t('Delete')}</button>}
             </div>}
@@ -1040,9 +1239,9 @@ export default function Reader({
     {(notice || external || (selected && editing === null)) &&
       <div className={`qr-overlay${selected?.low ? ' qr-above' : ''}${selected && editing === null ? ' qr-selection-overlay' : ''}`}>
       {notice && <p className="qr-notice" role="status">{notice} <button type="button" aria-label={t('Dismiss')} onClick={() => setNotice('')}>×</button></p>}
-      {external && <div className="qr-notice">
+      {external && <div className="qr-notice" role="dialog" aria-label={t('Open external link') + ' · ' + new URL(external).hostname}>
         <a href={external} target="_blank" rel="noopener noreferrer">{t('Open external link')} · {new URL(external).hostname}</a>
-        <button type="button" onClick={() => setExternal(null)}>{t('Cancel')}</button>
+        <button ref={externalCancel} type="button" onClick={dismissExternal}>{t('Cancel')}</button>
       </div>}
       {selected && editing === null && <form className="qr-selection" role="group" aria-label={t('Selected text')} onSubmit={event => {
         event.preventDefault()
@@ -1075,11 +1274,10 @@ export default function Reader({
     </div>}
     <footer className="qr-bar qr-footer">
       {history.current.length > 0 && <button type="button" className="qr-return" title={t('Back to previous position')} onClick={backFromLink}>{t('Back to previous position')}</button>}
-      <button type="button" className="qr-tool" aria-label={t('Previous')} title={t('Previous')} onClick={() => page(-1)}><Icon name="back" /></button>
-      <input type="range" aria-label={t('Book position')} min="0" max="100" step="1" value={Math.round(progress * 100)} onChange={seek}
-        title={`${Math.round(progress * 100)}%`} />
-      <span>{Math.round(progress * 100)}%</span>
-      <button type="button" className="qr-tool" aria-label={t('Next')} title={t('Next')} onClick={() => page(1)}><Icon name="next" /></button>
+      {footerButton(-1)}
+      <BookPosition progress={progress} navigationIndex={navigationIndex} count={epub.spine.length} rtl={rtl} t={t}
+        onSeek={(target, fraction) => go({index: target, fraction})} />
+      {footerButton(1)}
     </footer>
   </section>
 }

@@ -175,15 +175,18 @@ signed-in app follows it on its next launch.
 
 ### Keep your books on the server
 
-On a server that offers it, a signed-in reader can keep their own EPUB files
-on Quinio Server, so another browser can open a book without the original
-file. **Today this is in Quinio Web only; the Android app does not have it
-yet.** A book's **More actions → Keep on the server** uploads it; elsewhere
-the same book then offers **Download from your library**. **Settings →
-Storage and offline** can do this for new books from files and PDFs (off by
-default) and shows the space you use. **Remove from the server** deletes only
-the server's copy. Each file is visible to its own account only. Operators
-turn it on under [Hosted books](docs/configuration.md#hosted-books).
+If your operator [enables hosted books](docs/configuration.md#hosted-books),
+sign in on both devices with the same account.
+
+- **Quinio Web** can upload an EPUB from **More actions → Keep on the server**.
+  Another browser can then use **Download from your library**. **Settings →
+  Storage and offline** shows usage and offers automatic uploads for new books
+  from files and PDFs, off by default. **Remove from the server** deletes the
+  hosted file and keeps existing device copies.
+- **Android** can download hosted books. Choose **Library → More → Books on
+  your server → Keep on device**. Quinio checks the file and opens it for
+  offline reading. Removing the download leaves the server copy in place.
+  Use the web app to upload or remove a server copy.
 
 ## Quinio Web
 
@@ -301,8 +304,11 @@ The Web reader ships inside the server image.
 - Reading statistics stay on the device and in its Android backup, unless you
   turn on **Sync reading activity**, which shares them with your Quinio
   account only. They never go to the AI provider.
-- Pause bookmarks and their notes stay in the device database, separate from
-  sync, and make no AI calls.
+- Pause bookmarks stay local by default. If you turn on sharing for an edition
+  and account, Quinio sends the note, reading location and nearby passage to
+  your server. To remove the server copy, delete the shared pause and let it
+  sync before switching sharing off. Switching it off alone keeps the server
+  copy. Pause notes make no AI calls. See [Pause and return](docs/reader-pause.md).
 - Stored credentials are encrypted with keys protected by **Android
   Keystore**, hardware-backed where the device supports it.
 

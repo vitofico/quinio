@@ -37,12 +37,24 @@ export function keepsOnItsOwn(origin: 'file' | 'download', on: boolean, book: {
 }
 
 /** Runs one task per key at a time: a second call for a key still running joins the first. */
-export function joining() {
+export function joining(maxActive = 2) {
+  let active = 0
+  const queue: (() => void)[] = []
+  const limited = async (task: () => Promise<void>) => {
+    if (active >= maxActive) await new Promise<void>(resume => queue.push(resume))
+    else active++
+    try { await task() }
+    finally {
+      const next = queue.shift()
+      if (next) next()
+      else active--
+    }
+  }
   const running = new Map<string, Promise<void>>()
   return (key: string, task: () => Promise<void>) => {
     let job = running.get(key)
     if (!job) {
-      job = task().finally(() => running.delete(key))
+      job = limited(task).finally(() => running.delete(key))
       running.set(key, job)
     }
     return job

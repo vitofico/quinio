@@ -44,15 +44,15 @@ const fallback = 'The server refused this conversion.'
 
 function fileSize(bytes: number) {
   const mb = bytes / 1_048_576
-  return mb >= 1 ? `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(mb)} MB`
-    : `${Math.max(1, Math.round(bytes / 1024))} KB`
+  return mb >= 1 ? `${new Intl.NumberFormat(document.documentElement.lang || undefined, { maximumFractionDigits: 1 }).format(mb)} MB`
+    : `${Math.max(1, Math.round(bytes / 1024)).toLocaleString(document.documentElement.lang || undefined)} KB`
 }
 
 function problemText(item: Conversion, t: T) {
   const known = item.problem && problems[item.problem]
   const text = t(known || fallback)
   return item.problem === 'daily_limit_reached' && item.retryAt
-    ? text.replace('{time}', new Date(item.retryAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))
+    ? text.replace('{time}', new Date(item.retryAt).toLocaleTimeString(document.documentElement.lang || undefined, { hour: '2-digit', minute: '2-digit' }))
     : text
 }
 

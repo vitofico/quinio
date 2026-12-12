@@ -852,3 +852,24 @@ async def test_profile_and_public_counts_share_status_and_author_rules(
         assert public[key] == expected == getattr(profile, key)
     assert public["top_authors"] == [{"name": "Writer", "count": 4}]
     assert [author.model_dump() for author in profile.most_read_authors] == public["top_authors"]
+
+
+async def test_library_counts_uses_one_status_aggregate(session, unique_user):
+    from sqlalchemy import event
+
+    from quinio_server.core.library_stats import library_counts
+
+    engine = session.get_bind()
+    queries = []
+
+    def count(conn, cursor, statement, *args):
+        if statement.lstrip().upper().startswith("SELECT"):
+            queries.append(statement)
+
+    event.listen(engine, "before_cursor_execute", count)
+    try:
+        await library_counts(session, unique_user[0])
+    finally:
+        event.remove(engine, "before_cursor_execute", count)
+    assert len(queries) == 3
+    assert sum(stmt.count("FILTER (WHERE") for stmt in queries) == 3

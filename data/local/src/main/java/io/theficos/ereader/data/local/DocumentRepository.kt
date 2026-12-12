@@ -39,6 +39,9 @@ class DocumentRepository(
         ).map { rows -> rows.map { it.toDomain() } }
     }
 
+    suspend fun findEdition(contentHash: String, version: Int): Document? =
+        dao.findByContentHash(contentHash)?.takeIf { it.identityHashVersion == version }?.toDomain()
+
     suspend fun findByIdentity(identity: DocumentIdentity): Document? {
         identity.metadataId?.let { dao.findByMetadataId(it)?.let { return it.toDomain() } }
         // Post-download identity always carries a contentHash; pre-download identity

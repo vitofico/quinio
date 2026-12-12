@@ -23,11 +23,18 @@ const removed = new Set([
   'animatemotion', 'set', 'discard', 'image',
 ])
 const attributes = new Set([
-  'id', 'class', 'dir', 'lang', 'title', 'role', 'alt', 'width', 'height', 'colspan', 'rowspan',
+  'id', 'class', 'dir', 'hidden', 'lang', 'title', 'role', 'alt', 'width', 'height', 'colspan', 'rowspan',
   'start', 'reversed', 'type', 'value', 'headers', 'scope', 'datetime', 'open',
   'viewBox', 'preserveAspectRatio', 'd', 'points', 'transform', 'x', 'y', 'cx', 'cy', 'r',
   'rx', 'ry', 'x1', 'x2', 'y1', 'y2', 'fill', 'stroke', 'stroke-width', 'opacity', 'fill-rule',
 ])
+
+function included(element: Element) {
+  const ns = element.namespaceURI
+  const name = element.localName.toLowerCase()
+  if (ns === SVG && name === 'image') return true
+  return (ns === HTML || ns === SVG || ns === MATH) && !inert.has(name) && !removed.has(name)
+}
 
 function parseChapter(source: string): Document {
   const cleaned = source.replace(/<!DOCTYPE\s+[^>[\]]*>/gi, '')
@@ -83,10 +90,8 @@ export function mountChapter(doc: Document, epub: Epub, href: string, loadAssets
     const element = node as Element
     const ns = element.namespaceURI
     const tag = element.localName
-    if (inert.has(tag.toLowerCase())) return
+    if (!included(element)) return
     const svgImage = ns === SVG && tag === 'image'
-    if (!svgImage && removed.has(tag.toLowerCase())) return
-    if (ns !== HTML && ns !== SVG && ns !== MATH) return
     const newElement = doc.createElementNS(ns, tag)
     for (const attr of Array.from(element.attributes)) {
       if (!attr.namespaceURI && (attributes.has(attr.name) || attr.name.startsWith('aria-'))
@@ -101,6 +106,7 @@ export function mountChapter(doc: Document, epub: Epub, href: string, loadAssets
     }
     const language = element.getAttributeNS(XML, 'lang')
     if (language) newElement.setAttribute('lang', language)
+    if (tag === 'pre') newElement.setAttribute('tabindex', '0')
     if (tag === 'a') {
       const name = element.getAttribute('name')
       if (name) newElement.setAttribute('name', name)
@@ -164,7 +170,19 @@ export function jumpFragment(doc: Document, fragment?: string): Element | undefi
   return target
 }
 
-export function chapterSearchText(epub: Epub, href: string): string {
+export function chapterSearchText(epub: Epub, href: string, fragment?: string): string {
   const body = parseChapter(epub.text(href)).getElementsByTagNameNS(HTML, 'body')[0]
-  return body ? searchableText(body).text : ''
+  if (!body) return ''
+  if (fragment) {
+    const element = body.ownerDocument.getElementById(safeFragment(fragment) ?? '')
+    if (element && body.contains(element)) {
+      const range = body.ownerDocument.createRange()
+      range.selectNodeContents(body)
+      range.setStartBefore(element)
+      const block = body.ownerDocument.createElement('div')
+      block.append(range.cloneContents())
+      return searchableText(block, included).text
+    }
+  }
+  return searchableText(body, included).text
 }

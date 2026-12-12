@@ -59,6 +59,14 @@ class ProgressRepository(
         ))
     }
 
+    suspend fun superseded(documentId: Long): Progress? {
+        dao.expireHistory(System.currentTimeMillis())
+        val row = dao.findByDocument(documentId, scopeProvider()) ?: return null
+        return Progress(documentId, row.previousLocator ?: return null, row.previousPercent ?: return null, row.updatedAt)
+    }
+
+    suspend fun dismissSuperseded(documentId: Long) = dao.dismissHistory(documentId, scopeProvider())
+
     suspend fun dirty(): List<Progress> = dao.dirty(scopeProvider()).map { it.toDomain() }
 
     suspend fun markSynced(documentId: Long, syncedAt: Long) =

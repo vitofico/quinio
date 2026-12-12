@@ -268,6 +268,15 @@ for (const width of [320, 1280]) {
         })
         expect(overflow, `${lang} ${scheme}`).toEqual({ clipped: [], outside: [], page: 0 })
       }
+      if (width === 320) {
+        const nav = await page.evaluate(() => {
+          document.documentElement.style.fontSize = '125%'
+          return [...document.querySelectorAll<HTMLElement>('.rail nav a')].map(link =>
+            Boolean(link.textContent?.trim()) && link.scrollWidth <= link.clientWidth + 1 &&
+            link.getBoundingClientRect().bottom <= innerHeight + 1)
+        })
+        expect(nav, lang).toEqual([true, true, true, true, true])
+      }
     }
   })
 }

@@ -59,7 +59,7 @@ object OpfCoverLocator {
      * Resolves [href] against the OPF's folder into a normalised zip path. Returns null for
      * remote resources and for paths that climb out of the container.
      */
-    private fun resolve(opfPath: String, href: String): String? {
+    internal fun resolve(opfPath: String, href: String): String? {
         val raw = href.substringBefore('#').substringBefore('?').trim()
         if (raw.isEmpty() || URI_SCHEME.containsMatchIn(raw)) return null
         val decoded = percentDecode(raw)

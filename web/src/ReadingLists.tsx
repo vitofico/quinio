@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
-import { openEpub } from './books/epub'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { openEpub, resolveEpubHref, type Epub } from './books/epub'
 import type { Replica, ReplicaSnapshot, ShelfBook, Progress } from './data'
-import type { shelfFilters, shelfSortOrders } from './Shelf'
+import { shelfFilters, shelfSortOrders } from './Shelf'
 
 type Search = { search: string; filter: typeof shelfFilters[number]; sort: typeof shelfSortOrders[number] }
 type List = { name: string; keys: string[] }
@@ -43,22 +43,119 @@ async function offlineShell() {
   } finally { channel.port1.close() }
 }
 
-export async function verifyFile(replica: Replica, book: ShelfBook, prepare?: (book: ShelfBook) => Promise<void>) {
+export async function verifyFile(replica: Replica, book: ShelfBook, prepare?: (book: ShelfBook) => Promise<void>, position?: Progress, issue?: (key: string) => void) {
   let blob = await replica.getEpub(book.key)
   if (!blob && prepare && (book.opds_href || book.hosted_book_id)) {
     await prepare(book)
     blob = await replica.getEpub(book.key)
   }
-  if (!blob) return false
+  if (!blob) { issue?.('Needs file'); return false }
   const epub = await openEpub(blob)
-  return epub.identity.content_hash === book.key && epub.spine.length > 0
+  if (epub.identity.content_hash !== book.key || !epub.spine.length) return false
+  const warning = checkChapter(epub, position)
+  if (warning) issue?.(warning)
+  return !warning
+}
+
+/** A dry run of the saved resource. Never instantiate a live reader or change its position. */
+export function checkChapter(epub: Epub, position?: Progress) {
+  let href = epub.spine[0]?.href
+  if (position?.locator) {
+    let saved
+    try { saved = JSON.parse(position.locator) } catch { return 'Check saved position' }
+    if (typeof saved?.href !== 'string') return 'Check saved position'
+    const item = epub.spine.find(entry => entry.href === saved.href.split('#')[0])
+    if (!item || (position.document.content_hash && position.document.content_hash !== epub.identity.content_hash)) return 'Check saved position'
+    href = item.href
+  }
+  if (!href || !epub.bytes(href)?.length) return 'Unreadable chapter'
+  if (epub.mediaType(href)?.startsWith('image/')) return
+  const chapter = new DOMParser().parseFromString(epub.text(href), 'application/xhtml+xml')
+  if (chapter.querySelector('parsererror') || !chapter.querySelector('body')) return 'Unreadable chapter'
+  for (const asset of chapter.querySelectorAll('img[src], image, link[rel="stylesheet"]')) {
+    const src = asset.getAttribute('src') ?? asset.getAttribute('href') ?? asset.getAttribute('xlink:href')
+    if (!src || src.startsWith('data:')) continue
+    const target = resolveEpubHref(href, src)?.split('#')[0]
+    if (!target || !epub.bytes(target)?.length) return 'Chapter available with missing resources'
+    if (asset.localName === 'link') {
+      for (const [, ref] of epub.text(target).matchAll(/url\(\s*['"]?([^'")]+?\.(?:ttf|otf|woff2?))['"]?\s*\)/gi)) {
+        const font = resolveEpubHref(target, ref)
+        if (!font || !epub.bytes(font)?.length) return 'Chapter available with missing resources'
+      }
+    }
+  }
+}
+
+export function parseLists(raw: string): Lists {
+  const value = JSON.parse(raw)
+  function hashes(items: unknown): string[] {
+    if (!Array.isArray(items) || !items.every(key => typeof key === 'string' && /^[a-f0-9]{32}$/i.test(key))) throw Error()
+    return Array.from(new Set(items.map(item => item.toLowerCase())))
+  }
+  if (value?.format !== 'quinio-reading-lists' || value.version !== 1 ||
+      !Array.isArray(value.collections) || !Array.isArray(value.searches)) throw Error()
+  const collections = value.collections.map(({name, keys}: List) => {
+    if (typeof name !== 'string' || name.length > 100 || !name.trim()) throw Error()
+    return {name, keys: hashes(keys)}
+  })
+  const searches = value.searches.map(({search, filter, sort}: Search) => {
+    if (typeof search !== 'string' || !shelfFilters.includes(filter) || !shelfSortOrders.includes(sort)) throw Error()
+    return {search, filter, sort}
+  })
+  return {queue: hashes(value.queue), collections, searches}
+}
+
+export function mergeLists(before: Lists, after: Lists): Lists {
+  const collections = after.collections.reduce((all, list) => membership(all, list.name, list.keys, true), before.collections)
+  const queries = new Map([...before.searches, ...after.searches].map(item => [JSON.stringify(item), item]))
+  return {queue: Array.from(new Set([...before.queue, ...after.queue])), collections, searches: [...queries.values()]}
+}
+
+function PortableLists({value, t, save, keys}: {
+  value: Lists; t: Translate; save: (apply: (old: Lists) => Lists) => Promise<void>; keys: Map<string, Row>
+}) {
+  const [preview, setPreview] = useState<Lists>()
+  const [failed, setFailed] = useState(false)
+  const [includeSearches, setSearches] = useState(false)
+  function download() {
+    const body = JSON.stringify({format:'quinio-reading-lists', version:1, ...value, searches: includeSearches ? value.searches : []})
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(new Blob([body], {type:'application/json'}))
+    link.download = 'quinio-lists.json'
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+  }
+  return <details>
+    <summary>{t('Transfer lists')}</summary>
+    <label><input type="checkbox" checked={includeSearches} onChange={e => setSearches(e.target.checked)} />{t('Include web searches')}</label>
+    <button onClick={download}>{t('Export JSON')}</button>
+    <label>{t('Import lists')}<input type="file" accept=".json,application/json" onChange={async event => {
+      const file = event.target.files?.[0]
+      event.target.value = ''
+      setFailed(false); setPreview(undefined)
+      if (!file) return
+      try {
+        if (file.size > 8 * 1024 * 1024) throw Error()
+        setPreview(parseLists(await file.text()))
+      } catch { setFailed(true) }
+    }} /></label>
+    {failed && <p role="alert">{t('Invalid list file')}</p>}
+    {preview && <>
+      <p>{t('Include web searches')} · {preview.searches.length}</p>
+      {preview.collections.map((c,i) => <p key={i}>{c.name} ({c.keys.length})</p>)}
+      <ol>{Array.from(new Set([...preview.queue, ...preview.collections.flatMap(c => c.keys)])).map(hash =>
+        <li key={hash}>{keys.get(hash)?.book.title ?? t('shelf.missing') + ' · ' + hash.slice(0,8)}</li>)}</ol>
+      <button onClick={() => {void save(old => mergeLists(old, preview)); setPreview(undefined)}}>{t('Merge lists')}</button>
+      <button onClick={() => setPreview(undefined)}>{t('Cancel')}</button>
+    </>}
+  </details>
 }
 
 export function ReadingLists(props: Search & {
   replica: Replica; rows: Row[]; matches: Row[]
   prepare?: (book: ShelfBook) => Promise<void>
   t: Translate; details: (key: string) => void; read: (key: string) => void
-  selected?: string[]; select: (keys?: string[]) => void; restore: (search: Search) => void
+  selected?: List; select: (collection?: List) => void; restore: (search: Search) => void
 }) {
   const { replica, rows, matches, prepare, t, details, read, selected, select, restore, search, filter, sort } = props
   const [stored, setStored] = useState<{ owner: Replica; value: Lists }>()
@@ -69,9 +166,16 @@ export function ReadingLists(props: Search & {
   const [checking, setChecking] = useState(false)
   const [status, setStatus] = useState<string[]>([])
   const generation = useRef(0)
+  const stop = useRef(false)
+  const [remaining, setRemaining] = useState<string[]>([])
+  useEffect(() => {
+    if (!selected || stored?.owner !== replica) return
+    const latest = stored.value.collections.find(c => c.name === selected.name)
+    if (latest !== selected) select(latest)
+  }, [selected, select, replica, stored])
   useEffect(() => {
     const current = ++generation.current
-    setChecked([]); setName(''); setStatus([]); setChecking(false); setFailed(false)
+    setRemaining([]); setChecked([]); setName(''); setStatus([]); setChecking(false); setFailed(false)
     replica.getPreference<Lists>(preference).then(value => {
       if (current === generation.current) setStored({ owner: replica, value: value ?? empty })
     }, () => { if (current === generation.current) setFailed(true) })
@@ -87,20 +191,26 @@ export function ReadingLists(props: Search & {
       }
     } catch { if (current === generation.current) setFailed(true) }
   }
-  const checkOffline = async () => {
+  const checkOffline = async (keys: string[], resume = false) => {
     const current = generation.current
+    stop.current = false
     setChecking(true)
-    setStatus([])
-    const shell = await offlineShell().catch(() => false)
-    if (current !== generation.current) return
-    setStatus([t(shell ? 'shelf.ready' : 'shelf.notReady')])
-    for (const key of checked) {
+    setRemaining(keys)
+    if (!resume) {
+      setStatus([])
+      const shell = await offlineShell().catch(() => false)
       if (current !== generation.current) return
+      setStatus([t(shell ? 'shelf.ready' : 'shelf.notReady')])
+    }
+    for (const [index, key] of keys.entries()) {
+      if (current !== generation.current) return
+      if (stop.current) break
       const book = byKey.get(key)?.book
-      if (!book) continue
-      const valid = await verifyFile(replica, book, prepare).catch(() => false)
+      let reason = 'shelf.check'
+      const valid = book && await verifyFile(replica, book, prepare, byKey.get(key)?.p, key => {reason = key}).catch(() => false)
       if (current !== generation.current) return
-      setStatus(old => [...old, book.title + ' · ' + t(valid ? 'shelf.verified' : 'shelf.check')])
+      setStatus(old => [...old, (book?.title ?? t('shelf.missing')) + ' · ' + t(valid ? 'shelf.verified' : reason)])
+      setRemaining(keys.slice(index + 1))
     }
     setChecking(false)
   }
@@ -113,7 +223,6 @@ export function ReadingLists(props: Search & {
   const listName = name.trim()
   const assign = (add: boolean) => {
     void save(value => ({ ...value, collections: membership(value.collections, listName, checked, add) }))
-    select()
   }
   return <section className="reading-lists">
     {next && <button onClick={() => (next.book.hasDownload ? read : details)(next.book.key)}>
@@ -124,6 +233,7 @@ export function ReadingLists(props: Search & {
       <summary>{t('shelf.lists')}</summary>
       {expanded && <>
         <p>{t('shelf.saved')}</p>
+        <PortableLists value={stored.value} t={t} save={save} keys={byKey} />
         {failed && <p role="alert">{t('shelf.unavailable')}</p>}
         <ol>{queue.map((key, index) => {
           const row = byKey.get(key)
@@ -139,8 +249,8 @@ export function ReadingLists(props: Search & {
               onClick={() => save(old => ({ ...old, queue: old.queue.filter(k => k !== key) }))}>×</button>
           </li>
         })}</ol>
-        <div>{collections.map(list => <button key={list.name} aria-pressed={selected === list.keys}
-          onClick={() => { setName(list.name); select(list.keys) }}>{list.name} ({list.keys.length})</button>)}</div>
+        <div>{collections.map(list => <button key={list.name} aria-pressed={selected?.name === list.name}
+          onClick={() => { setName(list.name); select(list) }}>{list.name} ({list.keys.length})</button>)}</div>
         <button disabled={searches.some(same) || (!search && filter === 'All books')}
           onClick={() => save(old => ({ ...old, searches: [...old.searches.filter(s => !same(s)), pending] }))}>
           {t('shelf.saveSearch')}
@@ -167,15 +277,19 @@ export function ReadingLists(props: Search & {
           <button disabled={!checked.length || !collections.some(c => c.name === listName)} onClick={() => assign(false)}>
             {t('shelf.drop')}
           </button>
-          <button disabled={!checked.length} onClick={checkOffline}>{t('shelf.prepare')}</button>
+          <button disabled={!checked.length} onClick={() => checkOffline(checked)}>{t('shelf.prepare')}</button>
         </fieldset>
+        {checking ? <button onClick={() => { stop.current = true }}>{t('Stop after this book')}</button>
+          : remaining.length > 0 && <button onClick={() => checkOffline(remaining, true)}>{t('Resume offline preparation')} ({remaining.length})</button>}
         <div role="status">{status.map((line, i) => <p key={i}>{line}</p>)}</div>
       </>}
     </details>
   </section>
 }
 
-export function EditionComparison({ book, data, t }: { book: ShelfBook; data: ReplicaSnapshot; t: Translate }) {
+const EditionTransfer = lazy(() => import('./EditionTransfer'))
+
+export function EditionComparison({ book, data, t, replica }: { book: ShelfBook; data: ReplicaSnapshot; t: Translate; replica?: Replica | null }) {
   const related = data.books.filter(other => other.key === book.key ||
     (book.metadata_id && book.metadata_id === other.metadata_id) || (book.isbn && book.isbn === other.isbn))
   return <>
@@ -189,6 +303,10 @@ export function EditionComparison({ book, data, t }: { book: ShelfBook; data: Re
       <p>{t(b.hosted_book_id ? 'shelf.server' : b.opds_href ? 'Catalog' : 'shelf.localFile')} · {b.key.slice(0, 12)}</p>
       <p>{t('Highlights')} · {data.highlights.filter(h => !h.deleted_at && h.document.content_hash === b.key).length}</p>
     </article>)}</div>
+    {replica && book.hasDownload && related.filter(b => b.key !== book.key && b.hasDownload).map(b =>
+      <Suspense fallback={null} key={b.key}>
+        <EditionTransfer storage={replica} source={b} target={book} highlights={data.highlights} t={t} />
+      </Suspense>)}
     </details>
   </>
 }

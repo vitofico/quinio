@@ -16,10 +16,19 @@ class StoppingTimeEstimateTest {
         assertThat(stoppingMinutes(List(3) { sample(words = null) }, 0.01)).isNull()
         assertThat(stoppingMinutes(List(3) { sample() }, Double.NaN)).isNull()
     }
+    @Test fun lastTenAreHeldOutAndRequireEightValidPredictions() {
+        val trained = List(5) { sample() }
+        val checked = List(8) { sample() } + List(2) { sample(seconds = 400) }
+        assertThat(stoppingMinutes(trained + checked, 0.01)).isNotNull()
+        assertThat(stoppingMinutes(trained.drop(1) + checked, 0.01)).isNull()
+        assertThat(stoppingMinutes(trained + checked + sample(seconds = 400), 0.01)).isNull()
+        assertThat(stoppingMinutes(trained + checked + sample().copy(bookKey = "other"), 0.01)).isNull()
+    }
+
     @Test fun `sustained book-specific sessions produce a coarse range independent of script word counts`() {
-        val prose = stoppingMinutes(List(3) { sample() }, 0.01)
-        val mixedScript = stoppingMinutes(List(3) { sample(words = 6000) }, 0.01)
-        assertThat(prose).isEqualTo(2..4)
+        val prose = stoppingMinutes(List(15) { sample() }, 0.01)
+        val mixedScript = stoppingMinutes(List(15) { sample(words = 6000) }, 0.01)
+        assertThat(prose).isEqualTo(2..3)
         assertThat(mixedScript).isEqualTo(prose)
     }
 }

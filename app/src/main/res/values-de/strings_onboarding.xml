@@ -20,9 +20,9 @@
     <string name="onboarding_username_or_password_rejected_by_the_server">"Der Server hat den Benutzernamen oder das Passwort abgelehnt."</string>
     <string name="onboarding_this_server_asked_for_a_username_and">"Dieser Server verlangt einen Benutzernamen und ein Passwort, hat aber keinen Katalog unter /opds. Wahrscheinlich ist es kein calibre-web. Falls es Komga oder ein anderer OPDS-Server ist, gehe zurück und gib die vollständige Katalog-URL ein."</string>
     <string name="onboarding_unexpected_response_from_opds">"Unerwartete Antwort %1$s von /opds."</string>
-    <string name="onboarding_server_returned_200_but_the_response_didn">"Der Server hat 200 zurückgegeben, aber die Antwort enthielt kein Token."</string>
+    <string name="onboarding_server_returned_200_but_the_response_didn">Quinio konnte die Anmeldung nicht abschließen. Prüfe die Adresse des Quinio-Servers oder frage den Betreiber. (200, Token fehlt)</string>
     <string name="onboarding_email_or_password_rejected_by_the_server">"Der Server hat die E-Mail oder das Passwort abgelehnt."</string>
-    <string name="onboarding_unexpected_response_from_auth_v1_login">"Unerwartete Antwort %1$s von /auth/v1/login."</string>
+    <string name="onboarding_unexpected_response_from_auth_v1_login">Quinio konnte die Anmeldung nicht abschließen. Prüfe die Adresse des Quinio-Servers oder frage den Betreiber. (HTTP %1$s)</string>
     <string name="onboarding_that_doesn_t_look_like_a_valid">"Diese URL scheint ungültig zu sein. Beginne mit http:// oder https://."</string>
     <string name="onboarding_we_couldn_t_verify_the_server_s">"Das TLS-Zertifikat des Servers konnte nicht geprüft werden. Prüfe die URL oder dein Netzwerk. (%1$s)"</string>
     <string name="onboarding_we_couldn_t_resolve_that_hostname_check">"Dieser Hostname konnte nicht aufgelöst werden. Prüfe die URL und deine Verbindung."</string>

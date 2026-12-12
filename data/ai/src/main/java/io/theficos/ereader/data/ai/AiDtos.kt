@@ -81,12 +81,14 @@ data class Citation(
     val title: String,
     val url: String? = null,
     val snippet: String = "",
+    @SerialName("match_scope") val matchScope: String = "unknown",
 )
 
 @Serializable
 data class AuthorInsight(
     val bio: String? = null,
     @SerialName("notable_works") val notableWorks: List<String>? = null,
+    @SerialName("source_ids") val sourceIds: List<Int>? = null,
 )
 
 @Serializable
@@ -94,6 +96,7 @@ data class SeriesInsight(
     val name: String,
     val position: Int? = null,
     val context: String? = null,
+    @SerialName("source_ids") val sourceIds: List<Int>? = null,
 )
 
 @Serializable

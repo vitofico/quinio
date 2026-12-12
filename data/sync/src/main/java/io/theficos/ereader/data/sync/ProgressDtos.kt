@@ -43,4 +43,5 @@ data class ProgressPushResponse(val results: List<ProgressPushResultDto>)
 data class ProgressPullResponse(
     val items: List<ProgressItemDto>,
     @SerialName("server_time") val serverTime: String,
+    @SerialName("next_cursor") val nextCursor: String? = null,
 )

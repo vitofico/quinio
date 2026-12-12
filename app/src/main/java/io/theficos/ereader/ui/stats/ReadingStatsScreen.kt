@@ -31,6 +31,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.material3.OutlinedTextField
+import io.theficos.ereader.ui.components.LabeledCheckbox
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -183,6 +186,9 @@ private fun StatsContent(
     onRetrySync: () -> Unit,
 ) {
     val stats = state.stats
+    val context = LocalContext.current
+    val goals = remember { context.getSharedPreferences("reading_goals", 0) }
+    var streaks by remember { mutableStateOf(goals.getBoolean("streaks", true)) }
     val locale = LocalConfiguration.current.locales[0]
     LazyColumn(
         modifier = Modifier.widthIn(max = 640.dp).fillMaxSize(),
@@ -214,9 +220,16 @@ private fun StatsContent(
             item { EmptyStats() }
             if (showFinished && stats.booksFinished > 0) item { FinishedTile(stats) }
         } else {
-            item { Headline(stats, locale, showFinished) }
+            item { Headline(stats, locale, showFinished, streaks) }
         }
         if (library != LibraryStatsUiState.NoServer) item { LibraryCard(library, onRetryLibrary) }
+        // Recording and sync banners can appear above the editor while it is expanded.
+        item(key = "stats:local-reading-goal") {
+            LocalReadingGoal(stats, state.recording, streaks, goals) {
+                streaks = it
+                goals.edit().putBoolean("streaks", it).apply()
+            }
+        }
         if (stats.isEmpty) return@LazyColumn
         item { ReadingTimeCard(stats, locale) }
         item { WhenYouReadCard(stats, locale) }
@@ -232,7 +245,7 @@ private fun Heading(text: String) {
 }
 
 @Composable
-private fun Headline(stats: ReadingStats, locale: Locale, showFinished: Boolean) {
+private fun Headline(stats: ReadingStats, locale: Locale, showFinished: Boolean, streaks: Boolean) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TileRow(
             stringResource(R.string.stats_today) to formatDuration(stats.todaySeconds, locale),
@@ -242,14 +255,14 @@ private fun Headline(stats: ReadingStats, locale: Locale, showFinished: Boolean)
             stringResource(R.string.stats_last_month) to formatDuration(stats.monthSeconds, locale),
             stringResource(R.string.stats_all_time) to formatDuration(stats.totalSeconds, locale),
         )
-        TileRow(
+        if (streaks) TileRow(
             stringResource(R.string.stats_current_streak) to
                 pluralStringResource(R.plurals.stats_days, stats.currentStreak, stats.currentStreak),
             stringResource(R.string.stats_longest_streak) to
                 pluralStringResource(R.plurals.stats_days, stats.longestStreak, stats.longestStreak),
         )
         if (showFinished) FinishedTile(stats)
-        Note(stringResource(R.string.stats_streak_note))
+        if (streaks) Note(stringResource(R.string.stats_streak_note))
     }
 }
 
@@ -515,5 +528,45 @@ private fun CountRow(name: String, count: Int) {
     ) {
         Text(name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
         Text(count.toString(), style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
+@Composable
+private fun LocalReadingGoal(
+    stats: ReadingStats, recording: Boolean, streaks: Boolean,
+    prefs: android.content.SharedPreferences, onStreaks: (Boolean) -> Unit,
+) {
+    var weekly by remember { mutableStateOf(prefs.getBoolean("weekly", false)) }
+    val key = if (weekly) "weekMinutes" else "dayMinutes"
+    var target by remember(key) { mutableStateOf(prefs.getString(key, "").orEmpty()) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val minutes = target.toIntOrNull() ?: 0
+    QuireCard {
+        Column {
+            TextButton(onClick = { expanded = !expanded }) { Text(stringResource(R.string.goal_local)) }
+            if (minutes > 0) {
+                val done = (if (weekly) stats.weekSeconds else stats.todaySeconds) / 60
+                if (!recording) Note(stringResource(R.string.goal_paused))
+                else {
+                    Note(stringResource(if (weekly) R.string.stats_last_week else R.string.stats_today))
+                    Text(stringResource(R.string.goal_progress, done, minutes))
+                    if (done >= minutes) Note(stringResource(R.string.goal_met))
+                }
+            }
+            if (expanded) {
+                LabeledCheckbox(stringResource(R.string.goal_week), weekly) {
+                    weekly = it
+                    prefs.edit().putBoolean("weekly", it).apply()
+                }
+                OutlinedTextField(value = target, onValueChange = { next ->
+                    if (next.isEmpty() || (next.length <= 5 && next.all(Char::isDigit))) {
+                        target = next
+                        prefs.edit().putString(key, next).apply()
+                    }
+                }, label = { Text(stringResource(R.string.goal_minutes)) }, singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number))
+                LabeledCheckbox(stringResource(R.string.goal_streaks), streaks, onStreaks)
+            }
+        }
     }
 }

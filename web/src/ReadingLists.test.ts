@@ -74,3 +74,46 @@ it('a deleted activity cannot be restored by a late write from another tab', asy
     expect((await b.readingStatistics())[1].map(s => s.id)).toEqual(['b'])
   } finally { a.close(); b.close() }
 })
+
+it('never lends an isolated edition position to another file sharing its metadata ID', () => {
+  const isolated = new Set([position.document.content_hash])
+  const legacy = {...position, document: {...position.document, content_hash:'legacy'}}
+  const rows = [position, legacy]
+  const lookup = indexProgress(rows, isolated)
+  expect(lookup(book)).toBe(legacy)
+  expect(findProgress(book, rows, isolated)).toBe(legacy)
+  expect(lookup({...book,editionConflict:true})).toBeUndefined()
+  expect(lookup({...book,key:'other',localOnly:true})).toBe(position)
+  expect(findProgress(book,[position],isolated)).toBeUndefined()
+})
+
+import {mergeLists, parseLists} from './ReadingLists'
+import {nextVolume} from './Shelf'
+
+it('merges portable queue and collection entries by normalized edition, retaining gaps', () => {
+  const keys = ['a'.repeat(32), 'b'.repeat(32), 'c'.repeat(32)]
+  const incoming = parseLists(JSON.stringify({
+    format:'quinio-reading-lists', version:1, queue:[...keys, keys[1].toUpperCase()],
+    collections:[{name:'Islands', keys}], searches:[],
+  }))
+  expect(mergeLists(incoming, incoming)).toEqual({...incoming, queue:keys})
+  expect(() => parseLists(JSON.stringify({version:1, queue:['file:///private']}))).toThrow()
+})
+
+it('selects fractional volumes first, retaining ties and skipping unknown positions', () => {
+  const series = [1,1.5,2,2,null].map((series_index, i) => ({
+    book: {...book, key:String(i), series_name:'Quinio', series_index},
+    p: i ? undefined : {...position, finished_at: '2026-01-01'},
+  }))
+  expect(nextVolume(series).map(b=>b.key)).toEqual(['1'])
+  expect(nextVolume(series.filter(b=>b.book.series_index!==1.5)).map(b=>b.key)).toEqual(['2','3'])
+})
+
+it('matches indexed and direct progress results for 5000 rows', () => {
+  const rows = Array.from({length:5000}, (_,i) => ({...position, document:{content_hash:String(i)}}))
+  const lookup = indexProgress(rows)
+  expect(rows.every(p => {
+    const b = {...book, key:p.document.content_hash}
+    return lookup(b) === findProgress(b, rows)
+  })).toBe(true)
+})

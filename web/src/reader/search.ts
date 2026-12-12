@@ -1,7 +1,7 @@
 interface Match { start: number; end: number }
 interface TextChunk { node: Text; start: number; end: number }
 
-export function searchableText(body: HTMLElement): { text: string; chunks: TextChunk[] } {
+export function searchableText(body: HTMLElement, include?: (node: Element) => boolean): { text: string; chunks: TextChunk[] } {
   const chunks: TextChunk[] = []
   const pieces: string[] = []
   let offset = 0
@@ -15,6 +15,8 @@ export function searchableText(body: HTMLElement): { text: string; chunks: TextC
       return
     }
     if (node.nodeType !== 1) return
+    if (include && !include(node as Element)) return
+    if ((node as Element).hasAttribute('hidden')) return
     const tag = (node as Element).localName.toLowerCase()
     if (tag === 'script' || tag === 'style' || tag === 'noscript' || tag === 'template') return
     const separator = block.has(tag)

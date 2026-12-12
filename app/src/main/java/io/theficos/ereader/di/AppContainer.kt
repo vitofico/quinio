@@ -46,6 +46,9 @@ import io.theficos.ereader.data.sync.SyncClient
 import io.theficos.ereader.data.sync.SyncDependencies
 import io.theficos.ereader.data.sync.SyncEnqueuer
 import io.theficos.ereader.data.sync.SyncOrchestrator
+import io.theficos.ereader.domain.restore.EditionAlreadyPresent
+import io.theficos.ereader.domain.restore.EditionChanged
+import io.theficos.ereader.domain.restore.RestoreLoginRequired
 import io.theficos.ereader.domain.restore.RestoreInProgressUseCase
 import io.theficos.ereader.domain.restore.RestoreSummary
 import io.theficos.ereader.notify.AndroidDoNotDisturb
@@ -150,6 +153,9 @@ private fun defaultNetwork(context: Context): Flow<NetworkCapabilities?> = callb
 /** Key of the reading-pause notes kept on a device with no account. */
 internal const val DEVICE_MEMORY_KEY = "device-local"
 
+internal fun AccountCredentials?.readerMemoryKey(): String =
+    this?.let { memoryAccountKey(it.baseUrl, it.subject) } ?: DEVICE_MEMORY_KEY
+
 internal fun AccountCredentials.catalogInsightScope(catalog: AccountCredentials.OpdsOnly?): String? {
     val service = quireServerUrlOrNull() ?: return null
     if (catalog == null) return null
@@ -172,6 +178,7 @@ class AppContainer internal constructor(context: Context, private val db: EReade
         opdsHttp.okHttp,
         searchFallbacks = { openCatalogs.mapNotNull { it.search } },
         gutenbergFallback = gutenbergFallback,
+        locale = { appContext.resources.configuration.locales[0] },
     )
     val booksDir: File = File(appContext.filesDir, "books")
     val bookDownloader: BookDownloader = BookDownloader(
@@ -183,7 +190,7 @@ class AppContainer internal constructor(context: Context, private val db: EReade
     private val progressScopes = credentialStore.accountFlow.map { it.highlightScope() }.distinctUntilChanged()
     val documentRepository = DocumentRepository(db.documentDao(), progressScopes,
         removalScope = { credentialStore.getAccount().highlightScope() },
-        memoryScope = { credentialStore.getAccount()?.let { memoryAccountKey(it.baseUrl, it.subject) } ?: DEVICE_MEMORY_KEY })
+        memoryScope = { credentialStore.getAccount().readerMemoryKey() })
     val progressRepository = ProgressRepository(db.progressDao(),
         scopeProvider = { credentialStore.getAccount().highlightScope() }, scopeFlow = progressScopes)
     val highlightRepository = HighlightRepository(
@@ -192,9 +199,45 @@ class AppContainer internal constructor(context: Context, private val db: EReade
         scopeFlow = credentialStore.accountFlow.map { it.highlightScope() },
         onChanged = { SyncEnqueuer.enqueue(appContext) },
     )
+    internal val editionCopies = io.theficos.ereader.ui.editions.EditionCopies(
+        db, appContext.getSharedPreferences("edition_copies", Context.MODE_PRIVATE),
+        currentOwner = { highlightRepository.ownerScope },
+        changed = { SyncEnqueuer.enqueue(appContext) },
+    )
     val syncStateDao = db.syncStateDao()
     val readiumFactory = ReadiumFactory(appContext)
     val readerPreferencesStore = ReaderPreferencesStore(appContext)
+
+    internal fun readerViewModel(documentId: Long): io.theficos.ereader.ui.reader.ReaderViewModel {
+        val account = credentialStore.getAccount()
+        val owner = account.highlightScope()
+        val memoryKey = account.readerMemoryKey()
+        // Basic accounts may share a catalog but use different sync servers. Never change
+        // persisted note keys, yet still stop an open reader when its sync principal changes.
+        fun liveKey(current: AccountCredentials?): String =
+            if (current == account || current.highlightScope() == owner) memoryKey else "account-changed"
+        return io.theficos.ereader.ui.reader.ReaderViewModel(
+            documentId = documentId,
+            docs = documentRepository,
+            progress = ProgressRepository(db.progressDao(), scopeProvider = { owner }),
+            readium = readiumFactory,
+            preferencesStore = readerPreferencesStore,
+            bookmarks = memoryBookmarkDao,
+            initialOwner = memoryKey,
+            accountKey = { liveKey(credentialStore.getAccount()) },
+            accountChanges = credentialStore.accountFlow.map(::liveKey).distinctUntilChanged(),
+            highlightRepository = highlightRepository,
+            stats = readingStats.forOwner(account?.detailsOwner()),
+            pauseClient = account?.let {
+                it.quireServerUrlOrNull()?.let { url ->
+                    io.theficos.ereader.data.library.PauseClient(url, opdsHttp.quireHttpFor(account))
+                }
+            },
+            writeScope = appScope,
+            enqueueAfterCommit = { SyncEnqueuer.enqueueAfterCommit(appContext) },
+        )
+    }
+
     val appThemePreferencesStore = AppThemePreferencesStore(appContext)
     val libraryPreferencesStore = LibraryPreferencesStore(appContext)
     val catalogPreferencesStore = CatalogPreferencesStore(appContext)
@@ -551,7 +594,13 @@ class AppContainer internal constructor(context: Context, private val db: EReade
             aiEnabledFlow = aiEnabledFlow,
         )
 
-    private val bookCoverSync = BookCoverSync(appContext.getSharedPreferences("book_cover_sync", Context.MODE_PRIVATE))
+    private val bookCoverSync = BookCoverSync(
+        appContext.getSharedPreferences("book_cover_sync", Context.MODE_PRIVATE),
+        initiallyVisible = false,
+        connected = { network.value != null },
+    )
+
+    fun showArtwork(visible: Boolean) = bookCoverSync.setVisible(visible)
 
     /** Found and tidied book details and covers, kept beside each library book. */
     val bookDetailsRepository: BookDetailsRepository = BookDetailsRepository(
@@ -618,9 +667,8 @@ class AppContainer internal constructor(context: Context, private val db: EReade
      * does NOT re-upload to /library/v1/items: the server mirror already
      * holds the row we joined on, so a re-upload would be redundant.
      *
-     * Best-effort throughout: a missing mirror, an offline/401 progress
-     * pull, or a single failed download must not abort the whole run.
-     * Callers (Tasks 5/6) own when this fires.
+     * A failed mirror or progress read produces a retry or sign-in result.
+     * Individual book failures still allow the remaining downloads to finish.
      */
     fun restoreInProgressUseCase(): RestoreInProgressUseCase {
         val account = credentialStore.getAccount()
@@ -635,16 +683,22 @@ class AppContainer internal constructor(context: Context, private val db: EReade
         },
         fetchInProgress = {
             when (val res = session?.let { syncClient.pullProgress(it, java.time.Instant.EPOCH.toString()) }) {
-                is io.theficos.ereader.data.sync.SyncResult.Success -> res.value.items.takeIf { isCurrent() } ?: emptyList()
-                else -> emptyList() // best-effort: offline / 401 -> nothing to restore
+                is io.theficos.ereader.data.sync.SyncResult.Success -> {
+                    check(isCurrent())
+                    res.value.items
+                }
+                null, io.theficos.ereader.data.sync.SyncResult.Unauthorized -> throw RestoreLoginRequired()
+                else -> throw java.io.IOException("Progress unavailable")
             }
         },
-        isPresent = { identity -> documentRepository.findByIdentity(identity) != null },
+        isPresent = { identity ->
+            val saved = documentRepository.findEdition(requireNotNull(identity.contentHash), identity.identityHashVersion)
+            if (saved == null && documentRepository.findByIdentity(identity) != null) throw EditionChanged()
+            saved != null && File(saved.localPath).isFile
+        },
         downloadAndInsert = { c ->
-            // Identity hashing (whole-EPUB hash) and OPF zip parsing are plain
-            // CPU/IO with no internal dispatcher; the use case runs on Main
-            // (viewModelScope). Move all per-book work off the main thread to
-            // avoid an ANR while restoring.
+            // Keep identity extraction and OPF parsing off the main thread
+            // even if the use case is invoked directly from a view model.
             withContext(Dispatchers.IO) {
                 check(isCurrent()) { "Account changed during restore" }
                 val fileName = "${java.util.UUID.randomUUID()}.epub"
@@ -656,10 +710,16 @@ class AppContainer internal constructor(context: Context, private val db: EReade
                 try {
                     check(isCurrent()) { "Account changed during restore" }
                     val identity = extractIdentity(file)
-                    if (documentRepository.findByIdentity(identity) != null) {
-                        file.delete()
-                        coverFile?.delete()
+                    val hash = requireNotNull(identity.contentHash)
+                    if (hash != c.identity.contentHash || identity.identityHashVersion != c.identity.identityHashVersion) {
+                        throw EditionChanged()
+                    }
+                    val prior = documentRepository.findEdition(hash, identity.identityHashVersion)
+                    if (prior != null) {
+                        if (File(prior.localPath).isFile) throw EditionAlreadyPresent()
+                        check(db.documentDao().attachDownload(prior.id, prior.localPath, file.absolutePath) == 1)
                     } else {
+                        if (documentRepository.findByIdentity(identity) != null) throw EditionChanged()
                         val opf = readOpfBundle(file, fallbackTitle = c.title)
                         documentRepository.insert(
                             identity = identity,
@@ -681,7 +741,10 @@ class AppContainer internal constructor(context: Context, private val db: EReade
                 }
             }
         },
-        applyPositions = { items -> if (isCurrent() && session != null) syncOrchestrator.applyProgressItems(items, session.scope) },
+        applyPositions = { items ->
+            check(isCurrent() && session != null)
+            syncOrchestrator.applyProgressItems(items, session.scope)
+        },
         )
     }
 

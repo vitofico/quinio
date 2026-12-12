@@ -34,6 +34,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -123,6 +126,8 @@ class BookDetailsRepositoryTest {
     @After fun tearDown() {
         scope.cancel()
         holdLookup?.countDown()
+        // The cover and library collectors share this test's Room database.
+        runBlocking { scope.coroutineContext[kotlinx.coroutines.Job]?.join() }
         runCatching { server.shutdown() }
         runCatching { openLibrary.shutdown() }
         db.close()
@@ -721,6 +726,35 @@ class BookDetailsRepositoryTest {
         repo.setUseOriginal(doc.id, true)
         withTimeout(5_000) { repo.shown.first { doc.id !in it } }
         assertThat(doc.shownWith(repo.shown.value[doc.id]).coverPath).isEqualTo(own.path)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun coverRefreshWaitsForVisibleConnectedShelf() = runTest {
+        val prefs = ApplicationProvider.getApplicationContext<Context>()
+            .getSharedPreferences("idle_cover_sync", Context.MODE_PRIVATE)
+        val connected = java.util.concurrent.atomic.AtomicBoolean(false)
+        val sync = BookCoverSync(prefs, initiallyVisible = false, connected = connected::get)
+        val path = "/library/v1/covers"
+        fun painted(url: String, revision: Int) = """{"items":[{"content_hash":"edition","cover_url":"$url","changed_at":$revision,"mutation_id":"web","painted":true}]}"""
+        answer(path, painted("one", 1))
+        answer(path, painted("two", 2))
+        val exchange = backgroundScope.launch { sync.follow(checkNotNull(owner.value), client) }
+        try {
+            runCurrent()
+            sync.setVisible(true)
+            runCurrent()
+            assertThat(received.any { it.path == path }).isFalse()
+            connected.set(true)
+            sync.refresh()
+            sync.selections.first { it?.items?.get("edition")?.url == "one" }
+            sync.setVisible(false)
+            advanceTimeBy(30L * 60_000)
+            runCurrent()
+            assertThat(received.count { it.path == path }).isEqualTo(1)
+            sync.setVisible(true)
+            sync.selections.first { it?.items?.get("edition")?.url == "two" }
+            assertThat(received.count { it.path == path }).isEqualTo(2)
+        } finally { exchange.cancelAndJoin() }
     }
 
     @Test fun `a shared Web cover appears on the Android shelf and Original is sent back`() = runBlocking {

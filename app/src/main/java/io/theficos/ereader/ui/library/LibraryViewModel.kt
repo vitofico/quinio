@@ -12,6 +12,9 @@ import io.theficos.ereader.data.sync.SyncEnqueuer
 import io.theficos.ereader.data.sync.SyncOrchestrator
 import io.theficos.ereader.data.sync.SyncResult
 import io.theficos.ereader.data.local.db.LibrarySyncState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -111,34 +114,8 @@ class LibraryViewModel(
      * is still loading, which the screen draws as nothing rather than as the
      * empty-shelf message.
      */
-    val shelf: StateFlow<LibraryShelf?> =
-        combine(rows, libraryPreferencesStore.flow, _query) { list, prefs, q ->
-            if (list == null) return@combine null
-            val sorted = applySort(list, prefs.sort)
-            if (q.isBlank()) {
-                // pr-δ: hide abandoned by default; the filter toggle reveals them.
-                // Finished books are hidden only on request (issue #141).
-                val visible = sorted.filter { row ->
-                    (prefs.showAbandoned || row.abandonedAt == null) &&
-                        (prefs.showFinished || row.finishedAt == null)
-                }
-                LibraryShelf(books = visible, hiddenCount = sorted.size - visible.size)
-            } else {
-                // pr-δ: search bypasses the filters — a user explicitly
-                // searching for a title should always be able to find it.
-                val needle = q.trim().lowercase()
-                LibraryShelf(
-                    // The shown details and the book's own, so a book is found by either.
-                    books = sorted.filter { row ->
-                        listOf(row.shown, row.document).any { book ->
-                            book.title.lowercase().contains(needle) ||
-                                book.author?.lowercase()?.contains(needle) == true
-                        }
-                    },
-                    hiddenCount = 0,
-                )
-            }
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    val shelf: StateFlow<LibraryShelf?> = shelfFlow(rows, libraryPreferencesStore.flow, _query)
+        .flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     fun readdToLibrary(documentId: Long) {
         viewModelScope.launch { readd(documentId) }
@@ -214,6 +191,8 @@ class LibraryViewModel(
                         },
                     ),
                 )
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (t: Throwable) {
                 _events.tryEmit(LibraryEvent.RestoreFailed(t.message ?: t.javaClass.simpleName))
             } finally {
@@ -281,18 +260,6 @@ class LibraryViewModel(
         }
     }
 
-    private fun applySort(list: List<LibraryRow>, by: LibrarySort): List<LibraryRow> = when (by) {
-        LibrarySort.RECENTLY_READ -> list.sortedWith(
-            compareByDescending<LibraryRow> { it.progressUpdatedAt }
-                .thenBy { it.shown.title.lowercase() }
-        )
-        LibrarySort.RECENTLY_ADDED -> list.sortedByDescending { it.document.id }
-        LibrarySort.TITLE -> list.sortedBy { it.shown.title.lowercase() }
-        LibrarySort.AUTHOR -> list.sortedWith(
-            compareBy<LibraryRow> { it.shown.author?.lowercase() ?: "￿" }
-                .thenBy { it.shown.title.lowercase() }
-        )
-    }
 }
 
 /**
@@ -319,4 +286,56 @@ data class LibraryRow(
     val sharing: LibrarySyncState? = null,
 ) {
     val shown: Document = document.shownWith(found)
+}
+
+/** A query or a visibility toggle filters the current order without sorting the whole library. */
+internal fun shelfFlow(
+    rows: Flow<List<LibraryRow>?>, preferences: StateFlow<LibraryPreferences>, query: StateFlow<String>,
+    sort: (List<LibraryRow>, LibrarySort) -> List<LibraryRow> = ::sortLibrary,
+): Flow<LibraryShelf?> {
+    val ordered = combine(rows, preferences.map { it.sort }.distinctUntilChanged()) { list, order ->
+        list?.let { sort(it, order) }
+    }
+    // Consuming the full preferences again would emit the old order on a sort change.
+    val visibility = preferences.map { it.showAbandoned to it.showFinished }.distinctUntilChanged()
+    return combine(ordered, visibility, query) { sorted, (showAbandoned, showFinished), q ->
+        if (sorted == null) return@combine null
+        if (q.isBlank()) {
+            // pr-δ: hide abandoned by default; the filter toggle reveals them.
+            // Finished books are hidden only on request (issue #141).
+            val visible = sorted.filter { row ->
+                (showAbandoned || row.abandonedAt == null) &&
+                    (showFinished || row.finishedAt == null)
+            }
+            LibraryShelf(books = visible, hiddenCount = sorted.size - visible.size)
+        } else {
+            // pr-δ: search bypasses the filters — a user explicitly
+            // searching for a title should always be able to find it.
+            val needle = q.trim().lowercase()
+            LibraryShelf(
+                // The shown details and the book's own, so a book is found by either.
+                books = sorted.filter { row ->
+                    listOf(row.shown, row.document).any { book ->
+                        book.title.lowercase().contains(needle) ||
+                            book.author?.lowercase()?.contains(needle) == true ||
+                            book.seriesName?.lowercase()?.contains(needle) == true
+                    }
+                },
+                hiddenCount = 0,
+            )
+        }
+    }
+}
+
+internal fun sortLibrary(list: List<LibraryRow>, by: LibrarySort): List<LibraryRow> = when (by) {
+    LibrarySort.RECENTLY_READ -> list.sortedWith(
+        compareByDescending<LibraryRow> { it.progressUpdatedAt }
+            .thenBy { it.shown.title.lowercase() }
+    )
+    LibrarySort.RECENTLY_ADDED -> list.sortedByDescending { it.document.id }
+    LibrarySort.TITLE -> list.sortedBy { it.shown.title.lowercase() }
+    LibrarySort.AUTHOR -> list.sortedWith(
+        compareBy<LibraryRow> { it.shown.author?.lowercase() ?: "￿" }
+            .thenBy { it.shown.title.lowercase() }
+    )
 }
