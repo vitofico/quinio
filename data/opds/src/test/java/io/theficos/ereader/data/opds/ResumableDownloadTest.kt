@@ -23,6 +23,7 @@ import java.util.concurrent.TimeUnit
 class ResumableDownloadTest {
     @get:Rule val tmp = TemporaryFolder()
     private val server = MockWebServer()
+    private fun nextRequest() = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS)) { "No download request within 5 seconds" }
     private val http = OkHttpClient.Builder().readTimeout(5, TimeUnit.SECONDS).build()
     private val downloader get() = BookDownloader(http, tmp.root)
     private val url get() = server.url("/download?private=example").toString()
@@ -41,7 +42,7 @@ class ResumableDownloadTest {
         val failure = runCatching { downloader.downloadResumable(url, name) { _, _ -> } }.exceptionOrNull()
         assertThat(failure).isInstanceOf(IOException::class.java)
         assertThat(File(tmp.root, name).exists()).isFalse()
-        assertThat(server.takeRequest().getHeader("Range")).isNull()
+        assertThat(nextRequest().getHeader("Range")).isNull()
     }
 
     private fun remaining(start: Int) = MockResponse().setResponseCode(206)
@@ -60,7 +61,7 @@ class ResumableDownloadTest {
             progress += sent
             assertThat(total).isEqualTo(payload.length.toLong())
         }
-        val retry = server.takeRequest()
+        val retry = nextRequest()
         assertThat(retry.getHeader("Range")).isEqualTo("bytes=$offset-")
         assertThat(retry.getHeader("If-Range")).isEqualTo(tag)
         assertThat(retry.getHeader("Accept-Encoding")).isEqualTo("identity")
@@ -75,14 +76,14 @@ class ResumableDownloadTest {
         interrupt(MockResponse().setHeader("Last-Modified", modified).setHeader("Date", "Sun, 06 Nov 1994 08:52:00 GMT"))
         server.enqueue(remaining(part.length().toInt()).removeHeader("ETag").setHeader("Last-Modified", modified))
         assertThat(downloader.downloadResumable(url, name) { _, _ -> }.readText()).isEqualTo(payload)
-        assertThat(server.takeRequest().getHeader("If-Range")).isEqualTo(modified)
+        assertThat(nextRequest().getHeader("If-Range")).isEqualTo(modified)
     }
 
     @Test fun `full response replaces stale bytes even if the server ignores Range`() = runTest {
         interrupt()
         server.enqueue(MockResponse().setHeader("ETag", "\"v2\"").setBody("new"))
         assertThat(downloader.downloadResumable(url, name) { _, _ -> }.readText()).isEqualTo("new")
-        assertThat(server.takeRequest().getHeader("If-Range")).isEqualTo(tag)
+        assertThat(nextRequest().getHeader("If-Range")).isEqualTo(tag)
     }
 
     @Test fun `bad offset changed validator or refused range triggers one fresh download`() = runTest {
@@ -96,8 +97,8 @@ class ResumableDownloadTest {
             })
             server.enqueue(MockResponse().setBody("new"))
             assertThat(downloader.downloadResumable(url, name) { _, _ -> }.readText()).isEqualTo("new")
-            assertThat(server.takeRequest().getHeader("If-Range")).isEqualTo(tag)
-            assertThat(server.takeRequest().getHeader("Range")).isNull()
+            assertThat(nextRequest().getHeader("If-Range")).isEqualTo(tag)
+            assertThat(nextRequest().getHeader("Range")).isNull()
             File(tmp.root, name).delete()
         }
     }
@@ -109,7 +110,7 @@ class ResumableDownloadTest {
         server.enqueue(MockResponse().setBody("other"))
         val other = server.url("/different").toString()
         assertThat(downloader.downloadResumable(other, name) { _, _ -> }.readText()).isEqualTo("other")
-        assertThat(server.takeRequest().getHeader("Range")).isNull()
+        assertThat(nextRequest().getHeader("Range")).isNull()
     }
 
     @Test fun `HTTP error preserves prior partial until explicit discard`() = runTest {
