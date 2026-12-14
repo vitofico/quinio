@@ -126,7 +126,8 @@ private fun AccountCredentials.OpdsOnly.allows(url: HttpUrl, account: AccountCre
     // A separate URL prefix reserves the whole Quire mount. Catalog and service URLs
     // that share a mount still reserve Quire's ingress routes.
     val quirePath = url.pathUnder(quireBase) ?: return true
-    return catalogUrl.pathUnder(quireBase) != null && quirePath.firstOrNull() !in quireEdgeRoutes
+    return catalogUrl.pathUnder(quireBase) != null && !quirePath.isQuireApi() &&
+        quirePath.firstOrNull() !in quireEdgeRoutes
 }
 
 private fun HttpUrl.pathUnder(base: String): List<String>? {
@@ -146,8 +147,10 @@ private fun HttpUrl.hasAmbiguousPath(): Boolean =
     pathSegments.dropLast(1).any { it.isEmpty() } ||
         pathSegments.any { '/' in it || '\\' in it || '%' in it || it == "." || it == ".." }
 
-private val quireApiNamespaces = setOf("ai", "auth", "catalogs", "convert", "details", "library", "sync")
+private val quireRootNamespaces = setOf("ai", "auth", "catalogs", "convert", "details", "library", "sync")
+// Only /books/v1 belongs to the hosted library. OPDS feeds may serve EPUBs under /books/.
+private val quireApiNamespaces = quireRootNamespaces + "books"
 private val quireWebRoutes = setOf("quire", "cloud")
-private val quireEdgeRoutes = quireApiNamespaces + quireWebRoutes + setOf(
+private val quireEdgeRoutes = quireRootNamespaces + quireWebRoutes + setOf(
     "agent", "mcp", "quire-admin", "health", "healthz", "readyz",
 )
