@@ -133,6 +133,7 @@ internal fun ReadingPlanScreen(
         item {
             TextButton(onClick = onBack) { Text(stringResource(R.string.common_back)) }
             Text(stringResource(R.string.plan_title), style = MaterialTheme.typography.headlineSmall)
+            Text(stringResource(R.string.plan_hint), style = MaterialTheme.typography.bodyMedium)
             TextButton(enabled = !checking, onClick = { open.launch(arrayOf("application/json", "text/plain")) }) {
                 Text(stringResource(R.string.plan_import))
             }

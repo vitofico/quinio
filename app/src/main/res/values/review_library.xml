@@ -34,6 +34,7 @@
     <string name="goal_met">Goal reached</string>
     <string name="goal_paused">Goal paused while recording is off</string>
     <string name="goal_progress">%1$d of %2$d minutes</string>
+    <string name="plan_hint">Choose what to read next and check which books are available offline.</string>
     <string name="plan_title">Reading queue and collections</string>
     <string name="plan_recap">Show my reading recap</string>
     <string name="plan_empty_recap">No earlier passages or pause notes available.</string>

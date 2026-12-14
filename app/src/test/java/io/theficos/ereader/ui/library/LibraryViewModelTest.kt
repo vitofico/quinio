@@ -450,6 +450,10 @@ class LibraryViewModelTest {
         seed("finished", "Finished", null, percent = 0.99, updatedAt = 500L, finishedAt = 500L)
         seed("unopened", "Unopened", null)
         for (i in 1..4) seed("active$i", "Book $i", null, percent = 0.5, updatedAt = i * 100L)
+        assertThat(vm.recent.first { it.isNotEmpty() }.single().document.title).isEqualTo("Book 4")
+        vm.setRecentLimit(0)
+        vm.recent.first { it.isEmpty() }
+        vm.setRecentLimit(3)
         val active = vm.recent.first { it.size == 3 }
         assertThat(active.map { it.document.title }).containsExactly("Book 4", "Book 3", "Book 2").inOrder()
     }

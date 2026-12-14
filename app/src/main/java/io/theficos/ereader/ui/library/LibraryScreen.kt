@@ -43,6 +43,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -151,6 +152,7 @@ fun LibraryScreen(
     LaunchedEffect(Unit) { SyncEnqueuer.enqueue(context, expedited = true) }
 
     val loadedShelf by viewModel.shelf.collectAsState()
+    val recentLimit by viewModel.recentLimit.collectAsState()
     val recent by viewModel.recent.collectAsState()
     val seriesCandidates by viewModel.seriesContinuationCandidates.collectAsState()
     val showAbandoned by viewModel.showAbandoned.collectAsState()
@@ -251,7 +253,6 @@ fun LibraryScreen(
         Box(modifier = Modifier.fillMaxSize()) {
             EmptyState(
                 modifier = Modifier.padding(contentPadding),
-                onPlan = onPlan,
                 onImport = launchPicker,
                 importLabel = importLabel,
                 showPdfHint = conversions != null && !conversionAvailable,
@@ -338,6 +339,26 @@ fun LibraryScreen(
                             expanded = filterMenuOpen,
                             onDismissRequest = { filterMenuOpen = false },
                         ) {
+                            Text(
+                                stringResource(R.string.common_continue_reading),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                RECENT_LIMITS.forEach { limit ->
+                                    FilterChip(
+                                        selected = recentLimit == limit,
+                                        onClick = {
+                                            viewModel.setRecentLimit(limit)
+                                            filterMenuOpen = false
+                                        },
+                                        label = { Text(limit.toString()) },
+                                    )
+                                }
+                            }
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.common_show_abandoned)) },
                                 leadingIcon = {
@@ -748,7 +769,6 @@ fun LibraryScreen(
 
 @Composable
 private fun EmptyState(
-    onPlan: () -> Unit,
     importLabel: String,
     showPdfHint: Boolean,
     modifier: Modifier = Modifier,
@@ -800,7 +820,6 @@ private fun EmptyState(
                 Text(stringResource(R.string.library_pdf_hint), style = MaterialTheme.typography.bodySmall,
                     textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
             }
-            TextButton(onClick = onPlan) { Text(stringResource(R.string.plan_title)) }
             banner()
             // Task 6: empty-state restore prompt — only when an account is
             // connected and the library is empty (reconnected on a new device).

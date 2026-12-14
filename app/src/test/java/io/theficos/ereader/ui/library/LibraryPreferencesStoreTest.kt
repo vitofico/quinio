@@ -23,6 +23,15 @@ class LibraryPreferencesStoreTest {
         assertThat(store.flow.value.sort).isEqualTo(LibrarySort.RECENTLY_READ)
         assertThat(store.flow.value.showAbandoned).isFalse()
         assertThat(store.flow.value.showFinished).isTrue()
+        assertThat(store.flow.value.recentLimit).isEqualTo(1)
+    }
+
+    @Test fun `continue reading limit survives reload`() {
+        val store = fresh()
+        for (limit in RECENT_LIMITS) {
+            store.updateRecentLimit(limit)
+            assertThat(fresh().flow.value.recentLimit).isEqualTo(limit)
+        }
     }
 
     @Test fun `show finished round-trips through update and reload`() {

@@ -34,6 +34,7 @@
     <string name="goal_met">Obiettivo raggiunto</string>
     <string name="goal_paused">Obiettivo sospeso durante la pausa delle registrazioni</string>
     <string name="goal_progress">%1$d di %2$d minuti</string>
+    <string name="plan_hint">Scegli in che ordine leggere i prossimi libri e verifica quali sono disponibili offline.</string>
     <string name="plan_title">Coda di lettura e raccolte</string>
     <string name="plan_recap">Mostra il mio riepilogo</string>
     <string name="plan_empty_recap">Nessun brano precedente o nota della pausa.</string>
