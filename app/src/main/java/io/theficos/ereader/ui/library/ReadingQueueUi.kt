@@ -24,9 +24,10 @@ import io.theficos.quire.R
 internal fun queueStatusText(item: QueueItem, state: QueueState? = null): String {
     val paused = state?.paused == true
     return when (item.status) {
+        QueueStatus.AWAITING_IMPORT -> stringResource(R.string.queue_awaiting_import)
         QueueStatus.READY -> stringResource(R.string.queue_ui_ready)
         QueueStatus.CHOOSE -> stringResource(R.string.queue_ui_choose)
-        QueueStatus.FAILED -> stringResource(R.string.queue_ui_failed)
+        QueueStatus.FAILED -> stringResource(if (item.protectedEpub) R.string.queue_protected_epub else R.string.queue_ui_failed)
         QueueStatus.UNAVAILABLE -> stringResource(R.string.queue_ui_unavailable)
         else -> when {
             paused -> stringResource(R.string.queue_ui_paused)
@@ -164,6 +165,13 @@ internal fun ReadingQueueRow(
         if (item.status == QueueStatus.UNAVAILABLE && !state.paused) {
             Text(stringResource(R.string.queue_ui_retry_hint), style = MaterialTheme.typography.bodySmall)
         }
+        if (item.status == QueueStatus.AWAITING_IMPORT) {
+            Text(stringResource(R.string.queue_import_hint), style = MaterialTheme.typography.bodySmall)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                FilledTonalButton(onClick = onImport) { Text(stringResource(R.string.common_import_epub)) }
+                TextButton(onClick = { store.retry(item.id) }) { Text(stringResource(R.string.queue_resume_catalog)) }
+            }
+        }
         var expanded by rememberSaveable(item.id) { mutableStateOf(false) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             if (book != null && item.status == QueueStatus.READY) {
@@ -177,6 +185,14 @@ internal fun ReadingQueueRow(
             if (needsHelp || item.status == QueueStatus.CHOOSE) {
                 TextButton(onClick = { onSearchCatalog(item.title) }) { Text(stringResource(R.string.queue_ui_search)) }
                 TextButton(onClick = onImport) { Text(stringResource(R.string.common_import_epub)) }
+            }
+            if (item.status != QueueStatus.READY && item.title.isNotBlank()) {
+                var storesOpen by rememberSaveable(item.id) { mutableStateOf(false) }
+                TextButton(onClick = { storesOpen = true }) { Text(stringResource(R.string.book_stores_action)) }
+                if (storesOpen) BookStoreDialog(item, onImport, onDismiss = { storesOpen = false }) { isbns ->
+                    store.awaitImport(item.id, isbns)
+                    storesOpen = false
+                }
             }
             if (item.source == QueueSource.INSIGHTS || !item.rationale.isNullOrBlank() || sourceBook != null) {
                 TextButton(onClick = { expanded = !expanded }) {

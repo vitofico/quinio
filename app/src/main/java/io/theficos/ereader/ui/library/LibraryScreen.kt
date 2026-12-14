@@ -211,7 +211,7 @@ internal fun LibraryScreen(
         }
     } else null
     if (batch.isNotEmpty() && sideloadImporter != null) {
-        ImportBatch(batch, sideloadImporter, onPdf = if (conversions == null) null else { uri ->
+        ImportBatch(batch, sideloadImporter, queueStore, onPdf = if (conversions == null) null else { uri ->
             pdfPicks++
             pickedPdf = uri
         }, close = { batch = emptyList() })

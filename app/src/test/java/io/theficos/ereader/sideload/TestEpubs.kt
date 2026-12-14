@@ -12,7 +12,9 @@ import kotlin.random.Random
 internal class TestCover(val mediaType: String, val bytes: ByteArray)
 
 /** Writes a minimal but structurally valid EPUB to [file], with [cover] when given. */
-internal fun writeTestEpub(file: File, id: String, title: String, cover: TestCover? = null): File {
+internal fun writeTestEpub(
+    file: File, id: String, title: String, cover: TestCover? = null, withLicense: Boolean = false,
+): File {
     val coverHref = cover?.let { "images/cover." + it.mediaType.substringAfter('/') }
     val coverItem = coverHref?.let {
         """<item id="cover" href="$it" media-type="${cover.mediaType}" properties="cover-image"/>"""
@@ -45,6 +47,11 @@ internal fun writeTestEpub(file: File, id: String, title: String, cover: TestCov
             """.trimIndent().toByteArray(),
         )
         zip.closeEntry()
+        if (withLicense) {
+            zip.putNextEntry(ZipEntry("META-INF/license.lcpl"))
+            zip.write("{}".toByteArray())
+            zip.closeEntry()
+        }
         if (cover != null && coverHref != null) {
             zip.putNextEntry(ZipEntry("OEBPS/$coverHref"))
             zip.write(cover.bytes)

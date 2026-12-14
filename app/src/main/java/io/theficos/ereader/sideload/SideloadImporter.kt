@@ -6,9 +6,12 @@ import android.database.sqlite.SQLiteConstraintException
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
+import io.theficos.ereader.queue.QueueStore
+import io.theficos.ereader.queue.QueueStatus
 import io.theficos.ereader.core.identity.extractIdentity
+import io.theficos.ereader.core.metadata.EpubProtection
+import io.theficos.ereader.core.metadata.classifyEpubProtection
 import io.theficos.ereader.core.metadata.readOpfBundle
-import io.theficos.ereader.core.metadata.validateEpubContainer
 import io.theficos.ereader.core.model.CURRENT_IDENTITY_HASH_VERSION
 import io.theficos.ereader.core.model.DocumentIdentity
 import io.theficos.ereader.core.model.SIDELOAD_URL_PREFIX
@@ -85,8 +88,40 @@ class SideloadImporter(
     suspend fun import(uri: Uri, displayNameHint: String? = null): SideloadResult =
         importMutex.withLock { importLocked(uri, displayNameHint) }
 
+    // Only reader-initiated imports participate. Server restores and conversions bypass this hook.
+    internal suspend fun matchQueue(
+        result: SideloadResult, queue: QueueStore, target: String? = null,
+    ): Boolean {
+        if (queue.state.value.items.none { it.status == QueueStatus.AWAITING_IMPORT }) return false
+        val id = when (result) {
+            is SideloadResult.Imported -> result.documentId
+            is SideloadResult.AlreadyImported -> result.documentId
+            is SideloadResult.Failed -> return false
+        }
+        return try {
+            withContext(Dispatchers.IO) {
+                val book = documentRepository.findById(id) ?: return@withContext false
+                val file = File(book.localPath)
+                if (!file.isFile) return@withContext false
+                queue.matchImport(book, readOpfBundle(file, fallbackTitle = ""), target)
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // A metadata or queue failure must not invalidate an already completed import.
+            false
+        }
+    }
+
     private suspend fun importLocked(uri: Uri, displayNameHint: String?): SideloadResult =
         withContext(Dispatchers.IO) {
+            // A file:// caller may pass a book title as its hint, not the actual filename.
+            val external = uri.scheme == ContentResolver.SCHEME_CONTENT
+            val name = if (external) displayNameHint ?: queryDisplayName(contentResolver, uri) else null
+            val mime = if (external) runCatching { contentResolver.getType(uri) }.getOrNull() else null
+            unsupportedBookFormat(name ?: uri.lastPathSegment, mime)?.let {
+                return@withContext SideloadResult.Failed(it)
+            }
             val baseName = UUID.randomUUID().toString()
             val partFile = File(booksDir, "$baseName.epub.part")
             val finalFile = File(booksDir, "$baseName.epub")
@@ -105,9 +140,14 @@ class SideloadImporter(
                 return@withContext SideloadResult.Failed(SideloadFailure.UriUnreadable)
             }
 
-            if (!validateEpubContainer(partFile)) {
+            val rejection = when (classifyEpubProtection(partFile)) {
+                EpubProtection.NO_MARKERS -> null
+                EpubProtection.PROTECTED -> SideloadFailure.ProtectedEpub
+                EpubProtection.UNREADABLE -> SideloadFailure.InvalidEpub
+            }
+            if (rejection != null) {
                 partFile.delete()
-                return@withContext SideloadResult.Failed(SideloadFailure.InvalidEpub)
+                return@withContext SideloadResult.Failed(rejection)
             }
 
             if (!partFile.renameTo(finalFile)) {
@@ -132,7 +172,7 @@ class SideloadImporter(
                 return@withContext SideloadResult.AlreadyImported(existing.id, existing.title)
             }
 
-            val bundle = readOpfBundle(finalFile, fallbackTitle = displayNameHint?.takeIf { it.isNotBlank() }
+            val bundle = readOpfBundle(finalFile, fallbackTitle = (displayNameHint ?: name)?.takeIf { it.isNotBlank() }
                 ?: finalFile.nameWithoutExtension)
             val coverFile = writeCoverOrNull(finalFile, File(booksDir, "$baseName.cover"))
 
@@ -262,6 +302,9 @@ enum class SideloadFailure {
     UriUnreadable,
     /** The file isn't a structurally valid EPUB (no container, no OPF, etc.). */
     InvalidEpub,
+    ProtectedEpub,
+    LicenseFile,
+    KindleFormat,
     /** Local I/O failure: rename failed, disk full, etc. */
     IoError,
 }

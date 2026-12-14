@@ -9,7 +9,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
 internal val QueueItem.automatic: Boolean
-    get() = status !in setOf(QueueStatus.READY, QueueStatus.CHOOSE, QueueStatus.FAILED)
+    get() = status !in setOf(QueueStatus.READY, QueueStatus.CHOOSE, QueueStatus.FAILED, QueueStatus.AWAITING_IMPORT)
 
 internal fun QueueItem.afterFailure(error: Exception, now: Long): QueueItem {
     val code = (error as? BookDownloadException)?.statusCode
@@ -22,7 +22,10 @@ internal fun QueueItem.afterFailure(error: Exception, now: Long): QueueItem {
             status = QueueStatus.WAITING, attempts = (attempts + 1).coerceAtMost(10),
             nextAttemptAt = now + TimeUnit.MINUTES.toMillis(1L shl attempts.coerceIn(0, 9)),
         )
-        else -> copy(status = QueueStatus.FAILED, progress = null, nextAttemptAt = 0)
+        else -> copy(
+            status = QueueStatus.FAILED, progress = null, nextAttemptAt = 0,
+            protectedEpub = error is InvalidDownloadedEpub && error.protectedEpub,
+        )
     }
 }
 

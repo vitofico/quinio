@@ -32,6 +32,17 @@ class QueueProcessorTest {
     private fun processor(fetch: suspend (QueueItem, (Long, Long) -> Unit) -> Document = { _, _ -> book }) =
         QueueProcessor(store, { true }, { searches++; found }, fetch, { notified++ }, { time })
 
+    @Test fun protectedDownloadStopsUntilReaderChoosesAnotherCopy() = runTest {
+        store.add(item)
+        processor { _, _ -> throw InvalidDownloadedEpub(protectedEpub = true) }.process(current)
+        assertThat(current.status).isEqualTo(QueueStatus.FAILED)
+        assertThat(current.protectedEpub).isTrue()
+        processor().process(current)
+        assertThat(current.hash).isNull()
+        store.retry(item.id)
+        assertThat(current.protectedEpub).isFalse()
+    }
+
     @Test fun missingThenAvailableNotifiesOnceAfterDailyCheck() = runTest {
         store.add(item)
         found = SearchResult(emptyList())

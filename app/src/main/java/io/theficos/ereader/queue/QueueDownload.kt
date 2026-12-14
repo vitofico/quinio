@@ -3,8 +3,9 @@ package io.theficos.ereader.queue
 import io.theficos.ereader.auth.CalibreCredentialStore
 import io.theficos.ereader.auth.CatalogSession
 import io.theficos.ereader.core.identity.extractIdentity
+import io.theficos.ereader.core.metadata.EpubProtection
+import io.theficos.ereader.core.metadata.classifyEpubProtection
 import io.theficos.ereader.core.metadata.readOpfBundle
-import io.theficos.ereader.core.metadata.validateEpubContainer
 import io.theficos.ereader.core.model.Document
 import io.theficos.ereader.data.ai.AiRepository
 import io.theficos.ereader.data.ai.CatalogInsightStash
@@ -29,7 +30,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
-internal class InvalidDownloadedEpub : IOException()
+internal class InvalidDownloadedEpub(val protectedEpub: Boolean = false) : IOException()
 internal class QueueCatalogChanged : IOException()
 
 internal suspend fun downloadQueue(
@@ -85,7 +86,11 @@ internal class QueueDownload(
             val file = downloader.downloadResumable(edition.url, name, onProgress)
             currentCoroutineContext().ensureActive()
             verify()
-            if (!validateEpubContainer(file)) throw InvalidDownloadedEpub()
+            when (classifyEpubProtection(file)) {
+                EpubProtection.PROTECTED -> throw InvalidDownloadedEpub(protectedEpub = true)
+                EpubProtection.UNREADABLE -> throw InvalidDownloadedEpub()
+                EpubProtection.NO_MARKERS -> Unit
+            }
             val identity = extractIdentity(file)
             val duplicate = docs.findByIdentity(identity)
             if (duplicate != null && duplicate.identity.contentHash != identity.contentHash) {

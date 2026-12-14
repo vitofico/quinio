@@ -11,7 +11,7 @@ internal enum class QueueSource { LIBRARY, CATALOG, INSIGHTS, BOOK_INSIGHTS, SER
 
 @Serializable
 internal enum class QueueStatus {
-    PENDING, SEARCHING, DOWNLOADING, WAITING, UNAVAILABLE, CHOOSE, FAILED, READY
+    PENDING, SEARCHING, DOWNLOADING, WAITING, UNAVAILABLE, CHOOSE, FAILED, AWAITING_IMPORT, READY
 }
 
 @Serializable
@@ -44,6 +44,8 @@ internal data class QueueItem(
     val attempts: Int = 0,
     val nextAttemptAt: Long = 0,
     val wasUnavailable: Boolean = false,
+    val protectedEpub: Boolean = false,
+    val importIsbns: List<String> = emptyList(),
 )
 
 @Serializable

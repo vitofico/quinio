@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="book_stores_action">Buscar en tiendas</string>
+    <string name="book_stores_unknown">Compatibilidad sin verificar</string>
+    <string name="book_stores_guide">Antes de comprar, comprueba que puedas descargar un EPUB sin cifrar. Las marcas de agua son compatibles. Adobe DRM y los archivos ACSM requieren otro lector.</string>
+    <string name="book_stores_privacy">El idioma ordena las tiendas. La búsqueda envía el título y el autor a la tienda elegida. La comprobación aquí los envía a eBooks.com junto con el país seleccionado.</string>
+    <string name="book_stores_language">Idioma del libro</string>
+    <string name="book_stores_country">País de compra</string>
+    <string name="book_stores_all">Todas las tiendas, incluida Amazon</string>
+    <string name="book_stores_browser">No se pudo abrir la búsqueda. Comprueba que haya un navegador instalado.</string>
+    <string name="book_stores_kobo">En las opciones de descarga busca EPUB sin DRM.</string>
+    <string name="book_stores_ebooks">Comprueba que «DRM-free» se aplique al EPUB, aunque el PDF esté libre de DRM.</string>
+    <string name="book_stores_unilibro">Elige EPUB sin DRM o con Social DRM. Conserva la marca de agua.</string>
+    <string name="book_stores_casa">Busca «EPUB sin DRM» y confirma que se pueda descargar fuera de la aplicación.</string>
+    <string name="book_stores_epagine">Elige EPUB con «Sans protection» o «Watermark».</string>
+    <string name="book_stores_thalia">En ePUB busca «Kopierschutz: Nein» o solo «Wasserzeichen».</string>
+    <string name="book_stores_amazon">Solo para compras con exportación confirmada a EPUB sin DRM. Se excluyen los préstamos de Kindle Unlimited.</string>
+    <string name="book_stores_manual">Se abre la página de inicio de la tienda. Pega allí la búsqueda.</string>
+    <string name="book_stores_copy">Copiar búsqueda</string>
+    <string name="book_stores_copied">Búsqueda copiada</string>
+    <string name="queue_awaiting_import">Pendiente de importación</string>
+    <string name="queue_import_hint">Abre el EPUB descargado con Quinio para asociarlo automáticamente. Las descargas de este título desde catálogos están en pausa.</string>
+    <string name="queue_resume_catalog">Reanudar búsqueda en catálogos</string>
+    <string name="queue_import_matched">Libro reconocido · listo para leer</string>
+</resources>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="import_protected_epub">EPUB protégé par DRM. Ouvrez-le dans l’appli du fournisseur.</string>
+    <string name="import_license_file">ACSM et LCPL sont des licences. Ouvrez le fichier dans l’appli du fournisseur.</string>
+    <string name="import_kindle_format">Format Kindle non pris en charge. Choisissez un EPUB sans DRM.</string>
+</resources>
