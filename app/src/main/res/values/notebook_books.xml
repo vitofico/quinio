@@ -1,0 +1,13 @@
+<resources>
+    <string name="notebook_expand_all">Expand all</string>
+    <string name="notebook_collapse_all">Collapse all</string>
+    <string name="notebook_expanded">Expanded</string>
+    <string name="notebook_collapsed">Collapsed</string>
+    <string name="notebook_untitled">Untitled book</string>
+    <string name="notebook_selected">Selected: %1$d</string>
+    <string name="notebook_select_book">Select all shown passages in this book</string>
+    <plurals name="notebook_passages">
+        <item quantity="one">%1$d passage</item>
+        <item quantity="other">%1$d passages</item>
+    </plurals>
+</resources>

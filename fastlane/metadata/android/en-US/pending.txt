@@ -1,0 +1,1 @@
+Notebook now groups passages by book. Open one book or expand them all. Search reveals matching passages and clearing it restores your previous view.

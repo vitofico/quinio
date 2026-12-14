@@ -164,6 +164,7 @@ describe('the Highlights selection and the conversation panel', () => {
   function page(request: DiscoveryRequest, passages = three, limits = defaultLimits) {
     const props = { books: [dune], t, open: () => {}, report: () => {} }
     const view = render(<Passages {...props} passages={passages} discuss={{ request, limits }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Expand all' }))
     return {
       rerender: (next: Highlight[], on = true) =>
         view.rerender(<Passages {...props} passages={next} discuss={on ? { request, limits } : undefined} />),

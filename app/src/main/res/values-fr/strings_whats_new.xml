@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="whats_new_notebook_title">Passages par livre</string>
+    <string name="whats_new_notebook_description">Ouvrez un livre pour voir ses passages. La recherche ouvre les livres correspondants. Effacez-la pour retrouver la vue précédente.</string>
     <string name="whats_new_explore_title">Explorez le livre sans perdre votre page</string>
     <string name="whats_new_explore_description">Dans un livre, ouvrez %1$s → %2$s. %3$s donne un aperçu des sections. Avec %4$s, la recherche se limite au texte qui précède votre page.</string>
     <string name="whats_new_recovery_title">Préparez vos lectures hors ligne</string>

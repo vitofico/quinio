@@ -1,0 +1,13 @@
+<resources>
+    <string name="notebook_expand_all">Alle aufklappen</string>
+    <string name="notebook_collapse_all">Alle zuklappen</string>
+    <string name="notebook_expanded">Aufgeklappt</string>
+    <string name="notebook_collapsed">Zugeklappt</string>
+    <string name="notebook_untitled">Unbenanntes Buch</string>
+    <string name="notebook_selected">Ausgewählt: %1$d</string>
+    <string name="notebook_select_book">Alle angezeigten Textstellen dieses Buchs auswählen</string>
+    <plurals name="notebook_passages">
+        <item quantity="one">%1$d Textstelle</item>
+        <item quantity="other">%1$d Textstellen</item>
+    </plurals>
+</resources>
