@@ -144,9 +144,22 @@ test('the Italian reader profile keeps its disclosure and actions in a narrow ca
   await page.route('**/library/v1/**', route => route.fulfill({ status: 404 }))
   await page.route('**/sync/v1/**', route => route.fulfill({ status: 404 }))
   await page.setViewportSize({ width: 320, height: 844 })
-  await page.goto('/quire/#/discover')
-
+  // The saved profile must survive a slow local ratings panel. Suspending
+  // the entire workspace here used to cancel the profile request.
+  let resume!: () => void
+  const paused = new Promise<void>(resolve => { resume = resolve })
+  await page.route('**/assets/TasteUi-*.js', async route => {
+    await paused
+    await route.continue()
+  })
   const panel = page.locator('.reader-profile')
+  try {
+    await page.goto('/quire/#/discover', {waitUntil: 'domcontentloaded'})
+    await expect(panel.getByText('Un profilo già salvato')).toBeVisible()
+  } finally {
+    resume()
+  }
+  await expect(page.getByRole('region', {name: 'I miei gusti di lettura'})).toBeVisible()
   await expect(panel.getByText('Un profilo già salvato')).toBeVisible()
   await expect(panel.getByRole('button', { name: 'Aggiorna profilo' }))
     .toHaveAccessibleDescription(/statistiche della biblioteca connessa/)

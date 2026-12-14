@@ -1313,8 +1313,12 @@ function Workspace({
           t={t}
           readingStorage={replica ?? undefined}
           readingSync={readingSync}
-          tasteProfile={replica && !completed && <TasteProfile lang={lang} taste={taste} prompt={prompt}
-            books={snapshot.books} open={details} syncAvailable={syncEnabled} />}
+          tasteProfile={replica && !completed && (
+            <Suspense fallback={null}>
+              <TasteProfile lang={lang} taste={taste} prompt={prompt}
+                books={snapshot.books} open={details} syncAvailable={syncEnabled} />
+            </Suspense>
+          )}
           syncAvailable={syncEnabled}
           request={active.request}
           aiAvailable={aiAvailable}
