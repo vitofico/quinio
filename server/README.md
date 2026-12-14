@@ -685,6 +685,23 @@ call("POST", "/insights/lookup", {
 PY
 ```
 
+## Manual ratings
+
+With the progress branch at `progress_014`, authenticated clients can send
+`POST /library/v1/book-ratings` with `{"ratings":[{"book_key":"hash","stars":4,"updated_at":1700000000000}]}`.
+The request accepts up to 100 changes. An empty list pulls the account snapshot.
+All responses to successful requests include every rating and clear marker for that account.
+Keys are case-sensitive, nonblank and at most 256 characters. Use a book’s content
+hash for cross-device matching. Send 1–5 stars or explicit `null` to clear.
+The most recent UTC epoch millisecond timestamp wins. At a tie, clearing wins,
+then the higher score. The server rejects timestamps over five minutes ahead.
+
+Sync never requests an AI generation. When a reader opts in and requests a profile
+refresh, matching stars may accompany existing reading history and library candidates
+in the provider request. Rating keys, timestamps and unrelated titles stay out of it.
+A changed library rating invalidates that reader’s cached profile. An in-flight
+refresh whose inputs changed returns 409 and can be requested again.
+
 ## Health and library smoke
 
 The `/ai/v1/health` endpoint is **unauthenticated** (parity with the root

@@ -1,0 +1,5 @@
+<resources>
+    <string name="taste_picks_header">À découvrir aussi</string>
+    <string name="taste_pick_author">Du même auteur que %1$s</string>
+    <string name="taste_pick_subject">Un thème en commun avec %1$s</string>
+</resources>

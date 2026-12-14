@@ -580,6 +580,7 @@ def create_app() -> FastAPI:
         # branch, so the gate must match for the table to exist.
         from quinio_server.api.agent_highlights import router as agent_highlights_router
         from quinio_server.api.assistant_access import router as assistant_access_router
+        from quinio_server.api.book_ratings import router as book_ratings_router
         from quinio_server.api.cover_selections import router as cover_selections_router
         from quinio_server.api.highlights import router as highlights_router
         from quinio_server.api.library import router as library_router
@@ -592,6 +593,7 @@ def create_app() -> FastAPI:
         app.include_router(progress_router, prefix="/sync/v1")
         app.include_router(highlights_router, prefix="/sync/v1")
         app.include_router(library_router, prefix="/library/v1")
+        app.include_router(book_ratings_router, prefix="/library/v1")
         app.include_router(reading_activity_router, prefix="/library/v1")
         app.include_router(cover_selections_router, prefix="/library/v1")
         app.include_router(agent_highlights_router)

@@ -21,6 +21,7 @@ PRIVATE = {
     "library_items": "user_id",
     "library_sync_receipts": "user_id",
     "cover_selections": "user_id",
+    "book_ratings": "user_id",
     "reading_activity": "user_id",
     "reading_activity_resets": "user_id",
     "reading_activity_removals": "user_id",
@@ -74,6 +75,7 @@ READING_FIELDS = {
         "id,content_hash,metadata_id,locator,text,"
         "comment,colour,book_title,book_author,created_at,updated_at,deleted_at"
     ),
+    "book_ratings": "book_key,stars,updated_at",
     "reading_activity": "id,book_key,title,started_at,utc_offset_seconds,active_seconds,words",
     "pause_bookmarks": "content_hash,bookmark",
 }

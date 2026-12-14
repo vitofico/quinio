@@ -55,6 +55,8 @@ import io.theficos.ereader.ui.components.QuireLoading
 import io.theficos.ereader.ui.components.SectionLabel
 import io.theficos.ereader.ui.settings.SettingsSwitchRow
 import io.theficos.ereader.ui.themeLabel
+import io.theficos.ereader.ui.taste.BookTaste
+import io.theficos.ereader.ui.taste.TasteProfile
 import io.theficos.quire.R
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -222,6 +224,7 @@ private fun StatsContent(
         } else {
             item { Headline(stats, locale, showFinished, streaks) }
         }
+        item(key = "stats:taste") { TasteProfile() }
         if (library != LibraryStatsUiState.NoServer) item { LibraryCard(library, onRetryLibrary) }
         // Recording and sync banners can appear above the editor while it is expanded.
         item(key = "stats:local-reading-goal") {
@@ -459,6 +462,7 @@ private fun BookCard(book: BookStats, locale: Locale) {
                 book.wordsPerMinute?.let { wpmText(it) },
             ).joinToString(" · ")
             Text(line, style = MaterialTheme.typography.bodyMedium)
+            BookTaste(book.bookKey, compact = true)
             book.secondsLeft?.let {
                 Text(
                     stringResource(R.string.stats_time_left, formatDuration(it, locale, rough = true)),

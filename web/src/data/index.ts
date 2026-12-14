@@ -125,6 +125,7 @@ export async function openReplica(
 
 export class Replica {
   private readonly listeners = new Set<Listener>()
+  private readonly readingListeners = new Set<Listener>()
   private readonly channel?: BroadcastChannel
   private readonly controller = new AbortController()
   private readonly lockName: string
@@ -142,7 +143,7 @@ export class Replica {
     this.lockName = `quire-web:sync:${namespace}`
     if (typeof BroadcastChannel !== 'undefined') {
       this.channel = new BroadcastChannel(`quire-web:data:${namespace}`)
-      this.channel.onmessage = this.notify
+      this.channel.onmessage = event => event.data === 'reading' ? this.notifyReading(false) : this.notify()
     }
     db.onversionchange = () => this.close()
   }
@@ -177,6 +178,18 @@ export class Replica {
     for (const listener of this.listeners) listener()
   }
 
+  // Local session edits do not invalidate the much larger shelf snapshot.
+  subscribeReading(listener: Listener): () => void {
+    this.readingListeners.add(listener)
+    return () => { this.readingListeners.delete(listener) }
+  }
+
+  private notifyReading(broadcast = true) {
+    if (this.controller.signal.aborted) return
+    for (const listener of this.readingListeners) listener()
+    if (broadcast) this.channel?.postMessage('reading')
+  }
+
   subscribe(listener: Listener): () => void {
     this.listeners.add(listener)
     return () => { this.listeners.delete(listener) }
@@ -186,6 +199,7 @@ export class Replica {
     this.controller.abort()
     this.snapshotCache.clear()
     this.listeners.clear()
+    this.readingListeners.clear()
     this.channel?.close()
     this.db.close()
   }
@@ -637,6 +651,7 @@ export class Replica {
         await result(settings.put(true, 'removed-session:' + id))
       }
     })
+    this.notifyReading()
   }
 
   async saveReadingSession(session: ReadingSession, generation: string): Promise<void> {
@@ -650,6 +665,7 @@ export class Replica {
         await result(settings.put(session, readingSessionPrefix + session.id))
       }
     })
+    this.notifyReading()
   }
 
   async applyReadingActivityReset(cutoff: number): Promise<void> {
@@ -664,11 +680,12 @@ export class Replica {
       }
       await result(settings.put(cutoff, readingActivityCutoff))
     })
+    this.notifyReading()
   }
 
   async updateReadingRecording(changes: {enabled?: boolean; clear?: boolean}): Promise<ReadingRecording> {
     this.assertActive()
-    return transaction(this.db, ['settings'], 'readwrite', async store => {
+    const updated = await transaction(this.db, ['settings'], 'readwrite', async store => {
       const settings = store('settings')
       const current = await readRecording(settings)
       const next = {enabled: changes.enabled ?? current.enabled, generation: crypto.randomUUID()}
@@ -676,6 +693,8 @@ export class Replica {
       await result(settings.put(next, readingRecordingKey))
       return next
     })
+    this.notifyReading()
+    return updated
   }
 
   /** Apply a local list edit atomically, even with multiple browser tabs open. */

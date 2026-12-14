@@ -198,7 +198,7 @@ export default function Reader({
   const [progress, setProgress] = useState(() => clamp(parseLocator(locator)?.locations?.totalProgression ?? 0))
   const index = destination.index
   const rtl = pageDirection(epub.pageProgression, active?.doc.defaultView?.getComputedStyle(active.doc.body).direction)
-  const recordTurn = useReadingSession(readerStorage, bookId, title, !!active)
+  const recordTurn = useReadingSession(readerStorage, bookId, title, !!active, epub)
 
   useLayoutEffect(() => {
     // Firefox can finish the frame's Enter activation after the parent has
@@ -511,10 +511,13 @@ export default function Reader({
     if (!doc || pendingNavigation.current) return
     const current = currentPage(doc)
     const pages = pageCount(doc)
+    const record = () => direction > 0
+      ? recordTurn(() => wordsInView(doc, pages), 1 / (epub.spine.length * pages))
+      : recordTurn()
     if ((direction > 0 && current >= pages - 1) || (direction < 0 && current <= 0)) {
       const next = adjacent(index, direction)
       if (next >= 0 && next < epub.spine.length) {
-        recordTurn(direction > 0 ? () => wordsInView(doc, pages) : undefined)
+        record()
         go({index: next, fraction: direction > 0 ? 0 : 1})
       }
       else if (direction > 0 && index === navigationIndex.last) {
@@ -525,7 +528,7 @@ export default function Reader({
       }
       return
     }
-    recordTurn(direction > 0 ? () => wordsInView(doc, pages) : undefined)
+    record()
     intentional.current = true
     showPage(doc, current + direction)
     remember(doc)

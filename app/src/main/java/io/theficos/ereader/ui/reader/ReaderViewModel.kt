@@ -781,9 +781,17 @@ class ReaderViewModel(
 
     fun returnToMemory() { memoryLocator()?.let(::goTo) }
 
+    // Trigger only on a local commit while reading, never on a sync or reopening a finished book.
+    private val _finishedHere = MutableStateFlow(false)
+    internal val finishedHere = _finishedHere.asStateFlow()
+
     private val tracker = ProgressTracker(
         save = { position ->
             progress.save(position)
+            if (position.finishedAt != null && !_finishedHere.value && accountKey() == readerOwner) {
+                val opened = _state.value as? ReaderUiState.Open
+                if (opened != null && opened.savedProgress?.finishedAt == null) _finishedHere.value = true
+            }
             // Readium also opens books for previews. Only committed reading progress counts.
             if (position.percent > 0.0001) {
                 (_state.value as? ReaderUiState.Open)?.document?.identity?.contentHash?.let(onReadingStarted)

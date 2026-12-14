@@ -25,7 +25,14 @@ from quinio_server.api.ai_schemas import (
     _LLMRec,
 )
 from quinio_server.core.library_stats import library_counts, picked_insight
-from quinio_server.db.models import BookInsight, BookTheme, Document, LibraryItem, Progress
+from quinio_server.db.models import (
+    BookInsight,
+    BookRating,
+    BookTheme,
+    Document,
+    LibraryItem,
+    Progress,
+)
 
 logger = logging.getLogger(__name__)
 _NORM_WS_RE = re.compile(r"\s+")
@@ -795,12 +802,32 @@ def _build_low_data_payload(
     )
 
 
+async def _profile_ratings(
+    session: AsyncSession, principal: _PrincipalLike, keys: set[str]
+) -> dict[str, int]:
+    """Only existing, bounded profile inputs can acquire a star value, never arbitrary keys."""
+    if (
+        not keys
+        or principal.tenant_id != "local"
+        or getattr(principal, "auth_mode", None) not in ("basic", "native")
+    ):
+        return {}
+    rows = await session.execute(
+        select(BookRating.book_key, BookRating.stars).where(
+            BookRating.user_id == principal.subject,
+            BookRating.book_key.in_(keys),
+        )
+    )
+    return {key: stars for key, stars in rows if stars is not None}
+
+
 def _build_reading_history_digest(
     *,
     finished: list[_ProgressRow],
     abandoned: list[_ProgressRow],
     in_progress: list[_ProgressRow],
     themes_by_metadata: dict[str, list[str]],
+    ratings: dict[str, int] | None = None,
 ) -> dict:
     """Flatten three pre-ordered progress lists into the prompt's digest shape.
 
@@ -817,6 +844,11 @@ def _build_reading_history_digest(
             "author": p.author,
             "themes": themes,
             "status": status,
+            **(
+                {"manual_stars": ratings[p.content_hash]}
+                if ratings and p.content_hash in ratings
+                else {}
+            ),
         }
 
     return {
@@ -832,6 +864,7 @@ def _serialize_profile_user_prompt(
     digest: dict,
     lib_candidates: list[_LibCandidate],
     dis_candidates: list[_DiscoveryCandidate],
+    ratings: dict[str, int],
 ) -> str:
     """Render the JSON-ish user prompt the profile system prompt expects.
 
@@ -856,6 +889,7 @@ def _serialize_profile_user_prompt(
             "candidate_id": c.candidate_id,
             "title": c.title,
             "author": c.author,
+            **({"manual_stars": ratings[c.content_hash]} if c.content_hash in ratings else {}),
         }
         for c in lib_candidates
     ]

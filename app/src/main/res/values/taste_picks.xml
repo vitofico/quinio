@@ -1,0 +1,5 @@
+<resources>
+    <string name="taste_picks_header">You might also like</string>
+    <string name="taste_pick_author">Same author as %1$s</string>
+    <string name="taste_pick_subject">Shares a subject with %1$s</string>
+</resources>

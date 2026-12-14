@@ -1,0 +1,5 @@
+<resources>
+    <string name="taste_picks_header">Das könnte dir auch gefallen</string>
+    <string name="taste_pick_author">Aus derselben Feder wie %1$s</string>
+    <string name="taste_pick_subject">Thematisch verwandt mit %1$s</string>
+</resources>

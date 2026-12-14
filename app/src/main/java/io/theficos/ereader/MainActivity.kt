@@ -68,7 +68,9 @@ class MainActivity : FragmentActivity() {
     override fun onStart() {
         super.onStart()
         // A PDF conversion carries on: after process death, or one waiting for the app to be open.
-        val conversions = (application as EReaderApp).container.conversionRepository
+        val container = (application as EReaderApp).container
+        container.ratings.refresh()
+        val conversions = container.conversionRepository
         lifecycleScope.launch {
             runCatching { conversions.resume() }
                 .onFailure { android.util.Log.w("MainActivity", "Couldn't resume PDF conversions", it) }

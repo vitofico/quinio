@@ -8,6 +8,7 @@ type Props = {
   progress?: Progress
   t: (key: string) => string
   actions: ReactNode
+  rating?: ReactNode
   back: ReactNode
   conflict?: ReactNode
   /** Controls for the found and tidied details. */
@@ -48,6 +49,7 @@ export function BookDetails({
   progress,
   t,
   actions,
+  rating,
   back,
   conflict,
   tidy,
@@ -110,6 +112,7 @@ export function BookDetails({
             {actions}
           </div>
         </div>
+        {rating}
         {facts.length > 0 && (
           <dl className="facts">
             {facts.map(([label, value, source]) => (

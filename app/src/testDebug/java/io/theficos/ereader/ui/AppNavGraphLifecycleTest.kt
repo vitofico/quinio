@@ -180,9 +180,9 @@ class AppNavGraphLifecycleTest {
         composeRule.onNodeWithText(context.getString(R.string.whats_new_recovery_title)).assertExists()
         composeRule.onNodeWithText(context.getString(
             R.string.whats_new_recovery_description,
-            context.getString(R.string.common_library_2),
-            context.getString(R.string.common_more),
-            context.getString(R.string.plan_title),
+            context.getString(R.string.common_catalog),
+            context.getString(R.string.queue_ui_title),
+            context.getString(R.string.queue_ui_options),
             context.getString(R.string.plan_check),
             context.getString(R.string.common_settings),
             context.getString(R.string.common_sync),

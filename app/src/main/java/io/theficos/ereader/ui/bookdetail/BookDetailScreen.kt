@@ -56,6 +56,8 @@ import io.theficos.ereader.ui.components.BookHeader
 import io.theficos.ereader.ui.components.QuireCard
 import io.theficos.ereader.ui.components.SectionLabel
 import io.theficos.ereader.ui.stats.formatDuration
+import io.theficos.ereader.ui.stats.statsKey
+import io.theficos.ereader.ui.taste.BookTaste
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -291,6 +293,8 @@ internal fun BookDetailContent(
                 Text(label)
             }
         }
+
+        BookTaste(document.statsKey)
 
         if (!metadata?.description.isNullOrBlank()) {
             Spacer(Modifier.height(24.dp))

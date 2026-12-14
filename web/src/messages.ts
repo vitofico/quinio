@@ -1,5 +1,12 @@
 /** Stable keys keep translations independent of English copy changes. */
 export const messages: Record<string, [string, string, string, string, string]> = {
+  'profile.ratings': [
+    'The provider also receives your synced star ratings for books in the profile request. Local estimates stay private.',
+    'El proveedor también recibe tus valoraciones sincronizadas de los libros incluidos en la solicitud de perfil. Las estimaciones locales son privadas.',
+    'Il fornitore riceve anche i voti sincronizzati dei libri inclusi nella richiesta di profilo. Le stime locali restano private.',
+    'Le fournisseur reçoit aussi vos notes synchronisées pour les livres inclus dans la demande de profil. Les estimations locales restent privées.',
+    'Der Anbieter erhält auch deine synchronisierten Sternebewertungen für Bücher in der Profilanfrage. Lokale Schätzungen bleiben privat.',
+  ],
   'review.saveFailed': ["Could not save your checklist. Try again.", "No se pudo guardar la lista. Inténtalo de nuevo.", "Impossibile salvare la lista. Riprova.", "Impossible d’enregistrer la liste. Réessayez.", "Die Prüfliste konnte nicht gespeichert werden. Versuche es erneut."],
   'shelf.pages': ["Library pages", "Páginas de la biblioteca", "Pagine della biblioteca", "Pages de la bibliothèque", "Bibliotheksseiten"],
   'shelf.unread': ["Unread", "Sin leer", "Da leggere", "Non lus", "Ungelesen"],

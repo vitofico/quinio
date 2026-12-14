@@ -103,6 +103,11 @@ Quinio Web needs a Quinio Server: see [Run your own server](#run-your-own-server
   plus your library's counts when you use Quinio Server. Recording is on by
   default and stays on the device unless you turn on **Sync reading
   activity**: see [Reading statistics](docs/reading-statistics.md).
+- **Rate a book.** Give it one to five stars in book details or skip the
+  optional question when you finish. With enough reading history, Quinio
+  estimates enjoyment locally and explains the signals behind the estimate.
+  Your own rating takes precedence. Find your [reading profile](docs/reading-statistics.md#ratings-and-estimated-enjoyment)
+  in Reading statistics on Android or Discover on the web.
 - **Hear from Quinio only if you ask.** **Settings → Notifications and quiet**
   offers alerts for new books in your catalogs, a daily reading reminder, and
   Do Not Disturb while a book is open. All three are off until you turn them
@@ -230,7 +235,8 @@ With AI enabled and opted into, on Android and in Quinio Web:
   Open Library, written in your language. Preview a catalog book before
   downloading it.
 - **A reader profile:** a short narrative about the books you finished, with
-  suggestions.
+  suggestions. When you generate a profile, the model can also see manual
+  ratings previously synced for books already in the profile request.
 - **Tidier details and covers:** when a title is really a file name, or a book
   lacks a cover or description, **Improve details** looks it up on Open
   Library, lets the model tidy it, and shows each change beside the current
@@ -300,6 +306,9 @@ The Web reader ships inside the server image.
 
 - Catalog and sync requests go to the catalogs you add and your Quinio
   Server. Book downloads and covers can come from hosts an OPDS feed links to.
+- **Sync my ratings** is separate from reading activity and off by default.
+  It shares book identifiers, stars or clear markers and update times with
+  your Quinio account. Local enjoyment estimates stay on your device.
 - Bookstore searches send the title and author to the store you select, with
   the purchase region where supported. Checking editions in the app contacts
   `api.ebooks.com` only when requested. Unilibro uses the system clipboard

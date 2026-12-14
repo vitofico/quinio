@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="queue_ui_title">File de lecture</string>
-    <string name="queue_ui_next">Prochaines lectures</string>
     <string name="queue_ui_options">Options de la file</string>
     <string name="queue_ui_pause">Suspendre les recherches et les téléchargements</string>
     <string name="queue_ui_wifi">Wi-Fi uniquement</string>
@@ -27,4 +26,6 @@
     <string name="queue_ui_check_again">Rechercher à nouveau</string>
     <string name="queue_ui_mismatch">Le fichier a été importé, mais il ne correspond pas à l’édition de la liste.</string>
     <string name="queue_ui_from_book">Recommandé à partir de « %1$s »</string>
+    <string name="queue_ui_library_search">Chercher par titre ou auteur dans la bibliothèque</string>
+    <string name="queue_ui_no_matches">Aucun livre à ajouter pour cette recherche.</string>
 </resources>

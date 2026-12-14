@@ -45,14 +45,14 @@ class ReadingQueueUiTest {
         }
     }
 
-    @Test fun pendingShelfEntryShowsProgressAndOpensTheQueue() {
+    @Test fun catalogLinkShowsProgressAndOpensTheQueue() {
         val state = QueueState(items = listOf(QueueItem("The Book", status = QueueStatus.DOWNLOADING, progress = 42)))
         var opened = false
         compose.setContent {
-            NextReadsShelf(state, emptyList(), onPlan = { opened = true }, onOpen = { error("Not yet ready") })
+            io.theficos.ereader.ui.catalog.CatalogQueueLink(state) { opened = true }
         }
         compose.onNodeWithText("Downloading · 42%").assertIsDisplayed()
-        compose.onNodeWithText("The Book").performClick()
+        compose.onNodeWithText("Reading queue · 1").performClick()
         compose.runOnIdle { assertThat(opened).isTrue() }
     }
 

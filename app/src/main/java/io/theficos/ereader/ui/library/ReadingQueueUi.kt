@@ -1,9 +1,6 @@
 package io.theficos.ereader.ui.library
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -11,13 +8,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.theficos.ereader.core.metadata.OfflineChapter
 import io.theficos.ereader.core.model.Document
 import io.theficos.ereader.queue.*
 import io.theficos.ereader.ui.components.CoverImage
-import io.theficos.ereader.ui.components.SectionLabel
 import io.theficos.quire.R
 
 @Composable
@@ -51,7 +46,6 @@ private fun QueueBook(
     item: QueueItem,
     book: Document?,
     state: QueueState,
-    compact: Boolean,
     missing: Boolean = false,
 ) {
     val title = queueTitle(item, book)
@@ -68,15 +62,14 @@ private fun QueueBook(
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         CoverImage(
             source = book?.coverPath, title = title, author = author,
-            modifier = Modifier.width(if (compact) 48.dp else 60.dp).aspectRatio(2f / 3f).clearAndSetSemantics { },
+            modifier = Modifier.width(60.dp).aspectRatio(2f / 3f).clearAndSetSemantics { },
         )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
-                maxLines = if (compact) 2 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
-            if (!compact) {
-                author?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                item.edition?.let { Text(stringResource(R.string.queue_ui_from_catalog, it.catalogName),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            author?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            item.edition?.let {
+                Text(stringResource(R.string.queue_ui_from_catalog, it.catalogName),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Text(
                 if (missing || noFile) stringResource(R.string.plan_need_file) else queueStatusText(item, state),
@@ -87,36 +80,6 @@ private fun QueueBook(
             if (!state.paused && (item.status == QueueStatus.DOWNLOADING || item.status == QueueStatus.SEARCHING)) {
                 if (item.progress == null) LinearProgressIndicator(Modifier.fillMaxWidth())
                 else LinearProgressIndicator(progress = { item.progress / 100f }, modifier = Modifier.fillMaxWidth())
-            }
-        }
-    }
-}
-
-@Composable
-internal fun NextReadsShelf(
-    state: QueueState,
-    books: List<LibraryRow>,
-    onPlan: () -> Unit,
-    onOpen: (Long) -> Unit,
-) {
-    val editions = remember(books) { books.associateBy { it.document.identity.contentHash } }
-    Column {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            SectionLabel(stringResource(R.string.queue_ui_next), Modifier.weight(1f))
-            TextButton(onClick = onPlan) { Text(stringResource(R.string.queue_ui_title)) }
-        }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(state.items, key = { it.id }) { item ->
-                val book = item.hash?.let { editions[it]?.shown }
-                Surface(
-                    modifier = Modifier.width(206.dp).clickable {
-                        if (book != null && item.status == QueueStatus.READY) onOpen(book.id) else onPlan()
-                    },
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    shape = MaterialTheme.shapes.medium,
-                ) {
-                    Box(Modifier.padding(8.dp)) { QueueBook(item, book, state, compact = true) }
-                }
             }
         }
     }
@@ -141,7 +104,7 @@ internal fun ReadingQueueRow(
     val missing = item.status == QueueStatus.READY && book == null
     val needsHelp = missing || item.status == QueueStatus.UNAVAILABLE || item.status == QueueStatus.FAILED
     Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        QueueBook(item, book, state, compact = false, missing = missing)
+        QueueBook(item, book, state, missing = missing)
         if (!missing && result != null) {
             Text(stringResource(when (result) {
                 OfflineChapter.READY -> R.string.plan_ready

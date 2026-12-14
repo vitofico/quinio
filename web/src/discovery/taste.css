@@ -1,0 +1,31 @@
+.taste {
+  margin-block: 1.25rem;
+  padding-block-start: 1rem;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.taste-prompt {
+  padding: 1rem;
+  background: var(--surface);
+  border-radius: var(--radius-control);
+  border: none;
+}
+.taste .actions { margin-block: .4rem; }
+.taste-stars { display: flex; flex-wrap: wrap; }
+.taste-stars button {
+  background: transparent;
+  min-height: 2.75rem;
+  width: 2.75rem;
+  font-size: 1.65rem;
+  color: var(--accent);
+  padding: 0;
+}
+.taste-stars button[aria-pressed='true'] { background: var(--surface); }
+.taste summary { color: var(--muted); }
+.taste .hint { margin-block: .5rem; }
+.taste-metrics { display: flex; gap: .75rem 1.5rem; flex-wrap: wrap; }
+.taste-metrics dt { color: var(--muted); font-size: .9rem; }
+.taste-metrics dd { margin: 0; font-weight: 600; }
+.taste-bars > div, .taste-bars dd { display: flex; align-items: center; gap: .65rem; }
+.taste-bars dd { margin: 0; flex: 1; }
+.taste-bars meter { width: min(80%, 16rem); accent-color: var(--accent); }

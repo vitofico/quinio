@@ -12,4 +12,5 @@
     <!-- Pending acquisitions can contain private catalog URLs. The portable reading plan
          contains only edition hashes, collections and saved searches. -->
     <exclude domain="sharedpref" path="reading_queue.xml" />
+    <exclude domain="sharedpref" path="book_ratings.xml" />
 </full-backup-content>

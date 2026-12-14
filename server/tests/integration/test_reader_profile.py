@@ -923,7 +923,7 @@ async def test_input_fingerprint_column_is_varchar_16(session, engine):
 # ---------------------------------------------------------------------------
 
 
-def _record_profile_prompts(app) -> list[str]:
+def _record_profile_prompts(app, *, suggest_first=False) -> list[str]:
     """Answer profile calls like ``_answer_profile_calls`` and record each
     user prompt the model was sent."""
     prompts: list[str] = []
@@ -931,7 +931,12 @@ def _record_profile_prompts(app) -> list[str]:
     def handler(req: httpx.Request) -> httpx.Response:
         messages = json.loads(req.content)["messages"]
         prompts.append(next(m["content"] for m in messages if m["role"] == "user"))
-        content = json.dumps({"narrative": "n", "confidence": "low"})
+        output: dict = {"narrative": "n", "confidence": "low"}
+        if suggest_first:
+            output["in_library_recommendations"] = [
+                {"candidate_id": "lib-001", "rationale": "book"}
+            ]
+        content = json.dumps(output)
         return httpx.Response(
             200,
             json={"choices": [{"index": 0, "message": {"role": "assistant", "content": content}}]},
@@ -961,7 +966,7 @@ async def test_refresh_profile_writes_in_the_app_language_by_default(client_fact
     assert r.status_code == 200, r.text
     assert "Italian (ISO 639-1: it)" in prompts[0]
     assert r.json()["payload"]["language"] == "it"
-    assert r.json()["prompt_version"] == "2"
+    assert r.json()["prompt_version"] == "3"
     assert same.status_code == 200, same.text
     # An app shown in French still reads it, and learns it is in Italian.
     assert other.status_code == 200
@@ -1028,3 +1033,113 @@ async def test_a_profile_from_before_languages_reads_as_english_in_any_app(
     assert italian.status_code == 200
     assert italian.json()["payload"]["language"] == "en"
     assert english.json()["payload"]["language"] == "en"
+
+
+async def test_ratings_only_augment_existing_profile_titles_and_invalidate_cache(
+    client_factory, app, session
+):
+    async with client_factory(ai_enabled=True, ai_base_url="http://x", ai_model="m") as client:
+        prompts = _record_profile_prompts(app, suggest_first=True)
+        alice, bob = _basic_header("alice"), _basic_header("bob")
+        await _seed_refreshes_used_today(session, user_id="alice", used=0)
+        await _seed_library_item(
+            session,
+            user_id="alice",
+            metadata_id="candidate",
+            content_hash="unread",
+            title="For later",
+        )
+        await session.commit()
+
+        async def rate(headers, key, stars, at):
+            result = await client.post(
+                "/library/v1/book-ratings",
+                headers=headers,
+                json={"ratings": [{"book_key": key, "stars": stars, "updated_at": at}]},
+            )
+            assert result.status_code == 200, result.text
+
+        await rate(alice, "h-cap", 5, 1)
+        await rate(alice, "unread", 1, 1)
+        await rate(alice, "private-key", 3, 1)
+        await rate(bob, "h-cap", 2, 1)
+        assert not prompts
+        refreshed = await client.post("/ai/v1/profile/refresh", headers=alice)
+        assert refreshed.status_code == 200, refreshed.text
+        assert refreshed.json()["payload"]["in_library_recommendations"] == []
+        prompt = prompts[0]
+        assert "private-key" not in prompt and "h-cap" not in prompt
+        assert prompt.count("manual_stars") == 2
+        data = json.loads(prompt[prompt.index("{") :])
+        assert data["reading_history"]["finished"][0]["manual_stars"] == 5
+        assert data["in_library_candidates"][0]["manual_stars"] == 1
+        await rate(bob, "h-cap", 3, 2)
+        await rate(alice, "h-cap", 1, 0)
+        await rate(alice, "h-cap", 5, 2)
+        await rate(alice, "private-key", 4, 2)
+        assert (await client.get("/ai/v1/profile", headers=alice)).status_code == 200
+        await rate(alice, "h-cap", None, 2)
+        assert (await client.get("/ai/v1/profile", headers=alice)).status_code == 404
+        assert len(prompts) == 1
+        assert (await client.post("/ai/v1/profile/refresh", headers=alice)).status_code == 200
+        assert prompts[1].count("manual_stars") == 1
+
+
+async def test_clearing_rating_during_discovery_keeps_it_out_of_provider_prompt(
+    client_factory, app, session, monkeypatch
+):
+    async with client_factory(ai_enabled=True, ai_base_url="http://x", ai_model="m") as client:
+        await _seed_refreshes_used_today(session, user_id="alice", used=0)
+        prompts = _record_profile_prompts(app)
+        headers = _basic_header("alice")
+
+        async def rate(stars, updated_at):
+            response = await client.post(
+                "/library/v1/book-ratings",
+                headers=headers,
+                json={"ratings": [{"book_key": "h-cap", "stars": stars, "updated_at": updated_at}]},
+            )
+            assert response.status_code == 200, response.text
+
+        async def discovery(*args, **kwargs):
+            await rate(None, 2)
+            return []
+
+        await rate(5, 1)
+        monkeypatch.setattr("quinio_server.core.ai.service._build_discovery_seed", discovery)
+        refreshed = await client.post("/ai/v1/profile/refresh", headers=headers)
+        assert refreshed.status_code == 200, refreshed.text
+        assert len(prompts) == 1
+        assert "manual_stars" not in prompts[0]
+
+
+async def test_inflight_profile_does_not_restore_stale_ratings(client_factory, app, session):
+    async with client_factory(ai_enabled=True, ai_base_url="http://x", ai_model="m") as client:
+        await _seed_refreshes_used_today(session, user_id="alice", used=0)
+        headers = _basic_header("alice")
+
+        async def handler(req):
+            result = await client.post(
+                "/library/v1/book-ratings",
+                headers=headers,
+                json={"ratings": [{"book_key": "h-cap", "stars": 4, "updated_at": 1}]},
+            )
+            assert result.status_code == 200
+            content = json.dumps({"narrative": "outdated", "confidence": "low"})
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{"index": 0, "message": {"role": "assistant", "content": content}}]
+                },
+            )
+
+        app.state.ai_orchestrator.ai = AIClient(
+            base_url="http://fake/v1",
+            api_key=None,
+            model="test-model",
+            transport=httpx.MockTransport(handler),
+        )
+        result = await client.post("/ai/v1/profile/refresh", headers=headers)
+        assert result.status_code == 409, result.text
+        assert result.json()["detail"] == "profile_ratings_changed"
+        assert (await client.get("/ai/v1/profile", headers=headers)).status_code == 404

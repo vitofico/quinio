@@ -21,6 +21,9 @@ export interface ReadingSession {
   utcOffsetMinutes: number
   seconds: number
   words?: number
+  /** Local forward page turns as a fraction of the book. Never inferred from a seek. */
+  progressionRead?: number
+  difficulty?: 'advanced'|'standard'|'light'
 }
 
 export interface ReadingRecording {

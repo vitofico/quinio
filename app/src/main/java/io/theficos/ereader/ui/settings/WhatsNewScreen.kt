@@ -132,9 +132,9 @@ internal fun WhatsNewScreen(onBack: () -> Unit) {
                     title = stringResource(R.string.whats_new_recovery_title),
                     description = stringResource(
                         R.string.whats_new_recovery_description,
-                        stringResource(R.string.common_library_2),
-                        stringResource(R.string.common_more),
-                        stringResource(R.string.plan_title),
+                        stringResource(R.string.common_catalog),
+                        stringResource(R.string.queue_ui_title),
+                        stringResource(R.string.queue_ui_options),
                         stringResource(R.string.plan_check),
                         stringResource(R.string.common_settings),
                         stringResource(R.string.common_sync),

@@ -1,7 +1,7 @@
 import { WantToRead } from "./WantToRead";
 import { affinityReason } from "./affinityText";
 import { english, type Translate } from "./translation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { discoveryJson, insightBundle, jsonBody, type InsightMetadata } from "./api";
 import { ReaderProfilePanel } from "./AiSettings";
 import { ReadingStatisticsPanel } from "./ReadingStatisticsPanel";
@@ -18,6 +18,7 @@ type DiscoveryPanelProps = AiPanelProps & {
   syncAvailable?: boolean;
   readingStorage?: Replica;
   readingSync?: ReadingActivitySync;
+  tasteProfile?: ReactNode;
   onOpenBook?: (bookId: string) => void;
 };
 
@@ -42,10 +43,11 @@ type Affinity = {
   reasons: { message: string }[];
 };
 
-export function DiscoveryPanel({ books, onOpenBook, request, aiAvailable, syncAvailable = true, readingStorage, readingSync, t = english }: DiscoveryPanelProps) {
+export function DiscoveryPanel({ books, onOpenBook, request, aiAvailable, syncAvailable = true, readingStorage, readingSync, tasteProfile, t = english }: DiscoveryPanelProps) {
   return (
     <section className="discovery-panel" aria-label={t("Discovery")}>
       <LibraryStats books={books} onOpenBook={onOpenBook} request={syncAvailable ? request : undefined} t={t} />
+      {tasteProfile}
       <IsbnLookup readingStorage={readingStorage} books={books} onOpenBook={onOpenBook} request={request} aiAvailable={aiAvailable} syncAvailable={syncAvailable} t={t} />
       {syncAvailable && <ReaderProfilePanel library={{books, onOpenBook}} request={request} aiAvailable={aiAvailable} t={t} />}
       {readingStorage && <ReadingStatisticsPanel ids={new Set(books.map(b => b.id))} open={onOpenBook} storage={readingStorage} sync={readingSync} t={t} />}
