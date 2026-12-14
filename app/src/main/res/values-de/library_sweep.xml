@@ -3,7 +3,7 @@
     <string name="restart_guard">"Kopie zum Schutz anderer Lesefortschritte behalten."</string>
     <string name="local_only_book">"Nur auf diesem Gerät"</string>
     <string name="library_readding">"Wird wieder hinzugefügt"</string>
-    <string name="edition_conflict">"Ausgabe prüfen"</string>
+    <string name="edition_conflict">Ausgabenkonflikt</string>
     <string name="readd_to_library">"Wieder zur gemeinsamen Bibliothek hinzufügen"</string>
     <string name="batch_import">"Bücher importieren"</string>
     <string name="batch_close">"Schließen"</string>

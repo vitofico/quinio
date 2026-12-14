@@ -29,7 +29,7 @@
     <string name="library_will_be_marked_as_unread_and_synced">"„%1$s“ wird als ungelesen markiert und mit deinen anderen Geräten synchronisiert."</string>
     <string name="library_also_delete_the_downloaded_copy">"Heruntergeladene Kopie ebenfalls löschen"</string>
     <string name="library_will_be_removed_from_your_library_and">"„%1$s“ wird aus deiner Bibliothek entfernt und die heruntergeladene Datei gelöscht. Der Lesefortschritt geht verloren."</string>
-    <string name="library_open_the_catalog_tab_to_find_books">"Öffne den Tab Katalog, um Bücher zu finden, oder importiere eine EPUB-Datei."</string>
+    <string name="library_open_the_catalog_tab_to_find_books">Finde Bücher im Katalog oder importiere ein Buch von diesem Gerät.</string>
     <string name="library_reconnected_on_a_new_device_bring_back">"Auf einem neuen Gerät angemeldet? Hole die Bücher zurück, die du gerade gelesen hast."</string>
     <string name="library_restore_in_progress_books">"Angefangene Bücher wiederherstellen"</string>
     <string name="library_no_authors_yet_add_books_to_your">"Noch keine Autoren. Füge deiner Bibliothek Bücher hinzu."</string>

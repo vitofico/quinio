@@ -201,11 +201,6 @@ class AppContainer internal constructor(context: Context, private val db: EReade
         scopeFlow = credentialStore.accountFlow.map { it.highlightScope() },
         onChanged = { SyncEnqueuer.enqueue(appContext) },
     )
-    internal val editionCopies = io.theficos.ereader.ui.editions.EditionCopies(
-        db, appContext.getSharedPreferences("edition_copies", Context.MODE_PRIVATE),
-        currentOwner = { highlightRepository.ownerScope },
-        changed = { SyncEnqueuer.enqueue(appContext) },
-    )
     val syncStateDao = db.syncStateDao()
     val readiumFactory = ReadiumFactory(appContext)
     val readerPreferencesStore = ReaderPreferencesStore(appContext)
@@ -544,6 +539,7 @@ class AppContainer internal constructor(context: Context, private val db: EReade
                     if (result.reason == SideloadFailure.InvalidEpub) ImportOutcome.Invalid else ImportOutcome.Failed
             }
         },
+        onReady = { id, title -> io.theficos.ereader.notify.Notifier.showConversionReady(appContext, id, title) },
         wake = { ConversionScheduler.now(appContext) },
         metered = { appContext.getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered },
     )

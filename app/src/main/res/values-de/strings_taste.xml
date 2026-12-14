@@ -16,7 +16,6 @@
     <string name="taste_confidence_hint">Die Aussagekraft hängt von der Datenmenge ab. Sie misst keine Genauigkeit.</string>
     <string name="taste_insufficient">Für eine Schätzung fehlen noch Lesedaten.</string>
     <string name="taste_profile">Dein Leseprofil</string>
-    <string name="taste_settings">Profil und Bewertungseinstellungen</string>
     <string name="taste_profile_hint">Die Leseintensität beschreibt dein Leseverhalten. Das Lesevergnügen schätzt, wie gut dir ein Buch gefallen hat. Beides wird auf diesem Gerät berechnet.</string>
     <string name="taste_count">Bewertete Bücher · %1$d</string>
     <string name="taste_top_rated">Am besten bewertete Genres</string>

@@ -23,6 +23,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -31,13 +32,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import androidx.compose.material3.OutlinedTextField
-import io.theficos.ereader.ui.components.LabeledCheckbox
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -50,27 +50,26 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.theficos.ereader.data.library.LibraryStatsResponse
+import io.theficos.ereader.ui.components.LabeledCheckbox
 import io.theficos.ereader.ui.components.QuireCard
 import io.theficos.ereader.ui.components.QuireLoading
 import io.theficos.ereader.ui.components.SectionLabel
 import io.theficos.ereader.ui.settings.SettingsSwitchRow
-import io.theficos.ereader.ui.themeLabel
 import io.theficos.ereader.ui.taste.BookTaste
-import io.theficos.ereader.ui.taste.TasteProfile
+import io.theficos.ereader.ui.themeLabel
 import io.theficos.quire.R
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.time.format.TextStyle
 import java.util.Locale
-import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
-
-private enum class Range { WEEK, MONTH, YEAR }
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ReadingStatsScreen(viewModel: ReadingStatsViewModel, onBack: () -> Unit) {
+fun ReadingStatsScreen(viewModel: ReadingStatsViewModel, onBack: (() -> Unit)? = null) {
     LaunchedEffect(Unit) { viewModel.loadLibrary() }
     val state by viewModel.state.collectAsState()
     val library by viewModel.library.collectAsState()
@@ -84,9 +83,23 @@ fun ReadingStatsScreen(viewModel: ReadingStatsViewModel, onBack: () -> Unit) {
             }
         }
     }
-    var menuOpen by rememberSaveable { mutableStateOf(false) }
-    var confirmClear by rememberSaveable { mutableStateOf(false) }
-    Scaffold(
+    val target by viewModel.clearTarget.collectAsState(initial = null)
+    val clearFailed by viewModel.clearFailed.collectAsState()
+    var pending by remember(target) { mutableStateOf<StatsClearTarget?>(null) }
+    val requestClear = target?.let { captured -> { pending = captured } }
+    val content: @Composable (PaddingValues) -> Unit = { padding ->
+        val current = state
+        Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
+            if (current == null) QuireLoading(Modifier.align(Alignment.Center))
+            else StatsContent(
+                current, library, onRetryLibrary = viewModel::loadLibrary,
+                onRange = viewModel::selectRange,
+                onClear = requestClear.takeIf { onBack == null },
+            )
+        }
+    }
+    if (onBack == null) content(PaddingValues(0.dp))
+    else Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.stats_title), modifier = Modifier.semantics { heading() }) },
@@ -96,45 +109,34 @@ fun ReadingStatsScreen(viewModel: ReadingStatsViewModel, onBack: () -> Unit) {
                     }
                 },
                 actions = {
-                    if (state?.stats?.isEmpty == false) {
-                        Box {
-                            IconButton(onClick = { menuOpen = true }) {
-                                Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.common_more))
-                            }
-                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.stats_clear)) },
-                                    onClick = {
-                                        menuOpen = false
-                                        confirmClear = true
-                                    },
-                                )
-                            }
-                        }
-                    }
+                    if (state?.stats?.isEmpty == false && requestClear != null) ClearMenu(requestClear)
                 },
             )
         },
-    ) { padding ->
-        val current = state
-        Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
-            if (current == null) QuireLoading(Modifier.align(Alignment.Center))
-            else StatsContent(
-                current, library, onRetryLibrary = viewModel::loadLibrary,
-                activity = activity, onSync = viewModel::syncActivity, onRetrySync = viewModel::refreshActivity,
-            )
-        }
-    }
-    if (confirmClear) {
+        content = content,
+    )
+    pending?.let { captured ->
         ClearStatisticsDialog(
-            synced = activity.enabled,
+            synced = captured.synced,
             onConfirm = {
-                viewModel.clear()
-                confirmClear = false
+                pending = null
+                viewModel.clear(captured)
             },
-            onDismiss = { confirmClear = false },
+            onDismiss = { pending = null },
         )
     }
+    if (clearFailed) ClearStatisticsError(viewModel::dismissClearError)
+}
+
+@Composable
+internal fun ClearStatisticsError(onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        text = { Text(stringResource(R.string.stats_clear_failed)) },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(android.R.string.ok)) }
+        },
+    )
 }
 
 @Composable
@@ -170,7 +172,7 @@ private fun RecordingOffNote() {
     Text(
         stringResource(
             R.string.stats_recording_off,
-            stringResource(R.string.common_settings),
+            stringResource(R.string.common_settings) + " → " + stringResource(R.string.settings_habits),
             stringResource(R.string.settings_record_stats),
         ),
         style = MaterialTheme.typography.bodyMedium,
@@ -179,18 +181,52 @@ private fun RecordingOffNote() {
 }
 
 @Composable
+private fun ClearMenu(onClear: () -> Unit) {
+    var menuOpen by rememberSaveable { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { menuOpen = true }) {
+            Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.common_more))
+        }
+        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.stats_clear)) },
+                onClick = { menuOpen = false; onClear() },
+            )
+        }
+    }
+}
+
+@Composable
+internal fun ActivitySyncSettings(sync: ReadingActivitySync) {
+    val activity by sync.state.collectAsState()
+    if (activity.owner == null) return
+    val scope = rememberCoroutineScope()
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SettingsSwitchRow(
+            title = stringResource(R.string.stats_sync_title),
+            description = stringResource(R.string.stats_sync_description),
+            checked = activity.enabled,
+            enabled = !activity.busy,
+            onCheckedChange = { enabled -> scope.launch { sync.setEnabled(enabled) } },
+        )
+        if (activity.failed) {
+            Text(stringResource(R.string.stats_sync_error), color = MaterialTheme.colorScheme.error)
+            if (activity.enabled) TextButton(onClick = sync::refresh) { Text(stringResource(R.string.common_retry)) }
+        }
+    }
+}
+
+@Composable
 private fun StatsContent(
     state: ReadingStatsUiState,
     library: LibraryStatsUiState,
     onRetryLibrary: () -> Unit,
-    activity: ReadingActivityState,
-    onSync: (Boolean) -> Unit,
-    onRetrySync: () -> Unit,
+    onRange: (ReadingRange) -> Unit,
+    onClear: (() -> Unit)?,
 ) {
-    val stats = state.stats
-    val context = LocalContext.current
-    val goals = remember { context.getSharedPreferences("reading_goals", 0) }
-    var streaks by remember { mutableStateOf(goals.getBoolean("streaks", true)) }
+    val stats = state.period
+    val goals = LocalContext.current.getSharedPreferences("reading_goals", 0)
+    val streaks = goals.getBoolean("streaks", true)
     val locale = LocalConfiguration.current.locales[0]
     LazyColumn(
         modifier = Modifier.widthIn(max = 640.dp).fillMaxSize(),
@@ -198,80 +234,45 @@ private fun StatsContent(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         if (!state.recording) item { RecordingOffNote() }
-        if (activity.owner != null) item {
-            QuireCard {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SettingsSwitchRow(
-                        title = stringResource(R.string.stats_sync_title),
-                        description = stringResource(R.string.stats_sync_description),
-                        checked = activity.enabled,
-                        enabled = !activity.busy,
-                        onCheckedChange = onSync,
-                    )
-                    if (activity.failed) {
-                        Text(stringResource(R.string.stats_sync_error), color = MaterialTheme.colorScheme.error)
-                        if (activity.enabled) TextButton(onClick = onRetrySync) { Text(stringResource(R.string.common_retry)) }
-                    }
-                }
+        if (state.stats.isEmpty) item { EmptyStats() }
+        else item { ReadingTimeCard(stats, locale, state.range, onRange, onClear) }
+        val weekly = goals.getBoolean("weekly", false)
+        val minutes = goals.getString(if (weekly) "weekMinutes" else "dayMinutes", null)?.toIntOrNull() ?: 0
+        if (minutes > 0) item {
+            GoalProgress(state.stats, state.recording, weekly, minutes)
+        }
+        if (streaks && !state.stats.isEmpty) item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                TileRow(
+                    stringResource(R.string.stats_current_streak) to
+                        pluralStringResource(R.plurals.stats_days, stats.currentStreak, stats.currentStreak),
+                    stringResource(R.string.stats_longest_streak) to
+                        pluralStringResource(R.plurals.stats_days, stats.longestStreak, stats.longestStreak),
+                )
+                Note(stringResource(R.string.stats_streak_note))
             }
         }
-        // The server counts finished books across the whole library and every device, so
-        // its figure replaces this device's own while it is there.
-        val showFinished = library !is LibraryStatsUiState.Ready
-        if (stats.isEmpty) {
-            item { EmptyStats() }
-            if (showFinished && stats.booksFinished > 0) item { FinishedTile(stats) }
-        } else {
-            item { Headline(stats, locale, showFinished, streaks) }
+        // The entire library's count remains meaningful even before any session has been recorded.
+        val lifetime = state.stats.isEmpty || state.range == ReadingRange.ALL
+        val finished = if (lifetime) state.stats.booksFinished else stats.booksFinished
+        if (finished > 0 && (!lifetime || library !is LibraryStatsUiState.Ready)) {
+            item { CountRow(stringResource(R.string.stats_books_finished), finished) }
         }
-        item(key = "stats:taste") { TasteProfile() }
+        if (!stats.isEmpty) {
+            item { WhenYouReadCard(stats, locale) }
+            item { SpeedCard(stats, locale) }
+        }
         if (library != LibraryStatsUiState.NoServer) item { LibraryCard(library, onRetryLibrary) }
-        // Recording and sync banners can appear above the editor while it is expanded.
-        item(key = "stats:local-reading-goal") {
-            LocalReadingGoal(stats, state.recording, streaks, goals) {
-                streaks = it
-                goals.edit().putBoolean("streaks", it).apply()
-            }
+        if (!stats.isEmpty) {
+            item { Heading(stringResource(R.string.stats_books)) }
+            items(stats.books, key = { it.bookKey }) { BookCard(it, locale) }
         }
-        if (stats.isEmpty) return@LazyColumn
-        item { ReadingTimeCard(stats, locale) }
-        item { WhenYouReadCard(stats, locale) }
-        item { SpeedCard(stats, locale) }
-        item { Heading(stringResource(R.string.stats_books)) }
-        items(stats.books, key = { it.bookKey }) { BookCard(it, locale) }
     }
 }
 
 @Composable
 private fun Heading(text: String) {
     SectionLabel(text, modifier = Modifier.semantics { heading() })
-}
-
-@Composable
-private fun Headline(stats: ReadingStats, locale: Locale, showFinished: Boolean, streaks: Boolean) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        TileRow(
-            stringResource(R.string.stats_today) to formatDuration(stats.todaySeconds, locale),
-            stringResource(R.string.stats_last_week) to formatDuration(stats.weekSeconds, locale),
-        )
-        TileRow(
-            stringResource(R.string.stats_last_month) to formatDuration(stats.monthSeconds, locale),
-            stringResource(R.string.stats_all_time) to formatDuration(stats.totalSeconds, locale),
-        )
-        if (streaks) TileRow(
-            stringResource(R.string.stats_current_streak) to
-                pluralStringResource(R.plurals.stats_days, stats.currentStreak, stats.currentStreak),
-            stringResource(R.string.stats_longest_streak) to
-                pluralStringResource(R.plurals.stats_days, stats.longestStreak, stats.longestStreak),
-        )
-        if (showFinished) FinishedTile(stats)
-        if (streaks) Note(stringResource(R.string.stats_streak_note))
-    }
-}
-
-@Composable
-private fun FinishedTile(stats: ReadingStats) {
-    TileRow(stringResource(R.string.stats_books_finished) to stats.booksFinished.toString())
 }
 
 @Composable
@@ -285,8 +286,6 @@ private fun TileRow(vararg tiles: Pair<String, String>) {
                 }
             }
         }
-        // A lone tile keeps the width of the others.
-        if (tiles.size == 1) Box(Modifier.weight(1f))
     }
 }
 
@@ -297,64 +296,82 @@ private fun Note(text: String) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ReadingTimeCard(stats: ReadingStats, locale: Locale) {
-    var range by rememberSaveable { mutableStateOf(Range.MONTH) }
+private fun ReadingTimeCard(
+    stats: ReadingStats, locale: Locale, range: ReadingRange, onRange: (ReadingRange) -> Unit, onClear: (() -> Unit)?,
+) {
+    val chart = remember(stats, range) { stats.chart(range) }
     QuireCard(modifier = Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Heading(stringResource(R.string.stats_reading_time))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { Heading(stringResource(R.string.stats_reading_time)) }
+                if (onClear != null) ClearMenu(onClear)
+            }
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                val ranges = Range.entries
-                ranges.forEachIndexed { index, option ->
+                ReadingRange.entries.forEachIndexed { index, option ->
                     SegmentedButton(
                         selected = range == option,
-                        onClick = { range = option },
-                        shape = SegmentedButtonDefaults.itemShape(index, ranges.size),
+                        onClick = { onRange(option) },
+                        shape = SegmentedButtonDefaults.itemShape(index, ReadingRange.entries.size),
+                        icon = {},
                     ) {
-                        Text(stringResource(when (option) {
-                            Range.WEEK -> R.string.stats_range_week
-                            Range.MONTH -> R.string.stats_range_month
-                            Range.YEAR -> R.string.stats_range_year
-                        }))
+                        Text(when (option) {
+                            ReadingRange.WEEK -> pluralStringResource(R.plurals.stats_days, 7, 7)
+                            ReadingRange.MONTH -> pluralStringResource(R.plurals.stats_days, 30, 30)
+                            ReadingRange.YEAR -> stringResource(R.string.stats_range_year)
+                            ReadingRange.ALL -> stringResource(R.string.stats_range_all)
+                        }, style = MaterialTheme.typography.labelMedium)
                     }
+                }
+            }
+            Column(Modifier.semantics(mergeDescendants = true) {}) {
+                Note(stringResource(R.string.stats_period_total))
+                Text(formatDuration(stats.totalSeconds, locale), style = MaterialTheme.typography.headlineMedium)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
+                    Note(stringResource(R.string.stats_daily_average))
+                    val average = if (stats.totalSeconds > 0 && chart.averageSeconds < 30) {
+                        "< " + formatDuration(60L, locale)
+                    } else formatDuration(chart.averageSeconds, locale)
+                    Text(average, style = MaterialTheme.typography.titleMedium)
+                }
+                Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
+                    Note(stringResource(R.string.stats_active_days))
+                    Text(chart.activeDays.toString(), style = MaterialTheme.typography.titleMedium)
                 }
             }
             val dayFormat = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale)
-            val (values, labels, description) = when (range) {
-                Range.WEEK, Range.MONTH -> {
-                    val days = stats.lastDays(if (range == Range.WEEK) 7 else 30)
-                    val labels = days.mapIndexed { i, (day, _) ->
-                        when {
-                            range == Range.WEEK -> day.dayOfWeek.getDisplayName(TextStyle.NARROW, locale)
-                            (days.size - 1 - i) % 7 == 0 -> day.dayOfMonth.toString()
-                            else -> ""
-                        }
-                    }
-                    val best = days.maxBy { it.second }
-                    Triple(days.map { it.second }, labels, periodDescription(
-                        total = days.sumOf { it.second },
-                        best = dayFormat.format(best.first),
-                        bestSeconds = best.second,
-                        template = if (range == Range.WEEK) R.string.stats_week_description else R.string.stats_month_description,
-                        locale = locale,
-                    ))
-                }
-                Range.YEAR -> {
-                    val months = stats.lastMonths()
-                    val best = months.maxBy { it.second }
-                    Triple(
-                        months.map { it.second },
-                        months.map { it.first.month.getDisplayName(TextStyle.NARROW, locale) },
-                        periodDescription(
-                            total = months.sumOf { it.second },
-                            best = "${best.first.month.getDisplayName(TextStyle.FULL_STANDALONE, locale)} ${best.first.year}",
-                            bestSeconds = best.second,
-                            template = R.string.stats_year_description,
-                            locale = locale,
-                        ),
-                    )
+            val best = chart.bars.maxBy { it.second }
+            val labels = chart.bars.mapIndexed { i, (day, _) ->
+                val every = (chart.bars.size + 4) / 5
+                when {
+                    chart.unit == BarUnit.DAY && range == ReadingRange.WEEK ->
+                        day.dayOfWeek.getDisplayName(TextStyle.NARROW, locale)
+                    chart.unit == BarUnit.MONTH && chart.bars.size <= 12 ->
+                        day.month.getDisplayName(TextStyle.NARROW, locale)
+                    (chart.bars.lastIndex - i) % every != 0 -> ""
+                    chart.unit == BarUnit.DAY -> day.dayOfMonth.toString()
+                    chart.unit == BarUnit.MONTH -> day.format(DateTimeFormatter.ofPattern("M/yy", locale))
+                    else -> day.year.toString()
                 }
             }
-            BarChart(values = values, labels = labels, description = description)
+            val bestLabel = when (chart.unit) {
+                BarUnit.DAY -> dayFormat.format(best.first)
+                BarUnit.MONTH -> best.first.format(DateTimeFormatter.ofPattern("MMMM yyyy", locale))
+                BarUnit.YEAR -> best.first.year.toString()
+            }
+            val description = periodDescription(
+                stats.totalSeconds, bestLabel, best.second,
+                when (range) {
+                    ReadingRange.WEEK -> R.string.stats_week_description
+                    ReadingRange.MONTH -> R.string.stats_month_description
+                    ReadingRange.YEAR -> R.string.stats_year_description
+                    ReadingRange.ALL -> R.string.stats_all_description
+                },
+                locale,
+            )
+            if (stats.totalSeconds == 0L) Note(description)
+            else BarChart(values = chart.bars.map { it.second }, labels = labels, description = description)
         }
     }
 }
@@ -536,41 +553,51 @@ private fun CountRow(name: String, count: Int) {
 }
 
 @Composable
-private fun LocalReadingGoal(
-    stats: ReadingStats, recording: Boolean, streaks: Boolean,
-    prefs: android.content.SharedPreferences, onStreaks: (Boolean) -> Unit,
-) {
+private fun GoalProgress(stats: ReadingStats, recording: Boolean, weekly: Boolean, minutes: Int) {
+    val done = (if (weekly) stats.weekSeconds else stats.todaySeconds) / 60
+    QuireCard(modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Heading(stringResource(R.string.goal_local))
+            if (!recording) Note(stringResource(R.string.goal_paused))
+            else {
+                Note(stringResource(if (weekly) R.string.stats_last_week else R.string.stats_today))
+                Text(stringResource(R.string.goal_progress, done, minutes))
+                if (done >= minutes) Note(stringResource(R.string.goal_met))
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ReadingGoalSettings() {
+    val prefs = LocalContext.current.getSharedPreferences("reading_goals", 0)
     var weekly by remember { mutableStateOf(prefs.getBoolean("weekly", false)) }
+    var streaks by remember { mutableStateOf(prefs.getBoolean("streaks", true)) }
     val key = if (weekly) "weekMinutes" else "dayMinutes"
     var target by remember(key) { mutableStateOf(prefs.getString(key, "").orEmpty()) }
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    val minutes = target.toIntOrNull() ?: 0
-    QuireCard {
-        Column {
-            TextButton(onClick = { expanded = !expanded }) { Text(stringResource(R.string.goal_local)) }
-            if (minutes > 0) {
-                val done = (if (weekly) stats.weekSeconds else stats.todaySeconds) / 60
-                if (!recording) Note(stringResource(R.string.goal_paused))
-                else {
-                    Note(stringResource(if (weekly) R.string.stats_last_week else R.string.stats_today))
-                    Text(stringResource(R.string.goal_progress, done, minutes))
-                    if (done >= minutes) Note(stringResource(R.string.goal_met))
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Heading(stringResource(R.string.goal_local))
+        LabeledCheckbox(stringResource(R.string.goal_week), weekly) {
+            weekly = it
+            prefs.edit().putBoolean("weekly", it).apply()
+        }
+        OutlinedTextField(
+            value = target,
+            onValueChange = { next ->
+                if (next.length <= 5 && next.all(Char::isDigit)) {
+                    target = next
+                    prefs.edit().putString(key, next).apply()
                 }
-            }
-            if (expanded) {
-                LabeledCheckbox(stringResource(R.string.goal_week), weekly) {
-                    weekly = it
-                    prefs.edit().putBoolean("weekly", it).apply()
-                }
-                OutlinedTextField(value = target, onValueChange = { next ->
-                    if (next.isEmpty() || (next.length <= 5 && next.all(Char::isDigit))) {
-                        target = next
-                        prefs.edit().putString(key, next).apply()
-                    }
-                }, label = { Text(stringResource(R.string.goal_minutes)) }, singleLine = true,
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number))
-                LabeledCheckbox(stringResource(R.string.goal_streaks), streaks, onStreaks)
-            }
+            },
+            label = { Text(stringResource(R.string.goal_minutes)) },
+            singleLine = true,
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+            ),
+        )
+        LabeledCheckbox(stringResource(R.string.goal_streaks), streaks) {
+            streaks = it
+            prefs.edit().putBoolean("streaks", it).apply()
         }
     }
 }

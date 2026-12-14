@@ -41,7 +41,7 @@ import io.theficos.ereader.ui.components.SectionLabel
 import io.theficos.quire.R
 
 // Change this when a new entry becomes the lead story. Editing copy keeps its ID.
-internal const val WHATS_NEW_LATEST_ENTRY_ID = "reading-tools-and-recovery"
+internal const val WHATS_NEW_LATEST_ENTRY_ID = "profile-and-catalog"
 
 @Composable
 internal fun WhatsNewSettingsRow(unread: Boolean, onOpen: () -> Unit) {
@@ -107,6 +107,17 @@ internal fun WhatsNewScreen(onBack: () -> Unit) {
             ) {
                 UpdateEntry(
                     group = stringResource(R.string.whats_new_latest),
+                    title = stringResource(R.string.whats_new_profile_title),
+                    description = stringResource(R.string.whats_new_profile_description),
+                )
+                UpdateEntry(
+                    group = null,
+                    title = stringResource(R.string.whats_new_sources_title),
+                    description = stringResource(R.string.whats_new_sources_description),
+                )
+                HorizontalDivider()
+                UpdateEntry(
+                    group = stringResource(R.string.whats_new_earlier),
                     title = stringResource(R.string.whats_new_explore_title),
                     description = stringResource(
                         R.string.whats_new_explore_description,
@@ -114,17 +125,6 @@ internal fun WhatsNewScreen(onBack: () -> Unit) {
                         stringResource(R.string.reader_navigate),
                         stringResource(R.string.reader_map),
                         stringResource(R.string.reader_past),
-                    ),
-                )
-                UpdateEntry(
-                    group = null,
-                    title = stringResource(R.string.whats_new_passages_title),
-                    description = stringResource(
-                        R.string.whats_new_passages_description,
-                        stringResource(R.string.common_library_2),
-                        stringResource(R.string.common_more),
-                        stringResource(R.string.reader_notebook),
-                        stringResource(R.string.edition_review),
                     ),
                 )
                 UpdateEntry(
@@ -141,9 +141,8 @@ internal fun WhatsNewScreen(onBack: () -> Unit) {
                         stringResource(R.string.library_restore_in_progress_books),
                     ),
                 )
-                HorizontalDivider()
                 UpdateEntry(
-                    group = stringResource(R.string.whats_new_earlier),
+                    group = null,
                     title = stringResource(R.string.whats_new_artwork_title),
                     description = stringResource(R.string.whats_new_artwork_description),
                 )
@@ -151,15 +150,6 @@ internal fun WhatsNewScreen(onBack: () -> Unit) {
                     group = null,
                     title = stringResource(R.string.whats_new_insight_language_title),
                     description = stringResource(R.string.whats_new_insight_language_description),
-                )
-                UpdateEntry(
-                    group = null,
-                    title = stringResource(R.string.whats_new_unified_stats_title),
-                    description = stringResource(
-                        R.string.whats_new_unified_stats_description,
-                        stringResource(R.string.common_more),
-                        stringResource(R.string.stats_title),
-                    ),
                 )
                 UpdateEntry(
                     group = null,
@@ -176,7 +166,7 @@ internal fun WhatsNewScreen(onBack: () -> Unit) {
                     description = stringResource(
                         R.string.whats_new_notifications_description,
                         stringResource(R.string.common_settings),
-                        stringResource(R.string.notify_section_title),
+                        stringResource(R.string.settings_habits),
                     ),
                 )
                 UpdateEntry(
@@ -203,8 +193,8 @@ internal fun WhatsNewScreen(onBack: () -> Unit) {
                     title = stringResource(R.string.whats_new_reading_stats_title),
                     description = stringResource(
                         R.string.whats_new_reading_stats_description,
-                        stringResource(R.string.common_more),
-                        stringResource(R.string.stats_title),
+                        stringResource(R.string.profile_tab),
+                        stringResource(R.string.profile_statistics),
                     ),
                 )
                 UpdateEntry(
@@ -221,8 +211,8 @@ internal fun WhatsNewScreen(onBack: () -> Unit) {
                     title = stringResource(R.string.whats_new_pdf_conversion_title),
                     description = stringResource(
                         R.string.whats_new_pdf_conversion_description,
-                        stringResource(R.string.common_more),
-                        stringResource(R.string.convert_title),
+                        stringResource(R.string.common_catalog),
+                        stringResource(R.string.queue_ui_title),
                     ),
                 )
                 UpdateEntry(
@@ -231,7 +221,7 @@ internal fun WhatsNewScreen(onBack: () -> Unit) {
                     description = stringResource(
                         R.string.whats_new_book_details_description,
                         stringResource(R.string.common_settings),
-                        stringResource(R.string.settings_tidy_book_details),
+                        stringResource(R.string.common_ai_features) + " → " + stringResource(R.string.settings_tidy_book_details),
                     ),
                 )
                 UpdateEntry(

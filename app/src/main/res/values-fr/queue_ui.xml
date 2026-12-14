@@ -2,7 +2,7 @@
 <resources>
     <string name="queue_ui_title">File de lecture</string>
     <string name="queue_ui_options">Options de la file</string>
-    <string name="queue_ui_pause">Suspendre les recherches et les téléchargements</string>
+    <string name="queue_ui_pause">Suspendre les recherches et téléchargements des catalogues</string>
     <string name="queue_ui_wifi">Wi-Fi uniquement</string>
     <string name="queue_ui_paused">En pause</string>
     <string name="queue_ui_waiting">Nouvelle tentative automatique prévue</string>

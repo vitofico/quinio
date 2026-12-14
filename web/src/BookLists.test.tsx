@@ -3,7 +3,7 @@ import {useState} from 'react'
 import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react'
 import {afterEach, expect, it, vi} from 'vitest'
 import {openReplica, type Replica, type ShelfBook} from './data'
-import {ReadingLists} from './ReadingLists'
+import {EditionComparison, ReadingLists} from './ReadingLists'
 import {WantToRead} from './discovery/WantToRead'
 
 afterEach(cleanup)
@@ -65,4 +65,18 @@ it('merges stale wish list tabs by ISBN without dropping an edition link', async
     fireEvent.click(Array.from(second.querySelectorAll('button')).find(b => b.textContent === 'Remove')!)
     await waitFor(async () => expect(await replicas[2].getPreference('want-to-read')).toMatchObject([{title:'A',bookId:'owned'}]))
   } finally { replicas.forEach(r=>r.close()) }
+})
+
+it('compares editions without offering to move or copy annotations', () => {
+  const book: ShelfBook = {key: 'new', title: 'Revised', metadata_id: 'same', localOnly: true, synced: false, hasDownload: true}
+  const original = {...book, key: 'old', title: 'Original'}
+  const mark = {id: 'passage', document: {content_hash: 'old'}, locator: 'one', text: 'Quote',
+    colour: 'GREEN' as const, book_title: original.title, created_at: 1, updated_at: 1}
+  const data = {books: [book, original], highlights: [mark], progress: [], pending: 0, readyToSync: false}
+  render(<EditionComparison book={book} data={data} t={key => key} />)
+  fireEvent.click(screen.getByText('shelf.compare'))
+  expect(screen.getByText('Highlights · 1')).toBeTruthy()
+  expect(screen.getByText('Highlights · 0')).toBeTruthy()
+  expect(screen.getByText('Original').getAttribute('href')).toBe('#/book/old')
+  expect(screen.queryByRole('button')).toBeNull()
 })

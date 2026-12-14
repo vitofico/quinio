@@ -1,6 +1,6 @@
 # Notifications and quiet
 
-**Settings → Notifications and quiet** holds three optional features. All three are off on a new
+**Settings → Habits and goals → Notifications and quiet** holds three optional features. All three are off on a new
 install, and while they stay off Quinio schedules no background work, asks for no permission and
 creates no notification channel.
 
@@ -19,6 +19,9 @@ creates no notification channel.
   book since the backup), and forgets them when the switch goes off. The 12-hour job runs only
   while at least one catalog is saved. With notifications refused or the channel blocked a run
   ends without fetching; a server error or timeout retries an hour later.
+  With new-book alerts enabled, a finished queue download opens the reading
+  queue when tapped. A PDF conversion alert opens the imported book. Both
+  respect the title preview preference.
 - **Reading reminder.** A notification around a time you choose (21:00 at first), on the days
   you choose. It opens the book last read here at your place, and it
   stays away on a day a book was opened on this device. Only opening a book counts: marking one
@@ -50,5 +53,5 @@ features is switched on. Android shows its prompt at most twice; after that the 
 back refused at once, the switch stays off, and the section links to the app's notification
 settings.
 
-Notification taps open Quinio with a `quire://catalog/<id>` or `quire://reminder` address and a
+Notification taps open Quinio with a destination address and a
 token only this install knows, so another app cannot use Quinio's notifications to open a book.

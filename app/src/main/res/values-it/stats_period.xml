@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="stats_range_all">Tutto</string>
+    <string name="stats_period_total">Totale</string>
+    <string name="stats_daily_average">Media giornaliera</string>
+    <string name="stats_active_days">Giorni di lettura</string>
+    <string name="stats_all_description">Tempo di lettura totale %1$s. Periodo di lettura più intensa %2$s con %3$s.</string>
+</resources>

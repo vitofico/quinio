@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
@@ -45,13 +46,18 @@ class ReadingQueueUiTest {
         }
     }
 
-    @Test fun catalogLinkShowsProgressAndOpensTheQueue() {
+    @Test fun catalogSelectorShowsProgressAndOpensTheQueueWithoutOpds() {
         val state = QueueState(items = listOf(QueueItem("The Book", status = QueueStatus.DOWNLOADING, progress = 42)))
         var opened = false
         compose.setContent {
-            io.theficos.ereader.ui.catalog.CatalogQueueLink(state) { opened = true }
+            io.theficos.ereader.ui.catalog.CatalogSelector(
+                source = io.theficos.ereader.ui.catalog.CatalogSource.OPDS,
+                catalogs = emptyList(), activeId = null, queue = state, hasHosted = false,
+            ) { source, _ -> opened = source == io.theficos.ereader.ui.catalog.CatalogSource.QUEUE }
         }
         compose.onNodeWithText("Downloading · 42%").assertIsDisplayed()
+        compose.onNodeWithText("OPDS catalogs").performClick()
+        compose.onNodeWithText("Books on your server").assertDoesNotExist()
         compose.onNodeWithText("Reading queue · 1").performClick()
         compose.runOnIdle { assertThat(opened).isTrue() }
     }
@@ -69,7 +75,9 @@ class ReadingQueueUiTest {
                 onInsights = {}, onFirst = {},
             )
         }
+        compose.onNodeWithContentDescription("Actions for The Book").performClick()
         compose.onNodeWithText("Search catalog").performClick()
+        compose.onNodeWithContentDescription("Actions for The Book").performClick()
         compose.onNodeWithText("Import EPUB").performClick()
         compose.onNodeWithText("Retry").performClick()
         compose.runOnIdle {

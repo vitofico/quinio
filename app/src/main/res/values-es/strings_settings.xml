@@ -4,7 +4,6 @@
     <string name="settings_quire_server_url_optional">"URL del servidor Quinio (opcional)"</string>
     <string name="settings_only_set_this_if_sync_ai_run">"Configúralo solo si la sincronización o la IA usan una dirección diferente a la de tus libros."</string>
     <string name="settings_connected_to_an_opds_catalog_your_place">"Conectado a un catálogo OPDS. Tu posición de lectura solo se guarda en este dispositivo y las funciones de IA están desactivadas: ambas cosas requieren un servidor Quinio."</string>
-    <string name="settings_configure_a_server_above_to_enable_sync">"Configura un servidor arriba para activar la sincronización."</string>
     <string name="settings_re_pull_everything_on_the_next_sync">"Volver a obtener todos los datos en la próxima sincronización. Se conservan tus libros y tu progreso."</string>
     <string name="settings_remove_all_downloaded_books">"Eliminar todos los libros descargados"</string>
     <string name="settings_delete_all_epub_files_from_this_device">"Eliminar todos los archivos EPUB de este dispositivo. El progreso de lectura se conserva en el servidor."</string>

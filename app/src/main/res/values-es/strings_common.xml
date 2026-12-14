@@ -113,7 +113,6 @@
     <string name="common_abandoned_books_visible">"Libros abandonados visibles"</string>
     <string name="common_abandoned_books_hidden">"Libros abandonados ocultos"</string>
     <string name="common_show_abandoned">"Mostrar abandonados"</string>
-    <string name="common_insights">"Análisis"</string>
     <string name="common_search_library">"Buscar en la biblioteca"</string>
     <string name="common_close_search">"Cerrar búsqueda"</string>
     <string name="common_library">"Biblioteca · %1$s"</string>
@@ -188,7 +187,6 @@
     <string name="common_open_source_licenses">"Licencias de código abierto"</string>
     <string name="common_auto">"Automático"</string>
     <string name="common_reader_profile_deleted">"Perfil lector eliminado."</string>
-    <string name="common_appearance">"apariencia"</string>
     <string name="common_app_theme">"Tema de la aplicación"</string>
     <string name="common_calibre_web_url">"URL de calibre-web"</string>
     <string name="common_same_as_calibre_web_url">"La misma que la URL de calibre-web"</string>
@@ -200,7 +198,6 @@
     <string name="common_not_synced_yet">"Aún no se ha sincronizado"</string>
     <string name="common_last_synced">"Última sincronización: %1$s"</string>
     <string name="common_sync_now">"Sincronizar ahora"</string>
-    <string name="common_storage_sync">"Almacenamiento y sincronización"</string>
     <string name="common_reset_sync">"Restablecer sincronización"</string>
     <string name="common_reset_sync_2">"¿Restablecer sincronización?"</string>
     <string name="common_reset">"Restablecer"</string>

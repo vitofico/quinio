@@ -89,12 +89,19 @@ class ReadingStatsRepository(
         }
     }
 
-    suspend fun clear() {
-        val account = owner.value
+    internal val sessionOwner get() = owner
+
+    suspend fun clear() { clearLocal(owner.value) }
+
+    /** Recheck after pending writes, and never resolve the target anew after confirmation. */
+    internal suspend fun clearLocal(expectedOwner: String?, stillCurrent: () -> Boolean = { true }): Boolean =
         sessionWrites.withLock {
-            runCatching { dao.clearForOwner(account); clearDrafts() }.onFailure { failed("clear", it) }
+            if (owner.value != expectedOwner || !stillCurrent()) return@withLock false
+            runCatching {
+                dao.clearForOwner(expectedOwner)
+                clearDrafts { draftOwner -> draftOwner == null || draftOwner == expectedOwner }
+            }.onFailure { failed("clear", it) }.getOrDefault(false)
         }
-    }
 
     suspend fun removeSyncedSessions(owner: String, ids: List<Long>) = sessionWrites.withLock { dao.deleteOwnedSessions(owner, ids) }
 
@@ -200,10 +207,17 @@ class ReadingStatsRepository(
         }
     }
 
-    private fun clearDrafts() {
+    private fun clearDrafts(include: ((String?) -> Boolean)? = null): Boolean {
         val editor = prefs.edit()
-        prefs.all.keys.filter { it.startsWith("session_draft:") }.forEach(editor::remove)
-        editor.commit()
+        prefs.all.forEach { (key, value) ->
+            if (!key.startsWith("session_draft:")) return@forEach
+            if (include != null) {
+                val json = runCatching { JSONObject(value as String) }.getOrNull() ?: return@forEach
+                if (!include(json.optString("owner").takeUnless { json.isNull("owner") })) return@forEach
+            }
+            editor.remove(key)
+        }
+        return editor.commit()
     }
 
     override suspend fun ensureWordCount(bookKey: String, count: suspend () -> Long?) {

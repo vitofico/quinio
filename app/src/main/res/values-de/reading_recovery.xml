@@ -5,5 +5,5 @@
     <string name="sync_retry_pending">Synchronisierung unterbrochen. Automatischer Neuversuch.</string>
     <string name="restore_sign_in">Melde dich erneut an, um deine Bücher wiederherzustellen.</string>
     <string name="restore_progress_failed">Lesepositionen konnten nicht wiederhergestellt werden. Deine Downloads bleiben erhalten.</string>
-    <string name="restore_edition_changed">%1$d geänderte Ausgaben übersprungen. Wähle die Originaldatei über EPUB importieren.</string>
+    <string name="restore_edition_changed">%1$d geänderte Ausgaben übersprungen. Wähle die Originaldatei über Buch importieren.</string>
 </resources>

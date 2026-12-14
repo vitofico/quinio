@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="profile_tab">Perfil</string>
+    <string name="profile_statistics">Estadísticas</string>
+    <string name="profile_tastes">Mis gustos</string>
+    <string name="profile_recommendations">Recomendaciones</string>
+    <string name="profile_no_picks">Valora un libro que te haya gustado para encontrar otros similares entre los que tienes pendientes.</string>
+</resources>

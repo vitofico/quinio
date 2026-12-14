@@ -1,6 +1,7 @@
 package io.theficos.ereader.ui.stats
 
 import android.app.Application
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollAction
@@ -10,6 +11,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performScrollToNode
 import io.theficos.ereader.data.library.LibraryHttpException
@@ -84,6 +87,15 @@ class ReadingStatsScreenTest {
         composeRule.onNodeWithText(text).performScrollTo().assertIsDisplayed()
     }
 
+    private fun selectRange(vm: ReadingStatsViewModel, label: String, range: ReadingRange) {
+        composeRule.onNodeWithText(label).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            vm.state.value?.range == range
+        }
+        composeRule.waitForIdle()
+    }
+
     private fun absent(text: String) = composeRule.onAllNodesWithText(text).assertCountEquals(0)
 
     @Test
@@ -100,18 +112,23 @@ class ReadingStatsScreenTest {
 
     @Test
     fun `the server's finished count replaces the device's own`() {
-        show(withFigures(fixedReadingStatsRepository(listOf(session), listOf(finished))))
-
-        shows("Today")
+        val vm = withFigures(fixedReadingStatsRepository(listOf(session), listOf(finished)))
+        show(vm)
+        selectRange(vm, "All", ReadingRange.ALL)
+        shows("Total")
         shows("YOUR LIBRARY")
         absent("Books finished")
     }
 
     @Test
     fun `without a server the device counts finished books and the library card is left out`() {
-        show(withoutServer(fixedReadingStatsRepository(listOf(session), listOf(finished))))
-
-        shows("Today")
+        val vm = withoutServer(fixedReadingStatsRepository(listOf(session), listOf(finished)))
+        show(vm)
+        shows("Daily average")
+        shows("Reading days")
+        absent("Books finished") // The finish in 1970 is outside the initial 30 days.
+        selectRange(vm, "All", ReadingRange.ALL)
+        shows("Total")
         shows("Books finished")
         absent("YOUR LIBRARY")
     }
@@ -121,12 +138,22 @@ class ReadingStatsScreenTest {
         val first = session.copy(activeSeconds = 1800, startedAt = session.startedAt - 86_400_000, endedAt = session.endedAt - 86_400_000)
         val repo = fixedReadingStatsRepository(listOf(first, session.copy(activeSeconds = 1800)))
         val vm = withoutServer(repo)
-        show(vm)
-        composeRule.onNodeWithText("Local reading goal").performScrollTo().performClick()
+        val editing = mutableStateOf(false)
+        composeRule.setContent {
+            if (editing.value) ReadingGoalSettings() else ReadingStatsScreen(vm)
+        }
+        composeRule.waitUntil(timeoutMillis = 10_000) { vm.state.value != null }
+        absent("Reading statistics")
+        absent("LOCAL READING GOAL")
+        absent("Target in minutes")
+        selectRange(vm, "7 days", ReadingRange.WEEK)
+        composeRule.runOnIdle { editing.value = true }
         composeRule.onNodeWithText("Target in minutes").performTextReplacement("20")
         composeRule.onNodeWithText("Use the last 7 days").performClick()
         composeRule.onNodeWithText("Target in minutes").performTextReplacement("60")
+        composeRule.runOnIdle { editing.value = false }
         composeRule.onNodeWithText("60 of 60 minutes").performScrollTo().assertIsDisplayed()
+        absent("Target in minutes")
         composeRule.onNodeWithText("Goal reached").assertIsDisplayed()
         composeRule.runOnIdle { repo.setRecording(false) }
         composeRule.waitUntil(timeoutMillis = 10_000) {
@@ -135,8 +162,9 @@ class ReadingStatsScreenTest {
             vm.state.value?.recording == false
         }
         composeRule.onNodeWithText("Goal paused while recording is off").performScrollTo().assertIsDisplayed()
+        composeRule.runOnIdle { editing.value = true }
         composeRule.onNodeWithText("Use the last 7 days").performClick()
-        composeRule.onNodeWithText("20").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("20").assertIsDisplayed()
     }
 
     @Test
@@ -158,6 +186,7 @@ class ReadingStatsScreenTest {
         show(vm)
 
         composeRule.waitUntil(timeoutMillis = 10_000) { vm.library.value is LibraryStatsUiState.Error }
+        selectRange(vm, "All", ReadingRange.ALL)
         shows("Books finished")
         shows("Library stats aren't available on this server.")
         shows("Retry")

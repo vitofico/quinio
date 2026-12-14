@@ -20,18 +20,12 @@
     <string name="convert_unreachable">"Dein Quinio-Server war nicht erreichbar. Prüf deine Verbindung und versuch es noch einmal."</string>
     <string name="convert_unreadable">"Dieses PDF konnte nicht gelesen werden."</string>
     <string name="convert_no_space">"Auf diesem Gerät ist nicht genug Speicher frei, um das PDF zu kopieren. Gib etwas Speicher frei und versuche es erneut."</string>
-    <string name="convert_started">"Wird auf deinem Server umgewandelt. Verfolgen kannst du es in der Bibliothek unter %1$s → %2$s."</string>
+    <string name="convert_started">Dein Server wandelt die PDF-Datei um. Den Fortschritt siehst du in der Leseliste.</string>
     <string name="convert_already_converting">"Dieses PDF wird bereits umgewandelt."</string>
     <string name="convert_already_in_library">"Dieses PDF ist schon als Buch in deiner Bibliothek."</string>
-    <string name="convert_show">"Anzeigen"</string>
     <string name="convert_open_book">"Buch öffnen"</string>
     <string name="convert_remove">"Entfernen"</string>
     <string name="convert_empty">"Noch keine Umwandlungen. Teile ein PDF mit Quinio oder füge es in der Bibliothek mit + hinzu, und dein Quinio-Server macht ein EPUB daraus."</string>
-    <plurals name="convert_banner_active">
-        <item quantity="one">"%1$d PDF wird umgewandelt"</item>
-        <item quantity="other">"%1$d PDFs werden umgewandelt"</item>
-    </plurals>
-    <string name="convert_banner_attention">"Eine PDF-Umwandlung braucht deinen Blick"</string>
     <string name="convert_status_uploading">"Wird an deinen Server gesendet"</string>
     <string name="convert_status_queued">"Wartet auf den Umwandler"</string>
     <string name="convert_status_converting">"Wird umgewandelt"</string>

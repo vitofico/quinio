@@ -12,7 +12,9 @@ import io.theficos.ereader.data.ai.AiRepository
 import io.theficos.ereader.data.ai.InsightSyncRepository
 import io.theficos.ereader.data.local.db.InsightDao
 import io.theficos.ereader.data.local.db.progressSyncKey
+import io.theficos.ereader.di.detailsOwner
 import io.theficos.ereader.di.highlightScope
+import io.theficos.ereader.ui.stats.StatsClearTarget
 import kotlinx.coroutines.flow.collectLatest
 import io.theficos.ereader.data.local.db.SyncStateDao
 import io.theficos.ereader.data.opds.normalizeCatalogUrl
@@ -214,8 +216,22 @@ class SettingsViewModel(
 
     fun setRecordReadingStats(on: Boolean) = readingStats?.setRecording(on)
 
-    fun clearReadingStats() {
-        viewModelScope.launch { readingStats?.clear() }
+    internal val localStatsTarget = readingStats?.let { stats ->
+        combine(account, stats.sessionOwner) { credentials, owner ->
+            StatsClearTarget(owner, false).takeIf { credentials?.detailsOwner() == owner }
+        }
+    }
+    private val _clearStatsFailed = MutableStateFlow(false)
+    internal val clearStatsFailed = _clearStatsFailed.asStateFlow()
+    internal fun dismissStatsError() { _clearStatsFailed.value = false }
+
+    internal fun clearReadingStats(target: StatsClearTarget) {
+        if (target.synced) return
+        viewModelScope.launch {
+            _clearStatsFailed.value = readingStats?.clearLocal(target.owner) {
+                account.value?.detailsOwner() == target.owner
+            } == false
+        }
     }
 
     /** "Tidy up book details": the server may find and tidy details and covers for library books. */

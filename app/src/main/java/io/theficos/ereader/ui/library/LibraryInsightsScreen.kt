@@ -12,25 +12,21 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -49,7 +45,9 @@ import io.theficos.ereader.core.model.Document
 import io.theficos.ereader.core.model.DocumentIdentity
 import io.theficos.ereader.data.ai.BookRecDto
 import io.theficos.ereader.data.ai.ReaderProfileResponseDto
+import io.theficos.ereader.queue.QueueSource
 import io.theficos.ereader.queue.QueueStore
+import io.theficos.ereader.taste.TastePick
 import io.theficos.ereader.ui.themeLabel
 import io.theficos.quire.R
 import java.time.Duration
@@ -57,24 +55,22 @@ import java.time.Instant
 import java.time.format.DateTimeParseException
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LibraryInsightsScreen(
     queueStore: QueueStore,
     books: List<Document>,
-    picks: List<io.theficos.ereader.taste.TastePick> = emptyList(),
+    picks: List<TastePick> = emptyList(),
     onOpenQueue: () -> Unit,
     viewModel: LibraryInsightsViewModel,
-    onBack: () -> Unit,
+    onShowDetails: (Long) -> Unit,
     onOpenBook: (DocumentIdentity) -> Unit,
     onOpenWeb: (String) -> Unit,
     onOpenSettings: () -> Unit,
-    onShowReadingStats: () -> Unit = {},
 ) {
-    LaunchedEffect(Unit) { viewModel.reload() }
+    LaunchedEffect(viewModel) { viewModel.reload() }
     val state by viewModel.state.collectAsState()
     // Personalize existing candidates on device without sending inferred scores to the model.
-    val ranked = androidx.compose.runtime.remember(state, picks) {
+    val ranked = remember(state, picks) {
         val loaded = state as? LibraryInsightsUiState.Loaded
         if (loaded == null || picks.isEmpty()) state else {
             val ranks = picks.mapIndexed { i, pick -> pick.book.identity.contentHash to i }.toMap()
@@ -86,12 +82,13 @@ internal fun LibraryInsightsScreen(
     LibraryInsightsScreenContent(
         state = ranked,
         queue = recommendationQueue(queueStore, books, onOpenQueue),
-        onBack = onBack,
+        picks = picks,
+        onShowDetails = onShowDetails,
         onOpenBook = onOpenBook,
         onOpenWeb = onOpenWeb,
         onOpenSettings = onOpenSettings,
         onRefresh = { viewModel.refresh() },
-        onShowReadingStats = onShowReadingStats,
+        onRetry = viewModel::reload,
     )
 }
 
@@ -102,54 +99,63 @@ internal fun LibraryInsightsScreen(
  * ProgressDao, …). Production wiring goes through the VM-flavored
  * `LibraryInsightsScreen` above.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LibraryInsightsScreenContent(
     queue: RecommendationQueue? = null,
+    picks: List<TastePick> = emptyList(),
     state: LibraryInsightsUiState,
-    onBack: () -> Unit,
+    onShowDetails: (Long) -> Unit,
     onOpenBook: (DocumentIdentity) -> Unit,
     onOpenWeb: (String) -> Unit,
     onOpenSettings: () -> Unit,
     onRefresh: () -> Unit,
-    onShowReadingStats: () -> Unit = {},
+    onRetry: () -> Unit = onRefresh,
 ) {
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.common_library_insights)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.common_back))
-                    }
-                },
-                // The reader profile is about what you read; statistics, how you read it.
-                actions = {
-                    IconButton(onClick = onShowReadingStats) {
-                        Icon(Icons.Outlined.BarChart, contentDescription = stringResource(R.string.stats_title))
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        when (val s = state) {
-            is LibraryInsightsUiState.Disabled ->
-                DisabledScreen(padding, s, onOpenSettings = onOpenSettings)
-            is LibraryInsightsUiState.Empty ->
-                EmptyScreen(padding, s, onGenerate = onRefresh)
-            is LibraryInsightsUiState.Loading ->
-                LoadingScreen(padding, s)
-            is LibraryInsightsUiState.Loaded ->
-                LoadedScreen(
-                    queue = queue,
-                    padding = padding,
-                    loaded = s,
-                    onRefresh = onRefresh,
-                    onOpenBook = onOpenBook,
-                    onOpenWeb = onOpenWeb,
+    // Keep local recommendations usable independently of the AI account and network.
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        item { Text(stringResource(R.string.taste_picks_header), style = MaterialTheme.typography.titleMedium) }
+        if (picks.isEmpty()) {
+            item {
+                Text(
+                    stringResource(R.string.profile_no_picks),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            is LibraryInsightsUiState.Error ->
-                ErrorScreen(padding, s, onRetry = onRefresh)
+            }
+        }
+        items(picks.take(3), key = { "pick:${it.book.id}" }) { pick ->
+            val reason = stringResource(
+                if (pick.sameAuthor) R.string.taste_pick_author else R.string.taste_pick_subject,
+                pick.basedOn.title,
+            )
+            OutlinedCard(onClick = { onShowDetails(pick.book.id) }, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(pick.book.title, style = MaterialTheme.typography.titleMedium)
+                    pick.book.author?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                    Text(reason, style = MaterialTheme.typography.bodySmall)
+                    if (queue != null) {
+                        RecommendationQueueButton(
+                            Recommendation(
+                                pick.book.title, pick.book.author, QueueSource.BOOK_INSIGHTS,
+                                reason, pick.book, pick.basedOn.identity.contentHash,
+                            ),
+                            queue,
+                        )
+                    }
+                }
+            }
+        }
+        item { Text(stringResource(R.string.common_library_insights), style = MaterialTheme.typography.titleMedium) }
+        when (state) {
+            is LibraryInsightsUiState.Disabled -> item { DisabledScreen(state, onOpenSettings) }
+            is LibraryInsightsUiState.Empty -> emptyProfile(state, onRefresh)
+            is LibraryInsightsUiState.Loading -> item { LoadingScreen(state) }
+            is LibraryInsightsUiState.Loaded -> loadedProfile(queue, state, onRefresh, onOpenBook, onOpenWeb)
+            is LibraryInsightsUiState.Error -> item { ErrorScreen(state, onRetry) }
         }
     }
 }
@@ -160,12 +166,11 @@ internal fun LibraryInsightsScreenContent(
 
 @Composable
 private fun DisabledScreen(
-    padding: PaddingValues,
     state: LibraryInsightsUiState.Disabled,
     onOpenSettings: () -> Unit,
 ) {
     Box(
-        modifier = Modifier.fillMaxSize().padding(padding).padding(24.dp),
+        modifier = Modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center,
     ) {
         Card(
@@ -189,51 +194,44 @@ private fun DisabledScreen(
 // Empty
 // --------------------------------------------------------------------------
 
-@Composable
-private fun EmptyScreen(
-    padding: PaddingValues,
+private fun LazyListScope.emptyProfile(
     state: LibraryInsightsUiState.Empty,
     onGenerate: () -> Unit,
 ) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        item {
-            Text(stringResource(R.string.library_generate_your_reader_profile), style = MaterialTheme.typography.headlineSmall)
-        }
-        item {
-            val host = state.configHostLabel.ifBlank { stringResource(R.string.common_your_ai_host) }
-            val model = state.modelId.ifBlank { stringResource(R.string.common_the_configured_model) }
-            Text(
-                stringResource(R.string.library_we_ll_send_a_summary_of_your, host, model),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        item {
-            val preview = state.statsPreview
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    item {
+        Text(stringResource(R.string.library_generate_your_reader_profile), style = MaterialTheme.typography.headlineSmall)
+    }
+    item {
+        val host = state.configHostLabel.ifBlank { stringResource(R.string.common_your_ai_host) }
+        val model = state.modelId.ifBlank { stringResource(R.string.common_the_configured_model) }
+        Text(
+            stringResource(R.string.library_we_ll_send_a_summary_of_your, host, model),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    item {
+        val preview = state.statsPreview
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(stringResource(R.string.common_we_ll_consider), style = MaterialTheme.typography.titleMedium)
-                    DisclosureBullet(pluralStringResource(R.plurals.library_books_in_your_library, preview?.totalBooks ?: 0, preview?.totalBooks?.toString() ?: "—"))
-                    DisclosureBullet(pluralStringResource(R.plurals.common_finished, preview?.finished ?: 0, preview?.finished?.toString() ?: "—"))
-                    DisclosureBullet(stringResource(R.string.common_in_progress, preview?.inProgress?.toString() ?: "—"))
-                    val authors = preview?.topAuthors?.takeIf { it.isNotEmpty() }?.joinToString(" · ")
-                    DisclosureBullet(stringResource(R.string.common_top_authors, authors ?: "—"))
-                }
+                Text(stringResource(R.string.common_we_ll_consider), style = MaterialTheme.typography.titleMedium)
+                DisclosureBullet(pluralStringResource(R.plurals.library_books_in_your_library, preview?.totalBooks ?: 0, preview?.totalBooks?.toString() ?: "—"))
+                DisclosureBullet(pluralStringResource(R.plurals.common_finished, preview?.finished ?: 0, preview?.finished?.toString() ?: "—"))
+                DisclosureBullet(stringResource(R.string.common_in_progress, preview?.inProgress?.toString() ?: "—"))
+                val authors = preview?.topAuthors?.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+                DisclosureBullet(stringResource(R.string.common_top_authors, authors ?: "—"))
             }
         }
-        item {
-            OutlinedButton(onClick = onGenerate) { Text(stringResource(R.string.common_generate_insights)) }
-        }
+    }
+    item {
+        OutlinedButton(onClick = onGenerate) { Text(stringResource(R.string.common_generate_insights)) }
     }
 }
 
@@ -250,13 +248,13 @@ private fun DisclosureBullet(text: String) {
 // --------------------------------------------------------------------------
 
 @Composable
-private fun LoadingScreen(padding: PaddingValues, state: LibraryInsightsUiState.Loading) {
+private fun LoadingScreen(state: LibraryInsightsUiState.Loading) {
     val label = when (state) {
         LibraryInsightsUiState.Loading.PreflightSyncing -> stringResource(R.string.common_syncing_your_library)
         LibraryInsightsUiState.Loading.Generating -> stringResource(R.string.library_generating_your_profile_30s)
     }
     Box(
-        modifier = Modifier.fillMaxSize().padding(padding),
+        modifier = Modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -271,71 +269,64 @@ private fun LoadingScreen(padding: PaddingValues, state: LibraryInsightsUiState.
 // Loaded
 // --------------------------------------------------------------------------
 
-@Composable
-private fun LoadedScreen(
+private fun LazyListScope.loadedProfile(
     queue: RecommendationQueue?,
-    padding: PaddingValues,
     loaded: LibraryInsightsUiState.Loaded,
     onRefresh: () -> Unit,
     onOpenBook: (DocumentIdentity) -> Unit,
     onOpenWeb: (String) -> Unit,
 ) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        if (loaded.refreshing) {
-            item {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
+    if (loaded.refreshing) {
+        item {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         }
-        item { HeaderRow(loaded = loaded, onRefresh = onRefresh) }
-        if (loaded.stale) {
-            item {
-                Text(
-                    stringResource(R.string.library_profile_may_be_out_of_date),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+    }
+    item { HeaderRow(loaded = loaded, onRefresh = onRefresh) }
+    if (loaded.stale) {
+        item {
+            Text(
+                stringResource(R.string.library_profile_may_be_out_of_date),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
-        if (loaded.preflightFailed) {
-            item {
-                Text(
-                    stringResource(R.string.library_latest_changes_could_not_sync_recommendations_may),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+    }
+    if (loaded.preflightFailed) {
+        item {
+            Text(
+                stringResource(R.string.library_latest_changes_could_not_sync_recommendations_may),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
-        item { ReadingStatsCard(loaded.profile) }
-        item { CoverageMeter(loaded.profile) }
-        loaded.profile.payload.narrative?.takeIf { it.isNotBlank() }?.let { narrative ->
-            item { NarrativeCard(narrative, loaded.languageNote) }
-        }
-        val profile = loaded.profile.payload
-        for ((label, recommendations) in listOf(
-            R.string.common_from_your_library to profile.inLibraryRecommendations,
-            R.string.common_discovery to profile.discoveryRecommendations,
-            R.string.common_suggested_by_ai to profile.aiSuggestedRecommendations,
-        )) {
-            if (recommendations.isEmpty()) continue
-            item { Text(stringResource(label), style = MaterialTheme.typography.titleMedium) }
-            item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(recommendations) { rec ->
-                        BookRecCard(
-                            rec = rec,
-                            queue = queue,
-                            onOpenBook = onOpenBook,
-                            onOpenWeb = onOpenWeb,
-                        )
-                    }
+    }
+    item { ReadingStatsCard(loaded.profile) }
+    item { CoverageMeter(loaded.profile) }
+    loaded.profile.payload.narrative?.takeIf { it.isNotBlank() }?.let { narrative ->
+        item { NarrativeCard(narrative, loaded.languageNote) }
+    }
+    val profile = loaded.profile.payload
+    for ((label, recommendations) in listOf(
+        R.string.common_from_your_library to profile.inLibraryRecommendations,
+        R.string.common_discovery to profile.discoveryRecommendations,
+        R.string.common_suggested_by_ai to profile.aiSuggestedRecommendations,
+    )) {
+        if (recommendations.isEmpty()) continue
+        item { Text(stringResource(label), style = MaterialTheme.typography.titleMedium) }
+        item {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(recommendations) { rec ->
+                    BookRecCard(
+                        rec = rec,
+                        queue = queue,
+                        onOpenBook = onOpenBook,
+                        onOpenWeb = onOpenWeb,
+                    )
                 }
             }
         }
-        item { FooterAttribution(loaded.profile) }
     }
+    item { FooterAttribution(loaded.profile) }
 }
 
 @Composable
@@ -552,7 +543,6 @@ private fun FooterAttribution(profile: ReaderProfileResponseDto) {
 
 @Composable
 private fun ErrorScreen(
-    padding: PaddingValues,
     error: LibraryInsightsUiState.Error,
     onRetry: () -> Unit,
 ) {
@@ -569,7 +559,7 @@ private fun ErrorScreen(
             stringResource(R.string.common_something_went_wrong) to stringResource(R.string.common_try_again)
     }
     Box(
-        modifier = Modifier.fillMaxSize().padding(padding).padding(24.dp),
+        modifier = Modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center,
     ) {
         Column(

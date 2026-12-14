@@ -254,7 +254,7 @@ export function Shelf({
           <strong>{t('Resolve edition conflicts')}</strong>
           <ul>
             {conflicts.map(book => (
-              <li key={book.key}><EditionComparison {...{ book, data, t, replica }} /></li>
+              <li key={book.key}><EditionComparison {...{ book, data, t }} /></li>
             ))}
           </ul>
         </section>

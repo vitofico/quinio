@@ -16,7 +16,6 @@
     <string name="taste_confidence_hint">La confiance dépend des données disponibles. Elle ne mesure pas la précision.</string>
     <string name="taste_insufficient">Il faut davantage de données de lecture.</string>
     <string name="taste_profile">Votre profil de lecture</string>
-    <string name="taste_settings">Profil et réglages des notes</string>
     <string name="taste_profile_hint">L’engagement décrit votre façon de lire. L’appréciation estime à quel point le livre vous a plu. Les deux sont calculés sur cet appareil.</string>
     <string name="taste_count">Livres notés · %1$d</string>
     <string name="taste_top_rated">Genres les mieux notés</string>

@@ -98,7 +98,7 @@ Quinio Web needs a Quinio Server: see [Run your own server](#run-your-own-server
   with an optional note and shows roughly how much of the book is left to the
   next section or chapter. The bookmark stays on that device: see
   [Pause and return](docs/reader-pause.md).
-- **See how you read.** **More → Reading statistics** in the library shows
+- **See how you read.** **Profile → Statistics** shows
   reading time, streaks, speed, and how long a book has left at your pace,
   plus your library's counts when you use Quinio Server. Recording is on by
   default and stays on the device unless you turn on **Sync reading
@@ -107,8 +107,8 @@ Quinio Web needs a Quinio Server: see [Run your own server](#run-your-own-server
   optional question when you finish. With enough reading history, Quinio
   estimates enjoyment locally and explains the signals behind the estimate.
   Your own rating takes precedence. Find your [reading profile](docs/reading-statistics.md#ratings-and-estimated-enjoyment)
-  in Reading statistics on Android or Discover on the web.
-- **Hear from Quinio only if you ask.** **Settings → Notifications and quiet**
+  under **Profile → My tastes** on Android or **Discover** on the web.
+- **Hear from Quinio only if you ask.** **Settings → Habits and goals → Notifications and quiet**
   offers alerts for new books in your catalogs, a daily reading reminder, and
   Do Not Disturb while a book is open. All three are off until you turn them
   on: see [Notifications and quiet](docs/notifications.md).
@@ -136,7 +136,13 @@ adds no waiting time.
 
 ## Bring your books
 
-- **From this device.** Tap **+** in the library, or open an EPUB shared from
+On Android, the menu at the top of **Catalog** switches between your reading
+queue, books on your server and saved catalogs. Quinio remembers your choice
+for that account. The queue also works offline. Add a book from its library
+menu, a catalog or **Profile → Recommendations**. Use **Settings → Downloads
+and storage** to restrict automatic searches and downloads to Wi-Fi.
+
+- **From this device.** Tap **Import book** in the library, or open an EPUB shared from
   another app. No server is needed.
 - **From an OPDS catalog.** Browse and download plain EPUBs from OPDS 1.x
   (Atom) and OPDS 2 (JSON) feeds. Search and filtering depend on the catalog.
@@ -161,8 +167,9 @@ adds no waiting time.
   the file manually. Choose **Resume catalog search** if you change your mind.
 - **From a PDF.** Share a PDF with Quinio, or add one with **+** in the app
   or in Quinio Web. If your Quinio Server has conversion turned on, it turns
-  the PDF into an EPUB in your library; follow it under **More → PDF
-  conversions**. See [PDF to EPUB](#pdf-to-epub).
+  the PDF into an EPUB in your library. On Android, follow active jobs in
+  **Catalog → Reading queue**. Retry failed jobs there or open the queue
+  menu for the full conversion history. See [PDF to EPUB](#pdf-to-epub).
 
 A book whose details are a mess (a file name for a title, no cover or
 description) can be tidied: see [AI, on your terms](#ai-on-your-terms).
@@ -198,7 +205,7 @@ sign in on both devices with the same account.
   Storage and offline** shows usage and offers automatic uploads for new books
   from files and PDFs, off by default. **Remove from the server** deletes the
   hosted file and keeps existing device copies.
-- **Android** can download hosted books. Choose **Library → More → Books on
+- **Android** can download hosted books. Choose **Catalog → Books on
   your server → Keep on device**. Quinio checks the file and opens it for
   offline reading. Removing the download leaves the server copy in place.
   Use the web app to upload or remove a server copy.

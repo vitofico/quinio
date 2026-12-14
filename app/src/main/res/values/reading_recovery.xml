@@ -5,5 +5,5 @@
     <string name="sync_retry_pending">Progress sync interrupted. Retrying automatically.</string>
     <string name="restore_sign_in">Sign in again to restore your books.</string>
     <string name="restore_progress_failed">Could not restore reading positions. Your downloads are safe.</string>
-    <string name="restore_edition_changed">Skipped %1$d changed editions. Use Import EPUB to choose an original file.</string>
+    <string name="restore_edition_changed">Skipped %1$d changed editions. Use Import book to choose an original file.</string>
 </resources>

@@ -1,6 +1,8 @@
 package io.theficos.ereader.ui.library
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -85,7 +87,6 @@ private fun QueueBook(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ReadingQueueRow(
     item: QueueItem,
@@ -104,7 +105,54 @@ internal fun ReadingQueueRow(
     val missing = item.status == QueueStatus.READY && book == null
     val needsHelp = missing || item.status == QueueStatus.UNAVAILABLE || item.status == QueueStatus.FAILED
     Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        QueueBook(item, book, state, missing = missing)
+        val choosing = item.status == QueueStatus.CHOOSE
+        val awaiting = item.status == QueueStatus.AWAITING_IMPORT
+        val isProtected = item.status == QueueStatus.FAILED && item.protectedEpub
+        var menu by remember(item.id) { mutableStateOf(false) }
+        var expanded by rememberSaveable(item.id) { mutableStateOf(false) }
+        var storesOpen by rememberSaveable(item.id) { mutableStateOf(false) }
+        Row(Modifier.fillMaxWidth()) {
+            Box(Modifier.weight(1f)) { QueueBook(item, book, state, missing = missing) }
+            Box {
+                IconButton(onClick = { menu = true }) {
+                    Icon(Icons.Filled.MoreVert, stringResource(R.string.library_more_book, queueTitle(item, book)))
+                }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    @Composable
+                    fun Action(label: Int, enabled: Boolean = true, action: () -> Unit) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(label)) },
+                            enabled = enabled, onClick = { menu = false; action() },
+                        )
+                    }
+                    if (awaiting) Action(R.string.queue_resume_catalog) { store.retry(item.id) }
+                    if (choosing || isProtected) {
+                        Action(if (choosing) R.string.queue_ui_check_again else R.string.common_retry, !state.paused) {
+                            store.retry(item.id)
+                        }
+                    }
+                    if (needsHelp || choosing) {
+                        val query = book?.title ?: item.title
+                        if (query.isNotBlank()) Action(R.string.queue_ui_search) { onSearchCatalog(query) }
+                        if (!missing) Action(R.string.common_import_epub, action = onImport)
+                    }
+                    if (!isProtected && item.status != QueueStatus.READY && item.title.isNotBlank()) {
+                        Action(R.string.book_stores_action) { storesOpen = true }
+                    }
+                    if (item.source == QueueSource.INSIGHTS || !item.rationale.isNullOrBlank() || sourceBook != null) {
+                        Action(if (expanded) R.string.common_show_less else R.string.queue_ui_rationale) {
+                            expanded = !expanded
+                        }
+                    }
+                    if (item.id != state.items.firstOrNull()?.id) Action(R.string.plan_first, action = onFirst)
+                    Action(R.string.plan_remove) { store.remove(item.id) }
+                }
+            }
+        }
+        if (storesOpen) BookStoreDialog(item, onImport, onDismiss = { storesOpen = false }) { isbns ->
+            store.awaitImport(item.id, isbns)
+            storesOpen = false
+        }
         if (!missing && result != null) {
             Text(stringResource(when (result) {
                 OfflineChapter.READY -> R.string.plan_ready
@@ -128,44 +176,18 @@ internal fun ReadingQueueRow(
         if (item.status == QueueStatus.UNAVAILABLE && !state.paused) {
             Text(stringResource(R.string.queue_ui_retry_hint), style = MaterialTheme.typography.bodySmall)
         }
-        if (item.status == QueueStatus.AWAITING_IMPORT) {
+        if (awaiting) {
             Text(stringResource(R.string.queue_import_hint), style = MaterialTheme.typography.bodySmall)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                FilledTonalButton(onClick = onImport) { Text(stringResource(R.string.common_import_epub)) }
-                TextButton(onClick = { store.retry(item.id) }) { Text(stringResource(R.string.queue_resume_catalog)) }
-            }
         }
-        var expanded by rememberSaveable(item.id) { mutableStateOf(false) }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (book != null && item.status == QueueStatus.READY) {
+        when {
+            book != null && item.status == QueueStatus.READY ->
                 FilledTonalButton(onClick = { onOpen(book.id) }) { Text(stringResource(R.string.common_open_in_reader)) }
-            }
-            if (!missing && (needsHelp || item.status == QueueStatus.WAITING || item.status == QueueStatus.CHOOSE)) {
-                TextButton(enabled = !state.paused, onClick = { store.retry(item.id) }) {
-                    Text(stringResource(if (item.status == QueueStatus.CHOOSE) R.string.queue_ui_check_again else R.string.common_retry))
-                }
-            }
-            if (needsHelp || item.status == QueueStatus.CHOOSE) {
-                TextButton(onClick = { onSearchCatalog(item.title) }) { Text(stringResource(R.string.queue_ui_search)) }
-                TextButton(onClick = onImport) { Text(stringResource(R.string.common_import_epub)) }
-            }
-            if (item.status != QueueStatus.READY && item.title.isNotBlank()) {
-                var storesOpen by rememberSaveable(item.id) { mutableStateOf(false) }
+            awaiting || missing ->
+                FilledTonalButton(onClick = onImport) { Text(stringResource(R.string.common_import_epub)) }
+            isProtected ->
                 TextButton(onClick = { storesOpen = true }) { Text(stringResource(R.string.book_stores_action)) }
-                if (storesOpen) BookStoreDialog(item, onImport, onDismiss = { storesOpen = false }) { isbns ->
-                    store.awaitImport(item.id, isbns)
-                    storesOpen = false
-                }
-            }
-            if (item.source == QueueSource.INSIGHTS || !item.rationale.isNullOrBlank() || sourceBook != null) {
-                TextButton(onClick = { expanded = !expanded }) {
-                    Text(stringResource(if (expanded) R.string.common_show_less else R.string.queue_ui_rationale))
-                }
-            }
-            if (item.id != state.items.firstOrNull()?.id) {
-                TextButton(onClick = onFirst) { Text(stringResource(R.string.plan_first)) }
-            }
-            TextButton(onClick = { store.remove(item.id) }) { Text(stringResource(R.string.plan_remove)) }
+            needsHelp || item.status == QueueStatus.WAITING ->
+                TextButton(enabled = !state.paused, onClick = { store.retry(item.id) }) { Text(stringResource(R.string.common_retry)) }
         }
         if (expanded) {
             item.rationale?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }

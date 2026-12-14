@@ -1,0 +1,4 @@
+<resources>
+    <string name="catalog_source_choose">Cambia catalogo</string>
+    <string name="catalog_source_opds">Cataloghi OPDS</string>
+</resources>

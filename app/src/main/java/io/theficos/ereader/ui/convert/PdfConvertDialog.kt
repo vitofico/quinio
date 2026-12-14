@@ -32,7 +32,7 @@ import io.theficos.quire.R
 fun PdfConvertDialog(
     viewModel: PdfConvertViewModel,
     onDismiss: () -> Unit,
-    onShowConversions: (() -> Unit)? = null,
+    onOpenQueue: (() -> Unit)? = null,
     onOpenBook: ((Long) -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -102,14 +102,14 @@ fun PdfConvertDialog(
                 stringResource(R.string.convert_already_in_library)
             }
             else -> {
-                if (onShowConversions != null) {
-                    confirmButton = { TextButton(onClick = onShowConversions) { Text(stringResource(R.string.convert_show)) } }
+                if (onOpenQueue != null) {
+                    confirmButton = { TextButton(onClick = onOpenQueue) { Text(stringResource(R.string.queue_open)) } }
                     dismissButton = ok
                 }
                 if (outcome is ConversionStart.AlreadyConverting) {
                     stringResource(R.string.convert_already_converting)
                 } else {
-                    stringResource(R.string.convert_started, stringResource(R.string.common_more), stringResource(R.string.convert_title))
+                    stringResource(R.string.convert_started)
                 }
             }
         }
@@ -132,7 +132,7 @@ fun PdfConvertPrompt(
     uri: Uri,
     repository: ConversionRepository,
     onDismiss: () -> Unit,
-    onShowConversions: (() -> Unit)? = null,
+    onOpenQueue: (() -> Unit)? = null,
     onOpenBook: ((Long) -> Unit)? = null,
 ) {
     val context = LocalContext.current.applicationContext
@@ -151,7 +151,7 @@ fun PdfConvertPrompt(
             }
         },
     )
-    PdfConvertDialog(vm, onDismiss, onShowConversions, onOpenBook)
+    PdfConvertDialog(vm, onDismiss, onOpenQueue, onOpenBook)
 }
 
 /** View models that live as long as [content] stays in the composition, and no longer. */

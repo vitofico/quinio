@@ -26,18 +26,19 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 class CatalogViewModel(
     private val client: OpdsClient,
     private val docs: DocumentRepository,
     private val credentialStore: CalibreCredentialStore,
-    private val catalogPreferencesStore: CatalogPreferencesStore,
+    internal val catalogPreferencesStore: CatalogPreferencesStore,
     /** Fetch the Quinio account's catalog list, so a catalog added on another device shows up here. */
     private val pullCatalogs: suspend () -> Unit = {},
     /** Found and tidied details by library book id; only their covers show here. */
@@ -53,9 +54,37 @@ class CatalogViewModel(
 
     fun selectCatalog(id: String) = credentialStore.setActiveCatalog(id)
 
-    /** The catalog view came on screen. */
-    fun onOpened() {
-        viewModelScope.launch { pullCatalogs() }
+    private var observation: Job? = null
+    private var request: Job? = null
+    private var lastCatalog: SavedCatalog? = null
+    private var lastOwner: String? = null
+
+    /** Only the OPDS pane observes and fetches feeds. Preserve its back stack on a short detour. */
+    fun onOpened(owner: String? = null, restoreSelection: Boolean = false) {
+        if (observation?.isActive == true) return
+        if (owner != null && restoreSelection) {
+            catalogPreferencesStore.catalogId(owner)?.takeIf { it != activeCatalog.value?.id }?.let(::selectCatalog)
+        }
+        observation = viewModelScope.launch {
+            launch { pullCatalogs() }
+            activeCatalog.collect { active ->
+                if (owner != null && active != null) catalogPreferencesStore.saveCatalogId(owner, active.id)
+                if (lastOwner != owner || lastCatalog?.id != active?.id ||
+                    lastCatalog?.catalog != active?.catalog || _state.value == CatalogUiState.Idle
+                ) {
+                    lastOwner = owner
+                    lastCatalog = active
+                    loadRoot()
+                }
+            }
+        }
+    }
+
+    fun onClosed() {
+        observation?.cancel()
+        request?.cancel()
+        _isRefreshing.value = false
+        if (_state.value == CatalogUiState.Loading) _state.value = CatalogUiState.Idle
     }
 
     private val _state = MutableStateFlow<CatalogUiState>(CatalogUiState.Idle)
@@ -103,18 +132,8 @@ class CatalogViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
-    init {
-        viewModelScope.launch {
-            // Reload when the catalog or its authentication changes, including
-            // a password correction at the same URL.
-            credentialStore.activeCatalog
-                .map { it?.id to it?.catalog }
-                .distinctUntilChanged()
-                .collect { loadRoot() }
-        }
-    }
-
     fun loadRoot() {
+        request?.cancel()
         val active = credentialStore.activeCatalog.value
         val account = active?.catalog
         backStack.clear()
@@ -139,9 +158,10 @@ class CatalogViewModel(
         val current = _state.value as? CatalogUiState.Loaded ?: return loadRoot()
         _isRefreshing.value = true
         val catalog = credentialStore.catalogAccount()
-        viewModelScope.launch {
+        request?.cancel()
+        request = viewModelScope.launch {
             val result = runCatching { client.fetch(current.url) }
-            if (catalog != credentialStore.catalogAccount()) return@launch
+            if (!isActive || catalog != credentialStore.catalogAccount()) return@launch
             result.onSuccess { feed ->
                     _state.value = CatalogUiState.Loaded(current.url, feed, canGoBack = backStack.isNotEmpty())
                 }
@@ -153,11 +173,13 @@ class CatalogViewModel(
     fun load(url: String) {
         failedSearch = null
         val current = _state.value as? CatalogUiState.Loaded
+        _isRefreshing.value = false
         _state.value = CatalogUiState.Loading
         val catalog = credentialStore.catalogAccount()
-        viewModelScope.launch {
+        request?.cancel()
+        request = viewModelScope.launch {
             val result = runCatching { client.fetch(url) }
-            if (catalog != credentialStore.catalogAccount()) return@launch
+            if (!isActive || catalog != credentialStore.catalogAccount()) return@launch
             result.onSuccess { feed ->
                     if (current != null) backStack.push(current.url to current.feed)
                     _state.value = CatalogUiState.Loaded(url, feed, canGoBack = backStack.isNotEmpty())
@@ -168,6 +190,9 @@ class CatalogViewModel(
 
     fun back(): Boolean {
         val (url, feed) = backStack.pollFirst() ?: return false
+        // Refresh leaves the current page navigable while its response is in flight.
+        request?.cancel()
+        _isRefreshing.value = false
         failedSearch = null
         _state.value = CatalogUiState.Loaded(url, feed, canGoBack = backStack.isNotEmpty())
         return true
@@ -204,16 +229,18 @@ class CatalogViewModel(
     private fun search(current: CatalogUiState.Loaded, query: String, retainParent: Boolean) {
         val link = current.feed.searchLink ?: return
         if (query.isBlank()) return
+        _isRefreshing.value = false
         _state.value = CatalogUiState.Loading
         val catalog = credentialStore.catalogAccount()
-        viewModelScope.launch {
+        request?.cancel()
+        request = viewModelScope.launch {
             var retryUrl = current.url
             val result = runCatching {
                 val resolved = client.resolveSearchUrl(link, query.trim())
                 retryUrl = resolved
                 client.fetch(resolved) to resolved
             }
-            if (catalog != credentialStore.catalogAccount()) return@launch
+            if (!isActive || catalog != credentialStore.catalogAccount()) return@launch
             result.onSuccess { (feed, resolved) ->
                 failedSearch = null
                 if (retainParent) backStack.push(current.url to current.feed)

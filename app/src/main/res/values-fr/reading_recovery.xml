@@ -5,5 +5,5 @@
     <string name="sync_retry_pending">Synchronisation interrompue. Nouvelle tentative automatique.</string>
     <string name="restore_sign_in">Reconnectez-vous pour restaurer vos livres.</string>
     <string name="restore_progress_failed">Impossible de restaurer les positions. Vos téléchargements sont conservés.</string>
-    <string name="restore_edition_changed">%1$d éditions modifiées ignorées. Choisissez le fichier original avec Importer un EPUB.</string>
+    <string name="restore_edition_changed">%1$d éditions modifiées ignorées. Choisissez le fichier original avec Importer un livre.</string>
 </resources>

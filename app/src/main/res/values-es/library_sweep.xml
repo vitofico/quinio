@@ -3,7 +3,7 @@
     <string name="restart_guard">"Se conservó la copia para proteger otros avances."</string>
     <string name="local_only_book">"Solo en este dispositivo"</string>
     <string name="library_readding">"Pendiente de volver a la biblioteca"</string>
-    <string name="edition_conflict">"Revisa esta edición"</string>
+    <string name="edition_conflict">Conflicto de ediciones</string>
     <string name="readd_to_library">"Volver a añadir a la biblioteca compartida"</string>
     <string name="batch_import">"Importar libros"</string>
     <string name="batch_close">"Cerrar"</string>

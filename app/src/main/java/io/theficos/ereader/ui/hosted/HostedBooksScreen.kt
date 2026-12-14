@@ -39,7 +39,7 @@ fun HostedBooksScreen(
     repository: HostedBooksRepository,
     titleFor: (String) -> String?,
     onOpen: (Long) -> Unit,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)? = null,
 ) {
     var books by remember(repository) { mutableStateOf<List<HostedBook>>(emptyList()) }
     var capability by remember(repository) { mutableStateOf<HostedBooksCapabilities?>(null) }
@@ -66,41 +66,43 @@ fun HostedBooksScreen(
     }
     LaunchedEffect(repository) { load(false) }
 
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        OutlinedButton(onClick = onBack) { Text(stringResource(R.string.common_back)) }
-        Text(stringResource(R.string.hosted_books_title), style = MaterialTheme.typography.headlineSmall)
-        Text(stringResource(R.string.hosted_download_explanation))
-        capability?.let {
-            Text(stringResource(R.string.hosted_quota, it.usedBytes / 1048576, it.allowanceBytes / 1048576))
+    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (onBack != null) OutlinedButton(onClick = onBack) { Text(stringResource(R.string.common_back)) }
+                Text(stringResource(R.string.hosted_books_title), style = MaterialTheme.typography.headlineSmall)
+                Text(stringResource(R.string.hosted_download_explanation))
+                capability?.let {
+                    Text(stringResource(R.string.hosted_quota, it.usedBytes / 1048576, it.allowanceBytes / 1048576))
+                }
+                problem?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
+                if (loading) CircularProgressIndicator()
+                OutlinedButton(enabled = !loading && downloading == null,
+                    onClick = { scope.launch { load(false) } }) { Text(stringResource(R.string.hosted_refresh)) }
+            }
         }
-        problem?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
-        if (loading) CircularProgressIndicator()
-        OutlinedButton(enabled = !loading && downloading == null,
-            onClick = { scope.launch { load(false) } }) { Text(stringResource(R.string.hosted_refresh)) }
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(books.filter { it.state == "ready" }, key = { it.id }) { book ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(book.title ?: titleFor(book.contentHash) ?: (stringResource(R.string.hosted_unnamed_book) + " · " + book.contentHash.take(8)),
-                        modifier = Modifier.weight(1f))
-                    Button(enabled = capability != null && problem != R.string.hosted_not_available && downloading == null && !loading, onClick = {
-                        downloading = book.id
-                        download = scope.launch {
-                            try { onOpen(repository.keep(book)) }
-                            catch (cancelled: CancellationException) { throw cancelled }
-                            catch (_: Exception) { problem = R.string.hosted_download_failed }
-                            finally { downloading = null }
-                        }
-                    }) { Text(stringResource(if (downloading == book.id) R.string.hosted_downloading else R.string.hosted_keep)) }
-                }
+        items(books.filter { it.state == "ready" }, key = { it.id }) { book ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(book.title ?: titleFor(book.contentHash) ?: (stringResource(R.string.hosted_unnamed_book) + " · " + book.contentHash.take(8)),
+                    modifier = Modifier.weight(1f))
+                Button(enabled = capability != null && problem != R.string.hosted_not_available && downloading == null && !loading, onClick = {
+                    downloading = book.id
+                    download = scope.launch {
+                        try { onOpen(repository.keep(book)) }
+                        catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { problem = R.string.hosted_download_failed }
+                        finally { downloading = null }
+                    }
+                }) { Text(stringResource(if (downloading == book.id) R.string.hosted_downloading else R.string.hosted_keep)) }
             }
-            if (!loading && cursor != null) item {
-                OutlinedButton(onClick = { scope.launch { load(true) } }, enabled = downloading == null) {
-                    Text(stringResource(R.string.hosted_more))
-                }
+        }
+        if (!loading && cursor != null) item {
+            OutlinedButton(onClick = { scope.launch { load(true) } }, enabled = downloading == null) {
+                Text(stringResource(R.string.hosted_more))
             }
-            if (!loading && books.none { it.state == "ready" } && problem == null) item {
-                Text(stringResource(R.string.hosted_empty))
-            }
+        }
+        if (!loading && books.none { it.state == "ready" } && problem == null) item {
+            Text(stringResource(R.string.hosted_empty))
         }
     }
 }

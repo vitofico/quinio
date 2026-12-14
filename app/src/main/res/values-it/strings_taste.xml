@@ -16,7 +16,6 @@
     <string name="taste_confidence_hint">L’affidabilità indica quanti dati sostengono la stima. Non misura la precisione.</string>
     <string name="taste_insufficient">Servono altri dati di lettura per una stima.</string>
     <string name="taste_profile">Il tuo profilo di lettura</string>
-    <string name="taste_settings">Profilo e impostazioni dei voti</string>
     <string name="taste_profile_hint">Il coinvolgimento descrive come leggi. Il gradimento stima quanto ti è piaciuto il libro. Entrambi sono calcolati sul dispositivo.</string>
     <string name="taste_count">Libri valutati · %1$d</string>
     <string name="taste_top_rated">Generi con i voti più alti</string>

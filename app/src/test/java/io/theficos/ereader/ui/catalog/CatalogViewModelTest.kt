@@ -31,6 +31,7 @@ import io.theficos.ereader.sideload.writeTestEpub
 import io.theficos.quire.R
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -88,7 +89,7 @@ class CatalogViewModelTest {
         }
         val okHttp = OkHttpClient()
         opdsClient = OpdsClient(okHttp)
-        // Don't store credentials; init's collect block only loads when baseUrl is non-blank,
+        // Don't store credentials; the visible OPDS pane only loads when baseUrl is non-blank,
         // so leaving the store empty avoids any spurious feed fetch.
         credentialStore = CalibreCredentialStore(context)
         credentialStore.clear()
@@ -309,6 +310,7 @@ class CatalogViewModelTest {
     private fun newViewModel(
         client: OpdsClient = opdsClient,
         pullCatalogs: suspend () -> Unit = {},
+        opened: Boolean = true,
     ) = track(
         CatalogViewModel(
             client = client,
@@ -317,7 +319,7 @@ class CatalogViewModelTest {
             catalogPreferencesStore = CatalogPreferencesStore(context),
             pullCatalogs = pullCatalogs,
         )
-    )
+    ).also { if (opened) it.onOpened() }
 
     /** First request the view model made, or a failure if it made none. */
     private fun firstRequestPath(): String {
@@ -342,6 +344,73 @@ class CatalogViewModelTest {
         assertThat(firstRequestPath()).doesNotContain("/api/opds/TEST-KEY/opds")
     }
 
+    @Test fun `virtual sources do not fetch OPDS or watch catalog changes`() = runTest {
+        serveFeedAtEveryPath()
+        val first = SavedCatalog(SavedCatalog.newId(), "First", AccountCredentials.OpdsOnly(server.url("/first").toString()))
+        val second = SavedCatalog(SavedCatalog.newId(), "Second", AccountCredentials.OpdsOnly(server.url("/second").toString()))
+        credentialStore.saveCatalog(first)
+        credentialStore.saveCatalog(second)
+        credentialStore.setActiveCatalog(first.id)
+        var pulls = 0
+        val vm = newViewModel(pullCatalogs = { pulls++ }, opened = false)
+        assertThat(vm.state.value).isEqualTo(CatalogUiState.Idle)
+        assertThat(pulls).isEqualTo(0)
+        vm.onOpened("one")
+        awaitLoaded(vm)
+        vm.onClosed()
+        vm.selectCatalog(second.id)
+        assertThat(awaitLoaded(vm).url).isEqualTo(server.url("/first").toString())
+        assertThat(server.requestCount).isEqualTo(1)
+        vm.onOpened("one", restoreSelection = true)
+        assertThat(vm.activeCatalog.value?.id).isEqualTo(first.id)
+        assertThat(server.requestCount).isEqualTo(1)
+        vm.onClosed()
+        vm.selectCatalog(second.id)
+        vm.onOpened("two", restoreSelection = true)
+        assertThat(awaitLoaded(vm).url).isEqualTo(server.url("/second").toString())
+        assertThat(pulls).isEqualTo(3)
+    }
+
+    @Test fun `catalog notification overrides a saved feed and removal restores a valid fallback`() = runTest {
+        serveFeedAtEveryPath()
+        val first = SavedCatalog(SavedCatalog.newId(), "First", AccountCredentials.OpdsOnly(server.url("/first").toString()))
+        val second = SavedCatalog(SavedCatalog.newId(), "Second", AccountCredentials.OpdsOnly(server.url("/second").toString()))
+        credentialStore.saveCatalog(first)
+        credentialStore.saveCatalog(second)
+        val prefs = CatalogPreferencesStore(context)
+        prefs.saveCatalogId("owner", first.id)
+        val vm = newViewModel(opened = false)
+
+        // Notification explicitly sets the active id before opening the catalog.
+        credentialStore.setActiveCatalog(second.id)
+        vm.onOpened("owner", restoreSelection = false)
+        assertThat(awaitLoaded(vm).url).isEqualTo(server.url("/second").toString())
+        assertThat(prefs.catalogId("owner")).isEqualTo(second.id)
+        vm.onClosed()
+
+        credentialStore.removeCatalog(second.id)
+        vm.onOpened("owner", restoreSelection = true)
+        assertThat(awaitLoaded(vm).url).isEqualTo(server.url("/first").toString())
+        assertThat(prefs.catalogId("owner")).isEqualTo(first.id)
+        assertThat(server.requestCount).isEqualTo(2)
+    }
+
+    @Test fun `direct requests and searches override the remembered source for this owner`() {
+        val prefs = CatalogPreferencesStore(context)
+        prefs.selectSource("one", CatalogSource.QUEUE)
+        prefs.selectSource("two", CatalogSource.HOSTED)
+        val restored = CatalogPreferencesStore(context)
+        assertThat(restored.source("one")).isEqualTo(CatalogSource.QUEUE)
+        assertThat(restored.source("two")).isEqualTo(CatalogSource.HOSTED)
+        assertThat(restored.source("three")).isEqualTo(CatalogSource.OPDS)
+        assertThat(resolveCatalogSource(restored.source("one"), CatalogSource.HOSTED, null, true))
+            .isEqualTo(CatalogSource.HOSTED)
+        assertThat(resolveCatalogSource(restored.source("two"), null, null, false))
+            .isEqualTo(CatalogSource.OPDS)
+        assertThat(resolveCatalogSource(restored.source("two"), CatalogSource.QUEUE, "Dune", true))
+            .isEqualTo(CatalogSource.OPDS)
+    }
+
     @Test fun `choosing another catalog loads it`() = runTest {
         serveFeedAtEveryPath()
         val first = SavedCatalog(SavedCatalog.newId(), "First", AccountCredentials.OpdsOnly(server.url("/first").toString()))
@@ -355,7 +424,6 @@ class CatalogViewModelTest {
         assertThat(awaitLoaded(vm).url).isEqualTo(server.url("/first").toString())
         assertThat(vm.catalogs.value.map { it.id }).containsExactly(first.id, second.id).inOrder()
 
-        vm.onOpened()
         vm.selectCatalog(second.id)
 
         assertThat(firstRequestPath()).isEqualTo("/second")
@@ -494,6 +562,46 @@ class CatalogViewModelTest {
 
         assertThat(awaitLoaded(vm).url).isEqualTo(url)
         assertThat(firstRequestPath()).isEqualTo("/nested-feed")
+    }
+
+    @Test fun `back cancels a refreshing subsection and keeps the cached parent`() = runTest {
+        val root = server.url("/root").toString()
+        val section = server.url("/section").toString()
+        val response = feedXml(server.url("/book.epub").toString())
+        val release = CountDownLatch(1)
+        val started = CountDownLatch(1)
+        var sectionCalls = 0
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(req: RecordedRequest): MockResponse {
+                if (req.path == "/section" && ++sectionCalls == 2) {
+                    started.countDown()
+                    release.await(10, TimeUnit.SECONDS)
+                }
+                return MockResponse().setBody(response)
+            }
+        }
+        val vm = newViewModel()
+        vm.load(root)
+        awaitLoaded(vm)
+        vm.load(section)
+        assertThat(awaitLoaded(vm).url).isEqualTo(section)
+        val scope = checkNotNull(vm.viewModelScope.coroutineContext[Job])
+        val previous = scope.children.toSet()
+        vm.refresh()
+        val refresh = try {
+            assertThat(started.await(10, TimeUnit.SECONDS)).isTrue()
+            assertThat(vm.isRefreshing.value).isTrue()
+            val active = scope.children.single { it !in previous }
+            assertThat(vm.back()).isTrue()
+            assertThat(vm.isRefreshing.value).isFalse()
+            active
+        } finally {
+            release.countDown()
+        }
+        refresh.join()
+        assertThat(refresh.isCancelled).isTrue()
+        assertThat(awaitLoaded(vm).url).isEqualTo(root)
+        assertThat(server.requestCount).isEqualTo(3)
     }
 
     @Test fun `failed subsection navigation can return to the cached parent without network`() = runTest {

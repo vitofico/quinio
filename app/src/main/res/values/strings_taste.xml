@@ -16,7 +16,6 @@
     <string name="taste_confidence_hint">Confidence reflects how much evidence is available. It does not measure accuracy.</string>
     <string name="taste_insufficient">More reading is needed for an estimate.</string>
     <string name="taste_profile">Your reading profile</string>
-    <string name="taste_settings">Profile and rating settings</string>
     <string name="taste_profile_hint">Engagement describes how you read. Enjoyment estimates how much you liked a book. Both are calculated on this device.</string>
     <string name="taste_count">Books rated · %1$d</string>
     <string name="taste_top_rated">Highest-rated genres</string>

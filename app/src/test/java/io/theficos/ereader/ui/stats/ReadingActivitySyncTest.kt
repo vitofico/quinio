@@ -13,6 +13,9 @@ import io.theficos.ereader.data.library.ReadingActivityUpload
 import io.theficos.ereader.data.local.db.EReaderDatabase
 import io.theficos.ereader.data.local.db.ReadingSessionEntity
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -21,6 +24,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
@@ -134,7 +139,7 @@ class ReadingActivitySyncTest {
                 context.getSharedPreferences("recording-selective-removal", Context.MODE_PRIVATE), scope, MutableStateFlow("reader"))
             val sync = ReadingActivitySync(repository, prefs, account, { it.subject },
                 { credentials -> LibraryClient({ credentials.baseUrl }, OkHttpClient()) }, scope)
-            withTimeout(10_000) { sync.state.first { it.owner == "reader" && it.enabled && !it.failed } }
+            withTimeout(10_000) { sync.state.first { it.owner == "reader" && it.enabled && !it.busy && !it.failed } }
             assertThat(db.readingSessionDao().forOwner("reader")).isEmpty()
             assertThat(db.readingSessionDao().forOwner("other")).hasSize(1)
             assertThat(uploads).isEqualTo(0)
@@ -173,4 +178,70 @@ class ReadingActivitySyncTest {
         } finally { scope.cancel(); server.shutdown(); db.close() }
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun clearIsBoundToConsentAndOwnerAndFailureIsVisibleInStatistics() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val db = Room.inMemoryDatabaseBuilder(context, EReaderDatabase::class.java).build()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val server = MockWebServer()
+        val release = CountDownLatch(1)
+        val deletes = AtomicInteger()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.method == "DELETE") {
+                    deletes.incrementAndGet()
+                    return MockResponse().setResponseCode(503)
+                }
+                check(release.await(10, TimeUnit.SECONDS))
+                return MockResponse().setBody(Json.encodeToString(
+                    ReadingActivityPage.serializer(), ReadingActivityPage(0, emptyList(), null),
+                ))
+            }
+        }
+        server.start()
+        Dispatchers.setMain(Dispatchers.Unconfined)
+        try {
+            val reader = AccountCredentials.Basic(server.url("/").toString(), "reader", "pw")
+            val accounts = MutableStateFlow<AccountCredentials?>(reader)
+            val owner = MutableStateFlow<String?>("reader")
+            val prefs = context.getSharedPreferences("clear-scope", Context.MODE_PRIVATE)
+            prefs.edit().clear().putBoolean("consent:reader", true).commit()
+            val repo = ReadingStatsRepository(
+                db.readingSessionDao(), context.getSharedPreferences("stats-clear", Context.MODE_PRIVATE), scope, owner,
+            )
+            val sync = ReadingActivitySync(repo, prefs, accounts, { it.subject },
+                { credentials -> LibraryClient({ credentials.baseUrl }, OkHttpClient()) }, scope)
+            val vm = ReadingStatsViewModel(repo, { owner.value }, { error("unused") }, activitySync = sync)
+            withTimeout(15_000) {
+                assertThat(sync.state.value.enabled).isTrue()
+                assertThat(vm.clearTarget.first()).isNull()
+                release.countDown()
+                val synced = checkNotNull(vm.clearTarget.first { it != null })
+                assertThat(synced).isEqualTo(StatsClearTarget("reader", true))
+                sync.setEnabled(false)
+                val local = checkNotNull(vm.clearTarget.first { it != null })
+                assertThat(local.synced).isFalse()
+                assertThat(sync.clear(synced)).isFalse()
+                sync.setEnabled(true)
+                assertThat(sync.clear(local)).isFalse()
+                accounts.value = reader.copy(username = "other")
+                assertThat(vm.clearTarget.first()).isNull()
+                assertThat(sync.clear(synced)).isFalse()
+                assertThat(deletes.get()).isEqualTo(0)
+                accounts.value = reader
+                val confirmed = checkNotNull(vm.clearTarget.first { it?.synced == true })
+                vm.clear(confirmed)
+                vm.clearFailed.first { it }
+                assertThat(deletes.get()).isEqualTo(1)
+                vm.dismissClearError()
+                assertThat(vm.clearFailed.value).isFalse()
+            }
+        } finally {
+            release.countDown()
+            scope.cancel()
+            server.shutdown()
+            db.close()
+            Dispatchers.resetMain()
+        }
+    }
 }

@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sort
+import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.FilterAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -97,15 +98,12 @@ import io.theficos.ereader.ui.components.QuireLoading
 import io.theficos.ereader.ui.components.CoverInfoButton
 import io.theficos.ereader.ui.components.SectionLabel
 import io.theficos.ereader.ui.components.rememberSaveEpubAs
-import io.theficos.ereader.ui.convert.ConversionsBanner
 import io.theficos.ereader.ui.convert.PDF_TYPE
 import io.theficos.ereader.ui.convert.OwnViewModels
 import io.theficos.ereader.ui.convert.PdfConvertPrompt
-import io.theficos.ereader.ui.convert.showsBanner
 import io.theficos.ereader.ui.theme.BackgroundStyle
 import io.theficos.ereader.ui.theme.LocalBackgroundStyle
 import io.theficos.quire.R
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -137,21 +135,15 @@ internal fun LibraryScreen(
     onQuireSignIn: () -> Unit = {},
     onOpenBook: (documentId: Long) -> Unit,
     onShowDetails: (documentId: Long) -> Unit = {},
-    onShowReadingStats: () -> Unit = {},
-    onShowInsights: () -> Unit = {},
     onNotebook: () -> Unit = {},
     onPlan: () -> Unit = {},
-    onEditionReview: () -> Unit = {},
     onRecap: ((Document) -> Unit)? = null,
-    onHostedBooks: (() -> Unit)? = null,
     sideloadImporter: SideloadImporter? = null,
     conversions: ConversionRepository? = null,
-    conversionAvailable: Boolean = false,
-    onShowConversions: () -> Unit = {},
     contentPadding: PaddingValues,
 ) {
     val context = LocalContext.current
-    val importLabel = stringResource(if (conversionAvailable) R.string.library_file_formats else R.string.common_import_epub)
+    val importLabel = stringResource(R.string.library_import_book)
     LaunchedEffect(Unit) { SyncEnqueuer.enqueue(context, expedited = true) }
 
     val queue by key(queueStore) { queueStore.state.collectAsState() }
@@ -172,8 +164,6 @@ internal fun LibraryScreen(
     val restoreRunning by viewModel.restoreRunning.collectAsState()
     val restoreProgress by viewModel.restoreProgress.collectAsState()
     val saveEpubAs = rememberSaveEpubAs(snackbarHostState)
-    val conversionRows by remember(conversions) { conversions?.conversions ?: flowOf(emptyList()) }
-        .collectAsState(emptyList())
     // A picked PDF and how many have been picked, so the same file picked again asks afresh.
     var pickedPdf by rememberSaveable { mutableStateOf<Uri?>(null) }
     var pdfPicks by rememberSaveable { mutableIntStateOf(0) }
@@ -228,9 +218,9 @@ internal fun LibraryScreen(
                     PdfConvertPrompt(
                         uri, conversions,
                         onDismiss = { pickedPdf = null },
-                        onShowConversions = {
+                        onOpenQueue = {
                             pickedPdf = null
-                            onShowConversions()
+                            onPlan()
                         },
                         onOpenBook = { id ->
                             pickedPdf = null
@@ -259,12 +249,10 @@ internal fun LibraryScreen(
                 modifier = Modifier.padding(contentPadding),
                 onImport = launchPicker,
                 importLabel = importLabel,
-                showPdfHint = conversions != null && !conversionAvailable,
                 canRestore = canRestore,
                 restoreRunning = restoreRunning,
                 restoreProgress = restoreProgress,
                 onRestore = { viewModel.restoreInProgressBooks() },
-                banner = { ConversionsBanner(conversionRows, onShowConversions, Modifier.padding(top = 16.dp)) },
             )
             SnackbarHost(
                 hostState = snackbarHostState,
@@ -385,74 +373,17 @@ internal fun LibraryScreen(
                             )
                         }
                     }
-                    var moreMenuOpen by rememberSaveable { mutableStateOf(false) }
-                    Box {
-                        IconButton(onClick = { moreMenuOpen = true }) {
-                            Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.common_more))
-                        }
-                        DropdownMenu(
-                            expanded = moreMenuOpen,
-                            onDismissRequest = { moreMenuOpen = false },
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.reader_notebook)) },
-                                onClick = { moreMenuOpen = false; onNotebook() },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.edition_review)) },
-                                onClick = { moreMenuOpen = false; onEditionReview() },
-                            )
-                            onHostedBooks?.let { openHosted ->
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.hosted_books_title)) },
-                                    onClick = { moreMenuOpen = false; openHosted() },
-                                )
-                            }
-                            // PR-γ: Insights ranks above Stats — Insights is the
-                            // headline reader-profile surface; Stats is utility.
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.common_insights)) },
-                                onClick = {
-                                    moreMenuOpen = false
-                                    onShowInsights()
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.stats_title)) },
-                                onClick = {
-                                    moreMenuOpen = false
-                                    onShowReadingStats()
-                                },
-                            )
-                            if (conversions != null) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.convert_title)) },
-                                    onClick = {
-                                        moreMenuOpen = false
-                                        onShowConversions()
-                                    },
-                                )
-                            }
-                        }
-                    }
+                    LibraryNotebookButton(onNotebook)
                 }
             }
             launchPicker?.let { picker ->
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    Column {
+                    Box {
                         TextButton(onClick = picker) {
                             Icon(Icons.Filled.Add, contentDescription = null)
                             Text(importLabel, Modifier.padding(start = 8.dp))
                         }
-                        if (conversions != null && !conversionAvailable) {
-                            Text(stringResource(R.string.library_pdf_hint), style = MaterialTheme.typography.bodySmall)
-                        }
                     }
-                }
-            }
-            if (conversionRows.showsBanner) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    ConversionsBanner(conversionRows, onShowConversions)
                 }
             }
             recent.forEach { row ->
@@ -783,16 +714,21 @@ internal fun LibraryScreen(
 }
 
 @Composable
+internal fun LibraryNotebookButton(onNotebook: () -> Unit) {
+    IconButton(onClick = onNotebook) {
+        Icon(Icons.Outlined.EditNote, contentDescription = stringResource(R.string.reader_notebook))
+    }
+}
+
+@Composable
 private fun EmptyState(
     importLabel: String,
-    showPdfHint: Boolean,
     modifier: Modifier = Modifier,
     onImport: (() -> Unit)? = null,
     canRestore: Boolean = false,
     restoreRunning: Boolean = false,
     restoreProgress: io.theficos.ereader.domain.restore.RestoreProgress? = null,
     onRestore: () -> Unit = {},
-    banner: @Composable () -> Unit = {},
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val showArtwork = maxHeight >= 440.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale
@@ -831,11 +767,6 @@ private fun EmptyState(
                     Text(text = importLabel, modifier = Modifier.padding(start = 8.dp))
                 }
             }
-            if (showPdfHint && onImport != null) {
-                Text(stringResource(R.string.library_pdf_hint), style = MaterialTheme.typography.bodySmall,
-                    textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
-            }
-            banner()
             // Task 6: empty-state restore prompt — only when an account is
             // connected and the library is empty (reconnected on a new device).
             if (canRestore) {

@@ -6,8 +6,6 @@
     <string name="stats_recording_off">La registrazione è disattivata. Attivala in %1$s → %2$s per contare la tua lettura.</string>
     <string name="stats_today">Oggi</string>
     <string name="stats_last_week">Ultimi 7 giorni</string>
-    <string name="stats_last_month">Ultimi 30 giorni</string>
-    <string name="stats_all_time">In totale</string>
     <string name="stats_current_streak">Serie attuale</string>
     <string name="stats_longest_streak">Serie più lunga</string>
     <string name="stats_books_finished">Libri finiti</string>
@@ -18,8 +16,6 @@
         <item quantity="other">%d giorni</item>
     </plurals>
     <string name="stats_reading_time">Tempo di lettura</string>
-    <string name="stats_range_week">Settimana</string>
-    <string name="stats_range_month">Mese</string>
     <string name="stats_range_year">Anno</string>
     <string name="stats_week_description">Tempo di lettura al giorno nell’ultima settimana: %1$s in totale, di più il %2$s con %3$s.</string>
     <string name="stats_month_description">Tempo di lettura al giorno negli ultimi 30 giorni: %1$s in totale, di più il %2$s con %3$s.</string>
@@ -51,7 +47,7 @@
     <string name="stats_time_left">Mancano circa %1$s al tuo ritmo</string>
     <string name="stats_clear">Cancella statistiche</string>
     <string name="stats_clear_title">Cancellare le statistiche di lettura?</string>
-    <string name="stats_clear_body">Verranno eliminate tutte le sessioni di lettura salvate su questo dispositivo. L’operazione non può essere annullata.</string>
+    <string name="stats_clear_body">Eliminerai definitivamente da questo dispositivo le sessioni di lettura come ospite e, se hai effettuato l’accesso, quelle dell’account attuale.</string>
     <string name="stats_clear_confirm">Cancella</string>
     <string name="settings_record_stats">Registra statistiche di lettura</string>
     <string name="settings_record_stats_description">Registra tempo e ritmo qui e nel backup Android. Sincronizzazione e importazione dello storico sono facoltative. Nessun invio all’IA. Vedi %1$s → %2$s.</string>
@@ -61,7 +57,8 @@
     <string name="stats_library">La tua biblioteca</string>
     <string name="stats_library_note">Contati dal tuo server Quinio: tutti i libri della biblioteca, su tutti i tuoi dispositivi.</string>
     <string name="stats_sync_title">Sincronizza l’attività di lettura</string>
-    <string name="stats_sync_description">Condividi le sessioni registrate per questo account. Per includere quelle come ospite, selezionale a parte nell’anteprima dei dati locali in Impostazioni.</string>
+    <string name="stats_sync_description">Sincronizza tra dispositivi le sessioni di lettura passate e future di questo account. Le sessioni come ospite restano sul dispositivo, salvo quelle che selezioni nell’anteprima dei dati locali in Impostazioni.</string>
     <string name="stats_sync_error">Impossibile sincronizzare l’attività di lettura.</string>
     <string name="stats_sync_clear_body">Cancellare le statistiche di lettura dall’account Quinio e dai dispositivi sincronizzati?</string>
+    <string name="stats_clear_failed">Impossibile completare la cancellazione delle statistiche di lettura. Controlla l’account attuale e riprova.</string>
 </resources>
