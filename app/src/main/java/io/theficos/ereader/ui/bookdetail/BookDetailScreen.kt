@@ -61,11 +61,16 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import androidx.compose.ui.res.stringResource
+import io.theficos.ereader.ui.library.RecommendationQueue
+import io.theficos.ereader.queue.QueueStore
+import io.theficos.ereader.ui.library.recommendationQueue
 import io.theficos.quire.R
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BookDetailScreen(
+internal fun BookDetailScreen(
+    queueStore: QueueStore,
+    onOpenQueue: () -> Unit,
     viewModel: BookDetailViewModel,
     onOpenReader: (documentId: Long) -> Unit,
     onInspectInsight: (documentId: Long) -> Unit,
@@ -132,6 +137,7 @@ fun BookDetailScreen(
         },
     ) { padding ->
         BookDetailContent(
+            queue = recommendationQueue(queueStore, emptyList(), onOpenQueue),
             state = state,
             onOpenReader = onOpenReader,
             onRetryInsight = viewModel::retry,
@@ -161,7 +167,8 @@ fun BookDetailScreen(
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun BookDetailContent(
+internal fun BookDetailContent(
+    queue: RecommendationQueue,
     state: BookDetailState,
     onOpenReader: ((Long) -> Unit)?,
     onRetryInsight: () -> Unit,
@@ -347,7 +354,11 @@ fun BookDetailContent(
             Spacer(Modifier.height(24.dp))
             SectionLabel(stringResource(R.string.common_ai_insights))
             Spacer(Modifier.height(8.dp))
-            InsightSection(state.insight, onRetry = onRetryInsight)
+            InsightSection(
+                state.insight,
+                onRetry = onRetryInsight,
+                origin = InsightOrigin(queue, document.title, document.author, document.identity.contentHash),
+            )
         }
         Spacer(Modifier.height(24.dp))
     }
@@ -355,7 +366,12 @@ fun BookDetailContent(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BookDetailSheet(viewModel: BookDetailViewModel, onDismiss: () -> Unit) {
+internal fun BookDetailSheet(
+    queueStore: QueueStore,
+    onOpenQueue: () -> Unit,
+    viewModel: BookDetailViewModel,
+    onDismiss: () -> Unit,
+) {
     val state by viewModel.state.collectAsState()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -367,7 +383,10 @@ fun BookDetailSheet(viewModel: BookDetailViewModel, onDismiss: () -> Unit) {
                 .navigationBarsPadding()
                 .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
         ) {
-            BookDetailContent(state, onOpenReader = null, onRetryInsight = viewModel::retry)
+            BookDetailContent(
+                queue = recommendationQueue(queueStore, emptyList(), onOpenQueue),
+                state = state, onOpenReader = null, onRetryInsight = viewModel::retry,
+            )
         }
     }
 }

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="queue_ui_title">Coda di lettura</string>
+    <string name="queue_ui_next">Prossime letture</string>
+    <string name="queue_ui_options">Opzioni della coda</string>
+    <string name="queue_ui_pause">Sospendi ricerche e download</string>
+    <string name="queue_ui_wifi">Usa solo il Wi-Fi</string>
+    <string name="queue_ui_paused">In pausa</string>
+    <string name="queue_ui_waiting">Nuovo tentativo automatico previsto</string>
+    <string name="queue_ui_queued">In coda</string>
+    <string name="queue_ui_searching">Ricerca nei cataloghi…</string>
+    <string name="queue_ui_unavailable">Non disponibile</string>
+    <string name="queue_ui_retry_hint">Quinio controllerà di nuovo i cataloghi più tardi.</string>
+    <string name="queue_ui_choose">Scegli un’edizione</string>
+    <string name="queue_ui_downloading">Download in corso…</string>
+    <string name="queue_ui_percent">Download · %1$d%%</string>
+    <string name="queue_ui_ready">Pronto da leggere</string>
+    <string name="queue_ui_search">Cerca nel catalogo</string>
+    <string name="queue_ui_export_hint">La coda esportata include solo libri con un’edizione identificata.</string>
+    <string name="queue_ui_hint">Aggiungi libri dalla biblioteca o dai consigli. Quinio li cerca nei tuoi cataloghi e scarica automaticamente gli EPUB corrispondenti.</string>
+    <string name="queue_ui_match">Usare «%1$s» per «%2$s» nella coda?</string>
+    <string name="queue_ui_use">Usa questa edizione</string>
+    <string name="queue_ui_failed">Download non riuscito</string>
+    <string name="queue_ui_waiting_wifi">In attesa del Wi-Fi</string>
+    <string name="queue_ui_from_catalog">Da %1$s</string>
+    <string name="queue_ui_rationale">Perché questo libro?</string>
+    <string name="queue_ui_check_again">Cerca di nuovo</string>
+    <string name="queue_ui_mismatch">Il file è stato importato, ma non corrisponde all’edizione in lista.</string>
+    <string name="queue_ui_from_book">Consigliato a partire da «%1$s»</string>
+</resources>

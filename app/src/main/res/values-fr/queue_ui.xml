@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="queue_ui_title">File de lecture</string>
+    <string name="queue_ui_next">Prochaines lectures</string>
+    <string name="queue_ui_options">Options de la file</string>
+    <string name="queue_ui_pause">Suspendre les recherches et les téléchargements</string>
+    <string name="queue_ui_wifi">Wi-Fi uniquement</string>
+    <string name="queue_ui_paused">En pause</string>
+    <string name="queue_ui_waiting">Nouvelle tentative automatique prévue</string>
+    <string name="queue_ui_queued">En attente</string>
+    <string name="queue_ui_searching">Recherche dans les catalogues…</string>
+    <string name="queue_ui_unavailable">Indisponible</string>
+    <string name="queue_ui_retry_hint">Quinio consultera de nouveau les catalogues plus tard.</string>
+    <string name="queue_ui_choose">Choisir une édition</string>
+    <string name="queue_ui_downloading">Téléchargement…</string>
+    <string name="queue_ui_percent">Téléchargement · %1$d%%</string>
+    <string name="queue_ui_ready">Prêt à lire</string>
+    <string name="queue_ui_search">Chercher dans le catalogue</string>
+    <string name="queue_ui_export_hint">La file exportée ne contient que les livres dont l’édition est identifiée.</string>
+    <string name="queue_ui_hint">Ajoutez des livres de la bibliothèque ou des recommandations. Quinio les recherche dans vos catalogues et télécharge automatiquement les EPUB correspondants.</string>
+    <string name="queue_ui_match">Utiliser « %1$s » pour « %2$s » dans la file ?</string>
+    <string name="queue_ui_use">Utiliser cette édition</string>
+    <string name="queue_ui_failed">Échec du téléchargement</string>
+    <string name="queue_ui_waiting_wifi">En attente du Wi-Fi</string>
+    <string name="queue_ui_from_catalog">De %1$s</string>
+    <string name="queue_ui_rationale">Pourquoi ce livre ?</string>
+    <string name="queue_ui_check_again">Rechercher à nouveau</string>
+    <string name="queue_ui_mismatch">Le fichier a été importé, mais il ne correspond pas à l’édition de la liste.</string>
+    <string name="queue_ui_from_book">Recommandé à partir de « %1$s »</string>
+</resources>

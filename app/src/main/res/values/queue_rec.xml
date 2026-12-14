@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="queue_add">Add to reading queue</string>
+    <string name="queue_open">Open reading queue</string>
+    <string name="queue_added">In reading queue</string>
+    <string name="queue_add_named">Add %1$s to reading queue</string>
+    <string name="queue_open_named">%1$s is in the reading queue. Open queue</string>
+    <string name="queue_notable_works">Notable works</string>
+    <string name="queue_same_author">By the same author as %1$s</string>
+    <string name="queue_similar_book">Similar to %1$s · %2$s</string>
+</resources>

@@ -15,6 +15,7 @@ class EReaderApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        container.queues.start()
         // Put Do Not Disturb back if the process died with a book open, and keep the optional
         // notification work booked. With every feature off this only reads one preference.
         container.notificationFeatures.onAppStart()

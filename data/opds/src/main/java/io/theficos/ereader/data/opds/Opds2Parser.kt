@@ -76,6 +76,10 @@ internal fun parseOpds2(bytes: ByteArray, base: HttpUrl, locale: java.util.Local
             title = cleanEntryTitle(metadata["title"].localizedText(locale).ifBlank { "Untitled" }),
             author = authors.firstOrNull(),
             authors = authors,
+            language = when (val value = metadata["language"]) {
+                is JsonArray -> value.firstNotNullOfOrNull { it.plainText()?.trim()?.ifEmpty { null } }
+                else -> value.plainText()?.trim()?.ifEmpty { null }
+            },
             group = group,
             epubDownloadHref = download,
             coverUrl = target(image),

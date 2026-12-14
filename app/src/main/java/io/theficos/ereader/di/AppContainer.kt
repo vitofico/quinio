@@ -168,7 +168,9 @@ internal fun AccountCredentials.catalogInsightScope(catalog: AccountCredentials.
 class AppContainer internal constructor(context: Context, private val db: EReaderDatabase) {
     constructor(context: Context) : this(context, EReaderDatabase.build(context.applicationContext))
 
-    private val appContext = context.applicationContext
+    internal val queues by lazy { io.theficos.ereader.queue.ReadingQueues(this) }
+    internal val queueDocumentDao get() = db.documentDao()
+    internal val appContext = context.applicationContext
 
     val credentialStore: CalibreCredentialStore = CalibreCredentialStore(appContext)
 
@@ -224,6 +226,12 @@ class AppContainer internal constructor(context: Context, private val db: EReade
             preferencesStore = readerPreferencesStore,
             bookmarks = memoryBookmarkDao,
             initialOwner = memoryKey,
+            onReadingStarted = { hash ->
+                if (credentialStore.getAccount().highlightScope() == owner) {
+                    val store = queues.store(owner)
+                    store.state.value.items.firstOrNull { it.hash == hash }?.let { store.remove(it.id) }
+                }
+            },
             accountKey = { liveKey(credentialStore.getAccount()) },
             accountChanges = credentialStore.accountFlow.map(::liveKey).distinctUntilChanged(),
             highlightRepository = highlightRepository,

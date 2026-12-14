@@ -313,6 +313,33 @@ nothing may log it unredacted. `quireServerUrlOrNull()` returns null for it,
 which is the single gate that keeps sync, the library mirror, and AI switched
 off. See issue #101 for the design discussion.
 
+### Android reading queue
+
+A catalog tap queues the selected EPUB. Structured recommendations carry a
+title, author and optional rationale. Quinio checks for a unique local copy
+first. For unresolved titles it sends the title to search-capable saved
+catalogs and checks a bounded set of feed pages. The app prefers a unique
+title and author match in its language. A single exact match of unknown
+language can also download automatically. Other candidates need a choice.
+
+`QueueStore` keeps work and settings per reading owner on this device. The
+portable reading plan still contains edition hashes, collections and optional
+searches. Pending requests, acquisition URLs and partial download state stay
+out of that export. The queue retains the reader's ordering. A saved forward
+reading position removes its edition from the queue.
+
+`ReadingQueues` runs one WorkManager drain at a time. It checks pause and
+Wi-Fi preferences before transfers, retries temporary failures with backoff,
+and schedules a new check for unavailable books after a day. Android can
+defer background work. The new-books notification setting also controls
+alerts when a previously unavailable book becomes ready.
+
+`BookDownloader` resumes a partial file only when the server confirms the
+range and representation. Otherwise it starts over. `QueueDownload` checks
+the EPUB, attaches the local file or inserts a new edition, and runs the
+existing library and insight sync hooks. The active browsing tab can change
+without redirecting a queued download to a different catalog.
+
 ### Reading someone else's feed
 
 A catalog decorates its entries for its own UI, and Quinio carries entry text
@@ -658,7 +685,7 @@ for the reference implementation.
   `documents.series_name` against `progress`. Pure deterministic — no AI
   call. Room schema 4→5 adds `seriesName`/`seriesIndex` columns and a
   `(seriesName, seriesIndex)` index; opportunistic OPF series extraction
-  is wired into the catalog download path (`CatalogViewModel`).
+  is wired into the catalog download path (`QueueDownload`).
 - **Regenerate dropped (PR11).** The book-detail overflow no longer
   exposes "Regenerate insights" — the cache key already invalidates
   naturally on `tone`/`language`/`model_id`/`prompt_version` changes, and

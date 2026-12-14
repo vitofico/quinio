@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="queue_add">Ajouter à la file de lecture</string>
+    <string name="queue_open">Ouvrir la file de lecture</string>
+    <string name="queue_added">Dans la file de lecture</string>
+    <string name="queue_add_named">Ajouter %1$s à la file de lecture</string>
+    <string name="queue_open_named">%1$s est dans la file de lecture. Ouvrir la file</string>
+    <string name="queue_notable_works">Œuvres notables</string>
+    <string name="queue_same_author">Du même auteur que %1$s</string>
+    <string name="queue_similar_book">Proche de %1$s · %2$s</string>
+</resources>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="queue_add">Aggiungi alla coda</string>
+    <string name="queue_open">Apri coda di lettura</string>
+    <string name="queue_added">In coda di lettura</string>
+    <string name="queue_add_named">Aggiungi %1$s alla coda di lettura</string>
+    <string name="queue_open_named">%1$s è in coda. Apri la coda di lettura</string>
+    <string name="queue_notable_works">Opere importanti</string>
+    <string name="queue_same_author">Dello stesso autore di %1$s</string>
+    <string name="queue_similar_book">Simile a %1$s · %2$s</string>
+</resources>

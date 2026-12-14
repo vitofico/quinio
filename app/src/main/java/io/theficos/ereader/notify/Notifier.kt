@@ -107,6 +107,24 @@ internal object Notifier {
         post(context, catalog.id, ID_NEW_BOOKS, notification)
     }
 
+    fun showQueueReady(context: Context, bookId: Long, bookTitle: String) {
+        val settings = NotificationPreferencesStore(context).settings.value
+        if (!settings.newBooks || !canPost(context, CHANNEL_NEW_BOOKS)) return
+        ensureChannel(context, CHANNEL_NEW_BOOKS, R.string.notify_channel_new_books, NotificationManager.IMPORTANCE_DEFAULT)
+        val title = context.getString(R.string.queue_ui_title)
+        val text = context.getString(R.string.queue_ui_ready)
+        val notification = NotificationCompat.Builder(context, CHANNEL_NEW_BOOKS)
+            .setSmallIcon(R.drawable.quire_mark)
+            .setContentTitle(if (settings.titlePreviews) bookTitle else title)
+            .setContentText(text)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(generic(context, CHANNEL_NEW_BOOKS, title, text))
+            .setContentIntent(open(context, "queue/$bookId") { putExtra(EXTRA_BOOK_ID, bookId) })
+            .setAutoCancel(true)
+            .build()
+        post(context, "queue-$bookId", ID_NEW_BOOKS, notification)
+    }
+
     fun showReminder(context: Context, bookId: Long?, bookTitle: String?) {
         if (!canPost(context, CHANNEL_REMINDER)) return
         val previews = NotificationPreferencesStore(context).settings.value.titlePreviews

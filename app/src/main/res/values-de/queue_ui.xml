@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="queue_ui_title">Leseliste</string>
+    <string name="queue_ui_next">Als Nächstes</string>
+    <string name="queue_ui_options">Listenoptionen</string>
+    <string name="queue_ui_pause">Suche und Downloads pausieren</string>
+    <string name="queue_ui_wifi">Nur WLAN nutzen</string>
+    <string name="queue_ui_paused">Pausiert</string>
+    <string name="queue_ui_waiting">Automatischer Neuversuch geplant</string>
+    <string name="queue_ui_queued">Vorgemerkt</string>
+    <string name="queue_ui_searching">Katalogsuche läuft…</string>
+    <string name="queue_ui_unavailable">Nicht verfügbar</string>
+    <string name="queue_ui_retry_hint">Quinio prüft die Kataloge später erneut.</string>
+    <string name="queue_ui_choose">Ausgabe auswählen</string>
+    <string name="queue_ui_downloading">Download läuft…</string>
+    <string name="queue_ui_percent">Download · %1$d%%</string>
+    <string name="queue_ui_ready">Lesebereit</string>
+    <string name="queue_ui_search">Im Katalog suchen</string>
+    <string name="queue_ui_export_hint">Die exportierte Liste enthält nur Bücher mit bekannter Ausgabe.</string>
+    <string name="queue_ui_hint">Füge Bücher aus deiner Bibliothek oder aus Empfehlungen hinzu. Quinio durchsucht deine Kataloge und lädt passende EPUBs automatisch herunter.</string>
+    <string name="queue_ui_match">„%1$s“ für „%2$s“ in der Liste verwenden?</string>
+    <string name="queue_ui_use">Diese Ausgabe verwenden</string>
+    <string name="queue_ui_failed">Download fehlgeschlagen</string>
+    <string name="queue_ui_waiting_wifi">Warten auf WLAN</string>
+    <string name="queue_ui_from_catalog">Aus %1$s</string>
+    <string name="queue_ui_rationale">Warum dieses Buch?</string>
+    <string name="queue_ui_check_again">Erneut suchen</string>
+    <string name="queue_ui_mismatch">Die Datei wurde importiert, entspricht aber nicht der Ausgabe in der Liste.</string>
+    <string name="queue_ui_from_book">Empfohlen zu „%1$s“</string>
+</resources>
