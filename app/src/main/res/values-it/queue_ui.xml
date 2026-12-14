@@ -2,7 +2,7 @@
 <resources>
     <string name="queue_ui_title">Coda di lettura</string>
     <string name="queue_ui_options">Opzioni della coda</string>
-    <string name="queue_ui_pause">Sospendi ricerche e download</string>
+    <string name="queue_ui_pause">Sospendi ricerche e download dai cataloghi</string>
     <string name="queue_ui_wifi">Usa solo il Wi-Fi</string>
     <string name="queue_ui_paused">In pausa</string>
     <string name="queue_ui_waiting">Nuovo tentativo automatico previsto</string>

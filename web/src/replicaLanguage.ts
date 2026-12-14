@@ -24,15 +24,4 @@ export const replicaLanguage: Record<string, [string, string, string, string]> =
   'Earlier position on this device': ['Posición anterior en este dispositivo', 'Posizione precedente su questo dispositivo', 'Position précédente sur cet appareil', 'Vorherige Position auf diesem Gerät'],
   'Return to earlier position': ['Volver a la posición anterior', 'Torna alla posizione precedente', 'Revenir à la position précédente', 'Zur vorherigen Position zurückkehren'],
   'Sync timed out': ['Se agotó el tiempo de sincronización', 'Tempo di sincronizzazione scaduto', 'Délai de synchronisation dépassé', 'Zeitlimit für die Synchronisierung überschritten'],
-  'Review highlights to copy': ['Revisar subrayados para copiar', 'Rivedi evidenziazioni da copiare', 'Vérifier les passages à copier', 'Zu kopierende Markierungen prüfen'],
-  'Multiple matches': ['Varias coincidencias', 'Più corrispondenze', 'Plusieurs résultats', 'Mehrere Treffer'],
-  'No exact match': ['Sin coincidencia exacta', 'Nessuna corrispondenza esatta', 'Aucune correspondance exacte', 'Kein genauer Treffer'],
-  'Copy highlight and note': ['Copiar subrayado y nota', 'Copia evidenziazione e nota', 'Copier le surlignage et la note', 'Markierung und Notiz kopieren'],
-  'Undo copy': ['Deshacer copia', 'Annulla copia', 'Annuler la copie', 'Kopie rückgängig machen'],
-  'Could not update these copies. Review the editions again.': [
-    'No se han podido actualizar estas copias. Revisa las ediciones de nuevo.',
-    'Impossibile aggiornare le copie. Controlla di nuovo le edizioni.',
-    'Impossible de mettre à jour ces copies. Vérifiez à nouveau les éditions.',
-    'Diese Kopien konnten nicht aktualisiert werden. Prüfe die Ausgaben erneut.',
-  ],
 }

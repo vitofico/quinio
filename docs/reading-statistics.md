@@ -1,20 +1,22 @@
 # Reading statistics
 
-**More → Reading statistics** in the library (also the chart button on the insights
-screen) is the app's one statistics screen. It shows how long, when and how fast
-someone reads, from sessions recorded on this device, and a **Your library** card
-with the figures Quinio's server counts. Settings has **Record reading statistics**,
-on by default; turning it off stops new sessions and offers to clear the stored
-ones. By default these sessions are kept on the device and in the phone's own
-Android backup.
+Open **Profile → Statistics** on Android to see reading time, pace and
+activity. Choose 7 days, 30 days, a year or all time on the same chart.
+The daily average includes days without reading. The goal follows its own
+configured period. Configure goals, streaks and recording in **Settings →
+Habits and goals**.
+
+**Record reading statistics** is on by default. Turning it off stops new
+sessions and offers to clear earlier ones. Sessions stay on this device
+and in its Android backup unless you enable activity sync.
 
 ## Sync reading activity
 
 Sign in to the same Quinio account on both devices and enable **Sync reading
-activity** in Android's **Reading statistics** and Web's **Discover**. Each
-device keeps recording locally and shares sessions recorded for that account
-after you enable sync there. Older guest sessions remain on the phone until selected
-separately in Settings → Preview local reading data. That preview shows their count
+activity** in Android's **Settings → Sync** and Web's **Discover**. Each
+device keeps recording locally. Enabling sync shares existing and future
+sessions recorded for that account. Older guest sessions remain on the phone until selected
+separately in Settings → Quinio account → Preview local reading data. That preview shows their count
 and destination, independently of passages and progress, and preserves their original
 dates and reading times. Recorded time
 and pace are separate from the AI reader profile and never go to the AI provider.
@@ -32,10 +34,8 @@ The **Your library** card comes from the server's `GET /library/v1/stats`: how m
 books the library holds, how many are finished, being read and abandoned, the top
 authors and the top themes from AI insights. The server counts every book in the
 library and the progress synced from every device, so it needs no recorded sessions
-and still shows with recording off. Its finished count therefore replaces the
-device's own **Books finished** tile while it is there; when the server can't be
-reached the card says why with a retry, and the tile counts the books finished on
-this device instead, even before any session is recorded. Without a Quinio server
+and still shows with recording off. The server count covers the whole account. Counts for a selected
+period come from dated activity on the device. Without a Quinio server
 set up (offline only, or a catalog-only account) the card is left out and nothing
 is fetched. The last figures received are kept in memory for the life of the app,
 with the account they belong to, and shown at once on reopening while fresh ones
@@ -65,7 +65,7 @@ ends, on a background scope. The reader never reads the table back.
 
 ## Speed
 
-Speed is in words per minute. Each book's words are counted once per device on
+Speed is in text units per minute. Each book's words are counted once per device on
 a background thread when it is first opened, and cached by book. Words read in a
 session is the share of the book read times its words, so it assumes an even
 word density across the book. Chinese and Japanese characters count one word
@@ -75,12 +75,12 @@ therefore the total over all sessions, and only sessions without a word count
 are left out. A book whose total is above 1,500 words per minute was skimmed and
 counts for time but not for speed.
 A speed is shown only after 5 minutes and 500 words of backing. A book's time
-left uses its own pace after 10 minutes of reading, otherwise the overall pace.
+left requires at least 10 minutes of reading in that book and uses its own pace.
 
 ## Storage
 
 Rows live in the local Room tables `reading_sessions` and `book_word_counts`
-(database version 19). Sessions are keyed by the book's content hash and keep a
+(database version 20). Sessions are keyed by the book's content hash and keep a
 title and author snapshot, so removing a book from the library keeps its
 history. Each row stores UTC instants and the device's UTC offset at the start,
 so a session stays in the local hour and day it was read even after travel or
@@ -111,7 +111,7 @@ position updates are stated sources of uncertainty rather than hidden assumption
 Open book details to give a book one to five stars, change your vote or clear
 it. You can also rate it when you finish reading. The optional question hides
 the estimate so you can choose independently. Turn the question off or back
-on from **Reading statistics** on Android or **Discover** on the web.
+on from **Settings → Habits and goals** on Android or **Discover** on the web.
 
 Your own stars take precedence. **Engagement** measures your reading pattern
 on a scale of 0–100. **Estimated enjoyment** is a separate prediction on a
@@ -150,13 +150,13 @@ with different local history, edition metadata or reading samples.
 
 ### Suggestions and sharing
 
-The Android reading queue and the web Discover page can suggest unread books
+Android’s **Profile → Recommendations** and the web **Discover** page can suggest unread books
 from the same author or on a shared subject. A rating of four or five stars,
 or a strong estimate with sufficient evidence when no rating exists, can
 supply a starting point. On Android these matches also help order existing
 library recommendations. Local ranking works offline.
 
-**Sync my ratings** is off by default. Enable it on each device to share
+**Sync my ratings** is off by default. On Android, find it under **Settings → Sync**. Enable it on each device to share
 existing and future manual ratings separately from reading activity. The
 server stores the book key, stars and last update time. Clearing a vote
 sends an empty rating with a timestamp to prevent older copies from bringing

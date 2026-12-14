@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="stats_range_all">All</string>
+    <string name="stats_period_total">Total</string>
+    <string name="stats_daily_average">Daily average</string>
+    <string name="stats_active_days">Reading days</string>
+    <string name="stats_all_description">Total reading time %1$s. Peak period %2$s with %3$s.</string>
+</resources>

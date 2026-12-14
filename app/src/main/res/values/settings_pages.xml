@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_appearance">Appearance</string>
+    <string name="settings_appearance_hint">App theme, light and dark modes, background</string>
+    <string name="settings_reader">Reader</string>
+    <string name="settings_reader_hint">Font, size, spacing and page color</string>
+    <string name="settings_habits">Habits and goals</string>
+    <string name="settings_habits_hint">Statistics, goals, streaks, ratings and reminders</string>
+    <string name="settings_account_hint">Sign-in, paired devices and local data</string>
+    <string name="settings_sync_hint">Reading progress, activity and ratings</string>
+    <string name="settings_catalogs_hint">Add, edit and reorder catalogs</string>
+    <string name="settings_downloads">Downloads and storage</string>
+    <string name="settings_downloads_hint">Queue network preferences and space on this device</string>
+    <string name="settings_ai_hint">Consent, book details and reading insights</string>
+    <string name="settings_about_hint">About Quinio and open-source licenses</string>
+    <string name="settings_wifi">Use Wi-Fi only for catalog transfers</string>
+    <string name="settings_wifi_hint">Automatic searches and downloads wait for Wi-Fi. PDF conversions follow their own network preferences.</string>
+    <string name="settings_setup">Sign in to your server to sync reading progress.</string>
+</resources>

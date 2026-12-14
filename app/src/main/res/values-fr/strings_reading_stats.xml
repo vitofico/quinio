@@ -6,8 +6,6 @@
     <string name="stats_recording_off">L’enregistrement est désactivé. Activez-le dans %1$s → %2$s pour compter votre lecture.</string>
     <string name="stats_today">Aujourd’hui</string>
     <string name="stats_last_week">7 derniers jours</string>
-    <string name="stats_last_month">30 derniers jours</string>
-    <string name="stats_all_time">Au total</string>
     <string name="stats_current_streak">Série en cours</string>
     <string name="stats_longest_streak">Plus longue série</string>
     <string name="stats_books_finished">Livres terminés</string>
@@ -18,8 +16,6 @@
         <item quantity="other">%d jours</item>
     </plurals>
     <string name="stats_reading_time">Temps de lecture</string>
-    <string name="stats_range_week">Semaine</string>
-    <string name="stats_range_month">Mois</string>
     <string name="stats_range_year">Année</string>
     <string name="stats_week_description">Temps de lecture par jour sur la dernière semaine : %1$s au total, le plus le %2$s avec %3$s.</string>
     <string name="stats_month_description">Temps de lecture par jour sur les 30 derniers jours : %1$s au total, le plus le %2$s avec %3$s.</string>
@@ -51,7 +47,7 @@
     <string name="stats_time_left">Encore environ %1$s à votre rythme</string>
     <string name="stats_clear">Effacer les statistiques</string>
     <string name="stats_clear_title">Effacer les statistiques de lecture ?</string>
-    <string name="stats_clear_body">Toutes les séances de lecture enregistrées sur cet appareil seront supprimées. Cette action est irréversible.</string>
+    <string name="stats_clear_body">Les séances de lecture en mode invité et, si vous êtes connecté, celles du compte actuel seront supprimées définitivement de cet appareil uniquement.</string>
     <string name="stats_clear_confirm">Effacer</string>
     <string name="settings_record_stats">Enregistrer les statistiques de lecture</string>
     <string name="settings_record_stats_description">Enregistre la durée et le rythme ici et dans la sauvegarde Android. Synchronisation et import de l’historique facultatifs. Aucun envoi à l’IA. Voir %1$s → %2$s.</string>
@@ -61,7 +57,8 @@
     <string name="stats_library">Votre bibliothèque</string>
     <string name="stats_library_note">Comptés par votre serveur Quinio, pour tous les livres de votre bibliothèque et sur tous vos appareils.</string>
     <string name="stats_sync_title">Synchroniser l’activité de lecture</string>
-    <string name="stats_sync_description">Partagez les sessions de ce compte. Pour inclure les sessions en mode invité, sélectionnez-les séparément dans l’aperçu des données locales dans Réglages.</string>
+    <string name="stats_sync_description">Synchronisez les séances de lecture passées et futures de ce compte entre vos appareils. Les séances en mode invité restent locales sauf si vous les sélectionnez dans l’aperçu des données locales des paramètres.</string>
     <string name="stats_sync_error">Impossible de synchroniser l’activité de lecture.</string>
     <string name="stats_sync_clear_body">Effacer les statistiques de lecture de votre compte Quinio et des appareils synchronisés ?</string>
+    <string name="stats_clear_failed">Impossible de terminer la suppression des statistiques de lecture. Vérifiez le compte actuel et réessayez.</string>
 </resources>

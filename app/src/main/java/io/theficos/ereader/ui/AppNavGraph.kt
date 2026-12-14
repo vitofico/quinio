@@ -42,17 +42,21 @@ import androidx.navigation.navArgument
 import io.theficos.ereader.auth.AccountCredentials
 import io.theficos.ereader.di.AppContainer
 import io.theficos.ereader.di.detailsOwner
-import io.theficos.ereader.di.quireServerUrlOrNull
 import io.theficos.ereader.notify.OpenRequest
 import io.theficos.ereader.ui.bookdetail.BookDetailScreen
 import io.theficos.ereader.ui.bookdetail.BookDetailSheet
 import io.theficos.ereader.ui.bookdetail.BookDetailViewModel
 import io.theficos.ereader.ui.bookdetail.InsightAuditScreen
 import io.theficos.ereader.ui.bookdetail.InsightAuditViewModel
+import io.theficos.ereader.ui.main.ProfilePage
+import io.theficos.ereader.ui.main.ProfileScreen
+import io.theficos.ereader.ui.settings.SettingsPage
+import io.theficos.ereader.ui.catalog.CatalogSource
 import io.theficos.ereader.ui.catalog.CatalogScreen
 import io.theficos.ereader.ui.catalog.CatalogViewModel
 import io.theficos.ereader.ui.catalogdetail.CatalogDetailScreen
 import io.theficos.ereader.ui.catalogdetail.CatalogDetailViewModel
+import io.theficos.ereader.ui.convert.inReadingQueue
 import io.theficos.ereader.ui.convert.ConversionsScreen
 import io.theficos.ereader.ui.convert.ConversionsViewModel
 import io.theficos.ereader.ui.library.LibraryInsightsScreen
@@ -193,19 +197,32 @@ fun AppNavGraph(
     CatalogUploadQuestion(catalogsVm)
     // The tab the home screen should switch to the next time it composes.
     var pendingTab by remember { mutableStateOf<Tab?>(null) }
+    var catalogSource by remember { mutableStateOf<CatalogSource?>(null) }
+    var profilePage by remember { mutableStateOf<ProfilePage?>(null) }
+    var settingsPage by remember { mutableStateOf<SettingsPage?>(null) }
+    fun showHome(tab: Tab) {
+        pendingTab = tab
+        if (nav.currentDestination?.route != "home" && !nav.popBackStack("home", false)) {
+            nav.navigate("home") { launchSingleTop = true }
+        }
+    }
+    fun openQueue() {
+        catalogSearch = null
+        catalogSource = CatalogSource.QUEUE
+        showHome(Tab.CATALOG)
+    }
     LaunchedEffect(openRequests) {
         openRequests.collect { request ->
             when (request) {
                 is OpenRequest.Book -> nav.navigate("reader/${request.id}") {
                     popUpTo("home")
                 }
+                OpenRequest.Queue -> openQueue()
                 is OpenRequest.Catalog -> {
                     container.credentialStore.setActiveCatalog(request.id)
-                    pendingTab = Tab.CATALOG
-                    nav.navigate("home") {
-                        popUpTo("home")
-                        launchSingleTop = true
-                    }
+                    catalogSearch = null
+                    catalogSource = CatalogSource.OPDS
+                    showHome(Tab.CATALOG)
                 }
             }
         }
@@ -334,53 +351,153 @@ fun AppNavGraph(
             val hostedAccount by container.credentialStore.accountFlow.collectAsState()
             var recapBook by remember(hostedAccount) { mutableStateOf<io.theficos.ereader.core.model.Document?>(null) }
             recapBook?.let { io.theficos.ereader.ui.library.LocalRecap(container, it) { recapBook = null } }
-            var pdfAvailable by remember(hostedAccount) { mutableStateOf(false) }
-            LaunchedEffect(hostedAccount) {
-                if (hostedAccount?.quireServerUrlOrNull() != null) {
-                    pdfAvailable = container.conversionRepository.offer() is io.theficos.ereader.data.library.convert.ConversionOffer.Available
-                }
-            }
-            MainScaffold(requestedTab = pendingTab, onTabRequestHandled = { pendingTab = null }) { tab, padding ->
+            MainScaffold(stateOwner = queueOwner, requestedTab = pendingTab, onTabRequestHandled = { pendingTab = null }) { tab, padding ->
                 if (tab == Tab.LIBRARY || tab == Tab.CATALOG) ArtworkRefresh(container)
                 when (tab) {
                     Tab.LIBRARY -> LibraryScreen(
                         queueStore = queueStore,
-                            onQuireSignIn = { nav.navigate("quire-sign-in") { launchSingleTop = true } },
+                        onQuireSignIn = { nav.navigate("quire-sign-in") { launchSingleTop = true } },
                         viewModel = libVm,
                         onOpenBook = openLibraryBook,
                         onShowDetails = { id -> nav.navigate("book/$id") },
-                        onShowReadingStats = { nav.navigate("library/reading-stats") },
                         onNotebook = { nav.navigate("library/notebook") },
-                        onPlan = { nav.navigate("library/plan") },
-                        onEditionReview = { nav.navigate("library/edition-review") },
+                        onPlan = ::openQueue,
                         onRecap = { recapBook = it },
-                        onShowInsights = { nav.navigate("library/insights") },
                         sideloadImporter = container.sideloadImporter,
                         conversions = container.conversionRepository,
-                        conversionAvailable = pdfAvailable,
-                        onShowConversions = { nav.navigate("library/conversions") },
-                        onHostedBooks = if (hostedAccount?.quireServerUrlOrNull() != null)
-                            ({ nav.navigate("library/hosted-books") }) else null,
                         contentPadding = padding,
                     )
-                    Tab.CATALOG -> CatalogScreen(
-                        queueStore = queueStore,
-                        onPlan = { nav.navigate("library/plan") },
-                        initialSearch = catalogSearch,
-                        onSearchHandled = { catalogSearch = null },
-                        viewModel = catVm,
-                        catalogsViewModel = catalogsVm,
+                    Tab.CATALOG -> {
+                        val hosted = remember(hostedAccount) { container.hostedBooksRepository() }
+                        val conversions: ConversionsViewModel = viewModel(
+                            key = "conversions:$queueOwner",
+                            factory = viewModelFactory { initializer { ConversionsViewModel(container.conversionRepository) } },
+                        )
+                        val pdfs by conversions.conversions.collectAsState()
+                        // The server may have sync enabled without EPUB storage. Transport
+                        // errors are temporary, only an explicit 404 rules out this source.
+                        var storageUnavailable by remember(hosted) { mutableStateOf(false) }
+                        LaunchedEffect(hosted) {
+                            if (hosted != null) {
+                                try {
+                                    hosted.client.capabilities()
+                                } catch (e: io.theficos.ereader.data.library.hosted.HostedBooksException) {
+                                    storageUnavailable = e.status == 404
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    // Let the hosted pane report a temporary outage and retry.
+                                }
+                            }
+                        }
+                        CatalogScreen(
+                            conversionCount = pdfs.orEmpty().count { it.inReadingQueue() },
+                            queueStore = queueStore,
+                            requestedSource = catalogSource,
+                            onSourceHandled = { catalogSource = null },
+                            initialSearch = catalogSearch,
+                            onSearchHandled = { catalogSearch = null },
+                            viewModel = catVm,
+                            catalogsViewModel = catalogsVm,
+                            contentPadding = padding,
+                            onShowDetails = { pub ->
+                                val key = container.catalogDetailRegistry.put(pub)
+                                nav.navigate("catalog-detail/$key")
+                            },
+                            onScan = { nav.navigate("scan") },
+                            queueContent = {
+                                val books by remember { container.documentRepository.observeLibrary() }.collectAsState(emptyList())
+                                io.theficos.ereader.ui.library.ReadingPlanScreen(
+                                    queueStore = queueStore, owner = queueOwner, books = books,
+                                    sideloadImporter = container.sideloadImporter,
+                                    conversions = conversions,
+                                    onHistory = { nav.navigate("library/conversions") },
+                                    onSourceBook = { id -> nav.navigate("book/$id") },
+                                    onInsights = {
+                                        profilePage = ProfilePage.RECOMMENDATIONS
+                                        showHome(Tab.PROFILE)
+                                    },
+                                    onSearchCatalog = { title ->
+                                        catalogSearch = title
+                                        catalogSource = CatalogSource.OPDS
+                                    },
+                                    locator = { container.progressRepository.get(it)?.locator },
+                                    onOpen = openLibraryBook,
+                                )
+                            },
+                            hostedContent = if (hosted == null || storageUnavailable) null else ({
+                                androidx.compose.runtime.key(hostedAccount) {
+                                    val books by remember { container.documentRepository.observeLibrary() }.collectAsState(emptyList())
+                                    io.theficos.ereader.ui.hosted.HostedBooksScreen(
+                                        repository = hosted,
+                                        titleFor = { hash -> books.firstOrNull { it.identity.contentHash == hash }?.title },
+                                        onOpen = openLibraryBook,
+                                    )
+                                }
+                            }),
+                        )
+                    }
+                    Tab.PROFILE -> ProfileScreen(
                         contentPadding = padding,
-                        onShowDetails = { pub ->
-                            val key = container.catalogDetailRegistry.put(pub)
-                            nav.navigate("catalog-detail/$key")
+                        requestedPage = profilePage,
+                        onPageHandled = { profilePage = null },
+                        statistics = {
+                            val vm: ReadingStatsViewModel = viewModel(
+                                key = "stats:$queueOwner",
+                                factory = viewModelFactory {
+                                    initializer {
+                                        ReadingStatsViewModel(
+                                            repository = container.readingStats,
+                                            owner = { container.credentialStore.getAccount()?.detailsOwner() },
+                                            fetchLibrary = container.libraryClient::getStats,
+                                            libraryCache = container.libraryStatsCache,
+                                            activitySync = container.readingActivitySync,
+                                        )
+                                    }
+                                },
+                            )
+                            ReadingStatsScreen(viewModel = vm)
                         },
-                        onScan = { nav.navigate("scan") },
+                        recommendations = {
+                            val vm: LibraryInsightsViewModel = viewModel(
+                                key = "insights:$queueOwner",
+                                factory = viewModelFactory { initializer { container.libraryInsightsViewModelFactory.create() } },
+                            )
+                            val context = LocalContext.current
+                            val scope = rememberCoroutineScope()
+                            val books by remember { container.documentRepository.observeLibrary() }.collectAsState(emptyList())
+                            val picks by container.taste.picks.collectAsState()
+                            LibraryInsightsScreen(
+                                picks = picks, books = books, queueStore = queueStore,
+                                viewModel = vm, onOpenQueue = ::openQueue,
+                                onShowDetails = { id -> nav.navigate("book/$id") },
+                                onOpenBook = { identity ->
+                                    scope.launch {
+                                        container.documentRepository.findByIdentity(identity)?.let { openLibraryBook(it.id) }
+                                    }
+                                },
+                                onOpenWeb = { url ->
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                    }
+                                },
+                                onOpenSettings = {
+                                    settingsPage = SettingsPage.AI
+                                    showHome(Tab.SETTINGS)
+                                },
+                            )
+                        },
                     )
                     Tab.SETTINGS -> {
                         val lastSeen by container.whatsNewPreferencesStore.lastSeenEntryId.collectAsState()
                         SettingsScreen(
                             viewModel = setVm,
+                            queueStore = queueStore,
+                            ratingStore = container.ratings,
+                            activitySync = container.readingActivitySync,
+                            requestedPage = settingsPage,
+                            onPageRequestHandled = { settingsPage = null },
                             catalogsViewModel = catalogsVm,
                             contentPadding = padding,
                             legacyMigration = legacyMigration,
@@ -391,43 +508,6 @@ fun AppNavGraph(
                             notificationFeatures = container.notificationFeatures,
                         )
                     }
-                }
-            }
-        }
-        composable("library/edition-review") {
-            val owner by container.highlightRepository.ownerScopes.collectAsState(initial = container.highlightRepository.ownerScope)
-            androidx.compose.runtime.key(owner) {
-                val books by remember { container.documentRepository.observeLibrary() }.collectAsState(emptyList())
-                val marks by remember { container.highlightRepository.observeNotebook() }.collectAsState(emptyList())
-                InsetSurface {
-                    io.theficos.ereader.ui.editions.EditionReviewScreen(
-                        owner, books, marks, container.editionCopies, onBack = { nav.popBackStack() },
-                    )
-                }
-            }
-        }
-        composable("library/plan") {
-            val owner by container.highlightRepository.ownerScopes.collectAsState(initial = container.highlightRepository.ownerScope)
-            androidx.compose.runtime.key(owner) {
-                val books by remember { container.documentRepository.observeLibrary() }.collectAsState(emptyList())
-                InsetSurface {
-                    val picks by container.taste.picks.collectAsState()
-                    io.theficos.ereader.ui.library.ReadingPlanScreen(
-                        picks = picks,
-                        queueStore = container.queues.store(owner),
-                        sideloadImporter = container.sideloadImporter,
-                        onSourceBook = { id -> nav.navigate("book/$id") },
-                        onInsights = {
-                            if (!nav.popBackStack("library/insights", false)) nav.navigate("library/insights")
-                        },
-                        onSearchCatalog = { title ->
-                            catalogSearch = title
-                            pendingTab = Tab.CATALOG
-                            nav.popBackStack("home", false)
-                        },
-                        owner = owner, books = books, locator = { container.progressRepository.get(it)?.locator },
-                        onOpen = openLibraryBook, onBack = { nav.popBackStack() },
-                    )
                 }
             }
         }
@@ -515,7 +595,7 @@ fun AppNavGraph(
                     ArtworkRefresh(container)
                     BookDetailSheet(
                         queueStore = queueStore,
-                        onOpenQueue = { onDismiss(); nav.navigate("library/plan") },
+                        onOpenQueue = { onDismiss(); openQueue() },
                         viewModel = bookDetailViewModel(container, docId),
                         onDismiss = onDismiss,
                     )
@@ -545,7 +625,7 @@ fun AppNavGraph(
             ArtworkRefresh(container)
             BookDetailScreen(
                 queueStore = queueStore,
-                onOpenQueue = { nav.navigate("library/plan") },
+                onOpenQueue = { openQueue() },
                 viewModel = vm,
                 // Back from the book returns to wherever the details were opened from.
                 onOpenReader = { docId ->
@@ -593,7 +673,7 @@ fun AppNavGraph(
                     ArtworkRefresh(container)
                     CatalogDetailScreen(
                         queueStore = queueStore,
-                        onOpenQueue = { nav.navigate("library/plan") },
+                        onOpenQueue = { openQueue() },
                         viewModel = vm,
                         onBack = { nav.popBackStack() },
                     )
@@ -639,7 +719,7 @@ fun AppNavGraph(
                 )
                 ScanResultScreen(
                     queueStore = queueStore,
-                    onOpenQueue = { nav.navigate("library/plan") },
+                    onOpenQueue = { openQueue() },
                     viewModel = vm,
                     onBack = { nav.popBackStack() },
                 )
@@ -652,39 +732,6 @@ fun AppNavGraph(
             LaunchedEffect(Unit) { container.whatsNewPreferencesStore.markSeen(WHATS_NEW_LATEST_ENTRY_ID) }
             WhatsNewScreen(onBack = { nav.popBackStack() })
         }
-        composable("library/reading-stats") {
-            val vm: ReadingStatsViewModel = viewModel(
-                factory = viewModelFactory {
-                    initializer {
-                        ReadingStatsViewModel(
-                            repository = container.readingStats,
-                            owner = { container.credentialStore.getAccount()?.detailsOwner() },
-                            fetchLibrary = container.libraryClient::getStats,
-                            libraryCache = container.libraryStatsCache,
-                            activitySync = container.readingActivitySync,
-                        )
-                    }
-                },
-            )
-            ReadingStatsScreen(viewModel = vm, onBack = { nav.popBackStack() })
-        }
-        composable("library/hosted-books") {
-            val account by container.credentialStore.accountFlow.collectAsState()
-            val repository = remember(account) { container.hostedBooksRepository() }
-            androidx.compose.runtime.key(account) {
-                val books by remember { container.documentRepository.observeLibrary() }.collectAsState(emptyList())
-                if (repository != null) {
-                    io.theficos.ereader.ui.hosted.HostedBooksScreen(
-                        repository = repository,
-                        titleFor = { hash -> books.firstOrNull { it.identity.contentHash == hash }?.title },
-                        onOpen = { id -> nav.navigate("reader/$id") },
-                        onBack = { nav.popBackStack() },
-                    )
-                } else {
-                    LaunchedEffect(Unit) { nav.popBackStack() }
-                }
-            }
-        }
         composable("library/conversions") {
             val vm: ConversionsViewModel = viewModel(
                 factory = viewModelFactory { initializer { ConversionsViewModel(container.conversionRepository) } },
@@ -693,44 +740,6 @@ fun AppNavGraph(
                 viewModel = vm,
                 onBack = { nav.popBackStack() },
                 onOpenBook = openLibraryBook,
-            )
-        }
-        composable("library/insights") {
-            val vm: LibraryInsightsViewModel = viewModel(
-                factory = viewModelFactory { initializer { container.libraryInsightsViewModelFactory.create() } },
-            )
-            val context = LocalContext.current
-            val scope = rememberCoroutineScope()
-            val books by remember { container.documentRepository.observeLibrary() }.collectAsState(emptyList())
-            val picks by container.taste.picks.collectAsState()
-            LibraryInsightsScreen(
-                picks = picks,
-                books = books,
-                queueStore = queueStore,
-                onOpenQueue = {
-                    if (!nav.popBackStack("library/plan", false)) nav.navigate("library/plan")
-                },
-                viewModel = vm,
-                onBack = { nav.popBackStack() },
-                onOpenBook = { identity ->
-                    scope.launch {
-                        val doc = container.documentRepository.findByIdentity(identity)
-                        if (doc != null) nav.navigate("reader/${doc.id}")
-                    }
-                },
-                onOpenWeb = { url ->
-                    runCatching {
-                        context.startActivity(
-                            Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                        )
-                    }
-                },
-                // PR-δ wires this to nav.navigate("settings"); for now a no-op
-                // (the Library is the only entry point and the user can reach
-                // Settings from the bottom-nav).
-                onOpenSettings = { nav.popBackStack() },
-                onShowReadingStats = { nav.navigate("library/reading-stats") },
             )
         }
     }

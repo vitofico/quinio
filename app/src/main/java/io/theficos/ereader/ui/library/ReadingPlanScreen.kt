@@ -2,15 +2,20 @@ package io.theficos.ereader.ui.library
 
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.saveable.rememberSaveable
-import io.theficos.ereader.queue.QueueItem
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.pluralStringResource
+import io.theficos.ereader.data.library.convert.Conversion
+import io.theficos.ereader.ui.convert.ConversionsViewModel
+import io.theficos.ereader.ui.convert.ConversionCard
+import io.theficos.ereader.ui.convert.inReadingQueue
 import io.theficos.ereader.queue.QueueStore
-import io.theficos.ereader.queue.matchesRecommendation
-import io.theficos.ereader.queue.QueueSource
 import io.theficos.ereader.sideload.SideloadImporter
 import io.theficos.ereader.sideload.SideloadResult
 import io.theficos.ereader.sideload.messageRes
 import io.theficos.ereader.sideload.queueImportTypes
-import io.theficos.ereader.ui.components.SectionLabel
 import io.theficos.ereader.ui.components.LabeledCheckbox
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -73,8 +78,8 @@ internal fun ReadingPlanScreen(
     owner: String, books: List<Document>, locator: suspend (Long) -> String?,
     queueStore: QueueStore, sideloadImporter: SideloadImporter,
     onSearchCatalog: (String) -> Unit, onInsights: () -> Unit,
-    onOpen: (Long) -> Unit, onBack: () -> Unit, onSourceBook: (Long) -> Unit,
-    picks: List<io.theficos.ereader.taste.TastePick> = emptyList(),
+    onOpen: (Long) -> Unit, onBack: (() -> Unit)? = null, onSourceBook: (Long) -> Unit,
+    conversions: ConversionsViewModel? = null, onHistory: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -82,14 +87,16 @@ internal fun ReadingPlanScreen(
     val plan by queueStore.plan.collectAsState()
     val queue by queueStore.state.collectAsState()
     val list = rememberLazyListState()
-    var options by rememberSaveable(owner) { mutableStateOf(false) }
+    val pdfs = conversions?.conversions?.collectAsState()?.value
+    val jobs = remember(pdfs) { pdfs.orEmpty().filter(Conversion::inReadingQueue) }
+    var collections by rememberSaveable(owner) { mutableStateOf(false) }
+    var exporting by rememberSaveable(owner) { mutableStateOf(false) }
     val editions = remember(books) { books.mapNotNull { b -> b.identity.contentHash?.let { it to b } }.toMap() }
     var preview by remember { mutableStateOf<ReadingPlan?>(null) }
-    var includeSearches by remember { mutableStateOf(false) }
+    var includeSearches by rememberSaveable(owner) { mutableStateOf(false) }
     var checking by remember { mutableStateOf(false) }
     val results = remember { mutableStateMapOf<String, OfflineChapter>() }
     var status by remember { mutableStateOf<Int?>(null) }
-    var query by rememberSaveable(owner, options) { mutableStateOf("") }
     var target by rememberSaveable(owner) { mutableStateOf<String?>(null) }
     var imported by rememberSaveable(owner) { mutableStateOf<Long?>(null) }
     var importing by remember { mutableStateOf(false) }
@@ -198,91 +205,115 @@ internal fun ReadingPlanScreen(
             } finally { checking = false }
         }
     }
-    val suggestions = remember(picks, queue.items) {
-        picks.filterNot { pick ->
-            queue.items.any { it.matchesRecommendation(pick.book.title, pick.book.author, pick.book.identity.contentHash) }
-        }.take(3)
-    }
-    val actions = recommendationQueue(queueStore, books) {}
-    val hashes = remember(plan.queue) { plan.queue.toSet() }
-    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(onClick = onBack) { Text(stringResource(R.string.common_back)) }
-                TextButton(onClick = { options = !options }) {
-                    Text(stringResource(if (options) R.string.common_show_less else R.string.queue_ui_options))
+    preview?.let { candidate ->
+        val ids = (candidate.queue + candidate.collections.values.flatten()).distinct()
+        AlertDialog(
+            onDismissRequest = { preview = null },
+            title = { Text(stringResource(R.string.plan_import)) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(stringResource(R.string.plan_merge, ids.size, ids.count { it !in editions }))
+                    if (candidate.collections.isNotEmpty()) Text(candidate.collections.keys.joinToString(", "))
+                    if (candidate.searches.isNotEmpty()) Text(stringResource(R.string.plan_import_searches, candidate.searches.size))
                 }
-            }
-            Text(stringResource(R.string.plan_title), style = MaterialTheme.typography.headlineSmall)
-            if (queue.items.isEmpty() || options) {
-                Text(stringResource(R.string.queue_ui_hint), style = MaterialTheme.typography.bodyMedium)
-            }
-            if (queue.paused && !options) {
-                TextButton(onClick = { options = true }) { Text(stringResource(R.string.queue_ui_paused)) }
-            }
-            if (importing || checking) LinearProgressIndicator(Modifier.fillMaxWidth())
-        }
-        if (options && editions.isNotEmpty()) {
-            item {
-                OutlinedTextField(
-                    value = query, onValueChange = { query = it }, singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(stringResource(R.string.queue_ui_library_search)) },
-                )
-            }
-            val term = query.trim()
-            if (term.isNotEmpty()) {
-                val matches = editions.keys.filter { id ->
-                    val book = editions.getValue(id)
-                    id !in hashes && (book.title.contains(term, ignoreCase = true) ||
-                        book.author?.contains(term, ignoreCase = true) == true)
-                }
-                if (matches.isEmpty()) item {
-                    Text(stringResource(R.string.queue_ui_no_matches), style = MaterialTheme.typography.bodyMedium)
-                }
-                items(matches, key = { "library:$it" }) { id ->
-                    val book = editions.getValue(id)
-                    TextButton(enabled = !checking, onClick = {
-                        queueStore.add(QueueItem(book.title, book.author, hash = id))
-                        options = false
-                    }) {
-                        Text(stringResource(R.string.plan_append, book.title))
-                    }
-                }
-            }
-        }
-        if (options) item {
-            LabeledCheckbox(stringResource(R.string.queue_ui_pause), queue.paused, queueStore::setPaused)
-            LabeledCheckbox(stringResource(R.string.queue_ui_wifi), queue.wifiOnly, queueStore::setWifiOnly)
-            HorizontalDivider()
-            TextButton(enabled = !checking, onClick = { open.launch(arrayOf("application/json", "text/plain")) }) {
-                Text(stringResource(R.string.plan_import))
-            }
-            preview?.let { candidate ->
-                val ids = (candidate.queue + candidate.collections.values.flatten()).distinct()
-                Text(stringResource(R.string.plan_merge, ids.size, ids.count { it !in editions }))
-                if (candidate.collections.isNotEmpty()) Text(candidate.collections.keys.joinToString(", "))
-                if (candidate.searches.isNotEmpty()) Text(stringResource(R.string.plan_import_searches, candidate.searches.size))
-                Button(enabled = !checking, onClick = { queueStore.merge(candidate, books); preview = null }) {
+            },
+            confirmButton = {
+                TextButton(onClick = { queueStore.merge(candidate, books); preview = null }) {
                     Text(stringResource(R.string.plan_confirm))
                 }
-                TextButton(onClick = { preview = null }) { Text(stringResource(R.string.common_cancel)) }
-            }
-            if (plan.searches.isNotEmpty()) {
-                LabeledCheckbox(stringResource(R.string.plan_searches, plan.searches.size), includeSearches) {
-                    includeSearches = it
+            },
+            dismissButton = { TextButton(onClick = { preview = null }) { Text(stringResource(R.string.common_cancel)) } },
+        )
+    }
+    if (exporting) {
+        AlertDialog(
+            onDismissRequest = { exporting = false },
+            title = { Text(stringResource(R.string.plan_export)) },
+            text = {
+                Column {
+                    if (plan.searches.isNotEmpty()) {
+                        LabeledCheckbox(stringResource(R.string.plan_searches, plan.searches.size), includeSearches) {
+                            includeSearches = it
+                        }
+                    }
+                    if (queue.items.any { it.hash == null }) Text(stringResource(R.string.queue_ui_export_hint))
                 }
+            },
+            confirmButton = {
+                TextButton(onClick = { exporting = false; create.launch("quinio-reading-lists.json") }) {
+                    Text(stringResource(R.string.plan_export))
+                }
+            },
+            dismissButton = { TextButton(onClick = { exporting = false }) { Text(stringResource(R.string.common_cancel)) } },
+        )
+    }
+    if (collections) {
+        AlertDialog(
+            onDismissRequest = { collections = false },
+            title = { Text(stringResource(R.string.queue_catalog_collections)) },
+            text = {
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 400.dp)) {
+                    plan.collections.forEach { (name, keys) ->
+                        item { Text(name, style = MaterialTheme.typography.titleMedium) }
+                        items(keys) { id ->
+                            val book = editions[id]
+                            TextButton(enabled = book != null, onClick = {
+                                collections = false
+                                book?.let { onOpen(it.id) }
+                            }) {
+                                Text(book?.title ?: stringResource(R.string.plan_missing, id.take(10)))
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { collections = false }) { Text(stringResource(R.string.common_back)) } },
+        )
+    }
+    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item(key = "options") {
+            val count = jobs.size + queue.items.size
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (onBack != null) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.common_back))
+                    }
+                }
+                Text(
+                    if (onBack != null) stringResource(R.string.queue_ui_title)
+                    else pluralStringResource(R.plurals.queue_catalog_items, count, count),
+                    style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f),
+                )
+                if (queue.paused) {
+                    TextButton(onClick = { queueStore.setPaused(false) }) {
+                        Text(stringResource(R.string.queue_catalog_resume))
+                    }
+                }
+                QueueOptions(
+                    paused = queue.paused, onPause = { queueStore.setPaused(!queue.paused) },
+                    onHistory = onHistory.takeIf { conversions != null },
+                    onCollections = { collections = true }, hasCollections = plan.collections.isNotEmpty(),
+                    onImport = { open.launch(arrayOf("application/json", "text/plain")) },
+                    onExport = {
+                        includeSearches = false
+                        if (plan.searches.isNotEmpty() || queue.items.any { it.hash == null }) exporting = true
+                        else create.launch("quinio-reading-lists.json")
+                    },
+                    canCheck = plan.queue.isNotEmpty(), checking = checking, onCheck = ::checkQueue,
+                )
             }
-            if (queue.items.any { it.hash == null }) Text(stringResource(R.string.queue_ui_export_hint))
-            TextButton(onClick = { create.launch("quinio-reading-lists.json") }) { Text(stringResource(R.string.plan_export)) }
+            if (count == 0 && (conversions == null || pdfs != null)) {
+                Text(stringResource(R.string.queue_ui_hint), style = MaterialTheme.typography.bodyMedium)
+            }
+            if (importing || checking) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (results.isNotEmpty()) {
+                Text(stringResource(R.string.plan_check_hint), style = MaterialTheme.typography.bodySmall)
+            }
             status?.let { Text(stringResource(it)) }
-            if (hashes.isNotEmpty()) {
-                Text(stringResource(R.string.plan_hint), style = MaterialTheme.typography.titleSmall)
-                Text(stringResource(R.string.plan_check_hint))
-                Button(enabled = !checking, onClick = { checkQueue() }) { Text(stringResource(R.string.plan_check)) }
-            }
-            HorizontalDivider()
+        }
+        if (conversions != null) {
+            items(jobs, key = { "pdf:${it.id}" }) { job -> ConversionCard(job, conversions, onOpen) }
         }
         items(queue.items, key = { "q:${it.id}" }) { item ->
             ReadingQueueRow(
@@ -298,38 +329,53 @@ internal fun ReadingPlanScreen(
                 onInsights = onInsights, sourceBook = item.sourceHash?.let(editions::get), onSourceBook = onSourceBook,
                 onFirst = {
                     queueStore.first(item.id)
-                    scope.launch { list.animateScrollToItem(0) }
+                    scope.launch { list.animateScrollToItem(if (jobs.isEmpty()) 0 else jobs.size + 1) }
                 },
             )
         }
-        if (suggestions.isNotEmpty() && query.isBlank()) {
-            item { SectionLabel(stringResource(R.string.taste_picks_header), Modifier.padding(vertical = 8.dp)) }
-            items(suggestions) { pick ->
-                val reason = stringResource(
-                    if (pick.sameAuthor) R.string.taste_pick_author else R.string.taste_pick_subject,
-                    pick.basedOn.title,
-                )
-                OutlinedCard(onClick = { onSourceBook(pick.book.id) }, modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text(pick.book.title, style = MaterialTheme.typography.titleMedium)
-                        pick.book.author?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                        Text(reason, style = MaterialTheme.typography.bodySmall)
-                        RecommendationQueueButton(
-                            Recommendation(pick.book.title, pick.book.author, QueueSource.BOOK_INSIGHTS,
-                                reason, pick.book, pick.basedOn.identity.contentHash), actions,
-                        )
-                    }
-                }
-            }
+    }
+}
+
+@Composable
+private fun QueueOptions(
+    paused: Boolean, onPause: () -> Unit,
+    onHistory: (() -> Unit)?, hasCollections: Boolean, onCollections: () -> Unit,
+    onImport: () -> Unit, onExport: () -> Unit,
+    canCheck: Boolean, checking: Boolean, onCheck: () -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) {
+            Icon(Icons.Filled.MoreVert, stringResource(R.string.queue_ui_options))
         }
-        plan.collections.forEach { (name, keys) ->
-            item { Text(name, style = MaterialTheme.typography.titleLarge) }
-            items(keys) { id ->
-                val book = editions[id]
-                TextButton(enabled = book != null, onClick = { book?.let { onOpen(it.id) } }) {
-                    Text(book?.title ?: stringResource(R.string.plan_missing, id.take(10)))
-                }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(
+                text = { Text(stringResource(if (paused) R.string.queue_catalog_resume else R.string.queue_ui_pause)) },
+                onClick = { open = false; onPause() },
+            )
+            if (canCheck) DropdownMenuItem(
+                text = { Text(stringResource(R.string.plan_check)) },
+                enabled = !checking, onClick = { open = false; onCheck() },
+            )
+            onHistory?.let { history ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.queue_catalog_history)) },
+                    onClick = { open = false; history() },
+                )
             }
+            if (hasCollections) DropdownMenuItem(
+                text = { Text(stringResource(R.string.queue_catalog_collections)) },
+                onClick = { open = false; onCollections() },
+            )
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.plan_import)) },
+                enabled = !checking, onClick = { open = false; onImport() },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.plan_export)) },
+                onClick = { open = false; onExport() },
+            )
         }
     }
 }

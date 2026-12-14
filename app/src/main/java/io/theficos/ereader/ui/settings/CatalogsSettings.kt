@@ -49,7 +49,6 @@ import io.theficos.ereader.auth.SavedCatalog
 import io.theficos.ereader.data.opds.CatalogSyncStatus
 import io.theficos.ereader.ui.catalog.OpenCatalogsSection
 import io.theficos.ereader.ui.components.QuireCard
-import io.theficos.ereader.ui.components.SectionLabel
 import io.theficos.quire.R
 
 /** Settings → Catalogs: where the list lives, one row per catalog, and the add or edit form. */
@@ -60,7 +59,6 @@ internal fun CatalogsSettings(viewModel: CatalogsViewModel) {
     val form by viewModel.form.collectAsState()
     val message by viewModel.message.collectAsState()
 
-    SectionLabel(stringResource(R.string.catalogs_title))
     QuireCard(modifier = Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(

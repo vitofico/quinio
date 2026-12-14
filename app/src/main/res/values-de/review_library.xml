@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="library_file_formats">EPUB importieren oder PDF umwandeln</string>
-    <string name="library_pdf_hint">Für PDF ist ein Quinio-Server mit aktivierter Konvertierung nötig.</string>
+    <string name="library_import_book">Buch importieren</string>
     <string name="library_more_book">Aktionen für %1$s</string>
     <string name="discuss_uncited">Keine Textstellen zitiert</string>
     <string name="discuss_share_all">Alle Textstellen beim Teilen oder Kopieren einbeziehen</string>

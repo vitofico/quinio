@@ -121,7 +121,7 @@ class AppNavGraphLifecycleTest {
             if (attempt == 1) composeRule.runOnIdle { launch.intValue++ }
             composeRule.waitForIdle()
             composeRule.waitUntil(10_000) {
-                composeRule.onAllNodes(hasText(context.getString(R.string.common_import_epub)))
+                composeRule.onAllNodes(hasText(context.getString(R.string.library_import_book)))
                     .fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.runOnIdle {
@@ -169,14 +169,8 @@ class AppNavGraphLifecycleTest {
             context.getString(R.string.reader_map),
             context.getString(R.string.reader_past),
         )).assertExists()
-        composeRule.onNodeWithText(context.getString(R.string.whats_new_passages_title)).assertExists()
-        composeRule.onNodeWithText(context.getString(
-            R.string.whats_new_passages_description,
-            context.getString(R.string.common_library_2),
-            context.getString(R.string.common_more),
-            context.getString(R.string.reader_notebook),
-            context.getString(R.string.edition_review),
-        )).assertExists()
+        composeRule.onNodeWithText(context.getString(R.string.whats_new_profile_title)).assertExists()
+        composeRule.onNodeWithText(context.getString(R.string.whats_new_sources_title)).assertExists()
         composeRule.onNodeWithText(context.getString(R.string.whats_new_recovery_title)).assertExists()
         composeRule.onNodeWithText(context.getString(
             R.string.whats_new_recovery_description,

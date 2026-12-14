@@ -16,7 +16,6 @@
     <string name="taste_confidence_hint">La confianza indica cuántos datos respaldan la estimación. No mide la precisión.</string>
     <string name="taste_insufficient">Se necesitan más datos de lectura para estimar.</string>
     <string name="taste_profile">Tu perfil de lectura</string>
-    <string name="taste_settings">Perfil y ajustes de valoración</string>
     <string name="taste_profile_hint">La implicación describe cómo lees. El disfrute estima cuánto te ha gustado un libro. Ambos se calculan en este dispositivo.</string>
     <string name="taste_count">Libros valorados · %1$d</string>
     <string name="taste_top_rated">Géneros mejor valorados</string>

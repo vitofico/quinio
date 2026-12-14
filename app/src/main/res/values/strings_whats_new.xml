@@ -2,8 +2,6 @@
 <resources>
     <string name="whats_new_explore_title">Explore without losing your place</string>
     <string name="whats_new_explore_description">In a book, open %1$s → %2$s. Preview sections in %3$s or use %4$s to search only the text before your page.</string>
-    <string name="whats_new_passages_title">Bring your highlights to a new edition</string>
-    <string name="whats_new_passages_description">Open %1$s → %2$s → %4$s. Compare two downloaded editions and approve each match. Your originals stay intact. In the same menu, open %3$s to review or export passages.</string>
     <string name="whats_new_recovery_title">Get ready to read offline</string>
     <string name="whats_new_recovery_description">Open %1$s → %2$s → %3$s. Add books, then tap %4$s to check each file and saved chapter. Back online with your server, open %5$s → %6$s to retry progress updates. In %5$s, use %7$s to download books you started.</string>
     <string name="whats_new_artwork_title">Choose your library artwork</string>
@@ -22,7 +20,7 @@
     <string name="whats_new_book_details_title">Tidier book details</string>
     <string name="whats_new_book_details_description">Books with a file name for a title, or no cover, author or description, now get their details from Open Library or tidied by AI, with a label saying which. It runs on Wi-Fi, up to 25 books a day. Turn it off in %1$s → %2$s, or go back to a book’s original details from its menu.</string>
     <string name="whats_new_pdf_conversion_title">Turn PDFs into books</string>
-    <string name="whats_new_pdf_conversion_description">Share a PDF with Quinio, or add one with + in the library, and your Quinio server converts it to an EPUB in your library. It’s converted on your own server and sent nowhere else. Follow it in %1$s → %2$s in the library.</string>
+    <string name="whats_new_pdf_conversion_description">Import a PDF to convert it to EPUB on your Quinio server. Follow progress in %1$s → %2$s.</string>
     <string name="whats_new_notifications_title">Notifications, if you want them</string>
     <string name="whats_new_notifications_description">Switch on alerts for new books in your catalogs, a daily reading reminder, or Do Not Disturb while a book is open, in %1$s → %2$s. All three stay off until you turn them on.</string>
     <string name="whats_new_open_catalogs_title">Free books to start with</string>
@@ -35,8 +33,10 @@
     <string name="whats_new_highlights_discuss_description">In a book’s %1$s → %2$s, choose %3$s, pick a few passages and ask what connects them. The AI on your Quinio server answers in a few lines you can share as a note. Nothing of the conversation is saved.</string>
     <string name="whats_new_insight_language_title">Insights in your language</string>
     <string name="whats_new_insight_language_description">Book and library insights are now written in the app’s language unless you chose another one, and book themes show in your language too. You can also remove an open catalog right from the list where you added it. When an AI limit runs out, the message now says which one and when it renews.</string>
-    <string name="whats_new_unified_stats_title">All your statistics in one place</string>
-    <string name="whats_new_unified_stats_description">Library stats and reading statistics are now one screen, in %1$s → %2$s in the library. Your library’s counts, top authors and themes sit beside your reading time, streaks and speed, and stay there even with recording off.</string>
     <string name="whats_new_gutenberg_title">Project Gutenberg, free in one tap</string>
     <string name="whats_new_gutenberg_description">Project Gutenberg, the largest free catalog of classics, now leads the open catalogs in %1$s → %2$s. Its books are public domain in the US: check the rules where you live. Searching it works now too.</string>
+    <string name="whats_new_profile_title">Your reading profile</string>
+    <string name="whats_new_profile_description">Compare reading time across periods, explore your tastes and find recommendations in Profile. Adjust goals and sync in Settings.</string>
+    <string name="whats_new_sources_title">One catalog selector</string>
+    <string name="whats_new_sources_description">In Catalog, switch between the reading queue, books on your server and your usual catalogs. Open the notebook directly from the library.</string>
 </resources>

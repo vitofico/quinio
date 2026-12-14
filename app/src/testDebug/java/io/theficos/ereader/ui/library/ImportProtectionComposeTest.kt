@@ -9,6 +9,7 @@ import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -72,7 +73,8 @@ class ImportProtectionComposeTest {
                     )
                 }
             }
-            compose.onNodeWithText(ctx.getString(R.string.common_import_epub)).performScrollTo().performClick()
+            compose.onNodeWithContentDescription(ctx.getString(R.string.library_more_book, "Requested book")).performScrollTo().performClick()
+            compose.onNodeWithText(ctx.getString(R.string.common_import_epub)).performClick()
             val warning = ctx.getString(R.string.import_protected_epub)
             compose.waitUntil(10_000) {
                 compose.onAllNodesWithText(warning).fetchSemanticsNodes().isNotEmpty()

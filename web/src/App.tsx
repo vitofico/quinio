@@ -882,7 +882,7 @@ function Workspace({
       <>
         {replica && book.hasDownload && snapshot.books.some(other => other.key !== book.key && other.hasDownload &&
           ((book.metadata_id && book.metadata_id === other.metadata_id) || (book.isbn && book.isbn === other.isbn))) &&
-          <EditionComparison book={book} data={snapshot} t={t} replica={replica} />}
+          <EditionComparison book={book} data={snapshot} t={t} />}
         {replica && current && snapshot.previousPositions?.[book.key] && (
           <EarlierPosition previous={snapshot.previousPositions[book.key]} current={current} t={t}
             restore={previous => void run(async () => {

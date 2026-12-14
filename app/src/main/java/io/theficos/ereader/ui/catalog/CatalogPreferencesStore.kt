@@ -5,12 +5,37 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+internal enum class CatalogSource { OPDS, QUEUE, HOSTED }
+
+internal fun resolveCatalogSource(
+    saved: CatalogSource,
+    requested: CatalogSource?,
+    initialSearch: String?,
+    hasHosted: Boolean,
+): CatalogSource {
+    val source = if (initialSearch != null) CatalogSource.OPDS else requested ?: saved
+    return if (source == CatalogSource.HOSTED && !hasHosted) CatalogSource.OPDS else source
+}
+
 class CatalogPreferencesStore(context: Context) {
     private val prefs = context.applicationContext
         .getSharedPreferences("catalog_prefs", Context.MODE_PRIVATE)
 
     private val _flow = MutableStateFlow(load())
     val flow: StateFlow<CatalogSort> = _flow.asStateFlow()
+
+    internal fun source(owner: String): CatalogSource = CatalogSource.entries
+        .firstOrNull { it.name == prefs.getString("source:$owner", null) } ?: CatalogSource.OPDS
+
+    internal fun selectSource(owner: String, source: CatalogSource) {
+        prefs.edit().putString("source:$owner", source.name).apply()
+    }
+
+    internal fun catalogId(owner: String): String? = prefs.getString("catalog:$owner", null)
+
+    internal fun saveCatalogId(owner: String, id: String) {
+        prefs.edit().putString("catalog:$owner", id).apply()
+    }
 
     fun update(sort: CatalogSort) {
         prefs.edit().putString(KEY_SORT, sort.name).apply()

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="queue_catalog_history">Cronologia conversioni PDF</string>
+    <string name="queue_catalog_collections">Raccolte</string>
+    <string name="queue_catalog_resume">Riprendi</string>
+    <plurals name="queue_catalog_items">
+        <item quantity="one">%1$d elemento</item>
+        <item quantity="other">%1$d elementi</item>
+    </plurals>
+</resources>

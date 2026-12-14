@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_appearance">Aspetto</string>
+    <string name="settings_appearance_hint">Tema dell’app, modalità chiara e scura, sfondo</string>
+    <string name="settings_reader">Lettore</string>
+    <string name="settings_reader_hint">Carattere, dimensioni, interlinea e colore della pagina</string>
+    <string name="settings_habits">Abitudini e obiettivi</string>
+    <string name="settings_habits_hint">Statistiche, obiettivi, serie di giorni, voti e promemoria</string>
+    <string name="settings_account_hint">Accesso, dispositivi e dati locali</string>
+    <string name="settings_sync_hint">Avanzamento, attività di lettura e voti</string>
+    <string name="settings_catalogs_hint">Aggiungi, modifica e riordina i cataloghi</string>
+    <string name="settings_downloads">Download e spazio</string>
+    <string name="settings_downloads_hint">Rete per la coda e spazio sul dispositivo</string>
+    <string name="settings_ai_hint">Consenso, dettagli dei libri e analisi di lettura</string>
+    <string name="settings_about_hint">Informazioni su Quinio e licenze open source</string>
+    <string name="settings_wifi">Usa solo il Wi-Fi per i cataloghi</string>
+    <string name="settings_wifi_hint">Le ricerche e i download automatici attendono una connessione Wi-Fi. Le conversioni PDF seguono le proprie preferenze di rete.</string>
+    <string name="settings_setup">Accedi al tuo server per sincronizzare i progressi di lettura.</string>
+</resources>

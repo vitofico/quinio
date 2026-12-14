@@ -2,7 +2,14 @@ package io.theficos.ereader.ui.library
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import com.google.common.truth.Truth.assertThat
+import io.theficos.ereader.core.model.Document
+import io.theficos.ereader.core.model.DocumentIdentity
+import io.theficos.ereader.queue.QueueSource
+import io.theficos.ereader.taste.TastePick
 import io.theficos.ereader.ui.englishContext
 import org.junit.Rule
 import org.junit.Test
@@ -22,7 +29,7 @@ import org.robolectric.annotation.Config
  * matches the rest of the app's Robolectric-running tests.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33], application = android.app.Application::class)
+@Config(sdk = [33], application = android.app.Application::class, qualifiers = "en")
 class LibraryScreensComposeTest {
 
     @get:Rule
@@ -33,7 +40,7 @@ class LibraryScreensComposeTest {
         composeRule.setContent {
             LibraryInsightsScreenContent(
                 state = LibraryInsightsUiState.Disabled.AiOff,
-                onBack = {},
+                onShowDetails = {},
                 onOpenBook = {},
                 onOpenWeb = {},
                 onOpenSettings = {},
@@ -46,5 +53,36 @@ class LibraryScreensComposeTest {
             .assertIsDisplayed()
         composeRule.onNodeWithText("Open AI settings").assertIsDisplayed()
         composeRule.onNodeWithText("Library insights").assertIsDisplayed()
+    }
+
+    @Test fun localRecommendationsOpenAndQueueWhileServerIsOffline() {
+        val book = Document(
+            id = 12L, identity = DocumentIdentity(contentHash = "book"), title = "The Garden",
+            author = "A. Writer", downloadUrl = "", localPath = "", coverPath = null, downloadedAt = 0L,
+        )
+        val basedOn = book.copy(id = 3L, title = "The River", identity = DocumentIdentity(contentHash = "source"))
+        var opened: Long? = null
+        var queued: Recommendation? = null
+        composeRule.setContent {
+            LibraryInsightsScreenContent(
+                queue = RecommendationQueue(listOf(book, basedOn), emptyList(), { queued = it }, {}),
+                picks = listOf(TastePick(book, basedOn, sameAuthor = true)),
+                state = LibraryInsightsUiState.Error.Network("Offline"),
+                onShowDetails = { opened = it },
+                onOpenBook = {},
+                onOpenWeb = {},
+                onOpenSettings = {},
+                onRefresh = { error("Local action must not generate an AI profile") },
+            )
+        }
+        composeRule.onNodeWithText("The Garden").performClick()
+        composeRule.onNodeWithContentDescription("Add The Garden to reading queue").performClick()
+        composeRule.runOnIdle {
+            assertThat(opened).isEqualTo(book.id)
+            assertThat(queued?.local).isEqualTo(book)
+            assertThat(queued?.source).isEqualTo(QueueSource.BOOK_INSIGHTS)
+            assertThat(queued?.sourceHash).isEqualTo("source")
+            assertThat(queued?.rationale).isEqualTo("Same author as The River")
+        }
     }
 }

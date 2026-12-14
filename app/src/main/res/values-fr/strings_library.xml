@@ -31,7 +31,7 @@
     <string name="library_will_be_marked_as_unread_and_synced">"« %1$s » sera marqué comme non lu et synchronisé avec vos autres appareils."</string>
     <string name="library_also_delete_the_downloaded_copy">"Supprimer aussi la copie téléchargée"</string>
     <string name="library_will_be_removed_from_your_library_and">"« %1$s » sera retiré de votre bibliothèque et le fichier téléchargé sera supprimé. La progression de lecture sera perdue."</string>
-    <string name="library_open_the_catalog_tab_to_find_books">"Ouvrez l’onglet Catalogue pour trouver des livres ou importez un EPUB."</string>
+    <string name="library_open_the_catalog_tab_to_find_books">Trouvez des livres dans le catalogue ou importez un livre depuis cet appareil.</string>
     <string name="library_reconnected_on_a_new_device_bring_back">"Vous vous êtes reconnecté sur un nouvel appareil ? Récupérez les livres que vous lisiez."</string>
     <string name="library_restore_in_progress_books">"Restaurer les livres en cours"</string>
     <string name="library_no_authors_yet_add_books_to_your">"Aucun auteur pour le moment. Ajoutez des livres à votre bibliothèque."</string>

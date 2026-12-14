@@ -29,7 +29,7 @@
     <string name="library_will_be_marked_as_unread_and_synced">"\"%1$s\" will be marked as unread and synced to your other devices."</string>
     <string name="library_also_delete_the_downloaded_copy">"Also delete the downloaded copy"</string>
     <string name="library_will_be_removed_from_your_library_and">"\"%1$s\" will be removed from your library and the downloaded file deleted. Reading progress will be lost."</string>
-    <string name="library_open_the_catalog_tab_to_find_books">"Open the Catalog tab to find books, or import an EPUB."</string>
+    <string name="library_open_the_catalog_tab_to_find_books">Find books in Catalog or import a book from this device.</string>
     <string name="library_reconnected_on_a_new_device_bring_back">"Reconnected on a new device? Bring back the books you were reading."</string>
     <string name="library_restore_in_progress_books">"Restore in-progress books"</string>
     <string name="library_no_authors_yet_add_books_to_your">"No authors yet — add books to your library."</string>

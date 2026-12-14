@@ -65,6 +65,7 @@ class ConversionRepositoryTest {
 
     /** What the next import answers; null imports for real into the documents table. */
     private var importAnswer: ImportOutcome? = null
+    private val notified = mutableListOf<Long>()
     private val imported = mutableListOf<ByteArray>()
     private var requestsAtImport = -1
 
@@ -105,6 +106,7 @@ class ConversionRepositoryTest {
             requestsAtImport = server.requestCount
             importAnswer ?: ImportOutcome.Saved(saveBook(file.readBytes()))
         },
+        onReady = { id, _ -> notified += id },
         wake = { wakes++ },
         metered = { metered },
         now = { clock },
@@ -228,6 +230,7 @@ class ConversionRepositoryTest {
         val done = repo.only()
         assertThat(done.status).isEqualTo(ConversionStatus.READY)
         assertThat(done.documentId).isNotNull()
+        assertThat(notified).containsExactly(done.documentId)
         assertThat(done.canRemove).isTrue()
         assertThat(sourceDir.listFiles()).isEmpty()
     }

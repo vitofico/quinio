@@ -2,7 +2,7 @@
 <resources>
     <string name="queue_ui_title">Leseliste</string>
     <string name="queue_ui_options">Listenoptionen</string>
-    <string name="queue_ui_pause">Suche und Downloads pausieren</string>
+    <string name="queue_ui_pause">Katalogsuchen und Downloads pausieren</string>
     <string name="queue_ui_wifi">Nur WLAN nutzen</string>
     <string name="queue_ui_paused">Pausiert</string>
     <string name="queue_ui_waiting">Automatischer Neuversuch geplant</string>

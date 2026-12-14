@@ -1,0 +1,1 @@
+Switch between your reading queue, server books and saved catalogs in Catalog. Track PDF conversions in the queue. Open Profile for reading statistics, tastes and recommendations. Settings now groups goals, sync and downloads by topic. The notebook opens directly from the library. Existing highlights are preserved after removal of cross-edition copying.

@@ -541,63 +541,6 @@ export class Replica {
     }, ['queue', 'localHighlights'])
   }
 
-  /** Copy and its local undo receipt commit together. Never remove an edited copy. */
-  async copyPassage(source: Highlight, target: ShelfBook, locator: string): Promise<void> {
-    if (target.key === source.document.content_hash || !canSyncHighlight({...source, locator})) throw new Error('Invalid copy')
-    const now = Date.now()
-    const value: Highlight = {...source, id: crypto.randomUUID(), locator,
-      book_title: target.title, book_author: target.author ?? target.authors?.join(', '),
-      document: {content_hash: target.key, metadata_id: target.localOnly ? null : target.metadata_id,
-        identity_hash_version: target.identity_hash_version ?? 1}, created_at: now, updated_at: now, deleted_at: null}
-    if (!canSyncHighlight(value)) throw new Error('Invalid copy')
-    const receipt = 'passage-copy:' + target.key + ':' + source.id
-    await this.write(['books', 'epubs', 'localHighlights', 'queue', 'highlights'], async store => {
-      const current = await result<LocalRecord | undefined>(store('books').get(target.key))
-      if (!current || current.localOnly !== target.localOnly || await result(store('epubs').getKey(target.key)) === undefined ||
-        await result(store('settings').get(receipt))) throw new Error('Copy unavailable')
-      const previous = await this.storedHighlight(store, source.id)
-      if (!previous || previous.deleted_at || source.updated_at !== previous.updated_at ||
-        previous.document.content_hash !== source.document.content_hash) throw new Error('Passage changed')
-      if (current.localOnly || !this.syncEnabled) await result(store('localHighlights').put(value, value.id))
-      else await this.enqueue(store, {kind: 'highlight', value}, value.id)
-      await result(store('settings').put({id: value.id, at: now}, receipt))
-    }, ['localHighlights', 'queue'])
-  }
-
-  private async storedHighlight(store: GetStore, id: string) {
-    const queued = await result<Queued | undefined>(store('queue').get('highlight:' + id))
-    return queued?.kind === 'highlight' ? queued.value :
-      await result<Highlight | undefined>(store('localHighlights').get(id)) ??
-      await result<Highlight | undefined>(store('highlights').get(id))
-  }
-
-  copiedPassages(key: string) {
-    const prefix = 'passage-copy:' + key + ':'
-    return this.read(['settings'], async store => {
-      const keys = await result(store('settings').getAllKeys(prefixRange(prefix)))
-      return keys.map(item => String(item).slice(prefix.length))
-    })
-  }
-
-  async undoPassageCopy(key: string, sourceId: string) {
-    const receipt = 'passage-copy:' + key + ':' + sourceId
-    await this.write(['localHighlights', 'highlights', 'queue'], async store => {
-      const copy = await result<{id: string; at: number} | undefined>(store('settings').get(receipt))
-      if (!copy) return
-      const previous = await this.storedHighlight(store, copy.id)
-      if (previous && !previous.deleted_at) {
-        if (previous.updated_at !== copy.at || previous.document.content_hash !== key) throw new Error('Passage changed')
-        if (await result(store('localHighlights').getKey(copy.id)) !== undefined) {
-          await result(store('localHighlights').delete(copy.id))
-        } else {
-          const now = Math.max(Date.now(), copy.at + 1)
-          await this.enqueue(store, {kind: 'highlight', value: {...previous, updated_at: now, deleted_at: now}}, copy.id)
-        }
-      }
-      await result(store('settings').delete(receipt))
-    }, ['localHighlights','queue'])
-  }
-
   async dismissPreviousPosition(key: string) {
     await this.write(['settings'], async store => { await result(store('settings').delete(previousPosition + key)) }, [])
   }

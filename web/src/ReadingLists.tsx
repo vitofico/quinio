@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { openEpub, resolveEpubHref, type Epub } from './books/epub'
 import type { Replica, ReplicaSnapshot, ShelfBook, Progress } from './data'
 import { shelfFilters, shelfSortOrders } from './Shelf'
@@ -287,9 +287,7 @@ export function ReadingLists(props: Search & {
   </section>
 }
 
-const EditionTransfer = lazy(() => import('./EditionTransfer'))
-
-export function EditionComparison({ book, data, t, replica }: { book: ShelfBook; data: ReplicaSnapshot; t: Translate; replica?: Replica | null }) {
+export function EditionComparison({ book, data, t }: { book: ShelfBook; data: ReplicaSnapshot; t: Translate }) {
   const related = data.books.filter(other => other.key === book.key ||
     (book.metadata_id && book.metadata_id === other.metadata_id) || (book.isbn && book.isbn === other.isbn))
   return <>
@@ -303,10 +301,6 @@ export function EditionComparison({ book, data, t, replica }: { book: ShelfBook;
       <p>{t(b.hosted_book_id ? 'shelf.server' : b.opds_href ? 'Catalog' : 'shelf.localFile')} · {b.key.slice(0, 12)}</p>
       <p>{t('Highlights')} · {data.highlights.filter(h => !h.deleted_at && h.document.content_hash === b.key).length}</p>
     </article>)}</div>
-    {replica && book.hasDownload && related.filter(b => b.key !== book.key && b.hasDownload).map(b =>
-      <Suspense fallback={null} key={b.key}>
-        <EditionTransfer storage={replica} source={b} target={book} highlights={data.highlights} t={t} />
-      </Suspense>)}
     </details>
   </>
 }

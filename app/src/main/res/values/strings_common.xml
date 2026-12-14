@@ -111,7 +111,6 @@
     <string name="common_abandoned_books_visible">"Abandoned books visible"</string>
     <string name="common_abandoned_books_hidden">"Abandoned books hidden"</string>
     <string name="common_show_abandoned">"Show abandoned"</string>
-    <string name="common_insights">"Insights"</string>
     <string name="common_search_library">"Search library"</string>
     <string name="common_close_search">"Close search"</string>
     <string name="common_library">"Library · %1$s"</string>
@@ -186,7 +185,6 @@
     <string name="common_open_source_licenses">"Open-source licenses"</string>
     <string name="common_auto">"Auto"</string>
     <string name="common_reader_profile_deleted">"Reader profile deleted."</string>
-    <string name="common_appearance">"appearance"</string>
     <string name="common_app_theme">"App theme"</string>
     <string name="common_calibre_web_url">"calibre-web URL"</string>
     <string name="common_same_as_calibre_web_url">"Same as calibre-web URL"</string>
@@ -198,7 +196,6 @@
     <string name="common_not_synced_yet">"Not synced yet"</string>
     <string name="common_last_synced">"Last synced: %1$s"</string>
     <string name="common_sync_now">"Sync now"</string>
-    <string name="common_storage_sync">"Storage &amp; sync"</string>
     <string name="common_reset_sync">"Reset sync"</string>
     <string name="common_reset_sync_2">"Reset sync?"</string>
     <string name="common_reset">"Reset"</string>

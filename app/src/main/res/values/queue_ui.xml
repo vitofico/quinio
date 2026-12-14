@@ -2,7 +2,7 @@
 <resources>
     <string name="queue_ui_title">Reading queue</string>
     <string name="queue_ui_options">Queue options</string>
-    <string name="queue_ui_pause">Pause searches and downloads</string>
+    <string name="queue_ui_pause">Pause catalog searches and downloads</string>
     <string name="queue_ui_wifi">Use Wi-Fi only</string>
     <string name="queue_ui_paused">Paused</string>
     <string name="queue_ui_waiting">Will retry automatically</string>

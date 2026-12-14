@@ -22,11 +22,17 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-data class ReadingStatsUiState(val stats: ReadingStats, val recording: Boolean)
+data class ReadingStatsUiState(
+    val stats: ReadingStats,
+    val recording: Boolean,
+    val range: ReadingRange = ReadingRange.ALL,
+    val period: ReadingStats = stats,
+)
 
 /** The library figures Quire's server counts: every book in the library, on every device. */
 sealed interface LibraryStatsUiState {
@@ -84,26 +90,30 @@ class ReadingStatsViewModel(
         }
     }
 
-    /**
-     * Null until the first computation. Only the computation runs off the main thread: the
-     * state itself is published on the main thread. A `flowOn` here would move `stateIn`'s
-     * own coroutine to that dispatcher too, so the screen's state would change from a
-     * background thread while the screen was composing.
-     */
-    val state: StateFlow<ReadingStatsUiState?> = combine(
+    private val range = MutableStateFlow(ReadingRange.MONTH)
+    internal fun selectRange(next: ReadingRange) { range.value = next }
+
+    // Reuse the full history and the current clock snapshot when only the chart range changes.
+    private val periods = combine(
         sessions, repository.bookProgress, repository.wordCounts, repository.recording, days,
     ) { sessions, progress, counts, recording, _ ->
-        val stats = withContext(Dispatchers.Default) {
-            readingStats(
-                sessions = sessions,
-                progress = progress,
-                wordCounts = counts.associate { it.bookKey to it.words },
-                nowMs = nowMs(),
-                zone = zone(),
-                firstDayOfWeek = firstDayOfWeek(),
+        withContext(Dispatchers.Default) {
+            val words = counts.associate { it.bookKey to it.words }
+            val now = nowMs()
+            val localZone = zone()
+            val first = firstDayOfWeek()
+            val all = readingStats(sessions, progress, words, now, localZone, first)
+            fun period(selected: ReadingRange) = ReadingStatsUiState(
+                all, recording, selected,
+                periodStats(all, selected, sessions, progress, words, now, localZone, first),
             )
+            ::period
         }
-        ReadingStatsUiState(stats = stats, recording = recording)
+    }
+
+    /** Null until the first computation. Only the computation runs off the main thread. */
+    val state: StateFlow<ReadingStatsUiState?> = combine(periods, range) { period, selected ->
+        withContext(Dispatchers.Default) { period(selected) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private val _library = MutableStateFlow(cachedOrLoading(owner()))
@@ -137,14 +147,23 @@ class ReadingStatsViewModel(
 
     fun refreshActivity() { activitySync?.refresh() }
 
-    fun syncActivity(enabled: Boolean) {
-        viewModelScope.launch { activitySync?.setEnabled(enabled) }
-    }
+    internal val clearTarget = activitySync?.clearTarget ?: repository.sessionOwner.map { StatsClearTarget(it, false) }
+    private val _clearFailed = MutableStateFlow(false)
+    internal val clearFailed = _clearFailed.asStateFlow()
+    internal fun dismissClearError() { _clearFailed.value = false }
 
-    fun clear() {
+    internal fun clear(target: StatsClearTarget) {
         viewModelScope.launch {
-            if (activitySync != null && activity.value.enabled && activity.value.owner == owner()) activitySync.clear()
-            else repository.clear()
+            if (owner() != target.owner) return@launch
+            _clearFailed.value = try {
+                val cleared = activitySync?.clear(target)
+                    ?: (!target.synced && repository.clearLocal(target.owner) { owner() == target.owner })
+                !cleared && owner() == target.owner
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                owner() == target.owner
+            }
         }
     }
 

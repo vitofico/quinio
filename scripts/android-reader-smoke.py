@@ -65,7 +65,7 @@ def wait(label, *, chrome=False):
                 break
         else:
             for text, center in nodes:
-                if text == label or (label == TITLE and text.startswith(TITLE)):
+                if text == label or (label == "Import book" and text == "Import EPUB") or (label == TITLE and text.startswith(TITLE)):
                     return center
             if chrome and nodes:
                 shell("input", "tap", 360, 720)
@@ -184,7 +184,7 @@ def run(phase):
         shell("svc", "data", "disable")
         launch(package)
         tap("Read on this device")
-        wait("Import EPUB")
+        wait("Import book")
         import_book(package)
     launch(package)
     tap(TITLE)

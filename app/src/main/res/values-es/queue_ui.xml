@@ -2,7 +2,7 @@
 <resources>
     <string name="queue_ui_title">Cola de lectura</string>
     <string name="queue_ui_options">Opciones de la cola</string>
-    <string name="queue_ui_pause">Pausar búsquedas y descargas</string>
+    <string name="queue_ui_pause">Pausar búsquedas y descargas de los catálogos</string>
     <string name="queue_ui_wifi">Usar solo Wi-Fi</string>
     <string name="queue_ui_paused">En pausa</string>
     <string name="queue_ui_waiting">Se volverá a intentar automáticamente</string>

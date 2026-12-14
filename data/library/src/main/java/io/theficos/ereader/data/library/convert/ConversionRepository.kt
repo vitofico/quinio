@@ -113,6 +113,7 @@ class ConversionRepository(
     private val metered: () -> Boolean = { false },
     private val now: () -> Long = System::currentTimeMillis,
     private val newId: () -> String = { UUID.randomUUID().toString() },
+    private val onReady: (Long, String) -> Unit = { _, _ -> },
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val mutex = Mutex()
@@ -441,7 +442,14 @@ class ConversionRepository(
             }
             // The importer treats the EPUB like any sideloaded file and spots a book already there.
             return when (val outcome = importEpub(epub, row.fileName.substringBeforeLast('.'))) {
-                is ImportOutcome.Saved -> move(attempt.copy(documentId = outcome.documentId, failures = 0), Stage.ACKNOWLEDGE, 0)
+                is ImportOutcome.Saved -> {
+                    // Record the import first. Retrying server acknowledgement must not repeat the alert.
+                    val saved = save(attempt.copy(documentId = outcome.documentId, failures = 0), Stage.ACKNOWLEDGE)
+                    if (saved && owner() == row.owner) {
+                        runCatching { onReady(outcome.documentId, row.fileName.substringBeforeLast('.')) }
+                    }
+                    0L
+                }
                 ImportOutcome.Invalid -> fail(attempt, INVALID_EPUB)
                 ImportOutcome.Failed -> fail(attempt, IMPORT_FAILED)
             }

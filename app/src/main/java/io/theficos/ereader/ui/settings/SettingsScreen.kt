@@ -81,6 +81,12 @@ import io.theficos.ereader.ui.components.QuireCard
 import io.theficos.ereader.ui.components.RadioOptionRow
 import io.theficos.ereader.ui.components.SectionLabel
 import io.theficos.ereader.ui.stats.ClearStatisticsDialog
+import io.theficos.ereader.ui.stats.ClearStatisticsError
+import io.theficos.ereader.ui.stats.ActivitySyncSettings
+import io.theficos.ereader.ui.stats.ReadingGoalSettings
+import io.theficos.ereader.ui.stats.ReadingActivitySync
+import io.theficos.ereader.taste.RatingStore
+import io.theficos.ereader.queue.QueueStore
 import io.theficos.ereader.ui.displayLabel
 import io.theficos.ereader.ui.onboarding.ConnectServerViewModel
 import io.theficos.ereader.ui.onboarding.PairingQr
@@ -131,7 +137,7 @@ private val LANGUAGE_OPTIONS: List<Pair<String, String>> = listOf(
 )
 
 @Composable
-fun SettingsScreen(
+internal fun SettingsScreen(
     viewModel: SettingsViewModel,
     catalogsViewModel: CatalogsViewModel,
     contentPadding: PaddingValues,
@@ -141,19 +147,12 @@ fun SettingsScreen(
     onQuireSignIn: () -> Unit = {},
     legacyMigration: ConnectServerViewModel.LegacyMigration = ConnectServerViewModel.LegacyMigration.UNKNOWN,
     notificationFeatures: NotificationFeatures,
+    queueStore: QueueStore,
+    ratingStore: RatingStore,
+    activitySync: ReadingActivitySync,
+    requestedPage: SettingsPage? = null,
+    onPageRequestHandled: () -> Unit = {},
 ) {
-    val account by viewModel.account.collectAsState()
-    val needsReauth by viewModel.needsReauth.collectAsState()
-    val calibre by viewModel.calibre.collectAsState()
-    val catalogs by catalogsViewModel.catalogs.collectAsState()
-    val reader by viewModel.readerPreferences.collectAsState()
-    val appTheme by viewModel.appTheme.collectAsState()
-    val backgroundStyle by viewModel.backgroundStyle.collectAsState()
-    val aiState by viewModel.ai.collectAsState()
-    val deleteInFlight by viewModel.deleteProfileInFlight.collectAsState()
-    val isConnected by viewModel.isConnected.collectAsState()
-    val restoreRunning by viewModel.restoreRunning.collectAsState()
-    val restoreProgress by viewModel.restoreProgress.collectAsState()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -176,487 +175,559 @@ fun SettingsScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize().padding(contentPadding)) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
-    ) {
-        Text(stringResource(R.string.common_settings), style = MaterialTheme.typography.displaySmall)
-
-        WhatsNewSettingsRow(hasUnreadUpdates, onNavigateToWhatsNew)
-
-        SectionLabel(stringResource(R.string.common_appearance))
-        QuireCard(modifier = Modifier.fillMaxWidth()) {
-            AppearanceSettings(
-                theme = appTheme,
-                onFamilyChange = viewModel::setAppThemeFamily,
-                onModeChange = viewModel::setAppThemeMode,
-            )
-        }
-
-        QuireCard(modifier = Modifier.fillMaxWidth()) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(stringResource(R.string.background_title), style = MaterialTheme.typography.titleSmall)
-                Text(stringResource(R.string.background_hint), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                BackgroundChoices(backgroundStyle, onChange = viewModel::setBackgroundStyle)
+        SettingsPages(hasUnreadUpdates, onNavigateToWhatsNew, requestedPage, onPageRequestHandled) { page ->
+            when (page) {
+                SettingsPage.APPEARANCE -> AppearancePage(viewModel)
+                SettingsPage.READER -> ReaderPage(viewModel)
+                SettingsPage.HABITS -> {
+                    val catalogs by catalogsViewModel.catalogs.collectAsState()
+                    ReadingStatsSettings(viewModel)
+                    QuireCard(Modifier.fillMaxWidth()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ReadingGoalSettings()
+                            val prompts by ratingStore.promptsEnabled.collectAsState()
+                            SettingsSwitchRow(
+                                title = stringResource(R.string.taste_prompts),
+                                description = stringResource(R.string.taste_prompts_hint),
+                                checked = prompts, onCheckedChange = ratingStore::setPromptsEnabled,
+                            )
+                        }
+                    }
+                    NotificationsSettings(notificationFeatures, catalogNames = catalogs.associate { it.id to it.name })
+                }
+                SettingsPage.ACCOUNT -> AccountPage(viewModel, catalogsViewModel, legacyMigration, onQuireSignIn)
+                SettingsPage.SYNC -> SyncPage(viewModel, ratingStore, activitySync, onQuireSignIn)
+                SettingsPage.CATALOGS -> CatalogsSettings(catalogsViewModel)
+                SettingsPage.DOWNLOADS -> {
+                    QueueNetworkSettings(queueStore)
+                    StorageBudgetSettings(viewModel)
+                }
+                SettingsPage.AI -> AiPage(viewModel)
+                SettingsPage.ABOUT -> AboutPage(onNavigateToLicenses)
             }
         }
-
-        QuireAccountSettings(
-            account = account,
-            needsReauth = needsReauth,
-            legacyMigration = legacyMigration,
-            hasCatalogs = catalogs.isNotEmpty(),
-            onSignIn = onQuireSignIn,
-            onSignOut = viewModel::signOut,
-            pairing = viewModel.pairing.collectAsState().value,
-            onAddDevice = viewModel::showPairingCode,
-            onDismissPairing = viewModel::hidePairingCode,
-        )
-
-        if (account != null && account !is AccountCredentials.OpdsOnly) {
-            GuestImportSettings(viewModel)
-        }
-
-        if (account is AccountCredentials.Basic) {
-            // The legacy sign-in keeps its own form: this catalog is also the sync account.
-            SectionLabel(stringResource(R.string.quire_account_legacy_sign_in))
-            QuireCard(modifier = Modifier.fillMaxWidth()) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedTextField(
-                        value = calibre.baseUrl,
-                        onValueChange = viewModel::onBaseUrlChange,
-                        label = { Text(stringResource(R.string.common_calibre_web_url)) },
-                        isError = calibre.error != null,
-                        supportingText = calibre.error?.let { message -> { Text(message.asString()) } },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = calibre.username,
-                        onValueChange = viewModel::onUsernameChange,
-                        label = { Text(stringResource(R.string.common_username)) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = calibre.password,
-                        onValueChange = viewModel::onPasswordChange,
-                        label = { Text(stringResource(R.string.common_password)) },
-                        visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = calibre.quireServerUrl,
-                        onValueChange = viewModel::onQuireServerUrlChange,
-                        label = { Text(stringResource(R.string.settings_quire_server_url_optional)) },
-                        placeholder = { Text(stringResource(R.string.common_same_as_calibre_web_url)) },
-                        supportingText = {
-                            Text(stringResource(R.string.settings_only_set_this_if_sync_ai_run))
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Button(
-                        onClick = viewModel::saveCalibre,
-                        enabled = calibre.baseUrl.isNotBlank() && calibre.username.isNotBlank() && calibre.password.isNotBlank(),
-                    ) {
-                        Text(if (calibre.saved) stringResource(R.string.common_saved) else stringResource(R.string.common_save))
-                    }
-                }
-            }
-        }
-
-        CatalogsSettings(catalogsViewModel)
-
-        SectionLabel(stringResource(R.string.common_reader_defaults))
-        QuireCard(modifier = Modifier.fillMaxWidth()) {
-            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Column {
-                    Text(stringResource(R.string.common_font_size, "%.1fx".format(reader.fontScale)), style = MaterialTheme.typography.bodyMedium)
-                    Slider(
-                        value = reader.fontScale.toFloat(),
-                        onValueChange = { viewModel.setFontScale(it.toDouble()) },
-                        valueRange = 0.5f..2.0f,
-                        steps = 14,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                Column {
-                    Text(stringResource(R.string.common_line_spacing, "%.1f".format(reader.lineSpacing)), style = MaterialTheme.typography.bodyMedium)
-                    Slider(
-                        value = reader.lineSpacing.toFloat(),
-                        onValueChange = { viewModel.setLineSpacing(it.toDouble()) },
-                        valueRange = 1.0f..1.8f,
-                        steps = 7,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                Column {
-                    Text(stringResource(R.string.reader_page_theme), style = MaterialTheme.typography.bodyMedium)
-                    // A column, not a row: four themes with labels as long as stringResource(R.string.reader_dark_sepia)
-                    // overflow one line on a narrow screen, and this matches the font-family
-                    // picker just below.
-                    Column(Modifier.selectableGroup()) {
-                        ReaderTheme.values().forEach { t ->
-                            RadioOptionRow(
-                                label = t.displayLabel().asString(),
-                                selected = reader.theme == t,
-                                onSelect = { viewModel.setTheme(t) },
-                            )
-                        }
-                    }
-                }
-                Column {
-                    Text(stringResource(R.string.common_font_family), style = MaterialTheme.typography.bodyMedium)
-                    Column(Modifier.selectableGroup()) {
-                        ReaderFontFamily.values().forEach { f ->
-                            RadioOptionRow(
-                                label = f.displayLabel(),
-                                selected = reader.fontFamily == f,
-                                onSelect = { viewModel.setFontFamily(f) },
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        ReadingStatsSettings(viewModel)
-
-        NotificationsSettings(notificationFeatures, catalogNames = catalogs.associate { it.id to it.name })
-
-        SectionLabel(stringResource(R.string.common_sync))
-        QuireCard(modifier = Modifier.fillMaxWidth()) {
-            val syncState by viewModel.sync.collectAsState()
-            val context = LocalContext.current
-
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (!syncState.hasCredentials) {
-                    Text(
-                        stringResource(R.string.settings_configure_a_server_above_to_enable_sync),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    val ts = syncState.lastSyncedAtMs
-                    Text(
-                        if (ts == null) stringResource(R.string.common_not_synced_yet) else stringResource(R.string.progress_refreshed, formatRelative(ts)),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    syncState.syncErrorCode?.let { code ->
-                        val message = when (code) {
-                            409L -> R.string.sync_edition_held
-                            413L -> R.string.sync_position_large
-                            else -> R.string.sync_retry_pending
-                        }
-                        Text(stringResource(message), style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-                Button(
-                    onClick = { viewModel.syncNow(context) },
-                    enabled = syncState.hasCredentials,
-                ) { Text(stringResource(R.string.common_sync_now)) }
-            }
-        }
-
-        StorageBudgetSettings(viewModel)
-        SectionLabel(stringResource(R.string.common_storage_sync))
-        QuireCard(modifier = Modifier.fillMaxWidth()) {
-            val context = LocalContext.current
-            var pendingResetSync by remember { mutableStateOf(false) }
-
-            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Column {
-                    Text(stringResource(R.string.common_reset_sync), style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        stringResource(R.string.settings_re_pull_everything_on_the_next_sync),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    TextButton(onClick = { pendingResetSync = true }) { Text(stringResource(R.string.common_reset_sync)) }
-                }
-                if (isConnected) {
-                    Column {
-                        Text(stringResource(R.string.library_restore_in_progress_books), style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            stringResource(R.string.settings_re_download_the_books_you_d_started),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        val restoreLabel = when {
-                            restoreRunning && restoreProgress != null ->
-                                stringResource(R.string.common_restoring, restoreProgress!!.done, restoreProgress!!.total)
-                            restoreRunning -> stringResource(R.string.common_restoring_2)
-                            else -> stringResource(R.string.library_restore_in_progress_books)
-                        }
-                        TextButton(
-                            onClick = { viewModel.restoreInProgressBooks() },
-                            enabled = !restoreRunning,
-                        ) { Text(restoreLabel) }
-                    }
-                }
-            }
-
-            if (pendingResetSync) {
-                AlertDialog(
-                    onDismissRequest = { pendingResetSync = false },
-                    title = { Text(stringResource(R.string.common_reset_sync_2)) },
-                    text = { Text(stringResource(R.string.settings_next_sync_will_re_pull_everything_from)) },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            viewModel.resetSync(context)
-                            pendingResetSync = false
-                        }) { Text(stringResource(R.string.common_reset)) }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { pendingResetSync = false }) { Text(stringResource(R.string.common_cancel)) }
-                    },
-                )
-            }
-
-        }
-
-        SectionLabel(stringResource(R.string.common_ai_features))
-        val hasStoredDetails by viewModel.hasStoredDetails.collectAsState()
-        QuireCard(modifier = Modifier.fillMaxWidth()) {
-            if (!isConnected || needsReauth || aiState.config?.configured != true) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(stringResource(R.string.common_ai_not_configured), style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        stringResource(R.string.settings_your_administrator_has_not_configured_an_ai),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (hasStoredDetails) {
-                        Spacer(Modifier.height(12.dp))
-                        TidyDetailsSwitch(viewModel)
-                    }
-                }
-            } else {
-                val cfg = aiState.config!!
-                val enabled = aiState.preferences?.aiEnabled == true
-                val health = aiState.health
-                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    if (health != null) {
-                        AiHealthStatusBlock(health)
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
-                            Text(
-                                stringResource(R.string.settings_enable_ai_features_for_this_account),
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                            Text(
-                                stringResource(R.string.settings_when_enabled_quire_sends_the_title_author, cfg.baseUrlHost ?: stringResource(R.string.settings_ai_endpoint), cfg.modelId ?: stringResource(R.string.common_unknown)),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            if (cfg.sourcesEnabled.isNotEmpty()) {
-                                Text(
-                                    stringResource(R.string.settings_external_sources_used, cfg.sourcesEnabled.joinToString(", ")),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            Text(
-                                stringResource(R.string.settings_nothing_is_sent_until_you_opt_in),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(
-                            checked = enabled,
-                            onCheckedChange = { viewModel.toggleAi(it) },
-                        )
-                    }
-
-                    if (cfg.providers.size > 1) {
-                        var providerMenuOpen by remember { mutableStateOf(false) }
-                        Column {
-                            Text(stringResource(R.string.settings_ai_provider), style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                stringResource(R.string.settings_ai_provider_description),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            TextButton(
-                                onClick = { providerMenuOpen = true },
-                                enabled = !aiState.selectingProvider,
-                            ) {
-                                Text(cfg.providers.firstOrNull { it.id == cfg.providerId }?.label
-                                    ?: stringResource(R.string.settings_ai_provider_unavailable))
-                            }
-                            DropdownMenu(expanded = providerMenuOpen, onDismissRequest = { providerMenuOpen = false }) {
-                                cfg.providers.forEach { provider ->
-                                    DropdownMenuItem(
-                                        text = {
-                                            Column {
-                                                Text(provider.label)
-                                                Text(provider.baseUrlHost, style = MaterialTheme.typography.bodySmall)
-                                            }
-                                        },
-                                        onClick = {
-                                            providerMenuOpen = false
-                                            viewModel.setAiProvider(provider.id)
-                                        },
-                                    )
-                                }
-                            }
-                            if (aiState.providerChangeFailed) {
-                                Text(stringResource(R.string.settings_ai_provider_change_failed), color = MaterialTheme.colorScheme.error)
-                            }
-                        }
-                    }
-
-                    // Also with AI off while found details are stored, so they can be put away.
-                    if ((enabled && cfg.detailsSupported) || hasStoredDetails) {
-                        TidyDetailsSwitch(viewModel)
-                    }
-
-                    if (enabled) {
-                        val tone = aiState.preferences?.style?.tone ?: "neutral"
-                        var menuOpen by remember { mutableStateOf(false) }
-                        Column {
-                            Text(stringResource(R.string.common_insight_tone), style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                stringResource(R.string.settings_how_book_insights_are_written),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            TextButton(onClick = { menuOpen = true }) {
-                                Text(toneLabel(tone))
-                            }
-                            DropdownMenu(
-                                expanded = menuOpen,
-                                onDismissRequest = { menuOpen = false },
-                            ) {
-                                listOf("neutral", "enthusiastic", "scholarly", "casual").forEach { option ->
-                                    DropdownMenuItem(
-                                        text = { Text(toneLabel(option)) },
-                                        onClick = {
-                                            viewModel.setStyleTone(option)
-                                            menuOpen = false
-                                        },
-                                    )
-                                }
-                            }
-                        }
-
-                        // PR-η: user-initiated bulk sync of /ai/v1/insights/sync.
-                        Column {
-                            Text(stringResource(R.string.common_refresh_insights), style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                buildString {
-                                    val last = aiState.lastInsightSyncMs
-                                    append(
-                                        if (last != null) stringResource(R.string.settings_last_synced_sentence, formatRelative(last))
-                                        else stringResource(R.string.common_not_yet_synced),
-                                    )
-                                    when (val s = aiState.syncStatus) {
-                                        is InsightSyncStatus.Syncing -> append(stringResource(R.string.common_syncing))
-                                        is InsightSyncStatus.Error -> {
-                                            append(" ")
-                                            append(stringResource(R.string.settings_last_attempt_failed_sentence, s.message.asString()))
-                                        }
-                                        InsightSyncStatus.Idle -> Unit
-                                    }
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Button(
-                                onClick = { viewModel.refreshInsights() },
-                                enabled = aiState.syncStatus !is InsightSyncStatus.Syncing,
-                            ) { Text(stringResource(R.string.common_refresh_insights)) }
-                        }
-
-                        val language = aiState.preferences?.style?.language ?: "auto"
-                        var langMenuOpen by remember { mutableStateOf(false) }
-                        Column {
-                            Text(stringResource(R.string.common_insight_language), style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                stringResource(R.string.settings_language_the_model_writes_insights_in_auto),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            TextButton(onClick = { langMenuOpen = true }) {
-                                Text(
-                                    LANGUAGE_OPTIONS.firstOrNull { it.first == language }?.second
-                                        ?.let { if (language == "auto") stringResource(R.string.common_auto) else it }
-                                        ?: language,
-                                )
-                            }
-                            DropdownMenu(
-                                expanded = langMenuOpen,
-                                onDismissRequest = { langMenuOpen = false },
-                            ) {
-                                LANGUAGE_OPTIONS.forEach { (code, label) ->
-                                    DropdownMenuItem(
-                                        text = { Text(if (code == "auto") stringResource(R.string.common_auto) else label) },
-                                        onClick = {
-                                            viewModel.setStyleLanguage(code)
-                                            langMenuOpen = false
-                                        },
-                                    )
-                                }
-                            }
-                        }
-
-                        // PR-δ: delete server-side reader profile.
-                        Column {
-                            Text(
-                                stringResource(R.string.common_reader_profile),
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                            Text(
-                                stringResource(R.string.settings_removes_the_ai_generated_profile_from_the),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Button(
-                                onClick = { viewModel.deleteReaderProfile() },
-                                enabled = !deleteInFlight,
-                            ) {
-                                Text(
-                                    if (deleteInFlight) stringResource(R.string.common_deleting) else stringResource(R.string.common_delete_reader_profile),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        SectionLabel(stringResource(R.string.common_about))
-        QuireCard(modifier = Modifier.fillMaxWidth()) {
-            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Column {
-                    Text(stringResource(R.string.brand_name), style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        stringResource(R.string.common_a_reader_for_your_shelf),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Text(
-                    stringResource(R.string.common_open_source_licenses),
-                    style = MaterialTheme.typography.bodyLarge,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onNavigateToLicenses)
-                        .padding(vertical = 8.dp),
-                )
-            }
-        }
-    }
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier.align(Alignment.BottomCenter),
         )
+    }
+}
+
+@Composable
+internal fun QueueNetworkSettings(store: QueueStore) {
+    val queue by store.state.collectAsState()
+    QuireCard(Modifier.fillMaxWidth()) {
+        SettingsSwitchRow(
+            title = stringResource(R.string.settings_wifi),
+            description = stringResource(R.string.settings_wifi_hint),
+            checked = queue.wifiOnly,
+            onCheckedChange = store::setWifiOnly,
+        )
+    }
+}
+
+@Composable
+private fun AppearancePage(viewModel: SettingsViewModel) {
+    val appTheme by viewModel.appTheme.collectAsState()
+    val backgroundStyle by viewModel.backgroundStyle.collectAsState()
+    QuireCard(modifier = Modifier.fillMaxWidth()) {
+        AppearanceSettings(
+            theme = appTheme,
+            onFamilyChange = viewModel::setAppThemeFamily,
+            onModeChange = viewModel::setAppThemeMode,
+        )
+    }
+
+    QuireCard(modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(stringResource(R.string.background_title), style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(R.string.background_hint), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            BackgroundChoices(backgroundStyle, onChange = viewModel::setBackgroundStyle)
+        }
+    }
+}
+
+@Composable
+private fun AccountPage(
+    viewModel: SettingsViewModel,
+    catalogsViewModel: CatalogsViewModel,
+    legacyMigration: ConnectServerViewModel.LegacyMigration,
+    onQuireSignIn: () -> Unit,
+) {
+    val account by viewModel.account.collectAsState()
+    val needsReauth by viewModel.needsReauth.collectAsState()
+    val calibre by viewModel.calibre.collectAsState()
+    val catalogs by catalogsViewModel.catalogs.collectAsState()
+    QuireAccountSettings(
+        account = account,
+        needsReauth = needsReauth,
+        legacyMigration = legacyMigration,
+        hasCatalogs = catalogs.isNotEmpty(),
+        onSignIn = onQuireSignIn,
+        onSignOut = viewModel::signOut,
+        pairing = viewModel.pairing.collectAsState().value,
+        onAddDevice = viewModel::showPairingCode,
+        onDismissPairing = viewModel::hidePairingCode,
+    )
+
+    if (account != null && account !is AccountCredentials.OpdsOnly) {
+        GuestImportSettings(viewModel)
+    }
+
+    if (account is AccountCredentials.Basic) {
+        // The legacy sign-in keeps its own form: this catalog is also the sync account.
+        SectionLabel(stringResource(R.string.quire_account_legacy_sign_in))
+        QuireCard(modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = calibre.baseUrl,
+                    onValueChange = viewModel::onBaseUrlChange,
+                    label = { Text(stringResource(R.string.common_calibre_web_url)) },
+                    isError = calibre.error != null,
+                    supportingText = calibre.error?.let { message -> { Text(message.asString()) } },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = calibre.username,
+                    onValueChange = viewModel::onUsernameChange,
+                    label = { Text(stringResource(R.string.common_username)) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = calibre.password,
+                    onValueChange = viewModel::onPasswordChange,
+                    label = { Text(stringResource(R.string.common_password)) },
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = calibre.quireServerUrl,
+                    onValueChange = viewModel::onQuireServerUrlChange,
+                    label = { Text(stringResource(R.string.settings_quire_server_url_optional)) },
+                    placeholder = { Text(stringResource(R.string.common_same_as_calibre_web_url)) },
+                    supportingText = {
+                        Text(stringResource(R.string.settings_only_set_this_if_sync_ai_run))
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Button(
+                    onClick = viewModel::saveCalibre,
+                    enabled = calibre.baseUrl.isNotBlank() && calibre.username.isNotBlank() && calibre.password.isNotBlank(),
+                ) {
+                    Text(if (calibre.saved) stringResource(R.string.common_saved) else stringResource(R.string.common_save))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReaderPage(viewModel: SettingsViewModel) {
+    val reader by viewModel.readerPreferences.collectAsState()
+    SectionLabel(stringResource(R.string.common_reader_defaults))
+    QuireCard(modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column {
+                Text(stringResource(R.string.common_font_size, "%.1fx".format(reader.fontScale)), style = MaterialTheme.typography.bodyMedium)
+                Slider(
+                    value = reader.fontScale.toFloat(),
+                    onValueChange = { viewModel.setFontScale(it.toDouble()) },
+                    valueRange = 0.5f..2.0f,
+                    steps = 14,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Column {
+                Text(stringResource(R.string.common_line_spacing, "%.1f".format(reader.lineSpacing)), style = MaterialTheme.typography.bodyMedium)
+                Slider(
+                    value = reader.lineSpacing.toFloat(),
+                    onValueChange = { viewModel.setLineSpacing(it.toDouble()) },
+                    valueRange = 1.0f..1.8f,
+                    steps = 7,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Column {
+                Text(stringResource(R.string.reader_page_theme), style = MaterialTheme.typography.bodyMedium)
+                // A column, not a row: four themes with labels as long as stringResource(R.string.reader_dark_sepia)
+                // overflow one line on a narrow screen, and this matches the font-family
+                // picker just below.
+                Column(Modifier.selectableGroup()) {
+                    ReaderTheme.values().forEach { t ->
+                        RadioOptionRow(
+                            label = t.displayLabel().asString(),
+                            selected = reader.theme == t,
+                            onSelect = { viewModel.setTheme(t) },
+                        )
+                    }
+                }
+            }
+            Column {
+                Text(stringResource(R.string.common_font_family), style = MaterialTheme.typography.bodyMedium)
+                Column(Modifier.selectableGroup()) {
+                    ReaderFontFamily.values().forEach { f ->
+                        RadioOptionRow(
+                            label = f.displayLabel(),
+                            selected = reader.fontFamily == f,
+                            onSelect = { viewModel.setFontFamily(f) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SyncPage(
+    viewModel: SettingsViewModel,
+    ratingStore: RatingStore,
+    activitySync: ReadingActivitySync,
+    onQuireSignIn: () -> Unit,
+) {
+    val isConnected by viewModel.isConnected.collectAsState()
+    val restoreRunning by viewModel.restoreRunning.collectAsState()
+    val restoreProgress by viewModel.restoreProgress.collectAsState()
+    QuireCard(modifier = Modifier.fillMaxWidth()) {
+        val syncState by viewModel.sync.collectAsState()
+        val context = LocalContext.current
+
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (!syncState.hasCredentials) {
+                Text(
+                    stringResource(R.string.settings_setup),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                TextButton(onClick = onQuireSignIn) { Text(stringResource(R.string.quire_account_sign_in)) }
+            } else {
+                val ts = syncState.lastSyncedAtMs
+                Text(
+                    if (ts == null) stringResource(R.string.common_not_synced_yet) else stringResource(R.string.progress_refreshed, formatRelative(ts)),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                syncState.syncErrorCode?.let { code ->
+                    val message = when (code) {
+                        409L -> R.string.sync_edition_held
+                        413L -> R.string.sync_position_large
+                        else -> R.string.sync_retry_pending
+                    }
+                    Text(stringResource(message), style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            Button(
+                onClick = { viewModel.syncNow(context) },
+                enabled = syncState.hasCredentials,
+            ) { Text(stringResource(R.string.common_sync_now)) }
+        }
+    }
+
+    QuireCard(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            ActivitySyncSettings(activitySync)
+            val enabled by ratingStore.syncEnabled.collectAsState()
+            val status by ratingStore.syncStatus.collectAsState()
+            RatingSyncControls(enabled, status, ratingStore::setSyncEnabled, ratingStore::refresh)
+        }
+    }
+    QuireCard(modifier = Modifier.fillMaxWidth()) {
+        val context = LocalContext.current
+        var pendingResetSync by remember { mutableStateOf(false) }
+
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column {
+                Text(stringResource(R.string.common_reset_sync), style = MaterialTheme.typography.titleMedium)
+                Text(
+                    stringResource(R.string.settings_re_pull_everything_on_the_next_sync),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                TextButton(onClick = { pendingResetSync = true }) { Text(stringResource(R.string.common_reset_sync)) }
+            }
+            if (isConnected) {
+                Column {
+                    Text(stringResource(R.string.library_restore_in_progress_books), style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        stringResource(R.string.settings_re_download_the_books_you_d_started),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    val restoreLabel = when {
+                        restoreRunning && restoreProgress != null ->
+                            stringResource(R.string.common_restoring, restoreProgress!!.done, restoreProgress!!.total)
+                        restoreRunning -> stringResource(R.string.common_restoring_2)
+                        else -> stringResource(R.string.library_restore_in_progress_books)
+                    }
+                    TextButton(
+                        onClick = { viewModel.restoreInProgressBooks() },
+                        enabled = !restoreRunning,
+                    ) { Text(restoreLabel) }
+                }
+            }
+        }
+
+        if (pendingResetSync) {
+            AlertDialog(
+                onDismissRequest = { pendingResetSync = false },
+                title = { Text(stringResource(R.string.common_reset_sync_2)) },
+                text = { Text(stringResource(R.string.settings_next_sync_will_re_pull_everything_from)) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        viewModel.resetSync(context)
+                        pendingResetSync = false
+                    }) { Text(stringResource(R.string.common_reset)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingResetSync = false }) { Text(stringResource(R.string.common_cancel)) }
+                },
+            )
+        }
+
+    }
+}
+
+@Composable
+private fun AiPage(viewModel: SettingsViewModel) {
+    val isConnected by viewModel.isConnected.collectAsState()
+    val needsReauth by viewModel.needsReauth.collectAsState()
+    val aiState by viewModel.ai.collectAsState()
+    val deleteInFlight by viewModel.deleteProfileInFlight.collectAsState()
+    val hasStoredDetails by viewModel.hasStoredDetails.collectAsState()
+    QuireCard(modifier = Modifier.fillMaxWidth()) {
+        if (!isConnected || needsReauth || aiState.config?.configured != true) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(stringResource(R.string.common_ai_not_configured), style = MaterialTheme.typography.titleMedium)
+                Text(
+                    stringResource(R.string.settings_your_administrator_has_not_configured_an_ai),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (hasStoredDetails) {
+                    Spacer(Modifier.height(12.dp))
+                    TidyDetailsSwitch(viewModel)
+                }
+            }
+        } else {
+            val cfg = aiState.config!!
+            val enabled = aiState.preferences?.aiEnabled == true
+            val health = aiState.health
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                if (health != null) {
+                    AiHealthStatusBlock(health)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
+                        Text(
+                            stringResource(R.string.settings_enable_ai_features_for_this_account),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            stringResource(R.string.settings_when_enabled_quire_sends_the_title_author, cfg.baseUrlHost ?: stringResource(R.string.settings_ai_endpoint), cfg.modelId ?: stringResource(R.string.common_unknown)),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (cfg.sourcesEnabled.isNotEmpty()) {
+                            Text(
+                                stringResource(R.string.settings_external_sources_used, cfg.sourcesEnabled.joinToString(", ")),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Text(
+                            stringResource(R.string.settings_nothing_is_sent_until_you_opt_in),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = enabled,
+                        onCheckedChange = { viewModel.toggleAi(it) },
+                    )
+                }
+
+                if (cfg.providers.size > 1) {
+                    var providerMenuOpen by remember { mutableStateOf(false) }
+                    Column {
+                        Text(stringResource(R.string.settings_ai_provider), style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            stringResource(R.string.settings_ai_provider_description),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        TextButton(
+                            onClick = { providerMenuOpen = true },
+                            enabled = !aiState.selectingProvider,
+                        ) {
+                            Text(cfg.providers.firstOrNull { it.id == cfg.providerId }?.label
+                                ?: stringResource(R.string.settings_ai_provider_unavailable))
+                        }
+                        DropdownMenu(expanded = providerMenuOpen, onDismissRequest = { providerMenuOpen = false }) {
+                            cfg.providers.forEach { provider ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(provider.label)
+                                            Text(provider.baseUrlHost, style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    },
+                                    onClick = {
+                                        providerMenuOpen = false
+                                        viewModel.setAiProvider(provider.id)
+                                    },
+                                )
+                            }
+                        }
+                        if (aiState.providerChangeFailed) {
+                            Text(stringResource(R.string.settings_ai_provider_change_failed), color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+
+                // Also with AI off while found details are stored, so they can be put away.
+                if ((enabled && cfg.detailsSupported) || hasStoredDetails) {
+                    TidyDetailsSwitch(viewModel)
+                }
+
+                if (enabled) {
+                    val tone = aiState.preferences?.style?.tone ?: "neutral"
+                    var menuOpen by remember { mutableStateOf(false) }
+                    Column {
+                        Text(stringResource(R.string.common_insight_tone), style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            stringResource(R.string.settings_how_book_insights_are_written),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        TextButton(onClick = { menuOpen = true }) {
+                            Text(toneLabel(tone))
+                        }
+                        DropdownMenu(
+                            expanded = menuOpen,
+                            onDismissRequest = { menuOpen = false },
+                        ) {
+                            listOf("neutral", "enthusiastic", "scholarly", "casual").forEach { option ->
+                                DropdownMenuItem(
+                                    text = { Text(toneLabel(option)) },
+                                    onClick = {
+                                        viewModel.setStyleTone(option)
+                                        menuOpen = false
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                    // PR-η: user-initiated bulk sync of /ai/v1/insights/sync.
+                    Column {
+                        Text(stringResource(R.string.common_refresh_insights), style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            buildString {
+                                val last = aiState.lastInsightSyncMs
+                                append(
+                                    if (last != null) stringResource(R.string.settings_last_synced_sentence, formatRelative(last))
+                                    else stringResource(R.string.common_not_yet_synced),
+                                )
+                                when (val s = aiState.syncStatus) {
+                                    is InsightSyncStatus.Syncing -> append(stringResource(R.string.common_syncing))
+                                    is InsightSyncStatus.Error -> {
+                                        append(" ")
+                                        append(stringResource(R.string.settings_last_attempt_failed_sentence, s.message.asString()))
+                                    }
+                                    InsightSyncStatus.Idle -> Unit
+                                }
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Button(
+                            onClick = { viewModel.refreshInsights() },
+                            enabled = aiState.syncStatus !is InsightSyncStatus.Syncing,
+                        ) { Text(stringResource(R.string.common_refresh_insights)) }
+                    }
+
+                    val language = aiState.preferences?.style?.language ?: "auto"
+                    var langMenuOpen by remember { mutableStateOf(false) }
+                    Column {
+                        Text(stringResource(R.string.common_insight_language), style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            stringResource(R.string.settings_language_the_model_writes_insights_in_auto),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        TextButton(onClick = { langMenuOpen = true }) {
+                            Text(
+                                LANGUAGE_OPTIONS.firstOrNull { it.first == language }?.second
+                                    ?.let { if (language == "auto") stringResource(R.string.common_auto) else it }
+                                    ?: language,
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = langMenuOpen,
+                            onDismissRequest = { langMenuOpen = false },
+                        ) {
+                            LANGUAGE_OPTIONS.forEach { (code, label) ->
+                                DropdownMenuItem(
+                                    text = { Text(if (code == "auto") stringResource(R.string.common_auto) else label) },
+                                    onClick = {
+                                        viewModel.setStyleLanguage(code)
+                                        langMenuOpen = false
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                    // PR-δ: delete server-side reader profile.
+                    Column {
+                        Text(
+                            stringResource(R.string.common_reader_profile),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            stringResource(R.string.settings_removes_the_ai_generated_profile_from_the),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Button(
+                            onClick = { viewModel.deleteReaderProfile() },
+                            enabled = !deleteInFlight,
+                        ) {
+                            Text(
+                                if (deleteInFlight) stringResource(R.string.common_deleting) else stringResource(R.string.common_delete_reader_profile),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AboutPage(onNavigateToLicenses: () -> Unit) {
+    QuireCard(modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column {
+                Text(stringResource(R.string.brand_name), style = MaterialTheme.typography.titleMedium)
+                Text(
+                    stringResource(R.string.common_a_reader_for_your_shelf),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                stringResource(R.string.common_open_source_licenses),
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onNavigateToLicenses)
+                    .padding(vertical = 8.dp),
+            )
+        }
     }
 }
 
@@ -675,7 +746,6 @@ private fun QuireAccountSettings(
     val native = account as? AccountCredentials.Bearer
     val legacy = account is AccountCredentials.Basic
     var confirmDisconnect by remember { mutableStateOf(false) }
-    SectionLabel(stringResource(R.string.quire_account_title))
     QuireCard(modifier = Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
@@ -1080,8 +1150,13 @@ private fun BackgroundPreview(style: BackgroundStyle, selected: Boolean, modifie
 private fun ReadingStatsSettings(viewModel: SettingsViewModel) {
     val flow = viewModel.recordReadingStats ?: return
     val recording by flow.collectAsState()
-    var offerClear by rememberSaveable { mutableStateOf(false) }
-    var confirmClear by rememberSaveable { mutableStateOf(false) }
+    val targets = viewModel.localStatsTarget ?: return
+    val currentTarget by targets.collectAsState(initial = null)
+    val target = currentTarget
+    val failed by viewModel.clearStatsFailed.collectAsState()
+    var offerClear by remember(target) { mutableStateOf(false) }
+    var confirmClear by remember(target) { mutableStateOf(false) }
+    if (failed) ClearStatisticsError(viewModel::dismissStatsError)
     SectionLabel(stringResource(R.string.stats_title))
     QuireCard(modifier = Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1089,30 +1164,36 @@ private fun ReadingStatsSettings(viewModel: SettingsViewModel) {
                 title = stringResource(R.string.settings_record_stats),
                 description = stringResource(
                     R.string.settings_record_stats_description,
-                    stringResource(R.string.common_more),
-                    stringResource(R.string.stats_title),
+                    stringResource(R.string.profile_tab),
+                    stringResource(R.string.profile_statistics),
                 ),
                 checked = recording,
                 onCheckedChange = { on ->
                     viewModel.setRecordReadingStats(on)
-                    if (!on) offerClear = true
+                    if (!on && target != null) offerClear = true
                 },
             )
             TextButton(
                 onClick = { confirmClear = true },
+                enabled = target != null,
                 colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
             ) { Text(stringResource(R.string.stats_clear)) }
         }
     }
-    if (offerClear) {
+    if (offerClear && target != null) {
         AlertDialog(
             onDismissRequest = { offerClear = false },
             title = { Text(stringResource(R.string.settings_stats_off_title)) },
-            text = { Text(stringResource(R.string.settings_stats_off_body)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.settings_stats_off_body))
+                    Text(stringResource(R.string.stats_clear_body))
+                }
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        viewModel.clearReadingStats()
+                        viewModel.clearReadingStats(target)
                         offerClear = false
                     },
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
@@ -1123,10 +1204,10 @@ private fun ReadingStatsSettings(viewModel: SettingsViewModel) {
             },
         )
     }
-    if (confirmClear) {
+    if (confirmClear && target != null) {
         ClearStatisticsDialog(
             onConfirm = {
-                viewModel.clearReadingStats()
+                viewModel.clearReadingStats(target)
                 confirmClear = false
             },
             onDismiss = { confirmClear = false },

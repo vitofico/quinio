@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="stats_range_all">Alle</string>
+    <string name="stats_period_total">Gesamt</string>
+    <string name="stats_daily_average">Tagesdurchschnitt</string>
+    <string name="stats_active_days">Lesetage</string>
+    <string name="stats_all_description">Lesezeit insgesamt %1$s. Aktivster Zeitraum %2$s mit %3$s.</string>
+</resources>

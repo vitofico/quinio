@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="profile_tab">Profile</string>
+    <string name="profile_statistics">Statistics</string>
+    <string name="profile_tastes">My tastes</string>
+    <string name="profile_recommendations">Recommendations</string>
+    <string name="profile_no_picks">Rate a book you enjoyed to find similar unread books in your library.</string>
+</resources>

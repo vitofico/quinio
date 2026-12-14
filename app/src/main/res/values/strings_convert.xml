@@ -21,18 +21,12 @@
     <string name="convert_unreachable">"Couldn’t reach your Quinio server. Check your connection and try again."</string>
     <string name="convert_unreadable">"Couldn’t read this PDF."</string>
     <string name="convert_no_space">"There isn’t enough free space on this device to copy the PDF. Free up some space and try again."</string>
-    <string name="convert_started">"Converting on your server. Follow it in %1$s → %2$s in the library."</string>
+    <string name="convert_started">Your server is converting the PDF. Follow its progress in the reading queue.</string>
     <string name="convert_already_converting">"This PDF is already being converted."</string>
     <string name="convert_already_in_library">"This PDF is already in your library as a book."</string>
-    <string name="convert_show">"Show"</string>
     <string name="convert_open_book">"Open book"</string>
     <string name="convert_remove">"Remove"</string>
     <string name="convert_empty">"No conversions yet. Share a PDF with Quinio, or add one with + in the library, and your Quinio server turns it into an EPUB."</string>
-    <plurals name="convert_banner_active">
-        <item quantity="one">"Converting %1$d PDF"</item>
-        <item quantity="other">"Converting %1$d PDFs"</item>
-    </plurals>
-    <string name="convert_banner_attention">"A PDF conversion needs a look"</string>
 
     <!-- Where a conversion is. -->
     <string name="convert_status_uploading">"Sending to your server"</string>

@@ -417,6 +417,51 @@ class CatalogsViewModelTest {
         assertThat(requests.none { it.method == "PUT" }).isTrue()
     }
 
+    @Test fun `switching account clears private drafts and cancels queued saves before probes run`() = runTest {
+        signedIn()
+        val vm = newViewModel()
+        advanceUntilIdle()
+        vm.add()
+        vm.fill(server.url("/feed").toString(), "alice", "secret")
+        vm.saveForm()
+        vm.addOpen(open())
+        assertThat(vm.form.value?.busy).isTrue()
+        assertThat(vm.openAdding.value?.busy).isTrue()
+
+        // Both operations are ahead of the account collector on the main dispatcher.
+        store.saveBearerAccount(server.url("/").toString(), "other@b.c", "other")
+        advanceUntilIdle()
+
+        assertThat(vm.form.value).isNull()
+        assertThat(vm.openAdding.value).isNull()
+        assertThat(requests).isEmpty()
+        assertThat(store.catalogs.value).isEmpty()
+    }
+
+    @Test fun `draft and postponed upload survive a token refresh but never an owner change`() = runTest {
+        val mine = device("https://home.example/opds")
+        store.saveCatalog(mine)
+        signedIn()
+        val vm = newViewModel()
+        repository.pull()
+        advanceUntilIdle()
+        assertThat(vm.uploadQuestion.value).hasSize(1)
+        vm.postponeUpload()
+        vm.edit(mine.id)
+        val draft = checkNotNull(vm.form.value)
+        store.saveBearerAccount(server.url("/").toString(), "a@b.c", "refreshed")
+        advanceUntilIdle()
+        assertThat(vm.form.value).isEqualTo(draft)
+        assertThat(vm.uploadQuestion.value).isEmpty()
+
+        routes["GET /catalogs/v1/catalogs"] = json("""{"revision":"2","catalogs":[]}""")
+        store.saveBearerAccount(server.url("/").toString(), "other@b.c", "other")
+        repository.pull()
+        advanceUntilIdle()
+        assertThat(vm.form.value).isNull()
+        assertThat(vm.uploadQuestion.value.map { it.id }).containsExactly(mine.id)
+    }
+
     @Test fun `putting the question off decides nothing`() = runTest {
         val mine = device("https://home.example/opds")
         store.saveCatalog(mine)

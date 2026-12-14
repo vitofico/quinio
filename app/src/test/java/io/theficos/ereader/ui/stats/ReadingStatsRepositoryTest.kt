@@ -153,4 +153,24 @@ class ReadingStatsRepositoryTest {
         assertThat(writes().none { it.isCancelled }).isTrue()
         repository.clear()
     }
+
+    @Test fun clearRequiresOriginalOwnerAndPreservesUnrelatedDraftsAndHistory() = runBlocking {
+        val prefs = context.getSharedPreferences("stats-clear-owner", Context.MODE_PRIVATE)
+        val owner = kotlinx.coroutines.flow.MutableStateFlow<String?>("first")
+        val repo = ReadingStatsRepository(db.readingSessionDao(), prefs, scope, owner)
+        repo.setRecording(true)
+        writes()
+        listOf(null, "first", "second").forEach { account ->
+            repo.forOwner(account).record(book, session)
+            repo.forOwner(account).checkpoint(book, session.copy(startedAt = 120_000L, endedAt = 180_000L))
+        }
+        writes()
+        owner.value = "second"
+        assertThat(repo.clearLocal("first")).isFalse()
+        assertThat(db.readingSessionDao().observeAll().first()).hasSize(3)
+        assertThat(repo.clearLocal("second")).isTrue()
+        assertThat(db.readingSessionDao().observeAll().first().single().owner).isEqualTo("first")
+        val remaining = prefs.all.filterKeys { it.startsWith("session_draft:") }.values.single() as String
+        assertThat(org.json.JSONObject(remaining).getString("owner")).isEqualTo("first")
+    }
 }

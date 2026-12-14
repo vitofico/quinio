@@ -48,10 +48,13 @@ class QueuePresentationTest {
         }
     }
 
-    @Test fun libraryTitlesAppearOnlyAfterAnExplicitSearch() {
+    @Test fun queueOptionsKeepListToolsWithoutLibrarySearch() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val store = QueueStore(ctx, "queue-search")
-        val book = Document(1L, DocumentIdentity(contentHash = "ab12"), "Villette", "Charlotte Brontë", "", "", null, 0)
+        val hash = "a".repeat(32)
+        val book = Document(1L, DocumentIdentity(contentHash = hash), "Villette", "Charlotte Brontë", "", "", null, 0)
+        store.merge(ReadingPlan(collections = mapOf("Next up" to listOf(hash))), listOf(book))
+        var opened: Long? = null
         val scope = CoroutineScope(Dispatchers.IO)
         val db = Room.inMemoryDatabaseBuilder(ctx, EReaderDatabase::class.java).build()
         try {
@@ -62,17 +65,27 @@ class QueuePresentationTest {
             compose.setContent {
                 ReadingPlanScreen(
                     owner = store.owner, books = listOf(book), locator = { null }, queueStore = store,
-                    sideloadImporter = importer, onSearchCatalog = {}, onInsights = {}, onOpen = {},
-                    onBack = {}, onSourceBook = {},
+                    sideloadImporter = importer, onSearchCatalog = {}, onInsights = {}, onOpen = { opened = it },
+                    onSourceBook = {},
                 )
             }
             compose.onNode(hasSetTextAction()).assertDoesNotExist()
-            compose.onNodeWithText("Queue options").performClick()
+            compose.onNodeWithText("Import reading lists").assertDoesNotExist()
+            compose.onNodeWithText("Next up").assertDoesNotExist()
+            compose.onNodeWithContentDescription("Queue options").performClick()
             compose.onNodeWithText("Add Villette").assertDoesNotExist()
-            compose.onNode(hasSetTextAction()).performTextInput(" bront ")
-            compose.onNodeWithText("Add Villette").performScrollTo().performClick()
             compose.onNode(hasSetTextAction()).assertDoesNotExist()
-            assertThat(store.state.value.items.single().hash).isEqualTo("ab12")
+            compose.onNodeWithText("Import reading lists").assertExists()
+            compose.onNodeWithText("Export reading lists").assertExists()
+            compose.onNodeWithText("Pause searches and downloads").performClick()
+            compose.runOnIdle { assertThat(store.state.value.paused).isTrue() }
+            compose.onNodeWithText("Resume").performClick()
+            compose.runOnIdle { assertThat(store.state.value.paused).isFalse() }
+            compose.onNodeWithContentDescription("Queue options").performClick()
+            compose.onNodeWithText("Collections").performClick()
+            compose.onNodeWithText("Next up").assertExists()
+            compose.onNodeWithText("Villette").performClick()
+            compose.runOnIdle { assertThat(opened).isEqualTo(book.id) }
         } finally {
             scope.cancel()
             db.close()

@@ -9,15 +9,21 @@ import io.theficos.ereader.data.opds.CatalogFailure
 import io.theficos.ereader.data.opds.CatalogResult
 import io.theficos.ereader.data.opds.CatalogSyncRepository
 import io.theficos.ereader.data.opds.CatalogSyncStatus
+import io.theficos.ereader.di.highlightScope
 import io.theficos.ereader.ui.UiText
 import io.theficos.ereader.ui.catalog.OpenCatalog
 import io.theficos.ereader.ui.onboarding.CatalogCheck
 import io.theficos.ereader.ui.onboarding.catalogFailureMessage
 import io.theficos.ereader.ui.uiText
 import io.theficos.quire.R
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -98,6 +104,50 @@ class CatalogsViewModel(
 
     private var formJob: Job? = null
 
+    // Settings outlives individual pages. Keep drafts and all catalog mutations with their owner,
+    // while leaving status and account observers alive across sign-in and sign-out.
+    private val operations = SupervisorJob(viewModelScope.coroutineContext[Job])
+    private var owner = store.getAccount().highlightScope()
+
+    init {
+        viewModelScope.launch {
+            store.accountFlow.collect {
+                val current = store.getAccount().highlightScope()
+                if (current != owner) {
+                    owner = current
+                    operations.cancelChildren()
+                    dismissForm()
+                    _openAdding.value = null
+                    _message.value = null
+                    answered.value = false
+                }
+            }
+        }
+    }
+
+    private inner class Operation(private val captured: String) {
+        suspend fun ensureCurrent() {
+            currentCoroutineContext().ensureActive()
+            // The account flow collector may still be queued behind a returning probe.
+            if (captured != store.getAccount().highlightScope()) throw CancellationException("Catalog owner changed")
+        }
+
+        suspend fun write(action: suspend CatalogSyncRepository.() -> CatalogResult): CatalogResult {
+            ensureCurrent()
+            val result = repository.action()
+            ensureCurrent()
+            return result
+        }
+    }
+
+    private fun launchForOwner(action: suspend Operation.() -> Unit): Job {
+        val operation = Operation(owner)
+        return viewModelScope.launch(operations) {
+            operation.ensureCurrent()
+            operation.action()
+        }
+    }
+
     fun add() {
         _form.value = CatalogForm(id = SavedCatalog.newId(), isNew = true)
     }
@@ -118,7 +168,7 @@ class CatalogsViewModel(
     }
 
     fun onFormChange(next: CatalogForm) {
-        if (_form.value?.busy != false) return
+        if (_form.value?.busy != false || _form.value?.id != next.id) return
         _form.value = next.copy(error = null, offerDeviceOnly = false)
     }
 
@@ -149,7 +199,7 @@ class CatalogsViewModel(
         val name = form.name.trim().ifEmpty { SavedCatalog.defaultName(address) }
         if (name.isEmpty() || name.length > SavedCatalog.MAX_NAME_LENGTH) return fail(form, CatalogFailure.INVALID_NAME)
         _form.value = form.copy(busy = true, error = null, offerDeviceOnly = false)
-        formJob = viewModelScope.launch {
+        formJob = launchForOwner {
             val stored = existing?.catalog
             val tested = when {
                 stored != null && stored.baseUrl == address && stored.username == user && stored.password == pass ->
@@ -159,9 +209,10 @@ class CatalogsViewModel(
                     withContext(ioDispatcher) { check.feed(stored.copy(username = user, password = pass)) }
                 else -> withContext(ioDispatcher) { check.check(address, user, pass) }
             }
+            ensureCurrent()
             if (tested is CatalogCheck.Result.Failed) {
                 _form.value = form.copy(error = tested.message)
-                return@launch
+                return@launchForOwner
             }
             val catalog = (tested as CatalogCheck.Result.Found).catalog
             val entry = (existing ?: SavedCatalog(form.id, name, null)).copy(
@@ -170,7 +221,7 @@ class CatalogsViewModel(
                 deviceOnly = deviceOnly ?: (existing?.deviceOnly == true),
             )
             val toAccount = deviceOnly == false || (deviceOnly == null && existing == null)
-            when (val saved = repository.save(entry, toAccount)) {
+            when (val saved = write { save(entry, toAccount) }) {
                 CatalogResult.Done -> _form.value = null
                 is CatalogResult.Failed -> _form.value = form.copy(
                     error = catalogFailureMessage(saved.reason),
@@ -188,14 +239,15 @@ class CatalogsViewModel(
         if (_openAdding.value?.busy == true) return
         if (store.catalogs.value.any { it.catalog?.baseUrl == open.url }) return
         _openAdding.value = OpenCatalogAdding(open.id, busy = true)
-        viewModelScope.launch {
+        launchForOwner {
             val tested = withContext(ioDispatcher) { check.feed(AccountCredentials.OpdsOnly(open.url)) }
+            ensureCurrent()
             if (tested is CatalogCheck.Result.Failed) {
                 _openAdding.value = OpenCatalogAdding(open.id, busy = false, error = tested.message)
-                return@launch
+                return@launchForOwner
             }
             val entry = SavedCatalog(SavedCatalog.newId(), open.name, (tested as CatalogCheck.Result.Found).catalog)
-            _openAdding.value = when (val saved = repository.save(entry, toAccount = true)) {
+            _openAdding.value = when (val saved = write { save(entry, toAccount = true) }) {
                 CatalogResult.Done -> null
                 is CatalogResult.Failed -> OpenCatalogAdding(
                     open.id,
@@ -212,8 +264,8 @@ class CatalogsViewModel(
         val adding = _openAdding.value?.takeUnless { it.busy } ?: return
         val entry = adding.tested ?: return
         _openAdding.value = adding.copy(busy = true, error = null)
-        viewModelScope.launch {
-            _openAdding.value = when (val saved = repository.save(entry.copy(deviceOnly = true), toAccount = false)) {
+        launchForOwner {
+            _openAdding.value = when (val saved = write { save(entry.copy(deviceOnly = true), toAccount = false) }) {
                 CatalogResult.Done -> null
                 is CatalogResult.Failed -> adding.copy(error = catalogFailureMessage(saved.reason), tested = null)
             }
@@ -227,8 +279,10 @@ class CatalogsViewModel(
         val entries = store.catalogs.value.filter { it.catalog?.baseUrl == open.url && !it.pinned }
         if (entries.isEmpty()) return
         _openAdding.value = OpenCatalogAdding(open.id, busy = true)
-        viewModelScope.launch {
-            val failed = entries.firstNotNullOfOrNull { entry -> repository.remove(entry.id) as? CatalogResult.Failed }
+        launchForOwner {
+            val failed = entries.firstNotNullOfOrNull { entry ->
+                write { remove(entry.id) } as? CatalogResult.Failed
+            }
             _openAdding.value = failed?.let { OpenCatalogAdding(open.id, busy = false, error = catalogFailureMessage(it.reason)) }
         }
     }
@@ -237,8 +291,8 @@ class CatalogsViewModel(
     fun removeEditing() {
         val form = _form.value?.takeUnless { it.busy || it.isNew } ?: return
         _form.value = form.copy(busy = true, error = null)
-        formJob = viewModelScope.launch {
-            when (val removed = repository.remove(form.id)) {
+        formJob = launchForOwner {
+            when (val removed = write { remove(form.id) }) {
                 CatalogResult.Done -> _form.value = null
                 is CatalogResult.Failed -> _form.value = form.copy(error = catalogFailureMessage(removed.reason))
             }
@@ -252,13 +306,13 @@ class CatalogsViewModel(
         val to = from + offset
         if (from < 0 || to !in ids.indices) return
         ids.add(to, ids.removeAt(from))
-        viewModelScope.launch { _message.value = repository.reorder(ids).failureMessage() }
+        launchForOwner { _message.value = write { reorder(ids) }.failureMessage() }
     }
 
     /** The answer to the sign-in question: upload [accepted], keep the rest on this device only. */
     fun answerUpload(accepted: Set<String>) {
         answered.value = true
-        viewModelScope.launch { _message.value = repository.uploadPending(accepted).failureMessage() }
+        launchForOwner { _message.value = write { uploadPending(accepted) }.failureMessage() }
     }
 
     /** Put the question off until the next launch, deciding nothing. */

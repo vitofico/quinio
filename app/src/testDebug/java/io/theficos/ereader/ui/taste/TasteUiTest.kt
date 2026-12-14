@@ -8,6 +8,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.google.common.truth.Truth.assertThat
 import io.theficos.ereader.taste.*
+import io.theficos.ereader.ui.settings.RatingSyncControls
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith

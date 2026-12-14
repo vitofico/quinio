@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
@@ -29,6 +28,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
@@ -47,12 +47,15 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -90,21 +93,6 @@ import java.text.Collator
 import java.util.Locale
 
 @Composable
-internal fun CatalogQueueLink(state: QueueState, onPlan: () -> Unit) {
-    val download = state.items.firstOrNull { it.status == QueueStatus.DOWNLOADING }
-    TextButton(onClick = onPlan, modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-        val label = stringResource(R.string.queue_ui_title)
-        Text(if (state.items.isEmpty()) label else "$label · ${state.items.size}", Modifier.weight(1f))
-        if (download != null && !state.paused) {
-            Text(queueStatusText(download, state), style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier.weight(1f, fill = false))
-        }
-        Icon(Icons.Filled.ChevronRight, contentDescription = null)
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
 internal fun CatalogScreen(
     viewModel: CatalogViewModel,
     /** Offers the open catalogs while the reader has none. */
@@ -112,30 +100,101 @@ internal fun CatalogScreen(
     contentPadding: PaddingValues,
     onShowDetails: (OpdsPublication) -> Unit = {},
     queueStore: QueueStore,
-    onPlan: () -> Unit,
+    queueContent: @Composable () -> Unit,
+    conversionCount: Int = 0,
+    hostedContent: (@Composable () -> Unit)? = null,
+    requestedSource: CatalogSource? = null,
+    onSourceHandled: () -> Unit = {},
     initialSearch: String? = null,
     onSearchHandled: () -> Unit = {},
     onScan: () -> Unit = {},
 ) {
+    val owner = queueStore.owner
+    val preferences = viewModel.catalogPreferencesStore
+    key(owner) {
+        var saved by remember(preferences) { mutableStateOf(preferences.source(owner)) }
+        val source = resolveCatalogSource(saved, requestedSource, initialSearch, hostedContent != null)
+        val catalogs by viewModel.catalogs.collectAsState()
+        val active by viewModel.activeCatalog.collectAsState()
+        val queue by queueStore.state.collectAsState()
+
+        // A title from the queue is a one-shot search, never a request to
+        // send it to an unrelated feed on a later visit.
+        DisposableEffect(owner) { onDispose { onSearchHandled() } }
+        fun select(next: CatalogSource) {
+            saved = next
+            preferences.selectSource(owner, next)
+            if (next != CatalogSource.OPDS && initialSearch != null) onSearchHandled()
+        }
+
+        LaunchedEffect(requestedSource, initialSearch) {
+            if (requestedSource != null || initialSearch != null) select(source)
+            if (requestedSource != null) onSourceHandled()
+        }
+
+        Column(Modifier.fillMaxSize().padding(contentPadding)) {
+            CatalogSelector(source, catalogs, active?.id, queue, hostedContent != null, conversionCount) { next, id ->
+                if (id != null) {
+                    preferences.saveCatalogId(owner, id)
+                    if (id != active?.id) viewModel.selectCatalog(id)
+                }
+                select(next)
+            }
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                when (source) {
+                    CatalogSource.QUEUE -> queueContent()
+                    CatalogSource.HOSTED -> hostedContent?.invoke()
+                    CatalogSource.OPDS -> {
+                        // Wait for the account and feed to be reconciled before showing any cached page.
+                        var attached by remember(viewModel) { mutableStateOf(false) }
+                        DisposableEffect(viewModel) {
+                            viewModel.onOpened(
+                                owner,
+                                restoreSelection = initialSearch != null || requestedSource == null,
+                            )
+                            attached = true
+                            onDispose { viewModel.onClosed() }
+                        }
+                        if (attached) OpdsCatalogPane(
+                            viewModel, catalogsViewModel, queueStore, queue, active, catalogs.isEmpty(),
+                            initialSearch, onSearchHandled, onShowDetails, onScan,
+                            onPlan = { select(CatalogSource.QUEUE) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun OpdsCatalogPane(
+    viewModel: CatalogViewModel,
+    catalogsViewModel: CatalogsViewModel,
+    queueStore: QueueStore,
+    queue: QueueState,
+    catalog: SavedCatalog?,
+    empty: Boolean,
+    initialSearch: String?,
+    onSearchHandled: () -> Unit,
+    onShowDetails: (OpdsPublication) -> Unit,
+    onScan: () -> Unit,
+    onPlan: () -> Unit,
+) {
     val state by viewModel.state.collectAsState()
     val downloadedHashes by viewModel.downloadedHashes.collectAsState()
-    val queue by queueStore.state.collectAsState()
     val storedCovers by viewModel.storedCovers.collectAsState()
     val isRefreshing by viewModel.isRefreshing.collectAsState()
-    val catalogs by viewModel.catalogs.collectAsState()
-    val active by viewModel.activeCatalog.collectAsState()
-    val catalog = active
     val current = state as? CatalogUiState.Loaded
     val searchable = current != null &&
         (current.feed.searchLink != null || viewModel.languageFilter(current.url) != null)
     LaunchedEffect(initialSearch, current?.url, searchable) {
-        if (initialSearch != null && searchable) {
+        if (initialSearch != null && searchable && current == viewModel.state.value) {
             viewModel.search(initialSearch)
             onSearchHandled()
         }
     }
-
-    LaunchedEffect(Unit) { viewModel.onOpened() }
 
     val canGoBack = when (val s = state) {
         is CatalogUiState.Loaded -> s.canGoBack
@@ -144,13 +203,8 @@ internal fun CatalogScreen(
     }
     BackHandler(enabled = canGoBack) { viewModel.back() }
 
-    Column(modifier = Modifier.fillMaxSize().padding(contentPadding)) {
-        CatalogQueueLink(queue, onPlan)
-        // Above every state, so a catalog that fails to load can still be switched away from.
-        if (catalogs.size > 1) {
-            CatalogSwitcher(catalogs = catalogs, activeId = active?.id, onSelect = viewModel::selectCatalog)
-        }
-        if (initialSearch != null && current != null && !searchable) {
+    Column(Modifier.fillMaxSize()) {
+        if (initialSearch != null && !searchable && (empty || current != null || state is CatalogUiState.Error)) {
             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     stringResource(R.string.queue_catalog_no_search, initialSearch),
@@ -160,7 +214,7 @@ internal fun CatalogScreen(
             }
         }
         Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-            if (catalogs.isEmpty()) {
+            if (empty) {
                 NoCatalog(catalogsViewModel)
             } else when (val s = state) {
                 CatalogUiState.Idle -> {}
@@ -231,27 +285,57 @@ private fun NoCatalog(catalogsViewModel: CatalogsViewModel) {
     }
 }
 
-/** One chip per saved catalog, in the list's order. Choosing one browses it from its root. */
+/** Always available, even with no configured OPDS feed or after a failed request. */
 @Composable
-private fun CatalogSwitcher(catalogs: List<SavedCatalog>, activeId: String?, onSelect: (String) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
-            .padding(top = 8.dp)
-            .selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        catalogs.forEach { catalog ->
-            FilterChip(
-                selected = catalog.id == activeId,
-                onClick = { if (catalog.id != activeId) onSelect(catalog.id) },
-                label = { Text(catalog.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                leadingIcon = if (catalog.id == activeId) {
-                    { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize)) }
-                } else null,
-            )
+internal fun CatalogSelector(
+    source: CatalogSource,
+    catalogs: List<SavedCatalog>,
+    activeId: String?,
+    queue: QueueState,
+    hasHosted: Boolean,
+    conversionCount: Int = 0,
+    onSelect: (CatalogSource, String?) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val queueTitle = stringResource(R.string.queue_ui_title)
+    val count = queue.items.size + conversionCount
+    val queueLabel = if (count == 0) queueTitle else "$queueTitle · $count"
+    val hostedLabel = stringResource(R.string.hosted_books_title)
+    val opdsLabel = stringResource(R.string.catalog_source_opds)
+    val current = when (source) {
+        CatalogSource.QUEUE -> queueLabel
+        CatalogSource.HOSTED -> hostedLabel
+        CatalogSource.OPDS -> catalogs.find { it.id == activeId }?.name ?: opdsLabel
+    }
+    val download = queue.items.firstOrNull { it.status == QueueStatus.DOWNLOADING }
+    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
+            Text(current, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (download != null && !queue.paused) {
+                Text(queueStatusText(download, queue), style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.weight(1f, fill = false))
+            }
+            Icon(Icons.Default.ArrowDropDown, stringResource(R.string.catalog_source_choose))
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            @Composable
+            fun option(label: String, kind: CatalogSource, id: String? = null) {
+                DropdownMenuItem(
+                    text = { Text(label) },
+                    trailingIcon = if (kind == source && (id == null || id == activeId)) {
+                        { Icon(Icons.Filled.Check, null) }
+                    } else null,
+                    onClick = {
+                        expanded = false
+                        onSelect(kind, id)
+                    },
+                )
+            }
+            option(queueLabel, CatalogSource.QUEUE)
+            if (hasHosted) option(hostedLabel, CatalogSource.HOSTED)
+            HorizontalDivider()
+            if (catalogs.isEmpty()) option(opdsLabel, CatalogSource.OPDS)
+            catalogs.forEach { option(it.name, CatalogSource.OPDS, it.id) }
         }
     }
 }

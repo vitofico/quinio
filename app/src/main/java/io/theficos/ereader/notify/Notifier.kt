@@ -20,6 +20,7 @@ import java.util.UUID
 
 /** Where a tapped notification takes the reader. */
 sealed interface OpenRequest {
+    data object Queue : OpenRequest
     data class Book(val id: Long) : OpenRequest
     data class Catalog(val id: String) : OpenRequest
 }
@@ -33,11 +34,13 @@ fun Intent.openRequest(context: Context): OpenRequest? {
     if (flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
     val token = getStringExtra(EXTRA_TOKEN) ?: return null
     if (token != devicePrefs(context).getString(KEY_OPEN_TOKEN, null)) return null
+    if (getBooleanExtra(EXTRA_QUEUE, false)) return OpenRequest.Queue
     getStringExtra(EXTRA_CATALOG_ID)?.let { return OpenRequest.Catalog(it) }
     val book = getLongExtra(EXTRA_BOOK_ID, -1L)
     return if (book >= 0) OpenRequest.Book(book) else null
 }
 
+private const val EXTRA_QUEUE = "io.theficos.quire.extra.QUEUE"
 private const val EXTRA_CATALOG_ID = "io.theficos.quire.extra.CATALOG_ID"
 private const val EXTRA_BOOK_ID = "io.theficos.quire.extra.BOOK_ID"
 private const val EXTRA_TOKEN = "io.theficos.quire.extra.OPEN_TOKEN"
@@ -107,11 +110,18 @@ internal object Notifier {
         post(context, catalog.id, ID_NEW_BOOKS, notification)
     }
 
-    fun showQueueReady(context: Context, bookId: Long, bookTitle: String) {
+    fun showQueueReady(context: Context, bookId: Long, bookTitle: String) =
+        showReady(context, bookId, bookTitle, converted = false)
+
+    fun showConversionReady(context: Context, bookId: Long, bookTitle: String) =
+        showReady(context, bookId, bookTitle, converted = true)
+
+    private fun showReady(context: Context, bookId: Long, bookTitle: String, converted: Boolean) {
         val settings = NotificationPreferencesStore(context).settings.value
         if (!settings.newBooks || !canPost(context, CHANNEL_NEW_BOOKS)) return
         ensureChannel(context, CHANNEL_NEW_BOOKS, R.string.notify_channel_new_books, NotificationManager.IMPORTANCE_DEFAULT)
-        val title = context.getString(R.string.queue_ui_title)
+        val source = if (converted) "conversion" else "queue"
+        val title = context.getString(if (converted) R.string.convert_title else R.string.queue_ui_title)
         val text = context.getString(R.string.queue_ui_ready)
         val notification = NotificationCompat.Builder(context, CHANNEL_NEW_BOOKS)
             .setSmallIcon(R.drawable.quire_mark)
@@ -119,10 +129,12 @@ internal object Notifier {
             .setContentText(text)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(generic(context, CHANNEL_NEW_BOOKS, title, text))
-            .setContentIntent(open(context, "queue/$bookId") { putExtra(EXTRA_BOOK_ID, bookId) })
+            .setContentIntent(open(context, "$source/$bookId") {
+                if (converted) putExtra(EXTRA_BOOK_ID, bookId) else putExtra(EXTRA_QUEUE, true)
+            })
             .setAutoCancel(true)
             .build()
-        post(context, "queue-$bookId", ID_NEW_BOOKS, notification)
+        post(context, "$source-$bookId", ID_NEW_BOOKS, notification)
     }
 
     fun showReminder(context: Context, bookId: Long?, bookTitle: String?) {

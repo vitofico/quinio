@@ -4,7 +4,6 @@ import android.text.format.DateFormat
 import android.text.format.DateUtils
 import android.text.format.Formatter
 import androidx.annotation.StringRes
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -76,13 +75,7 @@ fun ConversionsScreen(viewModel: ConversionsViewModel, onBack: () -> Unit, onOpe
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 items(rows, key = { it.id }) { row ->
-                    ConversionCard(
-                        row,
-                        onCancel = { viewModel.cancel(row.id) },
-                        onRetry = { viewModel.retry(row.id) },
-                        onRemove = { viewModel.remove(row.id) },
-                        onOpenBook = onOpenBook,
-                    )
+                    ConversionCard(row, viewModel, onOpenBook)
                 }
             }
         }
@@ -90,7 +83,18 @@ fun ConversionsScreen(viewModel: ConversionsViewModel, onBack: () -> Unit, onOpe
 }
 
 @Composable
-private fun ConversionCard(
+internal fun ConversionCard(row: Conversion, viewModel: ConversionsViewModel, onOpenBook: (Long) -> Unit) {
+    ConversionCard(
+        row,
+        onCancel = { viewModel.cancel(row.id) },
+        onRetry = { viewModel.retry(row.id) },
+        onRemove = { viewModel.remove(row.id) },
+        onOpenBook = onOpenBook,
+    )
+}
+
+@Composable
+internal fun ConversionCard(
     row: Conversion,
     onCancel: () -> Unit,
     onRetry: () -> Unit,
@@ -218,27 +222,9 @@ internal fun problemText(problem: String?): Int = when (problem) {
     else -> R.string.convert_failed_refused
 }
 
-/** The library's line about conversions under way or needing the reader, or nothing. */
-@Composable
-fun ConversionsBanner(conversions: List<Conversion>, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    if (!conversions.showsBanner) return
-    val active = conversions.count { it.status in IN_FLIGHT }
-    Card(modifier.fillMaxWidth().clickable(onClick = onClick)) {
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-            Text(
-                if (active > 0) pluralStringResource(R.plurals.convert_banner_active, active, active)
-                else stringResource(R.string.convert_banner_attention),
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(start = 12.dp),
-            )
-        }
-    }
-}
-
-/** True while a conversion is under way or one failed and waits for the reader. */
-val List<Conversion>.showsBanner: Boolean
-    get() = any { it.status in IN_FLIGHT || it.status == ConversionStatus.FAILED }
+/** Finished PDFs stay accessible in history without permanently occupying the reading queue. */
+internal fun Conversion.inReadingQueue(): Boolean =
+    status in IN_FLIGHT || status == ConversionStatus.FAILED
 
 private val IN_FLIGHT = setOf(
     ConversionStatus.UPLOADING, ConversionStatus.QUEUED, ConversionStatus.CONVERTING, ConversionStatus.IMPORTING,

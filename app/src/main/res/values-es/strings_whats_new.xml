@@ -2,8 +2,6 @@
 <resources>
     <string name="whats_new_explore_title">Explora el libro sin perder la página</string>
     <string name="whats_new_explore_description">En un libro, abre %1$s → %2$s. Usa %3$s para ver una vista previa de cada sección o %4$s para buscar solo en el texto anterior a la página actual.</string>
-    <string name="whats_new_passages_title">Lleva tus subrayados a una nueva edición</string>
-    <string name="whats_new_passages_description">Abre %1$s → %2$s → %4$s. Compara dos ediciones descargadas y confirma cada coincidencia. Los originales se conservan. En el mismo menú, abre %3$s para repasar o exportar pasajes.</string>
     <string name="whats_new_recovery_title">Prepárate para leer sin conexión</string>
     <string name="whats_new_recovery_description">Abre %1$s → %2$s → %3$s. Añade libros y pulsa %4$s para comprobar cada archivo y el capítulo guardado. Al volver a conectarte al servidor, abre %5$s → %6$s para reintentar la sincronización del progreso. En %5$s, elige %7$s para descargar los libros que ya empezaste.</string>
     <string name="whats_new_artwork_title">Elige la ilustración de tu biblioteca</string>
@@ -22,7 +20,7 @@
     <string name="whats_new_book_details_title">Detalles de libros más ordenados</string>
     <string name="whats_new_book_details_description">Los libros con un nombre de archivo como título, o sin portada, autor o descripción, ahora reciben sus detalles de Open Library u ordenados por IA, con una etiqueta que indica su origen. Funciona con Wi-Fi, hasta 25 libros al día. Desactívalo en %1$s → %2$s, o vuelve a los detalles originales de un libro desde su menú.</string>
     <string name="whats_new_pdf_conversion_title">Convierte PDF en libros</string>
-    <string name="whats_new_pdf_conversion_description">Comparte un PDF con Quinio, o añádelo con + en la biblioteca, y tu servidor Quinio lo convierte en un EPUB en tu biblioteca. Se convierte en tu propio servidor y no se envía a ningún otro sitio. Síguelo en %1$s → %2$s en la biblioteca.</string>
+    <string name="whats_new_pdf_conversion_description">Importa un PDF para convertirlo a EPUB en tu servidor Quinio. Sigue el progreso en %1$s → %2$s.</string>
     <string name="whats_new_notifications_title">Notificaciones, si las quieres</string>
     <string name="whats_new_notifications_description">Activa avisos de libros nuevos en tus catálogos, un recordatorio de lectura diario o No molestar mientras hay un libro abierto, en %1$s → %2$s. Los tres siguen desactivados hasta que los enciendas.</string>
     <string name="whats_new_open_catalogs_title">Libros gratuitos para empezar</string>
@@ -35,8 +33,10 @@
     <string name="whats_new_highlights_discuss_description">En %1$s → %2$s de un libro, elige %3$s, marca algunos pasajes y pregunta qué los une. La IA de tu servidor Quinio responde en pocas líneas que puedes compartir como nota. No se guarda nada de la conversación.</string>
     <string name="whats_new_insight_language_title">Análisis en tu idioma</string>
     <string name="whats_new_insight_language_description">Los análisis de los libros y de la biblioteca ahora se escriben en el idioma de la app, salvo que hayas elegido otro, y los temas de los libros también aparecen en tu idioma. Además, puedes quitar un catálogo abierto desde la misma lista en la que lo añadiste. Cuando se agota un límite de IA, el mensaje ahora dice cuál y cuándo se renueva.</string>
-    <string name="whats_new_unified_stats_title">Todas tus estadísticas en un solo lugar</string>
-    <string name="whats_new_unified_stats_description">Las estadísticas de la biblioteca y las de lectura son ahora una sola pantalla, en %1$s → %2$s en la biblioteca. Los recuentos de tu biblioteca, sus autores y temas principales están junto a tu tiempo de lectura, tus rachas y tu velocidad, y siguen ahí aunque el registro esté desactivado.</string>
     <string name="whats_new_gutenberg_title">Project Gutenberg, gratis con un toque</string>
     <string name="whats_new_gutenberg_description">Project Gutenberg, el mayor catálogo gratuito de clásicos, encabeza ahora los catálogos abiertos en %1$s → %2$s. Sus libros son de dominio público en EE. UU.: consulta las normas de tu país. Ahora también funciona la búsqueda.</string>
+    <string name="whats_new_profile_title">Tu perfil de lectura</string>
+    <string name="whats_new_profile_description">En Perfil puedes comparar tiempos de lectura, explorar tus gustos y encontrar recomendaciones. Configura los objetivos y la sincronización en Ajustes.</string>
+    <string name="whats_new_sources_title">Todos los catálogos en un menú</string>
+    <string name="whats_new_sources_description">En Catálogo puedes elegir la cola de lectura, los libros del servidor o tus catálogos habituales. Abre el cuaderno desde la biblioteca.</string>
 </resources>

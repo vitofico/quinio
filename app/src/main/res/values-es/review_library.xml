@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="library_file_formats">Importar EPUB o convertir PDF</string>
-    <string name="library_pdf_hint">Convertir PDF requiere un servidor Quinio con conversión activada.</string>
+    <string name="library_import_book">Importar libro</string>
     <string name="library_more_book">Acciones para %1$s</string>
     <string name="discuss_uncited">Sin pasajes citados</string>
     <string name="discuss_share_all">Incluir todos los pasajes al compartir o copiar</string>

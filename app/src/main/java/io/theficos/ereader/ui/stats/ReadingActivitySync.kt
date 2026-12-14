@@ -19,6 +19,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+internal data class StatsClearTarget(val owner: String?, val synced: Boolean)
+
 data class ReadingActivityState(
     val owner: String? = null,
     val enabled: Boolean = false,
@@ -43,8 +45,25 @@ class ReadingActivitySync(
     private val mutex = Mutex()
     private val refreshes = MutableStateFlow(0)
     private val currentOwner: String? get() = account.value?.let(ownerOf)
-    private val _state = MutableStateFlow(ReadingActivityState())
+    private fun initialState(owner: String?): ReadingActivityState {
+        val consent = owner != null && enabled(owner)
+        return ReadingActivityState(owner, enabled = consent, busy = consent)
+    }
+
+    private val _state = MutableStateFlow(initialState(currentOwner))
     val state = _state.asStateFlow()
+
+    // A login change, an in-flight consent change or an initial pull suspends destructive actions.
+    internal val clearTarget = combine(account, state, repository.sessionOwner) { _, _, _ -> currentClearTarget() }
+
+    private fun currentClearTarget(): StatsClearTarget? {
+        val owner = currentOwner
+        val snapshot = state.value
+        val consent = owner != null && enabled(owner)
+        if (snapshot.busy || snapshot.owner != owner || repository.sessionOwner.value != owner ||
+            snapshot.enabled != consent) return null
+        return StatsClearTarget(owner, consent)
+    }
 
     init {
         scope.launch {
@@ -54,7 +73,8 @@ class ReadingActivitySync(
                     mutex.withLock {
                         if (account.value != credentials) return@withLock
                         val owner = credentials?.let(ownerOf)
-                        var visible = state.value.takeIf { it.owner == owner } ?: ReadingActivityState(owner = owner)
+                        var visible = state.value.takeIf { it.owner == owner } ?: initialState(owner)
+                        if (visible.busy) _state.value = visible
                         if (credentials == null || owner == null || !enabled(owner)) {
                             _state.value = ReadingActivityState(owner = owner, failed = visible.failed)
                             return@withLock
@@ -76,7 +96,7 @@ class ReadingActivitySync(
                             if (account.value == credentials) _state.value = visible
                         } catch (failure: Exception) {
                             if (failure is CancellationException) throw failure
-                            if (account.value == credentials) _state.value = visible.copy(enabled = true, failed = true)
+                            if (account.value == credentials) _state.value = visible.copy(enabled = true, busy = false, failed = true)
                         }
                     }
                 }
@@ -89,18 +109,27 @@ class ReadingActivitySync(
         if (enable) {
             client.listReadingActivity(null)
             check(currentOwner == owner)
-            // Enabling future activity does not silently transfer older device history.
+            // Only sessions belonging to this account are eligible, including existing history.
         }
         preferences.edit().putBoolean(consentKey(owner), enable).apply()
         _state.value = ReadingActivityState(owner, enabled = enable)
         refresh()
     }
 
-    suspend fun clear() = change { client, owner ->
-        val cutoff = client.clearReadingActivity().clearedBefore
+    /** Serialize with consent changes. A stale local confirmation must never issue a remote delete. */
+    internal suspend fun clear(target: StatsClearTarget): Boolean = mutex.withLock {
+        if (currentClearTarget() != target) return@withLock false
+        if (!target.synced) {
+            return@withLock repository.clearLocal(target.owner) { currentClearTarget() == target }
+        }
+        val credentials = account.value ?: return@withLock false
+        val owner = target.owner ?: return@withLock false
+        if (ownerOf(credentials) != owner) return@withLock false
+        val cutoff = clientFor(credentials).clearReadingActivity().clearedBefore
         repository.clearSyncedHistory(owner, cutoff)
         if (currentOwner == owner) _state.value = ReadingActivityState(owner, enabled = true, cutoff = cutoff)
         refresh()
+        true
     }
 
     fun merged(local: List<ReadingSessionEntity>, snapshot: ReadingActivityState): List<ReadingSessionEntity> {

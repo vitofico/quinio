@@ -49,4 +49,18 @@ class NotificationPreviewTest {
         assertThat(reminder.extras.getCharSequence(Notification.EXTRA_TEXT).toString()).contains("Private title")
         assertThat(reminder.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT).toString()).doesNotContain("Private title")
     }
+
+    @Test fun readyAlertsRespectOptInAndOpenTheRightDestination() {
+        Notifier.showConversionReady(context, 42, "Private PDF")
+        assertThat(shadowOf(manager).allNotifications).isEmpty()
+        NotificationPreferencesStore(context).setNewBooks(true)
+        Notifier.showQueueReady(context, 42, "Private book")
+        Notifier.showConversionReady(context, 42, "Private PDF")
+        val notices = shadowOf(manager).allNotifications
+        assertThat(notices.map { shadowOf(it.contentIntent).savedIntent.openRequest(context) })
+            .containsExactly(OpenRequest.Queue, OpenRequest.Book(42))
+        for (notice in notices) {
+            assertThat(notice.extras.getCharSequence(Notification.EXTRA_TITLE).toString()).doesNotContain("Private")
+        }
+    }
 }
