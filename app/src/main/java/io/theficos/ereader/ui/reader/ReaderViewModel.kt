@@ -77,6 +77,7 @@ class ReaderViewModel(
     private val initialOwner: String = accountKey(),
     private val writeScope: kotlinx.coroutines.CoroutineScope? = null,
     private val enqueueAfterCommit: () -> Unit = {},
+    private val onReadingStarted: (String) -> Unit = {},
     private val pauseClient: io.theficos.ereader.data.library.PauseClient? = null,
 ) : ViewModel() {
 
@@ -781,7 +782,13 @@ class ReaderViewModel(
     fun returnToMemory() { memoryLocator()?.let(::goTo) }
 
     private val tracker = ProgressTracker(
-        save = { progress.save(it) },
+        save = { position ->
+            progress.save(position)
+            // Readium also opens books for previews. Only committed reading progress counts.
+            if (position.percent > 0.0001) {
+                (_state.value as? ReaderUiState.Open)?.document?.identity?.contentHash?.let(onReadingStarted)
+            }
+        },
         scope = viewModelScope,
         observeAnchor = ::observeProgressAnchor,
         writeScope = writeScope ?: viewModelScope,

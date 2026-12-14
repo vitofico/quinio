@@ -101,6 +101,7 @@ class OpdsClient(
                             webUrl = fields?.web
                                 ?: deriveCalibreWebDetailUrl(absoluteEpubHref),
                             opdsDcId = fields?.identifier,
+                            language = fields?.language,
                             calibreBookId = extractCalibreBookId(absoluteEpubHref),
                             entryId = pub.metadata.identifier?.takeIf { id -> id.isNotBlank() },
                         )
@@ -168,7 +169,7 @@ class OpdsClient(
     }
 
     private data class EntryFields(
-        val cover: String?, val web: String?, val description: String?, val identifier: String?,
+        val cover: String?, val web: String?, val description: String?, val identifier: String?, val language: String?,
     )
 
     /** Readium chooses the acquisition. Every EPUB in an entry shares the same supplemental fields. */
@@ -202,11 +203,13 @@ class OpdsClient(
                 ?.replace(HTML_TAG, " ")?.replace(WHITESPACE_RUN, " ")?.trim()?.ifEmpty { null }
             val identifier = firstNonBlankChildText(entry, DC_TERMS_NS, "identifier")
                 ?: firstNonBlankChildText(entry, DC_ELEMENTS_NS, "identifier")
+            val language = firstNonBlankChildText(entry, DC_TERMS_NS, "language")
+                ?: firstNonBlankChildText(entry, DC_ELEMENTS_NS, "language")
             for (url in downloads) {
                 // Duplicate entries may provide only part of the metadata. Last supplied field wins.
                 val previous = byUrl[url]
                 byUrl[url] = EntryFields(thumbnail ?: image ?: previous?.cover, web ?: previous?.web,
-                    description ?: previous?.description, identifier ?: previous?.identifier)
+                    description ?: previous?.description, identifier ?: previous?.identifier, language ?: previous?.language)
             }
         }
         return byUrl

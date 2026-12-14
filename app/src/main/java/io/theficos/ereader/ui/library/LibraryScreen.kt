@@ -1,6 +1,8 @@
 package io.theficos.ereader.ui.library
 
 import android.net.Uri
+import io.theficos.ereader.queue.QueueStore
+import io.theficos.ereader.queue.QueueItem
 import io.theficos.ereader.core.model.Document
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -43,6 +45,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -128,7 +131,8 @@ private val IMPORT_MIME_FILTER: Array<String> = arrayOf(
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
-fun LibraryScreen(
+internal fun LibraryScreen(
+    queueStore: QueueStore,
     viewModel: LibraryViewModel,
     onQuireSignIn: () -> Unit = {},
     onOpenBook: (documentId: Long) -> Unit,
@@ -150,7 +154,9 @@ fun LibraryScreen(
     val importLabel = stringResource(if (conversionAvailable) R.string.library_file_formats else R.string.common_import_epub)
     LaunchedEffect(Unit) { SyncEnqueuer.enqueue(context, expedited = true) }
 
+    val queue by key(queueStore) { queueStore.state.collectAsState() }
     val loadedShelf by viewModel.shelf.collectAsState()
+    val recentLimit by viewModel.recentLimit.collectAsState()
     val recent by viewModel.recent.collectAsState()
     val seriesCandidates by viewModel.seriesContinuationCandidates.collectAsState()
     val showAbandoned by viewModel.showAbandoned.collectAsState()
@@ -247,11 +253,10 @@ fun LibraryScreen(
 
     // Only a truly empty library gets the empty state, which has no top bar:
     // when the filters hide every book, the filter menu must stay reachable.
-    if (items.isEmpty() && shelf.hiddenCount == 0 && !searchActive && query.isBlank()) {
+    if (queue.items.isEmpty() && items.isEmpty() && shelf.hiddenCount == 0 && !searchActive && query.isBlank()) {
         Box(modifier = Modifier.fillMaxSize()) {
             EmptyState(
                 modifier = Modifier.padding(contentPadding),
-                onPlan = onPlan,
                 onImport = launchPicker,
                 importLabel = importLabel,
                 showPdfHint = conversions != null && !conversionAvailable,
@@ -338,6 +343,26 @@ fun LibraryScreen(
                             expanded = filterMenuOpen,
                             onDismissRequest = { filterMenuOpen = false },
                         ) {
+                            Text(
+                                stringResource(R.string.common_continue_reading),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                RECENT_LIMITS.forEach { limit ->
+                                    FilterChip(
+                                        selected = recentLimit == limit,
+                                        onClick = {
+                                            viewModel.setRecentLimit(limit)
+                                            filterMenuOpen = false
+                                        },
+                                        label = { Text(limit.toString()) },
+                                    )
+                                }
+                            }
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.common_show_abandoned)) },
                                 leadingIcon = {
@@ -444,10 +469,17 @@ fun LibraryScreen(
                     }
                 }
             }
+            if (queue.items.isNotEmpty() && !searchActive) {
+                item(key = "next_reads", span = { GridItemSpan(maxLineSpan) }) {
+                    NextReadsShelf(queue, items, onPlan, onOpenBook)
+                }
+            }
             if (seriesCandidates.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     SeriesContinuationShelf(
                         books = seriesCandidates,
+                        queueStore = queueStore,
+                        onOpenQueue = onPlan,
                         onBookClick = { onOpenBook(it) },
                     )
                 }
@@ -643,6 +675,19 @@ fun LibraryScreen(
                 ) {
                     Text(stringResource(R.string.common_restart_book), modifier = Modifier.fillMaxWidth())
                 }
+                doc.identity.contentHash?.let { hash ->
+                    val queued = queue.items.any { it.hash == hash }
+                    TextButton(
+                        onClick = {
+                            menuFor = null
+                            if (queued) onPlan() else queueStore.add(QueueItem(row.shown.title, row.shown.author, hash = hash))
+                        },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    ) {
+                        Text(stringResource(if (queued) R.string.queue_open else R.string.queue_add),
+                            modifier = Modifier.fillMaxWidth())
+                    }
+                }
                 // Only a book whose EPUB is on this device can be handed to the file picker.
                 if (remember(doc.localPath) { File(doc.localPath).isFile }) {
                     TextButton(
@@ -748,7 +793,6 @@ fun LibraryScreen(
 
 @Composable
 private fun EmptyState(
-    onPlan: () -> Unit,
     importLabel: String,
     showPdfHint: Boolean,
     modifier: Modifier = Modifier,
@@ -800,7 +844,6 @@ private fun EmptyState(
                 Text(stringResource(R.string.library_pdf_hint), style = MaterialTheme.typography.bodySmall,
                     textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
             }
-            TextButton(onClick = onPlan) { Text(stringResource(R.string.plan_title)) }
             banner()
             // Task 6: empty-state restore prompt — only when an account is
             // connected and the library is empty (reconnected on a new device).

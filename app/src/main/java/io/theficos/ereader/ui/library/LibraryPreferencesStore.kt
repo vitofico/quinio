@@ -20,7 +20,10 @@ data class LibraryPreferences(
     val showAbandoned: Boolean,
     val showFinished: Boolean,
     val tidyDetails: Boolean,
+    val recentLimit: Int = 1,
 )
+
+internal val RECENT_LIMITS = 0..3
 
 class LibraryPreferencesStore(context: Context) {
     private val prefs = context.applicationContext
@@ -28,6 +31,12 @@ class LibraryPreferencesStore(context: Context) {
 
     private val _flow = MutableStateFlow(load())
     val flow: StateFlow<LibraryPreferences> = _flow.asStateFlow()
+
+    fun updateRecentLimit(limit: Int) {
+        require(limit in RECENT_LIMITS)
+        prefs.edit().putInt(KEY_RECENT_LIMIT, limit).apply()
+        _flow.value = _flow.value.copy(recentLimit = limit)
+    }
 
     fun updateSort(sort: LibrarySort) {
         prefs.edit().putString(KEY_SORT, sort.name).apply()
@@ -57,6 +66,7 @@ class LibraryPreferencesStore(context: Context) {
         val showFinished = prefs.getBoolean(KEY_SHOW_FINISHED, true)
         return LibraryPreferences(
             sort = sort,
+            recentLimit = prefs.getInt(KEY_RECENT_LIMIT, 1).coerceIn(RECENT_LIMITS),
             showAbandoned = showAbandoned,
             showFinished = showFinished,
             tidyDetails = prefs.getBoolean(KEY_TIDY_DETAILS, true),
@@ -64,6 +74,7 @@ class LibraryPreferencesStore(context: Context) {
     }
 
     private companion object {
+        const val KEY_RECENT_LIMIT = "library.recent_limit"
         const val KEY_SORT = "library_sort"
         // Lock #17: exact key — dot separator, not underscore.
         const val KEY_SHOW_ABANDONED = "library.show_abandoned"

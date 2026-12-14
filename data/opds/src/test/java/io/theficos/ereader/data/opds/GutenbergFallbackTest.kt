@@ -33,6 +33,7 @@ class GutenbergFallbackTest {
         val client = OpdsClient(http, gutenbergFallback = GutenbergFallback(os))
         val filtered = client.fetch("https://www.gutenberg.org/ebooks/search.opds/?query=l.it+citta+dante")
         assertThat(filtered.publications).hasSize(25)
+        assertThat(filtered.publications.first().language).isEqualTo("it")
         assertThat(filtered.publications.first().title).isEqualTo("Città, libro 30")
         assertThat(filtered.publications.first().epubDownloadHref)
             .isEqualTo("https://gutenberg.pglaf.org/cache/epub/30/pg30-images-3.epub")

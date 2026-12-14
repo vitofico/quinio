@@ -45,6 +45,7 @@ class OpdsClientTest {
                   <id>urn:feed</id><title>Books</title><updated>2025-01-01T00:00:00Z</updated>
                   <entry><title>Book</title><id>urn:book</id><updated>2025-01-01T00:00:00Z</updated>
                     <dc:identifier>urn:isbn:123</dc:identifier><summary>A short summary</summary>
+                    <dc:language>it-IT</dc:language>
                     <link rel="http://opds-spec.org/acquisition" type="application/epub+zip" href="${order[0]}"/>
                     <link rel="http://opds-spec.org/acquisition" type="application/pdf" href="book.pdf"/>
                     <link rel="http://opds-spec.org/image/thumbnail" type="image/jpeg" href="thumb.jpg"/>
@@ -62,6 +63,7 @@ class OpdsClientTest {
             assertThat(publication.webUrl).isEqualTo(server.url("/books/details").toString())
             assertThat(publication.description).isEqualTo("A short summary")
             assertThat(publication.opdsDcId).isEqualTo("urn:isbn:123")
+            assertThat(publication.language).isEqualTo("it-IT")
         }
     }
 

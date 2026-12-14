@@ -102,6 +102,9 @@ fun AppNavGraph(
     /** Notification taps: a book to open at its place, or a catalog to browse. */
     openRequests: Flow<OpenRequest> = emptyFlow(),
 ) {
+    val queueOwner by container.highlightRepository.ownerScopes.collectAsState(initial = container.highlightRepository.ownerScope)
+    val queueStore = remember(queueOwner) { container.queues.store(queueOwner) }
+    var catalogSearch by remember(queueOwner) { mutableStateOf<String?>(null) }
     val recoveryScope = rememberCoroutineScope()
     var missingDownload by remember { mutableStateOf<Long?>(null) }
     var restoringDownload by remember { mutableStateOf(false) }
@@ -294,16 +297,9 @@ fun AppNavGraph(
                     initializer {
                         CatalogViewModel(
                             client = container.opdsClient,
-                            downloader = container.bookDownloader,
                             docs = container.documentRepository,
                             credentialStore = container.credentialStore,
-                            syncStateDao = container.syncStateDao,
                             catalogPreferencesStore = container.catalogPreferencesStore,
-                            libraryUploader = container.libraryUploader,
-                            aiRepository = container.aiRepository,
-                            catalogInsightStash = container.catalogInsightStash,
-                            insightSyncRepository = container.insightSyncRepository,
-                            subjectProvider = container::catalogInsightScope,
                             pullCatalogs = { container.catalogSyncRepository.pull() },
                             shownDetails = container.bookDetailsRepository.shown,
                             openCatalogs = container.openCatalogs,
@@ -348,6 +344,7 @@ fun AppNavGraph(
                 if (tab == Tab.LIBRARY || tab == Tab.CATALOG) ArtworkRefresh(container)
                 when (tab) {
                     Tab.LIBRARY -> LibraryScreen(
+                        queueStore = queueStore,
                             onQuireSignIn = { nav.navigate("quire-sign-in") { launchSingleTop = true } },
                         viewModel = libVm,
                         onOpenBook = openLibraryBook,
@@ -367,6 +364,10 @@ fun AppNavGraph(
                         contentPadding = padding,
                     )
                     Tab.CATALOG -> CatalogScreen(
+                        queueStore = queueStore,
+                        onPlan = { nav.navigate("library/plan") },
+                        initialSearch = catalogSearch,
+                        onSearchHandled = { catalogSearch = null },
                         viewModel = catVm,
                         catalogsViewModel = catalogsVm,
                         contentPadding = padding,
@@ -411,6 +412,17 @@ fun AppNavGraph(
                 val books by remember { container.documentRepository.observeLibrary() }.collectAsState(emptyList())
                 InsetSurface {
                     io.theficos.ereader.ui.library.ReadingPlanScreen(
+                        queueStore = container.queues.store(owner),
+                        sideloadImporter = container.sideloadImporter,
+                        onSourceBook = { id -> nav.navigate("book/$id") },
+                        onInsights = {
+                            if (!nav.popBackStack("library/insights", false)) nav.navigate("library/insights")
+                        },
+                        onSearchCatalog = { title ->
+                            catalogSearch = title
+                            pendingTab = Tab.CATALOG
+                            nav.popBackStack("home", false)
+                        },
                         owner = owner, books = books, locator = { container.progressRepository.get(it)?.locator },
                         onOpen = openLibraryBook, onBack = { nav.popBackStack() },
                     )
@@ -499,7 +511,12 @@ fun AppNavGraph(
                     // opens (so no insight lookup runs for a book nobody asked about), kept
                     // while the book is open, and cleared with it.
                     ArtworkRefresh(container)
-                    BookDetailSheet(viewModel = bookDetailViewModel(container, docId), onDismiss = onDismiss)
+                    BookDetailSheet(
+                        queueStore = queueStore,
+                        onOpenQueue = { onDismiss(); nav.navigate("library/plan") },
+                        viewModel = bookDetailViewModel(container, docId),
+                        onDismiss = onDismiss,
+                    )
                 },
                 discussion = discussion,
             )
@@ -525,6 +542,8 @@ fun AppNavGraph(
             }
             ArtworkRefresh(container)
             BookDetailScreen(
+                queueStore = queueStore,
+                onOpenQueue = { nav.navigate("library/plan") },
                 viewModel = vm,
                 // Back from the book returns to wherever the details were opened from.
                 onOpenReader = { docId ->
@@ -570,7 +589,12 @@ fun AppNavGraph(
                         },
                     )
                     ArtworkRefresh(container)
-                    CatalogDetailScreen(viewModel = vm, onBack = { nav.popBackStack() })
+                    CatalogDetailScreen(
+                        queueStore = queueStore,
+                        onOpenQueue = { nav.navigate("library/plan") },
+                        viewModel = vm,
+                        onBack = { nav.popBackStack() },
+                    )
                 }
             }
         }
@@ -611,7 +635,12 @@ fun AppNavGraph(
                         }
                     },
                 )
-                ScanResultScreen(viewModel = vm, onBack = { nav.popBackStack() })
+                ScanResultScreen(
+                    queueStore = queueStore,
+                    onOpenQueue = { nav.navigate("library/plan") },
+                    viewModel = vm,
+                    onBack = { nav.popBackStack() },
+                )
             }
         }
         composable("licenses") {
@@ -670,7 +699,13 @@ fun AppNavGraph(
             )
             val context = LocalContext.current
             val scope = rememberCoroutineScope()
+            val books by remember { container.documentRepository.observeLibrary() }.collectAsState(emptyList())
             LibraryInsightsScreen(
+                books = books,
+                queueStore = queueStore,
+                onOpenQueue = {
+                    if (!nav.popBackStack("library/plan", false)) nav.navigate("library/plan")
+                },
                 viewModel = vm,
                 onBack = { nav.popBackStack() },
                 onOpenBook = { identity ->

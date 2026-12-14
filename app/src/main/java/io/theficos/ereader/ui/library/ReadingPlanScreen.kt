@@ -1,6 +1,12 @@
 package io.theficos.ereader.ui.library
 
-import android.content.Context
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.saveable.rememberSaveable
+import io.theficos.ereader.queue.QueueItem
+import io.theficos.ereader.queue.QueueStore
+import io.theficos.ereader.sideload.SideloadImporter
+import io.theficos.ereader.sideload.SideloadResult
+import io.theficos.ereader.ui.components.SectionLabel
 import io.theficos.ereader.ui.components.LabeledCheckbox
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -25,7 +31,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.*
 
 @Composable
 internal fun LocalRecap(container: AppContainer, book: Document, onClose: () -> Unit) {
@@ -62,23 +67,76 @@ internal fun LocalRecap(container: AppContainer, book: Document, onClose: () -> 
 @Composable
 internal fun ReadingPlanScreen(
     owner: String, books: List<Document>, locator: suspend (Long) -> String?,
-    onOpen: (Long) -> Unit, onBack: () -> Unit,
+    queueStore: QueueStore, sideloadImporter: SideloadImporter,
+    onSearchCatalog: (String) -> Unit, onInsights: () -> Unit,
+    onOpen: (Long) -> Unit, onBack: () -> Unit, onSourceBook: (Long) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val store = remember { context.getSharedPreferences("reading_plans", Context.MODE_PRIVATE) }
+    if (queueStore.owner != owner) return
+    val plan by queueStore.plan.collectAsState()
+    val queue by queueStore.state.collectAsState()
+    val list = rememberLazyListState()
+    var options by rememberSaveable(owner) { mutableStateOf(false) }
     val editions = remember(books) { books.mapNotNull { b -> b.identity.contentHash?.let { it to b } }.toMap() }
-    var plan by remember(owner) { mutableStateOf(store.getString(owner, null)?.let(ReadingPlan::decode) ?: ReadingPlan()) }
     var preview by remember { mutableStateOf<ReadingPlan?>(null) }
     var includeSearches by remember { mutableStateOf(false) }
     var checking by remember { mutableStateOf(false) }
     val results = remember { mutableStateMapOf<String, OfflineChapter>() }
     var status by remember { mutableStateOf<Int?>(null) }
     var query by remember { mutableStateOf("") }
-    fun save(next: ReadingPlan) {
-        store.edit().putString(owner, next.encode(includeSearches = true)).apply()
-        plan = next
-        results.clear()
+    var target by rememberSaveable(owner) { mutableStateOf<String?>(null) }
+    var imported by rememberSaveable(owner) { mutableStateOf<Long?>(null) }
+    var importing by remember { mutableStateOf(false) }
+    var importError by remember { mutableStateOf(false) }
+    val pickBook = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) target = null
+        else if (target != null) scope.launch {
+            importing = true
+            try {
+                imported = when (val result = sideloadImporter.import(uri)) {
+                    is SideloadResult.Imported -> result.documentId
+                    is SideloadResult.AlreadyImported -> result.documentId
+                    is SideloadResult.Failed -> null
+                }
+                importError = imported == null
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { importError = true }
+            finally { importing = false }
+        }
+    }
+    fun clearImport() {
+        target = null
+        imported = null
+        importError = false
+    }
+    val pending = queue.items.firstOrNull { it.id == target }
+    val selected = books.firstOrNull { it.id == imported }
+    if (pending != null && selected != null) {
+        if (pending.hash != null) {
+            // A portable list identifies an exact edition. Never replace that key with another EPUB.
+            LaunchedEffect(pending, selected) {
+                if (pending.hash == selected.identity.contentHash) clearImport() else importError = true
+            }
+        } else {
+            AlertDialog(
+                onDismissRequest = { clearImport() },
+                title = { Text(stringResource(R.string.queue_ui_match, selected.title, pending.title)) },
+                confirmButton = {
+                    TextButton(onClick = { queueStore.ready(pending.id, selected); clearImport() }) {
+                        Text(stringResource(R.string.queue_ui_use))
+                    }
+                },
+                dismissButton = { TextButton(onClick = { clearImport() }) { Text(stringResource(R.string.common_cancel)) } },
+            )
+        }
+    }
+    if (importError) {
+        AlertDialog(
+            onDismissRequest = { clearImport() },
+            text = { Text(stringResource(if (imported == null) R.string.common_couldn_t_read_the_file else R.string.queue_ui_mismatch)) },
+            confirmButton = { TextButton(onClick = { clearImport() }) { Text(stringResource(R.string.common_back)) } },
+        )
     }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
@@ -128,20 +186,38 @@ internal fun ReadingPlanScreen(
             } finally { checking = false }
         }
     }
-    val queue = remember(plan.queue) { plan.queue.toSet() }
-    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val hashes = remember(plan.queue) { plan.queue.toSet() }
+    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
-            TextButton(onClick = onBack) { Text(stringResource(R.string.common_back)) }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton(onClick = onBack) { Text(stringResource(R.string.common_back)) }
+                TextButton(onClick = { options = !options }) {
+                    Text(stringResource(if (options) R.string.common_show_less else R.string.queue_ui_options))
+                }
+            }
             Text(stringResource(R.string.plan_title), style = MaterialTheme.typography.headlineSmall)
+            if (queue.items.isEmpty() || options) {
+                Text(stringResource(R.string.queue_ui_hint), style = MaterialTheme.typography.bodyMedium)
+            }
+            if (queue.paused && !options) {
+                TextButton(onClick = { options = true }) { Text(stringResource(R.string.queue_ui_paused)) }
+            }
+            if (importing || checking) LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+        if (options) item {
+            LabeledCheckbox(stringResource(R.string.queue_ui_pause), queue.paused, queueStore::setPaused)
+            LabeledCheckbox(stringResource(R.string.queue_ui_wifi), queue.wifiOnly, queueStore::setWifiOnly)
+            HorizontalDivider()
             TextButton(enabled = !checking, onClick = { open.launch(arrayOf("application/json", "text/plain")) }) {
                 Text(stringResource(R.string.plan_import))
             }
             preview?.let { candidate ->
                 val ids = (candidate.queue + candidate.collections.values.flatten()).distinct()
                 Text(stringResource(R.string.plan_merge, ids.size, ids.count { it !in editions }))
-                Text(candidate.collections.keys.joinToString(", "))
+                if (candidate.collections.isNotEmpty()) Text(candidate.collections.keys.joinToString(", "))
                 if (candidate.searches.isNotEmpty()) Text(stringResource(R.string.plan_import_searches, candidate.searches.size))
-                Button(enabled = !checking, onClick = { save(plan.merge(candidate)); preview = null }) {
+                Button(enabled = !checking, onClick = { queueStore.merge(candidate, books); preview = null }) {
                     Text(stringResource(R.string.plan_confirm))
                 }
                 TextButton(onClick = { preview = null }) { Text(stringResource(R.string.common_cancel)) }
@@ -151,40 +227,33 @@ internal fun ReadingPlanScreen(
                     includeSearches = it
                 }
             }
+            if (queue.items.any { it.hash == null }) Text(stringResource(R.string.queue_ui_export_hint))
             TextButton(onClick = { create.launch("quinio-reading-lists.json") }) { Text(stringResource(R.string.plan_export)) }
             status?.let { Text(stringResource(it)) }
-            if (queue.isNotEmpty()) {
+            if (hashes.isNotEmpty()) {
+                Text(stringResource(R.string.plan_hint), style = MaterialTheme.typography.titleSmall)
                 Text(stringResource(R.string.plan_check_hint))
                 Button(enabled = !checking, onClick = { checkQueue() }) { Text(stringResource(R.string.plan_check)) }
             }
-            if (checking) LinearProgressIndicator(Modifier.fillMaxWidth())
+            HorizontalDivider()
         }
-        items(plan.queue, key = { "q:$it" }) { id ->
-            val book = editions[id]
-            Column {
-                TextButton(enabled = book != null, onClick = { book?.let { onOpen(it.id) } }) {
-                    Text(book?.title ?: stringResource(R.string.plan_missing, id.take(10)))
-                }
-                results[id]?.let { result ->
-                    Text(stringResource(when (result) {
-                        OfflineChapter.READY -> R.string.plan_ready
-                        OfflineChapter.MISSING -> R.string.plan_need_file
-                        OfflineChapter.POSITION -> R.string.plan_position
-                        OfflineChapter.DAMAGED -> R.string.plan_damaged
-                        OfflineChapter.PARTIAL -> R.string.plan_partial
-                    }))
-                }
-                Row {
-                    if (id != plan.queue.first()) TextButton(enabled = !checking,
-                        onClick = { save(plan.copy(queue = listOf(id) + (plan.queue - id))) }) {
-                        Text(stringResource(R.string.plan_first))
+        items(queue.items, key = { "q:${it.id}" }) { item ->
+            ReadingQueueRow(
+                item = item, book = item.hash?.let(editions::get), state = queue, store = queueStore,
+                result = item.hash?.let(results::get), onOpen = onOpen, onSearchCatalog = onSearchCatalog,
+                onImport = {
+                    if (!importing) {
+                        clearImport()
+                        target = item.id
+                        pickBook.launch(arrayOf("application/epub+zip", "application/zip"))
                     }
-                    TextButton(enabled = !checking, onClick = { save(plan.copy(queue = plan.queue - id)) }) {
-                        Text(stringResource(R.string.plan_remove))
-                    }
-                }
-                HorizontalDivider()
-            }
+                },
+                onInsights = onInsights, sourceBook = item.sourceHash?.let(editions::get), onSourceBook = onSourceBook,
+                onFirst = {
+                    queueStore.first(item.id)
+                    scope.launch { list.animateScrollToItem(0) }
+                },
+            )
         }
         plan.collections.forEach { (name, keys) ->
             item { Text(name, style = MaterialTheme.typography.titleLarge) }
@@ -196,10 +265,14 @@ internal fun ReadingPlanScreen(
             }
         }
         item {
+            SectionLabel(stringResource(R.string.common_from_your_library), Modifier.padding(vertical = 8.dp))
             OutlinedTextField(query, { query = it }, label = { Text(stringResource(R.string.common_search)) })
         }
-        items(editions.keys.filter { it !in queue && editions.getValue(it).title.contains(query, ignoreCase = true) }) { id ->
-            TextButton(enabled = !checking, onClick = { save(plan.copy(queue = plan.queue + id)) }) {
+        items(editions.keys.filter { it !in hashes && editions.getValue(it).title.contains(query, ignoreCase = true) }) { id ->
+            TextButton(enabled = !checking, onClick = {
+                val book = editions.getValue(id)
+                queueStore.add(QueueItem(book.title, book.author, hash = id))
+            }) {
                 Text(stringResource(R.string.plan_append, editions.getValue(id).title))
             }
         }

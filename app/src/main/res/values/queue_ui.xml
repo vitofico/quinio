@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="queue_ui_title">Reading queue</string>
+    <string name="queue_ui_next">Next reads</string>
+    <string name="queue_ui_options">Queue options</string>
+    <string name="queue_ui_pause">Pause searches and downloads</string>
+    <string name="queue_ui_wifi">Use Wi-Fi only</string>
+    <string name="queue_ui_paused">Paused</string>
+    <string name="queue_ui_waiting">Will retry automatically</string>
+    <string name="queue_ui_queued">Queued</string>
+    <string name="queue_ui_searching">Searching catalogs…</string>
+    <string name="queue_ui_unavailable">Not available</string>
+    <string name="queue_ui_retry_hint">Quinio will check the catalogs again later.</string>
+    <string name="queue_ui_choose">Choose an edition</string>
+    <string name="queue_ui_downloading">Downloading…</string>
+    <string name="queue_ui_percent">Downloading · %1$d%%</string>
+    <string name="queue_ui_ready">Ready to read</string>
+    <string name="queue_ui_search">Search catalog</string>
+    <string name="queue_ui_export_hint">Only books with a known edition are included in the exported queue.</string>
+    <string name="queue_ui_hint">Add books from your library or recommendations. Quinio searches your catalogs and downloads matching EPUBs automatically.</string>
+    <string name="queue_ui_match">Use “%1$s” for “%2$s” in your queue?</string>
+    <string name="queue_ui_use">Use this edition</string>
+    <string name="queue_ui_failed">Download failed</string>
+    <string name="queue_ui_waiting_wifi">Waiting for Wi-Fi</string>
+    <string name="queue_ui_from_catalog">From %1$s</string>
+    <string name="queue_ui_rationale">Why this book?</string>
+    <string name="queue_ui_check_again">Search again</string>
+    <string name="queue_ui_mismatch">The file was imported, but it does not match the edition in the list.</string>
+    <string name="queue_ui_from_book">Recommended from “%1$s”</string>
+</resources>

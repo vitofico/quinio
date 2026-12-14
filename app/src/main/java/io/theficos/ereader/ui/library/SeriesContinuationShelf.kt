@@ -20,6 +20,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.theficos.ereader.core.model.Document
+import io.theficos.ereader.queue.QueueSource
+import io.theficos.ereader.queue.QueueStore
 import io.theficos.ereader.ui.UiText
 import io.theficos.ereader.ui.components.CoverImage
 import io.theficos.ereader.ui.components.SectionLabel
@@ -34,13 +36,16 @@ import io.theficos.quire.R
  * and it will simply disappear from layout.
  */
 @Composable
-fun SeriesContinuationShelf(
+internal fun SeriesContinuationShelf(
+    queueStore: QueueStore,
+    onOpenQueue: () -> Unit,
     books: List<Document>,
     onBookClick: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (books.isEmpty()) return
 
+    val queue = recommendationQueue(queueStore, books, onOpenQueue)
     val shelfDescription = stringResource(SHELF_CONTENT_DESCRIPTION)
     Column(
         modifier = modifier
@@ -55,6 +60,7 @@ fun SeriesContinuationShelf(
         ) {
             items(items = books, key = { it.id }) { book ->
                 SeriesShelfItem(
+                    queue = queue,
                     book = book,
                     onClick = { onBookClick(book.id) },
                 )
@@ -65,6 +71,7 @@ fun SeriesContinuationShelf(
 
 @Composable
 private fun SeriesShelfItem(
+    queue: RecommendationQueue,
     book: Document,
     onClick: () -> Unit,
 ) {
@@ -89,16 +96,21 @@ private fun SeriesShelfItem(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 4.dp),
         )
-        val seriesLabel = buildSeriesLabel(book.seriesName, book.seriesIndex)
+        val seriesLabel = buildSeriesLabel(book.seriesName, book.seriesIndex)?.asString()
         if (seriesLabel != null) {
             Text(
-                text = seriesLabel.asString(),
+                text = seriesLabel,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        RecommendationQueueButton(
+            Recommendation(book.title, book.author, QueueSource.SERIES, seriesLabel, book),
+            queue = queue,
+            compact = true,
+        )
     }
 }
 

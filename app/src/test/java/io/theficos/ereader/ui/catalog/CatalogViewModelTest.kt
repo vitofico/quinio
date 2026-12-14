@@ -10,13 +10,19 @@ import com.google.common.truth.Truth.assertThat
 import io.theficos.ereader.auth.AccountCredentials
 import io.theficos.ereader.auth.CalibreCredentialStore
 import io.theficos.ereader.auth.SavedCatalog
-import io.theficos.ereader.data.library.LibraryClient
 import io.theficos.ereader.data.library.LibraryUploader
 import io.theficos.ereader.data.local.DocumentRepository
 import io.theficos.ereader.data.local.db.EReaderDatabase
 import io.theficos.ereader.data.local.db.SyncStateEntity
 import io.theficos.ereader.data.opds.OpdsHttpClient
-import io.theficos.ereader.data.opds.BookDownloader
+import io.theficos.ereader.data.ai.CatalogInsightStash
+import io.theficos.ereader.di.catalogInsightScope
+import io.theficos.ereader.queue.InvalidDownloadedEpub
+import io.theficos.ereader.queue.QueueCatalogChanged
+import io.theficos.ereader.queue.QueueDownload
+import io.theficos.ereader.queue.QueueItem
+import io.theficos.ereader.queue.QueueSource
+import io.theficos.ereader.queue.QueueStore
 import io.theficos.ereader.data.opds.CLEARTEXT_BLOCKED_MESSAGE
 import io.theficos.ereader.data.opds.OpdsClient
 import io.theficos.ereader.ui.components.uncachedCatalogCover
@@ -62,7 +68,6 @@ class CatalogViewModelTest {
     private lateinit var context: Context
     private lateinit var credentialStore: CalibreCredentialStore
     private lateinit var opdsClient: OpdsClient
-    private lateinit var downloader: BookDownloader
     private var enqueueCount = 0
 
     @Before fun setUp() {
@@ -83,7 +88,6 @@ class CatalogViewModelTest {
         }
         val okHttp = OkHttpClient()
         opdsClient = OpdsClient(okHttp)
-        downloader = BookDownloader(okHttp, booksDir)
         // Don't store credentials; init's collect block only loads when baseUrl is non-blank,
         // so leaving the store empty avoids any spurious feed fetch.
         credentialStore = CalibreCredentialStore(context)
@@ -160,13 +164,18 @@ class CatalogViewModelTest {
         return s as? CatalogUiState.Loaded ?: error("the catalog failed to load: $s")
     }
 
-    /** The state a download ends in. A failed download fails at once. */
-    private suspend fun awaitDownloaded(vm: CatalogViewModel): CatalogUiState.Loaded {
-        val s = vm.state.first {
-            it is CatalogUiState.Loaded && (it.lastDownloaded != null || it.error != null)
-        } as CatalogUiState.Loaded
-        check(s.error == null) { "Download failed unexpectedly: ${s.error}" }
-        return s
+    private fun worker(uploader: LibraryUploader? = null, stash: CatalogInsightStash? = null) =
+        QueueDownload(
+            credentialStore, OpdsHttpClient(credentialStore), booksDir, docs,
+            db.documentDao(), db.syncStateDao(), { enqueueCount++ }, uploader, stash,
+        )
+
+    private suspend fun queuedPublication(vm: CatalogViewModel = newViewModel()): QueueItem {
+        val pub = awaitLoaded(vm).feed.publications.single()
+        val catalog = requireNotNull(vm.activeCatalog.value)
+        val store = QueueStore(context, "catalog-test")
+        vm.enqueue(catalog, pub, store)
+        return store.state.value.items.single()
     }
 
     @Test fun `remote catalog covers cannot reuse another catalog account's cached image`() {
@@ -184,46 +193,10 @@ class CatalogViewModelTest {
         db.syncStateDao().set(SyncStateEntity(tableName = "progress", lastPulledAt = 12345L))
         assertThat(db.syncStateDao().lastPulled("progress")).isEqualTo(12345L)
 
-        val epubBytes = validEpubBytes()
-        server.dispatcher = object : Dispatcher() {
-            override fun dispatch(req: RecordedRequest): MockResponse {
-                val path = req.path?.substringBefore('?')
-                return when (path) {
-                    "/opds" -> MockResponse()
-                        .setHeader("Content-Type", "application/atom+xml")
-                        .setBody(feedXml(server.url("/book.epub").toString()))
-                    "/book.epub" -> MockResponse()
-                        .setHeader("Content-Type", "application/epub+zip")
-                        .setBody(Buffer().write(epubBytes))
-                    else -> MockResponse().setResponseCode(404)
-                }
-            }
-        }
-
-        val vm = track(CatalogViewModel(
-            client = opdsClient,
-            downloader = downloader,
-            docs = docs,
-            credentialStore = credentialStore,
-            syncStateDao = db.syncStateDao(),
-            catalogPreferencesStore = CatalogPreferencesStore(
-                androidx.test.core.app.ApplicationProvider.getApplicationContext()
-            ),
-            syncEnqueuer = { enqueueCount++ },
-        ))
-
-        // Drive into Loaded state so download()'s state guard passes. The OPDS
-        // fetch suspends on Dispatchers.IO (real), which advanceUntilIdle won't
-        // drain, so the test awaits the real state instead.
-        vm.load(server.url("/opds").toString())
-        val loaded = awaitLoaded(vm)
-        assertThat(loaded.feed.publications).hasSize(1)
-        val pub = loaded.feed.publications[0]
-
-        vm.download(pub, context)
-        // The download coroutine publishes lastDownloaded last, after the cursor
-        // wipe and the enqueue, so seeing it means that work is done.
-        assertThat(awaitDownloaded(vm).lastDownloaded).isEqualTo(pub.title)
+        serveCatalogAndLibrary()
+        credentialStore.useCatalog(AccountCredentials.OpdsOnly(server.url("/opds").toString()))
+        val item = queuedPublication()
+        assertThat(worker().fetch(item) { _, _ -> }.title).isEqualTo(item.title)
 
         // Phase 7 invariants: cursor wiped and sync enqueued exactly once.
         assertThat(db.syncStateDao().lastPulled("progress")).isNull()
@@ -232,81 +205,90 @@ class CatalogViewModelTest {
 
     // -- PR-ζ: promote sequencing (Lock #13) ---------------------------------
 
-    @Test fun `successful download promotes the catalog insight when a stash entry exists`() = runTest {
-        val stash = io.theficos.ereader.data.ai.CatalogInsightStash()
-        val recordingAi = RecordingAiRepository()
-        val epubBytes = validEpubBytes()
-        server.dispatcher = object : Dispatcher() {
-            override fun dispatch(req: RecordedRequest): MockResponse {
-                val path = req.path?.substringBefore('?')
-                return when (path) {
-                    "/opds" -> MockResponse()
-                        .setHeader("Content-Type", "application/atom+xml")
-                        .setBody(feedXml(server.url("/book.epub").toString()))
-                    "/book.epub" -> MockResponse()
-                        .setHeader("Content-Type", "application/epub+zip")
-                        .setBody(Buffer().write(epubBytes))
-                    else -> MockResponse().setResponseCode(404)
-                }
-            }
-        }
-
-        val vm = track(CatalogViewModel(
-            client = opdsClient,
-            downloader = downloader,
-            docs = docs,
-            credentialStore = credentialStore,
-            syncStateDao = db.syncStateDao(),
-            catalogPreferencesStore = CatalogPreferencesStore(
-                androidx.test.core.app.ApplicationProvider.getApplicationContext()
-            ),
-            syncEnqueuer = { enqueueCount++ },
-            aiRepository = null,  // We supply the repo via injection trick below.
-            catalogInsightStash = stash,
-            subjectProvider = { "alice" },
+    @Test fun `a missing AI repository retains the catalog insight for a later retry`() = runTest {
+        serveCatalogAndLibrary()
+        credentialStore.saveBasicAccount(server.url("/").toString().trimEnd('/'), "u", "p")
+        val item = queuedPublication()
+        val subject = requireNotNull(credentialStore.getAccount()?.catalogInsightScope(credentialStore.catalogAccount()))
+        val href = requireNotNull(item.edition).url
+        val stash = CatalogInsightStash()
+        stash.stash(subject, href, io.theficos.ereader.data.ai.CatalogInsightStashEntry(
+            catalogIdentity = io.theficos.ereader.core.model.DocumentIdentity(metadataId = "opds-href:abc"),
+            tone = "neutral", language = "auto",
         ))
-
-        // Drive into Loaded so download() proceeds.
-        vm.load(server.url("/opds").toString())
-        val publication = awaitLoaded(vm).feed.publications[0]
-
-        // Stash a catalog identity for this href; with `aiRepository=null`
-        // the promote branch short-circuits before calling the repo, so we
-        // can't observe the call. That's fine — this assertion proves the
-        // stash interaction path stays gated on the repo's presence and
-        // never throws. The full happy-path with a real repo is covered
-        // by `AiClientPromoteTest` (data/ai) and the server-side
-        // integration suite.
-        stash.stash(
-            "alice",
-            publication.epubDownloadHref,
-            io.theficos.ereader.data.ai.CatalogInsightStashEntry(
-                catalogIdentity = io.theficos.ereader.core.model.DocumentIdentity(
-                    metadataId = "opds-href:abc",
-                ),
-                tone = "neutral",
-                language = "auto",
-            ),
-        )
-
-        vm.download(publication, context)
-        awaitDownloaded(vm)
-        // With aiRepository=null the stash remains untouched. This proves
-        // the branch is safe in absence of the repo.
-        assertThat(stash.peek("alice", publication.epubDownloadHref)).isNotNull()
-        // RecordingAi was not invoked.
-        assertThat(recordingAi.calls).isEmpty()
+        worker(stash = stash).fetch(item) { _, _ -> }
+        assertThat(stash.peek(subject, href)).isNotNull()
     }
 
-    /**
-     * Minimal AiRepository stand-in for tests. The promote-sequencing
-     * test above doesn't currently exercise this because the real
-     * AiRepository requires a configured AiClient/OkHttp — covered at
-     * the lower layer in AiClientPromoteTest. The class is kept here as
-     * a documented hook for future promote integration tests.
-     */
-    private class RecordingAiRepository {
-        val calls = mutableListOf<Triple<io.theficos.ereader.core.model.DocumentIdentity, io.theficos.ereader.core.model.DocumentIdentity, Long>>()
+    @Test fun `catalog taps persist a single request without starting a foreground download`() = runTest {
+        serveCatalogAndLibrary()
+        credentialStore.useCatalog(AccountCredentials.OpdsOnly(server.url("/catalog").toString()))
+        val vm = newViewModel()
+        val item = queuedPublication(vm)
+        val store = QueueStore(context, "catalog-test")
+        vm.enqueue(requireNotNull(vm.activeCatalog.value), awaitLoaded(vm).feed.publications.single(), store)
+        assertThat(store.state.value.items).containsExactly(item)
+        assertThat(item.source).isEqualTo(QueueSource.CATALOG)
+        assertThat(item.edition?.catalogId).isEqualTo(vm.activeCatalog.value?.id)
+        assertThat(item.edition?.url).isEqualTo(server.url("/book.epub").toString())
+        assertThat(server.requestCount).isEqualTo(1)
+        assertThat(docs.observeLibrary().first()).isEmpty()
+    }
+
+    @Test fun `switching the browsed catalog keeps the queued login and original catalog id`() = runTest {
+        serveCatalogAndLibrary()
+        credentialStore.useCatalog(AccountCredentials.OpdsOnly(server.url("/catalog").toString(), "first", "pw"))
+        val item = queuedPublication()
+        val another = SavedCatalog(SavedCatalog.newId(), "Another",
+            AccountCredentials.OpdsOnly(server.url("/other").toString(), "second", "pw"))
+        credentialStore.saveCatalog(another)
+        credentialStore.setActiveCatalog(another.id)
+        val book = worker().fetch(item) { _, _ -> }
+        assertThat(db.documentDao().findById(book.id)?.catalogId).isEqualTo(item.edition?.catalogId)
+        val requests = List(server.requestCount) { server.awaitRequest() }
+        val download = requests.single { it.path == "/book.epub" }
+        assertThat(download.getHeader("Authorization")).isEqualTo(Credentials.basic("first", "pw"))
+    }
+
+    @Test fun `a changed catalog endpoint rejects its stale request before fetching`() = runTest {
+        serveCatalogAndLibrary()
+        credentialStore.useCatalog(AccountCredentials.OpdsOnly(server.url("/catalog").toString()))
+        val item = queuedPublication()
+        credentialStore.useCatalog(AccountCredentials.OpdsOnly(server.url("/replacement").toString()))
+        val failure = runCatching { worker().fetch(item) { _, _ -> } }.exceptionOrNull()
+        assertThat(failure).isInstanceOf(QueueCatalogChanged::class.java)
+        assertThat(docs.observeLibrary().first()).isEmpty()
+        assertThat(booksDir.listFiles().orEmpty()).isEmpty()
+    }
+
+    @Test fun `removal at the last byte prevents the library handoff`() = runTest {
+        serveCatalogAndLibrary()
+        credentialStore.useCatalog(AccountCredentials.OpdsOnly(server.url("/catalog").toString()))
+        val item = queuedPublication()
+        var requested = true
+        val failure = runCatching {
+            worker().fetch(item, requested = { requested }) { _, _ -> requested = false }
+        }.exceptionOrNull()
+        assertThat(failure).isInstanceOf(kotlinx.coroutines.CancellationException::class.java)
+        assertThat(docs.observeLibrary().first()).isEmpty()
+        assertThat(booksDir.listFiles().orEmpty()).isEmpty()
+    }
+
+    @Test fun `retrying an imported job reuses the saved book and restores a missing copy`() = runTest {
+        serveCatalogAndLibrary()
+        credentialStore.useCatalog(AccountCredentials.OpdsOnly(server.url("/catalog").toString()))
+        val item = queuedPublication()
+        val first = worker().fetch(item) { _, _ -> }
+        val requests = server.requestCount
+        val retry = worker().fetch(item) { _, _ -> }
+        assertThat(retry.id).isEqualTo(first.id)
+        assertThat(server.requestCount).isEqualTo(requests)
+        assertThat(File(first.localPath).delete()).isTrue()
+        val restored = worker().fetch(item) { _, _ -> }
+        assertThat(restored.id).isEqualTo(first.id)
+        assertThat(File(restored.localPath).isFile).isTrue()
+        assertThat(docs.observeLibrary().first()).hasSize(1)
+        assertThat(booksDir.listFiles().orEmpty()).hasLength(1)
     }
 
     // ---------- issue #101: generic OPDS catalogs ----------
@@ -325,20 +307,14 @@ class CatalogViewModelTest {
     }
 
     private fun newViewModel(
-        syncEnqueuer: (Context) -> Unit = { enqueueCount++ },
-        libraryUploader: LibraryUploader? = null,
         client: OpdsClient = opdsClient,
         pullCatalogs: suspend () -> Unit = {},
     ) = track(
         CatalogViewModel(
             client = client,
-            downloader = downloader,
             docs = docs,
             credentialStore = credentialStore,
-            syncStateDao = db.syncStateDao(),
             catalogPreferencesStore = CatalogPreferencesStore(context),
-            libraryUploader = libraryUploader,
-            syncEnqueuer = syncEnqueuer,
             pullCatalogs = pullCatalogs,
         )
     )
@@ -482,12 +458,9 @@ class CatalogViewModelTest {
         )
         val vm = track(CatalogViewModel(
             client = blocked,
-            downloader = downloader,
             docs = docs,
             credentialStore = credentialStore,
-            syncStateDao = db.syncStateDao(),
             catalogPreferencesStore = CatalogPreferencesStore(context),
-            syncEnqueuer = { enqueueCount++ },
         ))
         vm.load("http://books.example.com/opds")
 
@@ -619,26 +592,12 @@ class CatalogViewModelTest {
         io.theficos.ereader.data.library.UploadResult(1, 1, false)
     }
 
-    /**
-     * Downloads the root feed's single publication and returns once the
-     * download coroutine has run its post-download hook.
-     *
-     * The account is saved before the view model is built, so its init has
-     * already started the root load. Calling loadRoot() again would put a
-     * second feed response in flight that can land after the download and
-     * wipe lastDownloaded.
-     */
-    private suspend fun downloadFirstPublication(vm: CatalogViewModel) {
-        vm.download(awaitLoaded(vm).feed.publications[0], context)
-        awaitDownloaded(vm)
-    }
-
     @Test fun `download from an opds catalog does not enqueue sync or a mirror push`() = runTest {
         serveCatalogAndLibrary()
         credentialStore.useCatalog(AccountCredentials.OpdsOnly(server.url("/api/opds/TEST-KEY").toString()))
         val uploaderScope = CoroutineScope(Dispatchers.IO)
         try {
-            downloadFirstPublication(newViewModel(libraryUploader = libraryUploaderOn(uploaderScope)))
+            worker(libraryUploaderOn(uploaderScope)).fetch(queuedPublication()) { _, _ -> }
 
             assertThat(enqueueCount).isEqualTo(0)
             assertThat(libraryPuts).isEmpty()
@@ -650,14 +609,8 @@ class CatalogViewModelTest {
     @Test fun `a successful HTTP response containing HTML is rejected and removed from disk`() = runTest {
         serveCatalogAndLibrary("<html><body>Sign in</body></html>".toByteArray())
         credentialStore.useCatalog(AccountCredentials.OpdsOnly(server.url("/catalog").toString()))
-        val vm = newViewModel()
-        vm.download(awaitLoaded(vm).feed.publications.single(), context)
-        val finished = vm.state.first {
-            it is CatalogUiState.Loaded && (it.lastDownloaded != null || it.error != null)
-        } as CatalogUiState.Loaded
-
-        assertThat(finished.error?.asString(englishContext())).isEqualTo("Not a valid EPUB.")
-        assertThat(finished.lastDownloaded).isNull()
+        val failure = runCatching { worker().fetch(queuedPublication()) { _, _ -> } }.exceptionOrNull()
+        assertThat(failure).isInstanceOf(InvalidDownloadedEpub::class.java)
         assertThat(docs.observeLibrary().first()).isEmpty()
         assertThat(booksDir.listFiles().orEmpty()).isEmpty()
         assertThat(enqueueCount).isEqualTo(0)
@@ -668,7 +621,7 @@ class CatalogViewModelTest {
         credentialStore.saveBasicAccount(server.url("/").toString().trimEnd('/'), "u", "p")
         val uploaderScope = CoroutineScope(Dispatchers.IO)
         try {
-            downloadFirstPublication(newViewModel(libraryUploader = libraryUploaderOn(uploaderScope)))
+            worker(libraryUploaderOn(uploaderScope)).fetch(queuedPublication()) { _, _ -> }
 
             assertThat(enqueueCount).isEqualTo(1)
             assertThat(libraryPuts).isNotEmpty()

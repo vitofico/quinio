@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="queue_add">Zur Leseliste hinzufügen</string>
+    <string name="queue_open">Leseliste öffnen</string>
+    <string name="queue_added">Auf der Leseliste</string>
+    <string name="queue_add_named">%1$s zur Leseliste hinzufügen</string>
+    <string name="queue_open_named">%1$s steht auf der Leseliste. Liste öffnen</string>
+    <string name="queue_notable_works">Bekannte Werke</string>
+    <string name="queue_same_author">Weitere Werke des Autors von %1$s</string>
+    <string name="queue_similar_book">Ähnlich wie %1$s · %2$s</string>
+</resources>

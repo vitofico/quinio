@@ -9,4 +9,7 @@
          announce every book added since the backup instead of recording a fresh baseline. -->
     <exclude domain="sharedpref" path="notification_device.xml" />
     <exclude domain="sharedpref" path="new_books_seen.xml" />
+    <!-- Pending acquisitions can contain private catalog URLs. The portable reading plan
+         contains only edition hashes, collections and saved searches. -->
+    <exclude domain="sharedpref" path="reading_queue.xml" />
 </full-backup-content>

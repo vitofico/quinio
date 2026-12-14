@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="queue_catalog_no_search">Este catálogo no permite buscar «%1$s». Explóralo o elige otro catálogo.</string>
+</resources>

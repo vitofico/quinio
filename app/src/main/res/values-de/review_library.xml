@@ -34,6 +34,7 @@
     <string name="goal_met">Ziel erreicht</string>
     <string name="goal_paused">Ziel pausiert bei ausgeschalteter Erfassung</string>
     <string name="goal_progress">%1$d von %2$d Minuten</string>
+    <string name="plan_hint">Lege die Reihenfolge deiner nächsten Bücher fest und prüfe, welche offline verfügbar sind.</string>
     <string name="plan_title">Leseliste und Sammlungen</string>
     <string name="plan_recap">Meine Rückschau anzeigen</string>
     <string name="plan_empty_recap">Keine früheren Textstellen oder Pausennotizen.</string>

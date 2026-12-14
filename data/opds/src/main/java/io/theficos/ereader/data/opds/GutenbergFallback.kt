@@ -183,6 +183,7 @@ internal fun gutenbergFeed(books: List<GutenbergBook>, request: GutenbergSearch)
             OpdsPublication(
                 title = book.title,
                 author = book.author,
+                language = book.languages.firstOrNull(),
                 epubDownloadHref = "${PRIMARY_MIRROR}${book.id}/pg${book.id}-images-3.epub",
                 coverUrl = null,
                 webUrl = webUrl,

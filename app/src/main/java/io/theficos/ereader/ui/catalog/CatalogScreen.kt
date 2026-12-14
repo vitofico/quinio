@@ -37,7 +37,6 @@ import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sort
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -64,7 +63,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -73,6 +71,10 @@ import io.theficos.ereader.auth.SavedCatalog
 import io.theficos.ereader.data.ai.BookDetails
 import io.theficos.ereader.data.opds.OpdsFacet
 import io.theficos.ereader.data.opds.OpdsPublication
+import io.theficos.ereader.queue.QueueState
+import io.theficos.ereader.queue.QueueStore
+import io.theficos.ereader.queue.queueCatalogKey
+import io.theficos.ereader.ui.library.queueStatusText
 import io.theficos.ereader.ui.bookdetail.coverNote
 import io.theficos.ereader.ui.bookdetail.withNote
 import io.theficos.ereader.ui.components.catalogCoverRequest
@@ -88,21 +90,35 @@ import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CatalogScreen(
+internal fun CatalogScreen(
     viewModel: CatalogViewModel,
     /** Offers the open catalogs while the reader has none. */
     catalogsViewModel: CatalogsViewModel,
     contentPadding: PaddingValues,
     onShowDetails: (OpdsPublication) -> Unit = {},
+    queueStore: QueueStore,
+    onPlan: () -> Unit,
+    initialSearch: String? = null,
+    onSearchHandled: () -> Unit = {},
     onScan: () -> Unit = {},
 ) {
     val state by viewModel.state.collectAsState()
-    val downloadedUrls by viewModel.downloadedUrls.collectAsState()
+    val downloadedHashes by viewModel.downloadedHashes.collectAsState()
+    val queue by queueStore.state.collectAsState()
     val storedCovers by viewModel.storedCovers.collectAsState()
     val isRefreshing by viewModel.isRefreshing.collectAsState()
     val catalogs by viewModel.catalogs.collectAsState()
     val active by viewModel.activeCatalog.collectAsState()
-    val context = LocalContext.current
+    val catalog = active
+    val current = state as? CatalogUiState.Loaded
+    val searchable = current != null &&
+        (current.feed.searchLink != null || viewModel.languageFilter(current.url) != null)
+    LaunchedEffect(initialSearch, current?.url, searchable) {
+        if (initialSearch != null && searchable) {
+            viewModel.search(initialSearch)
+            onSearchHandled()
+        }
+    }
 
     LaunchedEffect(Unit) { viewModel.onOpened() }
 
@@ -117,6 +133,15 @@ fun CatalogScreen(
         // Above every state, so a catalog that fails to load can still be switched away from.
         if (catalogs.size > 1) {
             CatalogSwitcher(catalogs = catalogs, activeId = active?.id, onSelect = viewModel::selectCatalog)
+        }
+        if (initialSearch != null && current != null && !searchable) {
+            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.queue_catalog_no_search, initialSearch),
+                    Modifier.weight(1f), maxLines = 4, overflow = TextOverflow.Ellipsis,
+                )
+                TextButton(onClick = onSearchHandled) { Text(stringResource(R.string.common_cancel)) }
+            }
         }
         Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
             if (catalogs.isEmpty()) {
@@ -139,7 +164,10 @@ fun CatalogScreen(
                     ) {
                         Loaded(
                             state = s,
-                            downloadedUrls = downloadedUrls,
+                            downloadedHashes = downloadedHashes,
+                            queue = queue,
+                            catalogKey = remember(catalog) { catalog?.let(::queueCatalogKey) },
+                            onPlan = onPlan,
                             storedCovers = storedCovers,
                             sort = sort,
                             languageFilter = viewModel.languageFilter(s.url),
@@ -147,7 +175,7 @@ fun CatalogScreen(
                             onNavigate = viewModel::load,
                             onBack = viewModel::back,
                             onSearch = viewModel::search,
-                            onDownload = { pub -> viewModel.download(pub, context) },
+                            onDownload = { pub -> if (catalog != null) viewModel.enqueue(catalog, pub, queueStore) },
                             onShowDetails = onShowDetails,
                         )
                     }
@@ -240,7 +268,10 @@ internal fun CatalogError(
 @Composable
 private fun Loaded(
     state: CatalogUiState.Loaded,
-    downloadedUrls: Set<String>,
+    downloadedHashes: Map<String, String>,
+    queue: QueueState,
+    catalogKey: String?,
+    onPlan: () -> Unit,
     storedCovers: Map<String, BookDetails>,
     sort: CatalogSort,
     languageFilter: CatalogLanguageFilter?,
@@ -253,6 +284,15 @@ private fun Loaded(
 ) {
     val publications = remember(state.feed.publications, sort) {
         applyCatalogSort(state.feed.publications, sort)
+    }
+
+    val byUrl = remember(queue.items, catalogKey) {
+        queue.items.mapNotNull { item ->
+            item.edition?.takeIf { it.catalogKey == catalogKey }?.let { it.url to item }
+        }.toMap()
+    }
+    val byHash = remember(queue.items) {
+        queue.items.mapNotNull { item -> item.hash?.let { it to item } }.toMap()
     }
 
     LazyVerticalGrid(
@@ -279,15 +319,6 @@ private fun Loaded(
                 CatalogFilters(state.feed.facets, languageFilter, onNavigate)
             }
         }
-        if (state.error != null) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Text(
-                    text = stringResource(R.string.common_download_error, state.error?.asString().orEmpty()),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-        }
         if (state.feed.navigation.isNotEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) { SectionLabel(stringResource(R.string.common_sections)) }
             navigationItems(state, onNavigate)
@@ -301,12 +332,13 @@ private fun Loaded(
                 )
             }
             itemsIndexed(publications, key = { _, p -> p.epubDownloadHref }) { _, pub ->
-                val downloaded = pub.epubDownloadHref in downloadedUrls
-                val downloading = state.downloading == pub.epubDownloadHref
+                val hash = downloadedHashes[pub.epubDownloadHref]
+                val queued = byUrl[pub.epubDownloadHref] ?: hash?.let(byHash::get)
                 Column(
                     modifier = Modifier.combinedClickable(
-                        enabled = !downloading,
-                        onClick = { if (!downloaded) onDownload(pub) },
+                        onClickLabel = stringResource(if (queued != null) R.string.queue_open
+                            else if (hash != null) R.string.queue_add else R.string.common_download),
+                        onClick = { if (queued != null) onPlan() else onDownload(pub) },
                         onLongClick = { onShowDetails(pub) },
                     ),
                 ) {
@@ -323,14 +355,7 @@ private fun Loaded(
                             contentDescription = withNote(pub.title, found?.let(::coverNote)),
                         )
                         when {
-                            downloading -> CircularProgressIndicator(
-                                progress = { state.progress },
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .size(36.dp),
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            downloaded -> Box(
+                            hash != null -> Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
                                     .padding(6.dp)
@@ -345,7 +370,7 @@ private fun Loaded(
                                     modifier = Modifier.align(Alignment.Center).size(14.dp),
                                 )
                             }
-                            else -> Icon(
+                            queued == null -> Icon(
                                 Icons.Default.FileDownload,
                                 contentDescription = stringResource(R.string.common_download),
                                 tint = MaterialTheme.colorScheme.primary,
@@ -372,6 +397,13 @@ private fun Loaded(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 6.dp),
                     )
+                    if (queued != null) {
+                        Text(
+                            text = queueStatusText(queued, queue),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                     pub.group?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
                     pub.byline?.let { author ->
                         Text(

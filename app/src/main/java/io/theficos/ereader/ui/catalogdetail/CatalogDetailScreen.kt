@@ -37,6 +37,9 @@ import io.theficos.ereader.ui.components.SectionLabel
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import io.theficos.ereader.ui.components.CoverImage
+import io.theficos.ereader.ui.bookdetail.InsightOrigin
+import io.theficos.ereader.queue.QueueStore
+import io.theficos.ereader.ui.library.recommendationQueue
 import io.theficos.quire.R
 
 /**
@@ -44,11 +47,13 @@ import io.theficos.quire.R
  * own description, the same `InsightSection` the book-detail screen uses, and
  * an stringResource(R.string.common_open_in_calibre_web) footer when the OPDS entry exposed a web URL.
  *
- * The screen does NOT trigger downloads — that stays a catalog-tile tap.
- * The catalog screen handles download progress + state.
+ * Acquisition of this specific edition stays on the catalog tile. Related books
+ * can be added to the reading queue from the insights below.
  */
 @Composable
-fun CatalogDetailScreen(
+internal fun CatalogDetailScreen(
+    queueStore: QueueStore,
+    onOpenQueue: () -> Unit,
     viewModel: CatalogDetailViewModel,
     onBack: () -> Unit,
     contentPadding: PaddingValues = PaddingValues(0.dp),
@@ -95,7 +100,11 @@ fun CatalogDetailScreen(
             if (state.insight !is InsightUiState.Hidden) {
                 SectionLabel("AI insights")
                 Spacer(Modifier.height(8.dp))
-                InsightSection(state = state.insight, onRetry = viewModel::retry)
+                InsightSection(
+                    state = state.insight,
+                    onRetry = viewModel::retry,
+                    origin = InsightOrigin(recommendationQueue(queueStore, emptyList(), onOpenQueue), pub.title, pub.author),
+                )
             }
 
             // Say why the page is bare rather than leaving the reader to guess

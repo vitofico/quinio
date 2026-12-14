@@ -62,6 +62,8 @@ data class OpdsPublication(
     val entryId: String? = null,
     val authors: List<String> = listOfNotNull(author),
     val group: String? = null,
+    /** Primary publication language as supplied by the catalog, independent of the UI locale. */
+    val language: String? = null,
 ) {
     val byline: String? get() = authors.joinToString(", ").ifBlank { null }
 }

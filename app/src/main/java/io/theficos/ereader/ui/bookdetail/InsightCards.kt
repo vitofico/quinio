@@ -2,6 +2,7 @@ package io.theficos.ereader.ui.bookdetail
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -31,17 +32,32 @@ import io.theficos.ereader.data.ai.ComparativeAnchor
 import io.theficos.ereader.data.ai.SeriesInsight
 import io.theficos.ereader.ui.components.QuireCard
 import io.theficos.ereader.ui.themeLabel
+import io.theficos.ereader.queue.QueueSource
+import io.theficos.ereader.ui.library.Recommendation
+import io.theficos.ereader.ui.library.RecommendationQueue
+import io.theficos.ereader.ui.library.RecommendationQueueButton
 import io.theficos.quire.R
 
+internal class InsightOrigin(
+    val queue: RecommendationQueue,
+    val title: String,
+    val author: String?,
+    val hash: String? = null,
+) {
+    fun recommendation(book: String, by: String?, reason: String) = Recommendation(
+        book, by, QueueSource.BOOK_INSIGHTS, reason, local = null, sourceHash = hash,
+    )
+}
+
 @Composable
-fun InsightSection(state: InsightUiState, onRetry: () -> Unit) {
+internal fun InsightSection(state: InsightUiState, onRetry: () -> Unit, origin: InsightOrigin? = null) {
     when (state) {
         InsightUiState.Hidden -> Unit
         InsightUiState.Loading -> LoadingCard()
         is InsightUiState.Error -> ErrorCard(state.message.asString(), onRetry)
         is InsightUiState.Loaded -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             state.payload.intro?.takeIf { it.isNotBlank() }?.let { IntroCard(it) }
-            state.payload.author?.let { AuthorCard(it, state.sources) }
+            state.payload.author?.let { AuthorCard(it, state.sources, origin) }
             state.payload.series?.let { SeriesCard(it, state.sources) }
             state.payload.analysis?.takeIf { it.isNotBlank() }?.let { AnalysisCard(it) }
             state.payload.contentWarnings?.takeIf { it.isNotEmpty() }?.let { ContentWarningsCard(it) }
@@ -55,7 +71,7 @@ fun InsightSection(state: InsightUiState, onRetry: () -> Unit) {
             state.payload.comparativeAnchors
                 ?.filter { it.book.isNotBlank() && it.author.isNotBlank() && it.similarIn.isNotBlank() }
                 ?.takeIf { it.isNotEmpty() }
-                ?.let { ComparativeAnchorsCard(it.take(4)) }
+                ?.let { ComparativeAnchorsCard(it.take(4), origin) }
             state.payload.distinctiveTake?.takeIf { it.isNotBlank() }?.let { DistinctiveTakeCard(it) }
             state.payload.curiosities
                 ?.filter { it.isNotBlank() }
@@ -104,7 +120,7 @@ private fun IntroCard(intro: String) {
 }
 
 @Composable
-private fun AuthorCard(a: AuthorInsight, sources: List<Citation>) {
+private fun AuthorCard(a: AuthorInsight, sources: List<Citation>, origin: InsightOrigin?) {
     if (a.bio.isNullOrBlank() && a.notableWorks.isNullOrEmpty()) return
     QuireCard(modifier = Modifier.fillMaxWidth()) {
         Column {
@@ -112,9 +128,26 @@ private fun AuthorCard(a: AuthorInsight, sources: List<Citation>) {
             Spacer(Modifier.height(4.dp))
             a.bio?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
             ClaimSources(a.sourceIds, sources)
-            a.notableWorks?.takeIf { it.isNotEmpty() }?.let {
+            val works = a.notableWorks.orEmpty().map(String::trim).filter(String::isNotEmpty).distinct()
+            if (works.isNotEmpty()) {
                 Spacer(Modifier.height(6.dp))
-                Text(stringResource(R.string.common_notable_works, it.joinToString(", ")), style = MaterialTheme.typography.bodySmall)
+                if (origin == null || origin.author.isNullOrBlank()) {
+                    Text(stringResource(R.string.common_notable_works, works.joinToString(", ")), style = MaterialTheme.typography.bodySmall)
+                } else {
+                    Text(stringResource(R.string.queue_notable_works), style = MaterialTheme.typography.labelLarge)
+                    for (book in works) {
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Text(book, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                            if (!book.equals(origin.title, ignoreCase = true)) {
+                                RecommendationQueueButton(
+                                    origin.recommendation(book, origin.author, stringResource(R.string.queue_same_author, origin.title)),
+                                    origin.queue,
+                                    compact = true,
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -203,10 +236,7 @@ private fun CraftCard(notes: String) {
 }
 
 @Composable
-private fun ComparativeAnchorsCard(anchors: List<ComparativeAnchor>) {
-    // Display-only: no hyperlink, no "Open in browser". The server drops
-    // titles Open Library cannot find, but keeps them unchecked when it
-    // cannot reach Open Library.
+private fun ComparativeAnchorsCard(anchors: List<ComparativeAnchor>, origin: InsightOrigin?) {
     QuireCard(modifier = Modifier.fillMaxWidth()) {
         Column {
             Text(stringResource(R.string.common_if_you_liked), style = MaterialTheme.typography.titleSmall)
@@ -217,6 +247,10 @@ private fun ComparativeAnchorsCard(anchors: List<ComparativeAnchor>) {
                 Text(stringResource(R.string.common_similar_in, a.similarIn), style = MaterialTheme.typography.bodySmall)
                 a.differentIn?.takeIf { it.isNotBlank() }?.let {
                     Text(stringResource(R.string.common_different_in, it), style = MaterialTheme.typography.bodySmall)
+                }
+                if (origin != null) {
+                    val reason = stringResource(R.string.queue_similar_book, origin.title, a.similarIn)
+                    RecommendationQueueButton(origin.recommendation(a.book, a.author, reason), origin.queue)
                 }
             }
         }

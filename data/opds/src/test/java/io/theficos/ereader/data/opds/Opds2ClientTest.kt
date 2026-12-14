@@ -15,7 +15,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [33])
 class Opds2ClientTest {
     private val publication = """
-      {"metadata":{"identifier":"urn:uuid:book-one","title":"One Book","author":[{"name":"Example Author"}],
+      {"metadata":{"identifier":"urn:uuid:book-one","title":"One Book","author":[{"name":"Example Author"}],"language":["fr","en"],
         "description":"<p>A short book.</p>"},
        "links":[{"rel":["http://opds-spec.org/acquisition/open-access"],"type":"application/epub+zip","href":"one.epub"},
                 {"rel":"alternate","type":"text/html","href":"one.html"}],
@@ -43,6 +43,7 @@ class Opds2ClientTest {
             assertThat(answer.title).isEqualTo("My books")
             assertThat(book.title).isEqualTo("One Book")
             assertThat(book.author).isEqualTo("Example Author")
+            assertThat(book.language).isEqualTo("fr")
             assertThat(book.entryId).isEqualTo("urn:uuid:book-one")
             assertThat(book.opdsDcId).isEqualTo("urn:uuid:book-one")
             assertThat(book.description).isEqualTo("A short book.")
@@ -67,7 +68,7 @@ class Opds2ClientTest {
             val atom = """
               <feed xmlns="http://www.w3.org/2005/Atom" xmlns:dc="http://purl.org/dc/elements/1.1/">
                 <title>My books</title><entry><id>urn:uuid:book-one</id><title>One Book</title>
-                <author><name>Example Author</name></author><dc:identifier>urn:uuid:book-one</dc:identifier>
+                <author><name>Example Author</name></author><dc:identifier>urn:uuid:book-one</dc:identifier><dc:language>fr</dc:language>
                 <summary>A short book.</summary>
                 <link rel="http://opds-spec.org/acquisition/open-access" type="application/epub+zip" href="one.epub"/>
                 <link rel="http://opds-spec.org/image" href="one.jpg"/>

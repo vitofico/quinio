@@ -77,6 +77,11 @@ class LibraryViewModel(
             libraryPreferencesStore.flow.value.showFinished,
         )
 
+    val recentLimit = libraryPreferencesStore.flow.map { it.recentLimit }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, libraryPreferencesStore.flow.value.recentLimit)
+
+    fun setRecentLimit(limit: Int) = libraryPreferencesStore.updateRecentLimit(limit)
+
     fun setSort(next: LibrarySort) = libraryPreferencesStore.updateSort(next)
 
     fun toggleShowAbandoned() =
@@ -122,12 +127,12 @@ class LibraryViewModel(
     }
 
     val recent: StateFlow<List<LibraryRow>> = rows
-        .map { list ->
+        .combine(recentLimit) { list, limit ->
             list.orEmpty()
                 // pr-δ: abandoned books never re-surface on Continue Reading.
                 .filter { it.percent > 0.0001 && it.finishedAt == null && it.abandonedAt == null }
                 .sortedByDescending { it.progressUpdatedAt }
-                .take(3)
+                .take(limit)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 

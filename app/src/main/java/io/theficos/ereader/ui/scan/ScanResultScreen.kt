@@ -34,6 +34,12 @@ import io.theficos.ereader.ui.bookdetail.InsightUiState
 import io.theficos.ereader.ui.components.CoverImage
 import io.theficos.ereader.ui.components.QuireCard
 import io.theficos.ereader.ui.readingStatusLabel
+import io.theficos.ereader.queue.QueueSource
+import io.theficos.ereader.ui.bookdetail.InsightOrigin
+import io.theficos.ereader.ui.library.Recommendation
+import io.theficos.ereader.ui.library.RecommendationQueueButton
+import io.theficos.ereader.queue.QueueStore
+import io.theficos.ereader.ui.library.recommendationQueue
 import io.theficos.quire.R
 
 /**
@@ -50,10 +56,13 @@ import io.theficos.quire.R
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ScanResultScreen(
+internal fun ScanResultScreen(
+    queueStore: QueueStore,
+    onOpenQueue: () -> Unit,
     viewModel: ScanResultViewModel,
     onBack: () -> Unit,
 ) {
+    val queue = recommendationQueue(queueStore, emptyList(), onOpenQueue)
     val data = viewModel.data
     val bundle = data.bundle
     val insight by viewModel.insight.collectAsState()
@@ -109,6 +118,13 @@ fun ScanResultScreen(
                 }
             }
 
+            RecommendationQueueButton(
+                Recommendation(
+                    bundle.title, bundle.author, QueueSource.BOOK_INSIGHTS,
+                    stringResource(R.string.common_scan_result), local = null,
+                ),
+                queue,
+            )
             val owned = data.affinity?.owned
             if (owned != null) {
                 OwnedBanner(readingStatus = owned.readingStatus)
@@ -127,7 +143,11 @@ fun ScanResultScreen(
                 Text(stringResource(R.string.common_get_full_insight))
             }
 
-            InsightSection(insight, onRetry = { viewModel.retryInsight() })
+            InsightSection(
+                insight,
+                onRetry = { viewModel.retryInsight() },
+                origin = InsightOrigin(queue, bundle.title, bundle.author),
+            )
 
             Spacer(Modifier.height(24.dp))
         }

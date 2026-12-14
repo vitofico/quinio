@@ -45,9 +45,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalConfiguration
+import io.theficos.ereader.core.model.Document
 import io.theficos.ereader.core.model.DocumentIdentity
 import io.theficos.ereader.data.ai.BookRecDto
 import io.theficos.ereader.data.ai.ReaderProfileResponseDto
+import io.theficos.ereader.queue.QueueStore
 import io.theficos.ereader.ui.themeLabel
 import io.theficos.quire.R
 import java.time.Duration
@@ -57,7 +59,10 @@ import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LibraryInsightsScreen(
+internal fun LibraryInsightsScreen(
+    queueStore: QueueStore,
+    books: List<Document>,
+    onOpenQueue: () -> Unit,
     viewModel: LibraryInsightsViewModel,
     onBack: () -> Unit,
     onOpenBook: (DocumentIdentity) -> Unit,
@@ -69,6 +74,7 @@ fun LibraryInsightsScreen(
     val state by viewModel.state.collectAsState()
     LibraryInsightsScreenContent(
         state = state,
+        queue = recommendationQueue(queueStore, books, onOpenQueue),
         onBack = onBack,
         onOpenBook = onOpenBook,
         onOpenWeb = onOpenWeb,
@@ -88,6 +94,7 @@ fun LibraryInsightsScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LibraryInsightsScreenContent(
+    queue: RecommendationQueue? = null,
     state: LibraryInsightsUiState,
     onBack: () -> Unit,
     onOpenBook: (DocumentIdentity) -> Unit,
@@ -123,6 +130,7 @@ internal fun LibraryInsightsScreenContent(
                 LoadingScreen(padding, s)
             is LibraryInsightsUiState.Loaded ->
                 LoadedScreen(
+                    queue = queue,
                     padding = padding,
                     loaded = s,
                     onRefresh = onRefresh,
@@ -254,6 +262,7 @@ private fun LoadingScreen(padding: PaddingValues, state: LibraryInsightsUiState.
 
 @Composable
 private fun LoadedScreen(
+    queue: RecommendationQueue?,
     padding: PaddingValues,
     loaded: LibraryInsightsUiState.Loaded,
     onRefresh: () -> Unit,
@@ -293,44 +302,20 @@ private fun LoadedScreen(
         loaded.profile.payload.narrative?.takeIf { it.isNotBlank() }?.let { narrative ->
             item { NarrativeCard(narrative, loaded.languageNote) }
         }
-        val inLibrary = loaded.profile.payload.inLibraryRecommendations
-        if (inLibrary.isNotEmpty()) {
-            item { Text(stringResource(R.string.common_from_your_library), style = MaterialTheme.typography.titleMedium) }
+        val profile = loaded.profile.payload
+        for ((label, recommendations) in listOf(
+            R.string.common_from_your_library to profile.inLibraryRecommendations,
+            R.string.common_discovery to profile.discoveryRecommendations,
+            R.string.common_suggested_by_ai to profile.aiSuggestedRecommendations,
+        )) {
+            if (recommendations.isEmpty()) continue
+            item { Text(stringResource(label), style = MaterialTheme.typography.titleMedium) }
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(inLibrary) { rec ->
+                    items(recommendations) { rec ->
                         BookRecCard(
                             rec = rec,
-                            onOpenBook = onOpenBook,
-                            onOpenWeb = onOpenWeb,
-                        )
-                    }
-                }
-            }
-        }
-        val discovery = loaded.profile.payload.discoveryRecommendations
-        if (discovery.isNotEmpty()) {
-            item { Text(stringResource(R.string.common_discovery), style = MaterialTheme.typography.titleMedium) }
-            item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(discovery) { rec ->
-                        BookRecCard(
-                            rec = rec,
-                            onOpenBook = onOpenBook,
-                            onOpenWeb = onOpenWeb,
-                        )
-                    }
-                }
-            }
-        }
-        val aiSuggested = loaded.profile.payload.aiSuggestedRecommendations
-        if (aiSuggested.isNotEmpty()) {
-            item { Text(stringResource(R.string.common_suggested_by_ai), style = MaterialTheme.typography.titleMedium) }
-            item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(aiSuggested) { rec ->
-                        BookRecCard(
-                            rec = rec,
+                            queue = queue,
                             onOpenBook = onOpenBook,
                             onOpenWeb = onOpenWeb,
                         )
@@ -472,11 +457,12 @@ private fun StatRow(label: String, value: String) {
 
 @Composable
 private fun BookRecCard(
+    queue: RecommendationQueue?,
     rec: BookRecDto,
     onOpenBook: (DocumentIdentity) -> Unit,
     onOpenWeb: (String) -> Unit,
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by remember(rec) { mutableStateOf(false) }
     Card(
         modifier = Modifier.width(220.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
@@ -506,6 +492,9 @@ private fun BookRecCard(
                 maxLines = if (expanded) Int.MAX_VALUE else 2,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (queue != null) {
+                RecommendationQueueButton(rec.recommendation(queue.books), queue)
+            }
             if (expanded) {
                 when {
                     rec.sourceType == "in_library" && rec.identity != null -> {
@@ -530,7 +519,6 @@ private fun BookRecCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    // ai_suggested or fallback: rationale only.
                     else -> Unit
                 }
             }

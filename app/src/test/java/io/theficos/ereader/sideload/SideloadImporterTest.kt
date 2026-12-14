@@ -201,6 +201,8 @@ class SideloadImporterTest {
     }
 
     @Test fun `sweepStaleParts removes leaked epub_part and cover_part files`() = runTest {
+        val transfer = io.theficos.ereader.queue.queueTransferName("in-progress")
+        val queued = File(booksDir, "$transfer.part").apply { writeText("partial") }
         val leaked = File(booksDir, "leaked.epub.part").apply { writeText("partial") }
         val leakedCover = File(booksDir, "leaked.cover.part").apply { writeText("partial") }
         val realBook = File(booksDir, "ok.epub").apply { writeText("not touched") }
@@ -208,6 +210,7 @@ class SideloadImporterTest {
 
         importer.sweepStaleParts()
 
+        assertThat(queued.readText()).isEqualTo("partial")
         assertThat(leaked.exists()).isFalse()
         assertThat(leakedCover.exists()).isFalse()
         assertThat(realBook.exists()).isTrue()
