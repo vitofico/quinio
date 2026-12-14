@@ -628,6 +628,24 @@ class AccountAuthInterceptorTest {
         }
     }
 
+    @Test fun `hosted books use the account API while ordinary catalog books keep their own login`() {
+        val account = AccountCredentials.Bearer(server.url("/").toString(), "alice@example.com", "native-token")
+        val client = OkHttpClient.Builder().quireAuth({ account }) {}.build()
+        val catalog = AccountCredentials.OpdsOnly(server.url("/").toString(), "reader", "secret")
+        val catalogs = OkHttpClient.Builder().catalogAuth { session(account, catalog) }.build()
+        for (path in listOf("/books/v1/capabilities", "/books/v1/books?limit=100", "/books/v1/books/abc/content")) {
+            server.enqueue(MockResponse())
+            get(client, server.url(path))
+            assertThat(server.awaitRequest().getHeader("Authorization")).isEqualTo("Bearer native-token")
+            server.enqueue(MockResponse())
+            get(catalogs, server.url(path))
+            assertThat(server.awaitRequest().getHeader("Authorization")).isNull()
+        }
+        server.enqueue(MockResponse())
+        get(catalogs, server.url("/books/sample.epub"))
+        assertThat(server.awaitRequest().getHeader("Authorization")).isEqualTo(basic("reader", "secret"))
+    }
+
     @Test fun `the Quire client signs PDF conversion and the catalog client never does`() {
         val account = AccountCredentials.Bearer(server.url("/").toString(), "alice@example.com", "native-token")
         val client = OkHttpClient.Builder().quireAuth({ account }) {}.build()

@@ -1,0 +1,1 @@
+Fixes the connection error when opening Books on your server in Catalog. Quinio can now list hosted EPUBs and keep a copy offline.
