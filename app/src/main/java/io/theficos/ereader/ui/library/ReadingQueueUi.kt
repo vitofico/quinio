@@ -26,7 +26,7 @@ internal fun queueStatusText(item: QueueItem, state: QueueState? = null): String
     return when (item.status) {
         QueueStatus.READY -> stringResource(R.string.queue_ui_ready)
         QueueStatus.CHOOSE -> stringResource(R.string.queue_ui_choose)
-        QueueStatus.FAILED -> stringResource(R.string.queue_ui_failed)
+        QueueStatus.FAILED -> stringResource(if (item.protectedEpub) R.string.queue_protected_epub else R.string.queue_ui_failed)
         QueueStatus.UNAVAILABLE -> stringResource(R.string.queue_ui_unavailable)
         else -> when {
             paused -> stringResource(R.string.queue_ui_paused)
@@ -177,6 +177,11 @@ internal fun ReadingQueueRow(
             if (needsHelp || item.status == QueueStatus.CHOOSE) {
                 TextButton(onClick = { onSearchCatalog(item.title) }) { Text(stringResource(R.string.queue_ui_search)) }
                 TextButton(onClick = onImport) { Text(stringResource(R.string.common_import_epub)) }
+            }
+            if (item.status != QueueStatus.READY && item.title.isNotBlank()) {
+                var storesOpen by rememberSaveable(item.id) { mutableStateOf(false) }
+                TextButton(onClick = { storesOpen = true }) { Text(stringResource(R.string.book_stores_action)) }
+                if (storesOpen) BookStoreDialog(item, onImport, onDismiss = { storesOpen = false })
             }
             if (item.source == QueueSource.INSIGHTS || !item.rationale.isNullOrBlank() || sourceBook != null) {
                 TextButton(onClick = { expanded = !expanded }) {

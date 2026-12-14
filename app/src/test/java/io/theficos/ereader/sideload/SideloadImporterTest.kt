@@ -174,6 +174,33 @@ class SideloadImporterTest {
         assertThat(documentRepository.observeLibrary().first()).hasSize(1)
     }
 
+    @Test fun `protected EPUB is rejected before identity matching or saving a copy`() = runTest {
+        val original = makeValidEpub("original", "same-id", "Original")
+        assertThat(importer.import(Uri.fromFile(original))).isInstanceOf(SideloadResult.Imported::class.java)
+        val before = booksDir.listFiles()!!.toSet()
+        val protected = writeTestEpub(tmp.newFile("protected.epub"), "same-id", "Protected", withLicense = true)
+
+        assertThat(importer.import(Uri.fromFile(protected)))
+            .isEqualTo(SideloadResult.Failed(SideloadFailure.ProtectedEpub))
+        assertThat(documentRepository.observeLibrary().first().single().title).isEqualTo("Original")
+        assertThat(booksDir.listFiles()!!.toSet()).isEqualTo(before)
+    }
+
+    @Test fun `license files and Kindle formats have separate warnings and leave no copies`() = runTest {
+        for ((extension, reason) in listOf(
+            "ACSM" to SideloadFailure.LicenseFile,
+            "lcpl" to SideloadFailure.LicenseFile,
+            "azw3" to SideloadFailure.KindleFormat,
+            "MOBI" to SideloadFailure.KindleFormat,
+            "kfx" to SideloadFailure.KindleFormat,
+        )) {
+            val file = tmp.newFile("book.$extension")
+            assertThat(importer.import(Uri.fromFile(file))).isEqualTo(SideloadResult.Failed(reason))
+        }
+        assertThat(booksDir.listFiles()!!.toList()).isEmpty()
+        assertThat(documentRepository.observeLibrary().first()).isEmpty()
+    }
+
     @Test fun `invalid epub (no container) is rejected and leaves no file or row`() = runTest {
         val bogus = tmp.newFile("bogus.epub").apply {
             ZipOutputStream(outputStream()).use { zip ->

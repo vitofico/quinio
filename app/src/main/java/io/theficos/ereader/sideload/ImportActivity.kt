@@ -33,17 +33,12 @@ class ImportActivity : ComponentActivity() {
             return
         }
         val importer = (application as EReaderApp).container.sideloadImporter
-        val displayName = SideloadImporter.queryDisplayName(contentResolver, uri)
         lifecycleScope.launch {
-            val result = importer.import(uri, displayName)
+            val result = importer.import(uri)
             val msg = when (result) {
                 is SideloadResult.Imported -> getString(R.string.common_imported, result.title)
                 is SideloadResult.AlreadyImported -> getString(R.string.sideload_already_in_your_library, result.title)
-                is SideloadResult.Failed -> when (result.reason) {
-                    SideloadFailure.InvalidEpub -> getString(R.string.common_not_a_valid_epub)
-                    SideloadFailure.UriUnreadable -> getString(R.string.sideload_couldn_t_read_the_shared_file)
-                    SideloadFailure.IoError -> getString(R.string.sideload_import_failed_try_again)
-                }
+                is SideloadResult.Failed -> getString(result.reason.messageRes)
             }
             Toast.makeText(this@ImportActivity, msg, Toast.LENGTH_LONG).show()
             finish()

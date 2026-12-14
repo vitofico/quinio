@@ -6,6 +6,8 @@ import io.theficos.ereader.queue.QueueItem
 import io.theficos.ereader.queue.QueueStore
 import io.theficos.ereader.sideload.SideloadImporter
 import io.theficos.ereader.sideload.SideloadResult
+import io.theficos.ereader.sideload.messageRes
+import io.theficos.ereader.sideload.queueImportTypes
 import io.theficos.ereader.ui.components.SectionLabel
 import io.theficos.ereader.ui.components.LabeledCheckbox
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -88,7 +90,7 @@ internal fun ReadingPlanScreen(
     var target by rememberSaveable(owner) { mutableStateOf<String?>(null) }
     var imported by rememberSaveable(owner) { mutableStateOf<Long?>(null) }
     var importing by remember { mutableStateOf(false) }
-    var importError by remember { mutableStateOf(false) }
+    var importError by rememberSaveable(owner) { mutableStateOf<Int?>(null) }
     val pickBook = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) target = null
         else if (target != null) scope.launch {
@@ -97,18 +99,20 @@ internal fun ReadingPlanScreen(
                 imported = when (val result = sideloadImporter.import(uri)) {
                     is SideloadResult.Imported -> result.documentId
                     is SideloadResult.AlreadyImported -> result.documentId
-                    is SideloadResult.Failed -> null
+                    is SideloadResult.Failed -> {
+                        importError = result.reason.messageRes
+                        null
+                    }
                 }
-                importError = imported == null
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { importError = true }
+            catch (_: Exception) { importError = R.string.common_couldn_t_read_the_file }
             finally { importing = false }
         }
     }
     fun clearImport() {
         target = null
         imported = null
-        importError = false
+        importError = null
     }
     val pending = queue.items.firstOrNull { it.id == target }
     val selected = books.firstOrNull { it.id == imported }
@@ -116,7 +120,7 @@ internal fun ReadingPlanScreen(
         if (pending.hash != null) {
             // A portable list identifies an exact edition. Never replace that key with another EPUB.
             LaunchedEffect(pending, selected) {
-                if (pending.hash == selected.identity.contentHash) clearImport() else importError = true
+                if (pending.hash == selected.identity.contentHash) clearImport() else importError = R.string.queue_ui_mismatch
             }
         } else {
             AlertDialog(
@@ -131,10 +135,10 @@ internal fun ReadingPlanScreen(
             )
         }
     }
-    if (importError) {
+    importError?.let { message ->
         AlertDialog(
             onDismissRequest = { clearImport() },
-            text = { Text(stringResource(if (imported == null) R.string.common_couldn_t_read_the_file else R.string.queue_ui_mismatch)) },
+            text = { Text(stringResource(message)) },
             confirmButton = { TextButton(onClick = { clearImport() }) { Text(stringResource(R.string.common_back)) } },
         )
     }
@@ -245,7 +249,7 @@ internal fun ReadingPlanScreen(
                     if (!importing) {
                         clearImport()
                         target = item.id
-                        pickBook.launch(arrayOf("application/epub+zip", "application/zip"))
+                        pickBook.launch(queueImportTypes())
                     }
                 },
                 onInsights = onInsights, sourceBook = item.sourceHash?.let(editions::get), onSourceBook = onSourceBook,

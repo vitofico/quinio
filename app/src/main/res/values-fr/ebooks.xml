@@ -1,0 +1,8 @@
+<resources>
+    <string name="ebooks_check">Vérifier ici les EPUB sur eBooks.com</string>
+    <string name="ebooks_failed">Échec de la recherche. Réessayez ou ouvrez la boutique ci-dessus.</string>
+    <string name="ebooks_empty">Aucun EPUB parmi les premiers résultats.</string>
+    <string name="ebooks_restricted">DRM obligatoire · incompatible avec Quinio</string>
+    <string name="ebooks_mark">EPUB avec filigrane · eBooks.com</string>
+    <string name="ebooks_free">EPUB sans DRM · eBooks.com</string>
+</resources>

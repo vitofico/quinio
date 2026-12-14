@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="book_stores_action">Search bookstores</string>
+    <string name="book_stores_unknown">Compatibility not verified</string>
+    <string name="book_stores_guide">Before buying, check that you can download an EPUB without encryption. Watermarks are fine. Adobe DRM and ACSM files require another reader.</string>
+    <string name="book_stores_privacy">Language ranks stores. A search shares title and author with the chosen store. Checking EPUBs here sends them and the selected country to eBooks.com.</string>
+    <string name="book_stores_language">Book language</string>
+    <string name="book_stores_country">Store country</string>
+    <string name="book_stores_all">All stores, including Amazon</string>
+    <string name="book_stores_browser">Could not open the search. Check that a browser is installed.</string>
+    <string name="book_stores_kobo">Look for DRM-free EPUB in the download options.</string>
+    <string name="book_stores_ebooks">Check that «DRM-free» applies to EPUB specifically, even if the PDF is DRM-free.</string>
+    <string name="book_stores_unilibro">Choose EPUB without DRM or with Social DRM. Keep the watermark intact.</string>
+    <string name="book_stores_casa">Look for “EPUB sin DRM” and confirm you can download it outside the app.</string>
+    <string name="book_stores_epagine">Choose EPUB marked “Sans protection” or “Watermark”.</string>
+    <string name="book_stores_thalia">For ePUB look for “Kopierschutz: Nein” or “Wasserzeichen” only.</string>
+    <string name="book_stores_amazon">Only for purchases with confirmed DRM-free EPUB export. Kindle Unlimited loans do not qualify.</string>
+    <string name="book_stores_manual">Opens the store home page. Paste the search there.</string>
+    <string name="book_stores_copy">Copy search</string>
+    <string name="book_stores_copied">Search copied</string>
+</resources>

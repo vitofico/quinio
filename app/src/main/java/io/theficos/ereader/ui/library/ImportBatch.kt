@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.dp
 import io.theficos.ereader.sideload.SideloadFailure
 import io.theficos.ereader.sideload.SideloadImporter
 import io.theficos.ereader.sideload.SideloadResult
+import io.theficos.ereader.sideload.messageRes
 import io.theficos.ereader.ui.convert.isPdf
 import io.theficos.quire.R
 import kotlinx.coroutines.CancellationException
@@ -45,7 +46,10 @@ internal suspend fun runBatch(
 }
 
 internal fun remainingImports(files: List<Uri>, rows: Map<Uri, ImportOutcome>) =
-    files.filter { it !in rows || rows[it]?.result is SideloadResult.Failed }
+    files.filter { uri ->
+        val failure = (rows[uri]?.result as? SideloadResult.Failed)?.reason
+        uri !in rows || failure == SideloadFailure.UriUnreadable || failure == SideloadFailure.IoError
+    }
 
 @Composable
 internal fun ImportBatch(
@@ -87,11 +91,7 @@ internal fun ImportBatch(
                             null -> TextButton(enabled = !running, onClick = { onPdf?.invoke(row.uri) }) { Text(row.name) }
                             is SideloadResult.Imported -> Text(stringResource(R.string.common_imported, result.title))
                             is SideloadResult.AlreadyImported -> Text(stringResource(R.string.sideload_already_in_your_library, result.title))
-                            is SideloadResult.Failed -> Text(row.name + " · " + stringResource(when (result.reason) {
-                                SideloadFailure.InvalidEpub -> R.string.common_not_a_valid_epub
-                                SideloadFailure.UriUnreadable -> R.string.common_couldn_t_read_the_file
-                                SideloadFailure.IoError -> R.string.sideload_import_failed_try_again
-                            }))
+                            is SideloadResult.Failed -> Text(row.name + " · " + stringResource(result.reason.messageRes))
                         }
                     }
                 }

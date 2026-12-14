@@ -144,6 +144,12 @@ adds no waiting time.
   holds Project Gutenberg, which covers every language, plus a Spanish and a
   French catalog. Your device, or on the web your Quinio server, then
   contacts that catalog's site.
+- **From a bookstore on Android.** In the reading queue, choose **Search bookstores**.
+  Pick a book language and purchase region. Check eBooks.com editions in Quinio
+  or open a store in your browser. For Unilibro, copy and paste the search.
+  Confirm the specific edition offers a downloadable, unencrypted EPUB before
+  buying. Watermarked EPUBs are supported. After purchase, return to the queue
+  and choose **Import EPUB** to match the file to the request.
 - **From a PDF.** Share a PDF with Quinio, or add one with **+** in the app
   or in Quinio Web. If your Quinio Server has conversion turned on, it turns
   the PDF into an EPUB in your library; follow it under **More → PDF
@@ -290,6 +296,10 @@ The Web reader ships inside the server image.
 
 - Catalog and sync requests go to the catalogs you add and your Quinio
   Server. Book downloads and covers can come from hosts an OPDS feed links to.
+- Bookstore searches send the title and author to the store you select, with
+  the purchase region where supported. Checking editions in the app contacts
+  `api.ebooks.com` only when requested. Unilibro uses the system clipboard
+  if you choose **Copy search**.
 - Scanning or entering an ISBN contacts **Open Library** for details and may
   fetch a cover from `covers.openlibrary.org`, with or without AI opt-in.
 - With AI enabled and opted into, Quinio Server contacts the configured model

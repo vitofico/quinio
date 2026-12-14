@@ -44,6 +44,7 @@ internal data class QueueItem(
     val attempts: Int = 0,
     val nextAttemptAt: Long = 0,
     val wasUnavailable: Boolean = false,
+    val protectedEpub: Boolean = false,
 )
 
 @Serializable

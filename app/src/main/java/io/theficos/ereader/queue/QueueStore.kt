@@ -31,7 +31,7 @@ private fun QueueItem.matches(other: QueueItem): Boolean {
 }
 
 private fun QueueItem.restart(target: QueueEdition?) = copy(
-    status = QueueStatus.PENDING, edition = target, candidates = emptyList(),
+    status = QueueStatus.PENDING, protectedEpub = false, edition = target, candidates = emptyList(),
     progress = null, attempts = 0, nextAttemptAt = 0,
     wasUnavailable = wasUnavailable || status == QueueStatus.UNAVAILABLE,
 )
@@ -168,7 +168,7 @@ internal class QueueStore(
         return change { old ->
             val item = old.items.find { it.id == id && it.hash == null } ?: return@change old
             old.replace(item, item.copy(
-                title = book.title, author = book.author, hash = hash, status = QueueStatus.READY,
+                title = book.title, author = book.author, hash = hash, status = QueueStatus.READY, protectedEpub = false,
                 edition = null, candidates = emptyList(), progress = null, attempts = 0, nextAttemptAt = 0,
             ))
         }

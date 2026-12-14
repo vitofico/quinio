@@ -1,0 +1,3 @@
+<resources>
+    <string name="queue_protected_epub">DRM detected. Choose a downloadable EPUB without encryption.</string>
+</resources>

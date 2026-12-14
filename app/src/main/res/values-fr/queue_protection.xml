@@ -1,0 +1,3 @@
+<resources>
+    <string name="queue_protected_epub">DRM détecté. Choisissez un EPUB téléchargeable sans chiffrement.</string>
+</resources>

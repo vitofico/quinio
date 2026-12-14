@@ -22,7 +22,10 @@ internal fun QueueItem.afterFailure(error: Exception, now: Long): QueueItem {
             status = QueueStatus.WAITING, attempts = (attempts + 1).coerceAtMost(10),
             nextAttemptAt = now + TimeUnit.MINUTES.toMillis(1L shl attempts.coerceIn(0, 9)),
         )
-        else -> copy(status = QueueStatus.FAILED, progress = null, nextAttemptAt = 0)
+        else -> copy(
+            status = QueueStatus.FAILED, progress = null, nextAttemptAt = 0,
+            protectedEpub = error is InvalidDownloadedEpub && error.protectedEpub,
+        )
     }
 }
 
