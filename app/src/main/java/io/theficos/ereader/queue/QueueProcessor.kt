@@ -9,7 +9,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
 internal val QueueItem.automatic: Boolean
-    get() = status !in setOf(QueueStatus.READY, QueueStatus.CHOOSE, QueueStatus.FAILED)
+    get() = status !in setOf(QueueStatus.READY, QueueStatus.CHOOSE, QueueStatus.FAILED, QueueStatus.AWAITING_IMPORT)
 
 internal fun QueueItem.afterFailure(error: Exception, now: Long): QueueItem {
     val code = (error as? BookDownloadException)?.statusCode

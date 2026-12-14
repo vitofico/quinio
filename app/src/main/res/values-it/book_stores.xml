@@ -18,4 +18,8 @@
     <string name="book_stores_manual">Si apre la pagina iniziale dello store. Incolla lì la ricerca.</string>
     <string name="book_stores_copy">Copia ricerca</string>
     <string name="book_stores_copied">Ricerca copiata</string>
+    <string name="queue_awaiting_import">In attesa di importazione</string>
+    <string name="queue_import_hint">Apri l’EPUB scaricato con Quinio per associarlo automaticamente. I download dai cataloghi per questo titolo sono sospesi.</string>
+    <string name="queue_resume_catalog">Riprendi ricerca nei cataloghi</string>
+    <string name="queue_import_matched">Libro riconosciuto · pronto per la lettura</string>
 </resources>

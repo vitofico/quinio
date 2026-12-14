@@ -146,10 +146,14 @@ adds no waiting time.
   contacts that catalog's site.
 - **From a bookstore on Android.** In the reading queue, choose **Search bookstores**.
   Pick a book language and purchase region. Check eBooks.com editions in Quinio
-  or open a store in your browser. For Unilibro, copy and paste the search.
-  Confirm the specific edition offers a downloadable, unencrypted EPUB before
-  buying. Watermarked EPUBs are supported. After purchase, return to the queue
-  and choose **Import EPUB** to match the file to the request.
+  with prices when available, or open a store in your browser. For Unilibro,
+  copy and paste the search. Check that the edition offers a downloadable,
+  unencrypted EPUB before buying. Watermarked EPUBs are supported.
+  Opening a store pauses catalog retries for that title and marks it
+  **Awaiting import**. Open or share the downloaded EPUB with Quinio.
+  A unique match by edition ISBN or title and author completes the request.
+  For uncertain matches, use **Import EPUB** on the queue entry to confirm
+  the file manually. Choose **Resume catalog search** if you change your mind.
 - **From a PDF.** Share a PDF with Quinio, or add one with **+** in the app
   or in Quinio Web. If your Quinio Server has conversion turned on, it turns
   the PDF into an EPUB in your library; follow it under **More → PDF

@@ -32,10 +32,13 @@ class ImportActivity : ComponentActivity() {
             finish()
             return
         }
-        val importer = (application as EReaderApp).container.sideloadImporter
+        val container = (application as EReaderApp).container
+        val queue = container.queues.store(container.highlightRepository.ownerScope)
+        val importer = container.sideloadImporter
         lifecycleScope.launch {
             val result = importer.import(uri)
-            val msg = when (result) {
+            val matched = queue.owner == container.highlightRepository.ownerScope && importer.matchQueue(result, queue)
+            val msg = if (matched) getString(R.string.queue_import_matched) else when (result) {
                 is SideloadResult.Imported -> getString(R.string.common_imported, result.title)
                 is SideloadResult.AlreadyImported -> getString(R.string.sideload_already_in_your_library, result.title)
                 is SideloadResult.Failed -> getString(result.reason.messageRes)

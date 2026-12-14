@@ -22,6 +22,19 @@ class EbooksApiTest {
     private fun offers(vararg books: String) =
         parseEbooks("""{"results":[${books.joinToString(",")}]}""".toResponseBody(), "US")
 
+    @Test fun readsPriceAndEditionIsbnsWithoutInferringMissingPrices() {
+        fun listing(price: String) = book().dropLast(1) +
+            ""","isbns":["9788898790586","invalid"],"price":$price}"""
+        val result = offers(
+            listing("""{"countryCode":"US","localisedValue":"US$4.99"}"""),
+            listing("""{"currency":"USD","value":0}"""),
+            listing("""{"countryCode":"GB","localisedValue":"£3"}"""),
+            book(),
+        )
+        assertThat(result.map { it.price }).containsExactly("US$4.99", "0 USD", null, null).inOrder()
+        assertThat(result.first().isbns).containsExactly("9788898790586")
+    }
+
     @Test fun onlyCountryAndStructuredTitleAndAuthorReachStore() {
         val request = ebooksRequest(" Jane & Eyre?author=# ", " Brontë ", "it")
         assertThat(request.url.host).isEqualTo("api.ebooks.com")

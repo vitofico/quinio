@@ -36,6 +36,7 @@ class BookStoreDialogTest {
         status = QueueStatus.UNAVAILABLE,
     )
     private val opened = mutableListOf<String>()
+    private var handoffs = 0
     private var imported = false
     private var closed = false
 
@@ -48,7 +49,7 @@ class BookStoreDialogTest {
         }
         compose.setContent {
             CompositionLocalProvider(LocalUriHandler provides handler) {
-                BookStoreDialog(item, onImport = { imported = true }, onDismiss = { closed = true })
+                BookStoreDialog(item, onImport = { imported = true }, onDismiss = { closed = true }) { handoffs++ }
             }
         }
     }
@@ -81,6 +82,7 @@ class BookStoreDialogTest {
         compose.runOnIdle { assertThat(opened).isEmpty() }
         compose.onNodeWithText(BookStore.AMAZON.label).performScrollTo().performClick()
         compose.runOnIdle {
+            assertThat(handoffs).isEqualTo(1)
             assertThat(opened).containsExactly(BookStore.AMAZON.searchUrl("The Book A. Writer", "US"))
         }
     }
@@ -105,6 +107,7 @@ class BookStoreDialogTest {
         compose.onNodeWithText("Could not open the search", substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Import EPUB").performClick()
         compose.runOnIdle {
+            assertThat(handoffs).isEqualTo(0)
             assertThat(imported).isTrue()
             assertThat(closed).isTrue()
             assertThat(opened).isEmpty()

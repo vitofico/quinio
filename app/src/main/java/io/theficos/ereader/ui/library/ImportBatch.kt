@@ -53,7 +53,7 @@ internal fun remainingImports(files: List<Uri>, rows: Map<Uri, ImportOutcome>) =
 
 @Composable
 internal fun ImportBatch(
-    files: List<Uri>, importer: SideloadImporter, onPdf: ((Uri) -> Unit)?, close: () -> Unit,
+    files: List<Uri>, importer: SideloadImporter, queue: io.theficos.ereader.queue.QueueStore, onPdf: ((Uri) -> Unit)?, close: () -> Unit,
 ) {
     val context = LocalContext.current
     val resolver = context.contentResolver
@@ -69,7 +69,8 @@ internal fun ImportBatch(
             withContext(Dispatchers.IO) {
                 val name = SideloadImporter.queryDisplayName(resolver, uri)
                 val pdf = onPdf != null && isPdf(resolver.getType(uri), name)
-                ImportOutcome(uri, name ?: uri.lastPathSegment.orEmpty(), if (pdf) null else importer.import(uri, name))
+                ImportOutcome(uri, name ?: uri.lastPathSegment.orEmpty(), if (pdf) null else
+                    importer.import(uri, name).also { importer.matchQueue(it, queue) })
             }
         }) { rows[it.uri] = it }
         running = false

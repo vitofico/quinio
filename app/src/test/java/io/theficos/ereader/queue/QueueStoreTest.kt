@@ -3,6 +3,7 @@ package io.theficos.ereader.queue
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
+import io.theficos.ereader.core.metadata.MetadataBundle
 import io.theficos.ereader.core.model.Document
 import io.theficos.ereader.core.model.DocumentIdentity
 import io.theficos.ereader.ui.library.ReadingPlan
@@ -23,6 +24,47 @@ class QueueStoreTest {
     private val edition = QueueEdition("cat", "Books", "Two", "A", "https://example.org/two", catalogKey = "id")
     private val request = QueueItem("Two", "A", source = QueueSource.INSIGHTS, rationale = "Reason")
     private val document = Document(2, DocumentIdentity(contentHash = b), "Two", "A", "", "", null, 0)
+
+    @Test fun awaitingImportSurvivesRestartRejectsStaleWorkerAndCanBeCancelled() {
+        val queue = QueueStore(context, "A")
+        queue.add(request)
+        queue.awaitImport(request.id, listOf("9788898790586"))
+        assertThat(queue.update(request, request.copy(status = QueueStatus.SEARCHING))).isFalse()
+        val restored = QueueStore(context, "A")
+        val item = restored.state.value.items.single()
+        assertThat(item.status).isEqualTo(QueueStatus.AWAITING_IMPORT)
+        assertThat(item.automatic).isFalse()
+        assertThat(item.importIsbns).containsExactly("9788898790586")
+        assertThat(QueueStore(context, "B").state.value.items).isEmpty()
+        restored.retry(item.id)
+        assertThat(restored.state.value.items.single().automatic).isTrue()
+        assertThat(restored.state.value.items.single().importIsbns).isEmpty()
+        assertThat(restored.matchImport(document, MetadataBundle("Two", "A"))).isFalse()
+    }
+
+    @Test fun editionIsbnWinsAndConflictsPreventTitleFallback() {
+        val store = QueueStore(context, "")
+        store.add(request)
+        store.awaitImport(request.id, listOf("9780306406157"))
+        assertThat(store.matchImport(document, MetadataBundle("Two", "A", isbn = "9788898790586"))).isFalse()
+        assertThat(store.matchImport(document, MetadataBundle("Other", isbn = "0-306-40615-2"))).isTrue()
+        val ready = store.state.value.items.single()
+        assertThat(ready.status).isEqualTo(QueueStatus.READY)
+        assertThat(ready.importIsbns).isEmpty()
+        assertThat(ready.rationale).isEqualTo("Reason")
+        assertThat(store.plan.value.queue).containsExactly(b)
+    }
+
+    @Test fun ambiguousOrIncompleteBookStaysPending() {
+        val first = request.copy(title = "Jane Eyre", author = "Charlotte Brontë", status = QueueStatus.AWAITING_IMPORT)
+        val state = QueueState(listOf(first))
+        val meta = MetadataBundle("Jane  Eyre", "Bronte, Charlotte")
+        assertThat(state.importMatch(meta)).isEqualTo(first)
+        assertThat(state.importMatch(meta.copy(author = null))).isNull()
+        assertThat(state.importMatch(meta.copy(author = "Other"))).isNull()
+        assertThat(state.importMatch(meta.copy(title = "Jane Eyre II"))).isNull()
+        assertThat(QueueState(listOf(first, first.copy(id = "other"))).importMatch(meta)).isNull()
+    }
 
     @Before fun reset() {
         listOf("reading_queue", "reading_plans").forEach {

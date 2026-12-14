@@ -80,7 +80,7 @@ private fun StoreSelector(
 }
 
 @Composable
-internal fun BookStoreDialog(item: QueueItem, onImport: () -> Unit, onDismiss: () -> Unit) {
+internal fun BookStoreDialog(item: QueueItem, onImport: () -> Unit, onDismiss: () -> Unit, onOpened: (List<String>) -> Unit) {
     val locales = LocalConfiguration.current.locales
     val locale = locales[0]
     val browser = LocalUriHandler.current
@@ -136,6 +136,7 @@ internal fun BookStoreDialog(item: QueueItem, onImport: () -> Unit, onDismiss: (
                             // Resolve a single search URL only after the reader chooses a store.
                             failed = try {
                                 browser.openUri(shop.searchUrl(storeQuery(item), country))
+                                onOpened(emptyList())
                                 null
                             } catch (_: ActivityNotFoundException) { shop }
                             catch (_: IllegalArgumentException) { shop }
@@ -154,7 +155,7 @@ internal fun BookStoreDialog(item: QueueItem, onImport: () -> Unit, onDismiss: (
                             }
                         }
                     }
-                    if (shop == BookStore.EBOOKS) EbooksLookup(item, country)
+                    if (shop == BookStore.EBOOKS) EbooksLookup(item, country, onOpened)
                     if (shop.manualSearch && clipboard != null) {
                         TextButton(onClick = {
                             clipboard.setPrimaryClip(ClipData.newPlainText(shop.label, storeQuery(item)))

@@ -1,5 +1,6 @@
 package io.theficos.ereader.queue
 
+import io.theficos.ereader.core.metadata.Isbn
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
@@ -18,6 +19,8 @@ internal data class EbooksOffer(
     val author: String?,
     val url: String,
     val protection: OfferProtection,
+    val price: String? = null,
+    val isbns: List<String> = emptyList(),
 )
 
 // Deliberately separate from OPDS and account clients. Never send catalog headers to the store.
@@ -83,7 +86,20 @@ internal fun parseEbooks(body: ResponseBody, country: String): List<EbooksOffer>
             }
             else -> OfferProtection.UNKNOWN
         }
-        EbooksOffer(title, author, url.toString(), protection)
+        val price = (book["price"] as? JsonObject)?.takeIf {
+            val region = it.text("countryCode")
+            region == null || region.equals(country, ignoreCase = true)
+        }?.let {
+            it.text("localisedValue") ?: run {
+                val value = (it["value"] as? JsonPrimitive)?.content?.toBigDecimalOrNull()
+                val currency = it.text("currency")
+                if (value != null && currency != null) "$value $currency" else null
+            }
+        }
+        val isbns = (book["isbns"] as? JsonArray)?.mapNotNull {
+            Isbn.toIsbn13((it as? JsonPrimitive)?.contentOrNull)
+        }.orEmpty().distinct()
+        EbooksOffer(title, author, url.toString(), protection, price, isbns)
     }.sortedBy { offer ->
         when (offer.protection) {
             OfferProtection.FREE, OfferProtection.WATERMARK -> 0

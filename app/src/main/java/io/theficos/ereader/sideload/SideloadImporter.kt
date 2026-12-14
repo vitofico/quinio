@@ -6,6 +6,8 @@ import android.database.sqlite.SQLiteConstraintException
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
+import io.theficos.ereader.queue.QueueStore
+import io.theficos.ereader.queue.QueueStatus
 import io.theficos.ereader.core.identity.extractIdentity
 import io.theficos.ereader.core.metadata.EpubProtection
 import io.theficos.ereader.core.metadata.classifyEpubProtection
@@ -85,6 +87,31 @@ class SideloadImporter(
 
     suspend fun import(uri: Uri, displayNameHint: String? = null): SideloadResult =
         importMutex.withLock { importLocked(uri, displayNameHint) }
+
+    // Only reader-initiated imports participate. Server restores and conversions bypass this hook.
+    internal suspend fun matchQueue(
+        result: SideloadResult, queue: QueueStore, target: String? = null,
+    ): Boolean {
+        if (queue.state.value.items.none { it.status == QueueStatus.AWAITING_IMPORT }) return false
+        val id = when (result) {
+            is SideloadResult.Imported -> result.documentId
+            is SideloadResult.AlreadyImported -> result.documentId
+            is SideloadResult.Failed -> return false
+        }
+        return try {
+            withContext(Dispatchers.IO) {
+                val book = documentRepository.findById(id) ?: return@withContext false
+                val file = File(book.localPath)
+                if (!file.isFile) return@withContext false
+                queue.matchImport(book, readOpfBundle(file, fallbackTitle = ""), target)
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // A metadata or queue failure must not invalidate an already completed import.
+            false
+        }
+    }
 
     private suspend fun importLocked(uri: Uri, displayNameHint: String?): SideloadResult =
         withContext(Dispatchers.IO) {

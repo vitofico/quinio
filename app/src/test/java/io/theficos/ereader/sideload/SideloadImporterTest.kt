@@ -43,6 +43,23 @@ class SideloadImporterTest {
     private lateinit var booksDir: File
     private lateinit var uploaderScope: CoroutineScope
 
+    @Test fun readerImportCompletesWaitingItemIncludingAlreadyImportedBooks() = runTest {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val queue = io.theficos.ereader.queue.QueueStore(ctx, "match-test")
+        val item = io.theficos.ereader.queue.QueueItem("Two", "Author")
+        val uri = Uri.fromFile(writeTestEpub(tmp.newFile("test.epub"), "two", "Two"))
+        repeat(2) { n ->
+            queue.add(item)
+            queue.awaitImport(item.id, emptyList())
+            val result = importer.import(uri)
+            if (n == 1) assertThat(result).isInstanceOf(SideloadResult.AlreadyImported::class.java)
+            assertThat(importer.matchQueue(result, queue, "wrong-id")).isFalse()
+            assertThat(importer.matchQueue(result, queue)).isTrue()
+            assertThat(queue.state.value.items.single().hash).isNotNull()
+            queue.remove(item.id)
+        }
+    }
+
     @Before fun setUp() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         db = Room.inMemoryDatabaseBuilder(ctx, EReaderDatabase::class.java)

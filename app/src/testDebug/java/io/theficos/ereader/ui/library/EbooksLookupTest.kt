@@ -22,6 +22,7 @@ class EbooksLookupTest {
 
     @Test fun lookupRequiresTapAndWarnsBeforeOpeningEdition() {
         var requests = 0
+        var captured: List<String>? = null
         val opened = mutableListOf<String>()
         val link = "https://www.ebooks.com/en-us/book/123/"
         val handler = object : UriHandler {
@@ -30,12 +31,12 @@ class EbooksLookupTest {
         compose.setContent {
             CompositionLocalProvider(LocalUriHandler provides handler) {
                 Column {
-                    EbooksLookup(QueueItem("One", "Two", id = "book"), "US") { title, author, country ->
+                    EbooksLookup(QueueItem("One", "Two", id = "book"), "US", { captured = it }) { title, author, country ->
                         requests++
                         assertThat(title).isEqualTo("One")
                         assertThat(author).isEqualTo("Two")
                         assertThat(country).isEqualTo("US")
-                        listOf(EbooksOffer("One", "Two", link, OfferProtection.RESTRICTED))
+                        listOf(EbooksOffer("One", "Two", link, OfferProtection.RESTRICTED, "US$4.99", listOf("9788898790586")))
                     }
                 }
             }
@@ -47,7 +48,9 @@ class EbooksLookupTest {
             assertThat(requests).isEqualTo(1)
             assertThat(opened).isEmpty()
         }
+        compose.onNodeWithText("US$4.99").assertExists()
         compose.onNodeWithText("One").performClick()
+        compose.runOnIdle { assertThat(captured).containsExactly("9788898790586") }
         compose.runOnIdle { assertThat(opened).containsExactly(link) }
     }
 }

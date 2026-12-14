@@ -1,6 +1,7 @@
 package io.theficos.ereader.queue
 
 import android.content.Context
+import io.theficos.ereader.core.metadata.MetadataBundle
 import io.theficos.ereader.core.model.Document
 import io.theficos.ereader.ui.library.ReadingPlan
 import java.util.UUID
@@ -31,7 +32,7 @@ private fun QueueItem.matches(other: QueueItem): Boolean {
 }
 
 private fun QueueItem.restart(target: QueueEdition?) = copy(
-    status = QueueStatus.PENDING, protectedEpub = false, edition = target, candidates = emptyList(),
+    status = QueueStatus.PENDING, protectedEpub = false, importIsbns = emptyList(), edition = target, candidates = emptyList(),
     progress = null, attempts = 0, nextAttemptAt = 0,
     wasUnavailable = wasUnavailable || status == QueueStatus.UNAVAILABLE,
 )
@@ -148,6 +149,16 @@ internal class QueueStore(
         }
     }
 
+    fun awaitImport(id: String, isbns: List<String>) {
+        change { old ->
+            val item = old.items.find { it.id == id && it.hash == null } ?: return@change old
+            old.replace(item, item.copy(
+                status = QueueStatus.AWAITING_IMPORT, importIsbns = isbns,
+                progress = null, attempts = 0, nextAttemptAt = 0, protectedEpub = false,
+            ))
+        }
+    }
+
     fun retry(id: String) {
         change { old ->
             val item = old.items.find { it.id == id && it.hash == null } ?: return@change old
@@ -163,15 +174,24 @@ internal class QueueStore(
         }
     }
 
-    fun ready(id: String, book: Document): Boolean {
-        val hash = book.identity.contentHash ?: return false
-        return change { old ->
-            val item = old.items.find { it.id == id && it.hash == null } ?: return@change old
-            old.replace(item, item.copy(
-                title = book.title, author = book.author, hash = hash, status = QueueStatus.READY, protectedEpub = false,
-                edition = null, candidates = emptyList(), progress = null, attempts = 0, nextAttemptAt = 0,
-            ))
-        }
+    fun ready(id: String, book: Document): Boolean = change { old ->
+        val item = old.items.find { it.id == id && it.hash == null } ?: return@change old
+        old.complete(item, book)
+    }
+
+    fun matchImport(book: Document, metadata: MetadataBundle, target: String? = null): Boolean = change { old ->
+        val item = old.importMatch(metadata) ?: return@change old
+        if (target != null && item.id != target) return@change old
+        old.complete(item, book)
+    }
+
+    private fun QueueState.complete(item: QueueItem, book: Document): QueueState {
+        val hash = book.identity.contentHash ?: return this
+        return replace(item, item.copy(
+            title = book.title, author = book.author, hash = hash, status = QueueStatus.READY, protectedEpub = false,
+            edition = null, candidates = emptyList(), progress = null, attempts = 0, nextAttemptAt = 0,
+            importIsbns = emptyList(),
+        ))
     }
 
     fun setPaused(value: Boolean) { change { it.copy(paused = value) } }

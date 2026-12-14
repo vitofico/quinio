@@ -96,7 +96,12 @@ internal fun ReadingPlanScreen(
         else if (target != null) scope.launch {
             importing = true
             try {
-                imported = when (val result = sideloadImporter.import(uri)) {
+                val result = sideloadImporter.import(uri)
+                if (sideloadImporter.matchQueue(result, queueStore, target)) {
+                    target = null
+                    return@launch
+                }
+                imported = when (result) {
                     is SideloadResult.Imported -> result.documentId
                     is SideloadResult.AlreadyImported -> result.documentId
                     is SideloadResult.Failed -> {

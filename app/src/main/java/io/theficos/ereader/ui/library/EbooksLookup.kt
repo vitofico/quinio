@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 internal fun EbooksLookup(
     item: QueueItem,
     country: String,
+    onOpened: (List<String>) -> Unit,
     search: suspend (String, String?, String) -> List<EbooksOffer> = ::searchEbooks,
 ) = key(item.id, storeQuery(item), country) {
     val scope = rememberCoroutineScope()
@@ -55,6 +56,7 @@ internal fun EbooksLookup(
             onClick = {
                 openFailed = try {
                     browser.openUri(offer.url)
+                    onOpened(offer.isbns)
                     false
                 } catch (_: ActivityNotFoundException) { true }
                 catch (_: IllegalArgumentException) { true }
@@ -64,6 +66,7 @@ internal fun EbooksLookup(
             Column(Modifier.padding(12.dp)) {
                 Text(offer.title, style = MaterialTheme.typography.titleSmall)
                 offer.author?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                offer.price?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
                 val hint = when (offer.protection) {
                     OfferProtection.RESTRICTED -> R.string.ebooks_restricted
                     OfferProtection.UNKNOWN -> R.string.book_stores_unknown

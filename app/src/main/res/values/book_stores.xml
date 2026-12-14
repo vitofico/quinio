@@ -18,4 +18,8 @@
     <string name="book_stores_manual">Opens the store home page. Paste the search there.</string>
     <string name="book_stores_copy">Copy search</string>
     <string name="book_stores_copied">Search copied</string>
+    <string name="queue_awaiting_import">Awaiting import</string>
+    <string name="queue_import_hint">Open the downloaded EPUB with Quinio to match it automatically. Catalog downloads for this title are paused.</string>
+    <string name="queue_resume_catalog">Resume catalog search</string>
+    <string name="queue_import_matched">Book matched · ready to read</string>
 </resources>
