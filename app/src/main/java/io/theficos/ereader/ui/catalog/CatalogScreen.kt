@@ -71,6 +71,7 @@ import io.theficos.ereader.auth.SavedCatalog
 import io.theficos.ereader.data.ai.BookDetails
 import io.theficos.ereader.data.opds.OpdsFacet
 import io.theficos.ereader.data.opds.OpdsPublication
+import io.theficos.ereader.queue.QueueStatus
 import io.theficos.ereader.queue.QueueState
 import io.theficos.ereader.queue.QueueStore
 import io.theficos.ereader.queue.queueCatalogKey
@@ -87,6 +88,20 @@ import io.theficos.ereader.ui.components.QuireLoading
 import io.theficos.quire.R
 import java.text.Collator
 import java.util.Locale
+
+@Composable
+internal fun CatalogQueueLink(state: QueueState, onPlan: () -> Unit) {
+    val download = state.items.firstOrNull { it.status == QueueStatus.DOWNLOADING }
+    TextButton(onClick = onPlan, modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+        val label = stringResource(R.string.queue_ui_title)
+        Text(if (state.items.isEmpty()) label else "$label · ${state.items.size}", Modifier.weight(1f))
+        if (download != null && !state.paused) {
+            Text(queueStatusText(download, state), style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.weight(1f, fill = false))
+        }
+        Icon(Icons.Filled.ChevronRight, contentDescription = null)
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -130,6 +145,7 @@ internal fun CatalogScreen(
     BackHandler(enabled = canGoBack) { viewModel.back() }
 
     Column(modifier = Modifier.fillMaxSize().padding(contentPadding)) {
+        CatalogQueueLink(queue, onPlan)
         // Above every state, so a catalog that fails to load can still be switched away from.
         if (catalogs.size > 1) {
             CatalogSwitcher(catalogs = catalogs, activeId = active?.id, onSelect = viewModel::selectCatalog)

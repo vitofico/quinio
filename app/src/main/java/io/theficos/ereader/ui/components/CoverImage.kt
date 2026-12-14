@@ -7,7 +7,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -84,14 +86,17 @@ private fun Fallback(initials: String, palette: Pair<Color, Color>) {
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
+        BasicText(
             text = initials,
-            color = FallbackInitials,
-            style = MaterialTheme.typography.displaySmall,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 36.sp,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(8.dp),
+            style = MaterialTheme.typography.displaySmall.copy(
+                color = FallbackInitials,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                lineHeight = TextUnit.Unspecified,
+            ),
+            maxLines = 1,
+            autoSize = TextAutoSize.StepBased(minFontSize = 6.sp, maxFontSize = 36.sp, stepSize = 1.sp),
+            modifier = Modifier.padding(4.dp),
         )
     }
 }

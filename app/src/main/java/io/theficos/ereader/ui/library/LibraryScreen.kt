@@ -253,7 +253,7 @@ internal fun LibraryScreen(
 
     // Only a truly empty library gets the empty state, which has no top bar:
     // when the filters hide every book, the filter menu must stay reachable.
-    if (queue.items.isEmpty() && items.isEmpty() && shelf.hiddenCount == 0 && !searchActive && query.isBlank()) {
+    if (items.isEmpty() && shelf.hiddenCount == 0 && !searchActive && query.isBlank()) {
         Box(modifier = Modifier.fillMaxSize()) {
             EmptyState(
                 modifier = Modifier.padding(contentPadding),
@@ -399,10 +399,6 @@ internal fun LibraryScreen(
                                 onClick = { moreMenuOpen = false; onNotebook() },
                             )
                             DropdownMenuItem(
-                                text = { Text(stringResource(R.string.plan_title)) },
-                                onClick = { moreMenuOpen = false; onPlan() },
-                            )
-                            DropdownMenuItem(
                                 text = { Text(stringResource(R.string.edition_review)) },
                                 onClick = { moreMenuOpen = false; onEditionReview() },
                             )
@@ -467,11 +463,6 @@ internal fun LibraryScreen(
                             TextButton(onClick = { onRecap(row.document) }) { Text(stringResource(R.string.plan_recap)) }
                         }
                     }
-                }
-            }
-            if (queue.items.isNotEmpty() && !searchActive) {
-                item(key = "next_reads", span = { GridItemSpan(maxLineSpan) }) {
-                    NextReadsShelf(queue, items, onPlan, onOpenBook)
                 }
             }
             if (seriesCandidates.isNotEmpty()) {

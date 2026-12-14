@@ -89,7 +89,7 @@ internal fun ReadingPlanScreen(
     var checking by remember { mutableStateOf(false) }
     val results = remember { mutableStateMapOf<String, OfflineChapter>() }
     var status by remember { mutableStateOf<Int?>(null) }
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable(owner, options) { mutableStateOf("") }
     var target by rememberSaveable(owner) { mutableStateOf<String?>(null) }
     var imported by rememberSaveable(owner) { mutableStateOf<Long?>(null) }
     var importing by remember { mutableStateOf(false) }
@@ -223,6 +223,35 @@ internal fun ReadingPlanScreen(
             }
             if (importing || checking) LinearProgressIndicator(Modifier.fillMaxWidth())
         }
+        if (options && editions.isNotEmpty()) {
+            item {
+                OutlinedTextField(
+                    value = query, onValueChange = { query = it }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(stringResource(R.string.queue_ui_library_search)) },
+                )
+            }
+            val term = query.trim()
+            if (term.isNotEmpty()) {
+                val matches = editions.keys.filter { id ->
+                    val book = editions.getValue(id)
+                    id !in hashes && (book.title.contains(term, ignoreCase = true) ||
+                        book.author?.contains(term, ignoreCase = true) == true)
+                }
+                if (matches.isEmpty()) item {
+                    Text(stringResource(R.string.queue_ui_no_matches), style = MaterialTheme.typography.bodyMedium)
+                }
+                items(matches, key = { "library:$it" }) { id ->
+                    val book = editions.getValue(id)
+                    TextButton(enabled = !checking, onClick = {
+                        queueStore.add(QueueItem(book.title, book.author, hash = id))
+                        options = false
+                    }) {
+                        Text(stringResource(R.string.plan_append, book.title))
+                    }
+                }
+            }
+        }
         if (options) item {
             LabeledCheckbox(stringResource(R.string.queue_ui_pause), queue.paused, queueStore::setPaused)
             LabeledCheckbox(stringResource(R.string.queue_ui_wifi), queue.wifiOnly, queueStore::setWifiOnly)
@@ -300,18 +329,6 @@ internal fun ReadingPlanScreen(
                 TextButton(enabled = book != null, onClick = { book?.let { onOpen(it.id) } }) {
                     Text(book?.title ?: stringResource(R.string.plan_missing, id.take(10)))
                 }
-            }
-        }
-        item {
-            SectionLabel(stringResource(R.string.common_from_your_library), Modifier.padding(vertical = 8.dp))
-            OutlinedTextField(query, { query = it }, label = { Text(stringResource(R.string.common_search)) })
-        }
-        items(editions.keys.filter { it !in hashes && editions.getValue(it).title.contains(query, ignoreCase = true) }) { id ->
-            TextButton(enabled = !checking, onClick = {
-                val book = editions.getValue(id)
-                queueStore.add(QueueItem(book.title, book.author, hash = id))
-            }) {
-                Text(stringResource(R.string.plan_append, editions.getValue(id).title))
             }
         }
     }

@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="queue_ui_title">Cola de lectura</string>
-    <string name="queue_ui_next">Próximas lecturas</string>
     <string name="queue_ui_options">Opciones de la cola</string>
     <string name="queue_ui_pause">Pausar búsquedas y descargas</string>
     <string name="queue_ui_wifi">Usar solo Wi-Fi</string>
@@ -27,4 +26,6 @@
     <string name="queue_ui_check_again">Volver a buscar</string>
     <string name="queue_ui_mismatch">El archivo se importó, pero no corresponde a la edición de la lista.</string>
     <string name="queue_ui_from_book">Recomendado a partir de «%1$s»</string>
+    <string name="queue_ui_library_search">Buscar por título o autor en tu biblioteca</string>
+    <string name="queue_ui_no_matches">No hay libros que añadir para esta búsqueda.</string>
 </resources>

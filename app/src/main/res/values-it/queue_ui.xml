@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="queue_ui_title">Coda di lettura</string>
-    <string name="queue_ui_next">Prossime letture</string>
     <string name="queue_ui_options">Opzioni della coda</string>
     <string name="queue_ui_pause">Sospendi ricerche e download</string>
     <string name="queue_ui_wifi">Usa solo il Wi-Fi</string>
@@ -27,4 +26,6 @@
     <string name="queue_ui_check_again">Cerca di nuovo</string>
     <string name="queue_ui_mismatch">Il file è stato importato, ma non corrisponde all’edizione in lista.</string>
     <string name="queue_ui_from_book">Consigliato a partire da «%1$s»</string>
+    <string name="queue_ui_library_search">Cerca in biblioteca per titolo o autore</string>
+    <string name="queue_ui_no_matches">Nessun libro da aggiungere per questa ricerca.</string>
 </resources>

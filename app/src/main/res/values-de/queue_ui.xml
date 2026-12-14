@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="queue_ui_title">Leseliste</string>
-    <string name="queue_ui_next">Als Nächstes</string>
     <string name="queue_ui_options">Listenoptionen</string>
     <string name="queue_ui_pause">Suche und Downloads pausieren</string>
     <string name="queue_ui_wifi">Nur WLAN nutzen</string>
@@ -27,4 +26,6 @@
     <string name="queue_ui_check_again">Erneut suchen</string>
     <string name="queue_ui_mismatch">Die Datei wurde importiert, entspricht aber nicht der Ausgabe in der Liste.</string>
     <string name="queue_ui_from_book">Empfohlen zu „%1$s“</string>
+    <string name="queue_ui_library_search">Bibliothek nach Titel oder Autor durchsuchen</string>
+    <string name="queue_ui_no_matches">Keine passenden Bücher zum Hinzufügen.</string>
 </resources>
