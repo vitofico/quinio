@@ -1,0 +1,13 @@
+<resources>
+    <string name="notebook_expand_all">Espandi tutto</string>
+    <string name="notebook_collapse_all">Comprimi tutto</string>
+    <string name="notebook_expanded">Espanso</string>
+    <string name="notebook_collapsed">Compresso</string>
+    <string name="notebook_untitled">Libro senza titolo</string>
+    <string name="notebook_selected">Selezionati: %1$d</string>
+    <string name="notebook_select_book">Seleziona tutti i brani mostrati per questo libro</string>
+    <plurals name="notebook_passages">
+        <item quantity="one">%1$d brano</item>
+        <item quantity="other">%1$d brani</item>
+    </plurals>
+</resources>

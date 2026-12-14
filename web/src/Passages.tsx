@@ -18,10 +18,10 @@ type Props = {
   discuss?: { request: DiscoveryRequest; limits: DiscussLimits }
 }
 
-/** One group per book, in the order each book first appears in the list. */
 const selectable = (h: Highlight) => !!h.text.trim()
 const excerpt = (text: string) => (text.length > 60 ? text.slice(0, 60).trimEnd() + '…' : text)
 
+/** One group per book, in the order each book first appears in the list. */
 function byBook(list: Highlight[]) {
   const groups = new Map<string, Highlight[]>()
   for (const h of list) {
@@ -34,6 +34,13 @@ function byBook(list: Highlight[]) {
 
 export function Passages({ storage, passages, books, t, open, report, discuss }: Props) {
   const [query, setQuery] = useState('')
+  // Search can be folded independently, and each new search reveals all matches.
+  const [booksOpen, setBooksOpen] = useState(new Map<string, boolean>())
+  const [matchesOpen, setMatchesOpen] = useState(new Map<string, boolean>())
+  function search(value: string) {
+    setQuery(value)
+    setMatchesOpen(new Map())
+  }
   const searchPassage = useRef(passageSearch()).current
   passages = passages.filter(item => item.deleted_at == null)
   const [selecting, setSelecting] = useState(false)
@@ -57,10 +64,15 @@ export function Passages({ storage, passages, books, t, open, report, discuss }:
   const chosen = passages.filter((h) => selected.has(h.id) && selectable(h))
   const max = discuss?.limits.max_highlights ?? 0
   const tooMany = !!discuss && chosen.length > max
-  const normalizedQuery = query.toLocaleLowerCase()
-  const filtered = passages.filter(item => searchPassage(item, normalizedQuery))
+  const normalizedQuery = query.trim().toLocaleLowerCase()
+  const filtered = normalizedQuery ? passages.filter(item => searchPassage(item, normalizedQuery)) : passages
   const groups = byBook(filtered)
-  const byKey = new Map(books.map(book => [book.key,book]))
+  const byKey = new Map(books.map(book => [book.key, book]))
+  const expanded = normalizedQuery ? matchesOpen : booksOpen
+  const setExpanded = normalizedQuery ? setMatchesOpen : setBooksOpen
+  const defaultOpen = !!normalizedQuery || groups.length === 1
+  const isOpen = (group: Highlight[]) => expanded.get(group[0].document.content_hash) ?? defaultOpen
+  const expandAll = (open: boolean) => setExpanded(new Map(groups.map(group => [group[0].document.content_hash, open])))
   const toggle = (id: string) =>
     setSelected((current) => {
       const next = new Set(current)
@@ -78,9 +90,9 @@ export function Passages({ storage, passages, books, t, open, report, discuss }:
             <input
               type="search"
               aria-label={t('Search passages or comments')}
-              placeholder={t('Search passages or comments')}
+              placeholder={t('Search')}
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => search(e.target.value)}
             />
           </label>
           {!selecting && (
@@ -96,11 +108,15 @@ export function Passages({ storage, passages, books, t, open, report, discuss }:
           <p>{t('Select text while reading and choose Save highlight. Your passages and notes collect here.')}</p>
         </section>
       )}
-      {passages.length > 0 && <>
-        {query && <button onClick={() => setQuery('')}>{t('Show all passages')}</button>}
+      {passages.length > 0 && <div className="actions notebook-actions">
+        {query && <button onClick={() => search('')}>{t('Show all passages')}</button>}
         {storage && <ReviewCards storage={storage} t={t} passages={checking ? chosen : filtered} />}
         <ExportPreview t={t} rows={checking ? chosen : filtered} title={t('Export notebook')} />
-      </>}
+        {groups.length > 1 && <div className="book-folds">
+          <button type="button" className="ghost" disabled={groups.every(isOpen)} onClick={() => expandAll(true)}>{t('Expand all')}</button>
+          <button type="button" className="ghost" disabled={!groups.some(isOpen)} onClick={() => expandAll(false)}>{t('Collapse all')}</button>
+        </div>}
+      </div>}
       {/* The live region stays in place; only its text changes. */}
       <div className={checking ? 'tools select-bar' : undefined}>
         <span role="status">
@@ -132,53 +148,66 @@ export function Passages({ storage, passages, books, t, open, report, discuss }:
       <div key={query.trim() ? 'matches' : 'notebook'}>
       {groups.map((group, groupIndex) => {
         const first = group[0]
-        const book = byKey.get(first.document.content_hash)
+        const key = first.document.content_hash
+        const book = byKey.get(key)
+        const title = first.book_title || book?.title || t('Untitled book')
+        const author = first.book_author || book?.authors?.join(', ') || book?.author
         const source = [first.book_title, first.book_author].filter(Boolean).join(', ')
+        const visible = isOpen(group)
+        const picked = checking ? group.filter(h => selected.has(h.id) && selectable(h)) : []
         return (
-          <section className="quote-group" key={first.document.content_hash}>
-            <ExportPreview t={t} rows={checking ? group.filter(h => selected.has(h.id)) : group} title={t('Export this book') + ' · ' + (first.book_title || book?.title || '')} />
+          <section className="quote-group" key={key}>
             <h2>
-              {first.book_title || book?.title}
-              {first.book_author && <small>{first.book_author}</small>}
+              <button type="button" className="book-disclosure" aria-expanded={visible}
+                onClick={() => setExpanded(current => new Map(current).set(key, !visible))}>
+                <span>{title}{' '}{author && <small>{author}</small>}</span>{' '}
+                <span className="passage-count">
+                  {group.length === 1 ? t('1 passage') : interpolate(t, '{count} passages', { count: group.length })}
+                  {' '}{picked.length > 0 && <small>{interpolate(t, 'Selected: {count}', { count: picked.length })}</small>}
+                </span>
+              </button>
             </h2>
-            {group.map((h, index) => (
-              <article className="quote" key={h.id}>
-                {checking && selectable(h) && (
-                  <label className="check">
-                    <input
-                      type="checkbox"
-                      checked={selected.has(h.id)}
-                      aria-label={interpolate(t, 'Select: {passage}', { passage: excerpt(h.text) })}
-                      onChange={() => toggle(h.id)}
-                    />
-                    {t('Select')}
-                  </label>
-                )}
-                <blockquote>{h.text}</blockquote>
-                {h.comment && <p>{h.comment}</p>}
-                <div className="actions">
-                  <button
-                    className="ghost"
-                    aria-label={[t('Copy as quote'), excerpt(h.text), groupIndex + 1, index + 1].join(' · ')}
-                    onClick={async () => {
-                      try {
-                        await navigator.clipboard.writeText(h.text + ' — ' + source)
-                      } catch (e) {
-                        report(String(e))
-                      }
-                    }}
-                  >
-                    {t('Copy as quote')}
-                  </button>
-                  {book && (
-                    <button className="ghost" aria-label={[t(book.hasDownload ? 'Open passage' : 'Open your copy'), excerpt(h.text), groupIndex + 1, index + 1].join(' · ')}
-                      onClick={() => open(book, h)}>
-                      {t(book.hasDownload ? 'Open passage' : 'Open your copy')}
-                    </button>
+            {visible && <>
+              <ExportPreview t={t} rows={checking ? picked : group} title={t('Export this book') + ' · ' + title} />
+              {group.map((h, index) => (
+                <article className="quote" key={h.id}>
+                  {checking && selectable(h) && (
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        checked={selected.has(h.id)}
+                        aria-label={interpolate(t, 'Select: {passage}', { passage: excerpt(h.text) })}
+                        onChange={() => toggle(h.id)}
+                      />
+                      {t('Select')}
+                    </label>
                   )}
-                </div>
-              </article>
-            ))}
+                  <blockquote>{h.text}</blockquote>
+                  {h.comment && <p>{h.comment}</p>}
+                  <div className="actions">
+                    <button
+                      className="ghost"
+                      aria-label={[t('Copy as quote'), excerpt(h.text), groupIndex + 1, index + 1].join(' · ')}
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(h.text + ' — ' + source)
+                        } catch (e) {
+                          report(String(e))
+                        }
+                      }}
+                    >
+                      {t('Copy as quote')}
+                    </button>
+                    {book && (
+                      <button className="ghost" aria-label={[t(book.hasDownload ? 'Open passage' : 'Open your copy'), excerpt(h.text), groupIndex + 1, index + 1].join(' · ')}
+                        onClick={() => open(book, h)}>
+                        {t(book.hasDownload ? 'Open passage' : 'Open your copy')}
+                      </button>
+                    )}
+                  </div>
+                </article>
+              ))}
+            </>}
           </section>
         )
       })}
@@ -209,7 +238,7 @@ function ExportPreview({rows, title, t}: {rows: Highlight[]; title: string; t: P
   return <>
     <button type="button" className="export-toggle" aria-expanded={expanded}
       onClick={() => setExpanded(value => !value)}>{title} ({rows.length})</button>
-    {expanded && <ExportChoices rows={rows} t={t} />}
+    {expanded && <div className="export-choices"><ExportChoices rows={rows} t={t} /></div>}
   </>
 }
 

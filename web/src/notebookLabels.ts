@@ -1,5 +1,10 @@
 /** Spanish, Italian, French and German notebook labels. */
 export const notebookLabels: Record<string, [string, string, string, string]> = {
+  'Expand all': ['Expandir todo', 'Espandi tutto', 'Tout déplier', 'Alle ausklappen'],
+  'Collapse all': ['Contraer todo', 'Comprimi tutto', 'Tout replier', 'Alle einklappen'],
+  'Untitled book': ['Libro sin título', 'Libro senza titolo', 'Livre sans titre', 'Buch ohne Titel'],
+  '1 passage': ['1 pasaje', '1 passaggio', '1 passage', '1 Textstelle'],
+  '{count} passages': ['{count} pasajes', '{count} passaggi', '{count} passages', '{count} Textstellen'],
   'Export notebook': ['Exportar cuaderno', 'Esporta taccuino', 'Exporter le carnet', 'Notizbuch exportieren'],
   'Include private comments': ['Incluir comentarios privados', 'Includi commenti privati', 'Inclure les commentaires privés', 'Private Kommentare einschließen'],
   'Include locations': ['Incluir posiciones', 'Includi posizioni', 'Inclure les emplacements', 'Positionen einschließen'],

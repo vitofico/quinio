@@ -24,7 +24,7 @@ function book() {
   return { name: 'field-notes.epub', mimeType: 'application/epub+zip', buffer: Buffer.from(zipSync(files)) }
 }
 
-async function connect(page: Page, { discuss = true, bookDetails = true } = {}) {
+async function connect(page: Page, { discuss = true, bookDetails = true, expand = true } = {}) {
   const sent: Sent[] = []
   const replies: Reply[] = []
   const details: string[] = []
@@ -92,7 +92,12 @@ async function connect(page: Page, { discuss = true, bookDetails = true } = {}) 
   const config = page.waitForResponse('**/ai/v1/config')
   await page.reload()
   await config
-  await expect(page.locator('.quote')).toHaveCount(3)
+  await expect(page.locator('.quote-group h2 button[aria-expanded=false]')).toHaveCount(2)
+  await expect(page.locator('.quote')).toHaveCount(0)
+  if (expand) {
+    await page.getByRole('button', { name: 'Expand all', exact: true }).click()
+    await expect(page.locator('.quote')).toHaveCount(3)
+  }
   const bodies = () => sent.map(item => item.body)
   return { bodies, sent, replies, details }
 }
@@ -223,6 +228,7 @@ test('notebook selection remains available without the discussion feature, while
   await expect(page.getByRole('button', { name: 'Improve details' })).toBeVisible()
   await expect.poll(() => details.length).toBeGreaterThan(0)
   await page.getByRole('link', { name: 'Highlights', exact: true }).click()
+  await page.getByRole('button', { name: 'Expand all', exact: true }).click()
   await expect(page.locator('.quote')).toHaveCount(3)
   await page.getByRole('button', { name: 'Select', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Think it through' })).toHaveCount(0)
@@ -236,4 +242,25 @@ test('Select on a server without book details, which stay hidden', async ({ page
   await expect(page.getByRole('heading', { name: 'Field Notes', level: 1 })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Improve details' })).toHaveCount(0)
   expect(details).toEqual([])
+})
+
+test('search opens matching books and restores keyboard folds on a narrow screen', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 })
+  await connect(page, { expand: false })
+  const books = page.locator('.quote-group h2 button')
+  const dune = books.filter({ hasText: 'Dune' })
+  await dune.press('Enter')
+  await expect(dune).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.locator('.quote')).toHaveCount(2)
+  const search = page.getByRole('searchbox', { name: 'Search passages or comments' })
+  await search.fill('absence')
+  await expect(books).toHaveCount(1)
+  await expect(books).toContainText('The Black Swan')
+  await expect(page.locator('.quote')).toHaveCount(1)
+  await search.clear()
+  await expect(dune).toHaveAttribute('aria-expanded', 'true')
+  await expect(books.filter({ hasText: 'The Black Swan' })).toHaveAttribute('aria-expanded', 'false')
+  await dune.press('Space')
+  await expect(page.locator('.quote')).toHaveCount(0)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
 })

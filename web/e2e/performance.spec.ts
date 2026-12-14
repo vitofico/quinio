@@ -132,6 +132,9 @@ test('cold shelf, long-shelf scrolling and search on a 1,500-book, 5,000-passage
 
   await page.goto('/quire/#/highlights')
   const passages = page.getByRole('searchbox', { name: 'Search passages or comments' })
+  await expect(page.locator('.quote-group')).toHaveCount(bookCount)
+  await expect(page.locator('.quote')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Expand all', exact: true }).click()
   await expect(page.locator('.quote')).toHaveCount(passageCount)
   const passageSearchStart = await page.evaluate(() => performance.now())
   await passages.fill('singleton-search-note')

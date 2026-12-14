@@ -1599,6 +1599,7 @@ function About({ t }: { t: (s: string) => string }) {
     <>
       <h3>{t('What’s new')}</h3>
       <ul className="updates">
+        <li>{t('In Highlights, open a book to see its passages. Clear a search to restore your open books.')}</li>
         <li>{t('In Appearance, turn on the reading guide or save typography for just this edition.')}</li>
         <li>{t('Open Contents to preview a section in Book map. In Find, use Past mentions to search only what comes before your place.')}</li>
         <li>{t('In Highlights, review up to five passages offline or export quotations. Private comments and locations stay out unless you include them.')}</li>

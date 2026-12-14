@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="whats_new_notebook_title">Pasajes por libro</string>
+    <string name="whats_new_notebook_description">Abre un libro para ver sus pasajes. La búsqueda abre los libros con resultados. Al borrarla, vuelves a la vista anterior.</string>
     <string name="whats_new_explore_title">Explora el libro sin perder la página</string>
     <string name="whats_new_explore_description">En un libro, abre %1$s → %2$s. Usa %3$s para ver una vista previa de cada sección o %4$s para buscar solo en el texto anterior a la página actual.</string>
     <string name="whats_new_recovery_title">Prepárate para leer sin conexión</string>

@@ -41,7 +41,7 @@ export function Discussion({ request, limits, passages: originals, t, close }: P
   const heading = useRef<HTMLHeadingElement>(null)
   const panel = useRef<HTMLDialogElement>(null)
   const box = useRef<HTMLTextAreaElement>(null)
-  const restarted = useRef(false)
+  const previousCount = useRef(0)
   const left = limits.max_questions - exchanges.length
   const latest = exchanges.at(-1)
   const hasNotes = passages.some((p) => p.note)
@@ -75,8 +75,11 @@ export function Discussion({ request, limits, passages: originals, t, close }: P
   useEffect(() => {
     // Start again, or a control that went away (a starter question, a disabled Ask), leaves focus nowhere.
     const lost = !document.activeElement || document.activeElement === document.body
-    if (restarted.current || (!busy && lost)) (box.current ?? heading.current)?.focus()
-    restarted.current = false
+    // Derive a restart from committed turns. An earlier pending effect can otherwise
+    // consume a restart click before the new question box has mounted.
+    const restarted = previousCount.current > 0 && exchanges.length === 0
+    previousCount.current = exchanges.length
+    if (restarted || (!busy && lost)) (box.current ?? heading.current)?.focus()
   }, [busy, exchanges.length])
 
   function ask(text: string) {
@@ -137,7 +140,6 @@ export function Discussion({ request, limits, passages: originals, t, close }: P
   }
 
   function restart() {
-    restarted.current = true
     setExchanges([])
     setStatus('')
     setProblem('')

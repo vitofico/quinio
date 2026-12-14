@@ -1,23 +1,23 @@
 package io.theficos.ereader.ui.reader
 
 import android.content.Context
-import io.theficos.ereader.ui.components.LabeledCheckbox
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.platform.LocalContext
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
@@ -26,13 +26,26 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import io.theficos.ereader.core.model.Highlight
+import io.theficos.ereader.ui.components.LabeledCheckbox
 import io.theficos.quire.R
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal fun searchNotebook(items: List<Highlight>, query: String): List<Highlight> {
     val terms = Regex(""""([^"]+)"|(\S+)""").findAll(query).map { it.groups[1]?.value ?: it.value }.toList()
@@ -43,7 +56,14 @@ internal fun searchNotebook(items: List<Highlight>, query: String): List<Highlig
     }
 }
 
+// Match downloaded editions by content, even when the title or catalog aliases changed.
+internal fun notebookBooks(found: List<Highlight>) = found.groupBy {
+    it.identity.contentHash?.takeIf(String::isNotBlank)?.let { hash -> "hash:$hash" }
+        ?: "identity:${it.identity}"
+}
+
 /** Owning route supplies only the current account's notebook and resolves downloaded editions. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NotebookScreen(
     items: List<Highlight>, ownerScope: String,
@@ -53,9 +73,22 @@ fun NotebookScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val found = remember(items, query) { searchNotebook(items, query) }
+    val books = remember(found) { notebookBooks(found) }
+    // Search has its own temporary folds. Clearing the query restores browsing exactly.
+    // Keep unbounded book sets out of Android's saved-state bundle.
+    var browsing by remember(ownerScope) { mutableStateOf<Set<String>?>(null) }
+    var matches by remember(ownerScope, query) { mutableStateOf<Set<String>?>(null) }
+    val expanded = if (query.isBlank()) {
+        browsing ?: if (books.size == 1) books.keys else emptySet()
+    } else matches ?: books.keys
+    fun showBooks(keys: Set<String>) {
+        if (query.isBlank()) browsing = keys else matches = keys
+    }
     val prefs = remember(context) { context.getSharedPreferences("notebook_review", Context.MODE_PRIVATE) }
     var deck by remember(ownerScope) { mutableStateOf<List<String>?>(null) }
     val activeCards = deck?.mapNotNull { id -> items.find { it.id == id && it.deletedAt == null } }
+    var exporting by remember(ownerScope) { mutableStateOf(false) }
+    var selected by remember(ownerScope, query) { mutableStateOf(emptySet<String>()) }
     if (activeCards != null) {
         androidx.activity.compose.BackHandler { deck = null }
         LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -81,10 +114,8 @@ fun NotebookScreen(
         }
         return
     }
-    var exporting by remember(ownerScope) { mutableStateOf(false) }
     var notes by remember(ownerScope) { mutableStateOf(false) }
     var locations by remember(ownerScope) { mutableStateOf(false) }
-    var selected by remember(ownerScope, query) { mutableStateOf(emptySet<String>()) }
     var status by remember(ownerScope) { mutableStateOf<Int?>(null) }
     var pending by remember(ownerScope) { mutableStateOf<Set<String>?>(null) }
     val exportButtons = NotebookFormat.entries.map { format ->
@@ -112,12 +143,25 @@ fun NotebookScreen(
         item {
             TextButton(onClick = onBack) { Text(stringResource(R.string.common_back)) }
             Text(stringResource(R.string.reader_notebook), style = MaterialTheme.typography.headlineSmall)
-            OutlinedTextField(value = query, onValueChange = { query = it }, label = { Text(stringResource(R.string.reader_notebook_search)) }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                label = { Text(stringResource(R.string.reader_notebook_search)) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                trailingIcon = if (query.isEmpty()) null else ({
+                    IconButton(onClick = { query = "" }) {
+                        Icon(Icons.Default.Close, stringResource(R.string.common_clear))
+                    }
+                }),
+            )
             if (found.isNotEmpty()) {
-                TextButton(onClick = { deck = duePassages(found, System.currentTimeMillis()) { prefs.getLong("$ownerScope:$it", 0) } }) {
-                    Text(stringResource(R.string.notebook_review))
+                FlowRow {
+                    TextButton(onClick = { deck = duePassages(found, System.currentTimeMillis()) { prefs.getLong("$ownerScope:$it", 0) } }) {
+                        Text(stringResource(R.string.notebook_review))
+                    }
+                    TextButton(onClick = { exporting = !exporting }) { Text(stringResource(R.string.notebook_export)) }
                 }
-                TextButton(onClick = { exporting = !exporting }) { Text(stringResource(R.string.notebook_export)) }
                 if (exporting) {
                     val chosen = if (selected.isEmpty()) found else found.filter { it.id in selected }
                     Text(stringResource(R.string.notebook_scope, chosen.size))
@@ -138,20 +182,67 @@ fun NotebookScreen(
             } else Text(stringResource(R.string.reader_notebook_empty))
             status?.let { Text(stringResource(it)) }
         }
-        items(found, key = { it.id }) { item ->
-            OutlinedCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (exporting) LabeledCheckbox(stringResource(R.string.discuss_select), item.id in selected) {
-                        selected = if (it) selected + item.id else selected - item.id
-                    }
-                    Text(item.bookTitle, style = MaterialTheme.typography.titleMedium)
-                    item.bookAuthor?.let { Text(it, style = MaterialTheme.typography.labelLarge) }
-                    Text(item.text)
-                    item.comment?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    if (canOpen(item)) TextButton(onClick = { onOpen(item) }) { Text(stringResource(R.string.reader_read_here)) }
-                    else Text(stringResource(R.string.reader_not_downloaded), style = MaterialTheme.typography.bodySmall)
+        if (books.size > 1) item {
+            FlowRow {
+                TextButton(enabled = !expanded.containsAll(books.keys), onClick = { showBooks(books.keys.toSet()) }) {
+                    Text(stringResource(R.string.notebook_expand_all))
+                }
+                TextButton(enabled = books.keys.any { it in expanded }, onClick = { showBooks(emptySet()) }) {
+                    Text(stringResource(R.string.notebook_collapse_all))
                 }
             }
+        }
+        books.forEach { (key, rows) ->
+            val open = key in expanded
+            item(key = "book:$key") {
+                val count = if (exporting) rows.count { it.id in selected } else 0
+                NotebookBookHeader(rows.first(), rows.size, count, open) {
+                    showBooks(if (open) expanded - key else expanded + key)
+                }
+            }
+            if (!open) return@forEach
+            if (exporting) item(key = "select:$key") {
+                LabeledCheckbox(stringResource(R.string.notebook_select_book), rows.all { it.id in selected }) { checked ->
+                    val ids = rows.map { it.id }.toSet()
+                    selected = if (checked) selected + ids else selected - ids
+                }
+            }
+            items(rows, key = { "passage:${it.id}" }) { item ->
+                OutlinedCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (exporting) LabeledCheckbox(stringResource(R.string.discuss_select), item.id in selected) {
+                            selected = if (it) selected + item.id else selected - item.id
+                        }
+                        Text(item.text)
+                        item.comment?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        if (canOpen(item)) TextButton(onClick = { onOpen(item) }) { Text(stringResource(R.string.reader_read_here)) }
+                        else Text(stringResource(R.string.reader_not_downloaded), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotebookBookHeader(first: Highlight, size: Int, selected: Int, open: Boolean, toggle: () -> Unit) {
+    val state = stringResource(if (open) R.string.notebook_expanded else R.string.notebook_collapsed)
+    OutlinedCard(onClick = toggle, modifier = Modifier.fillMaxWidth().semantics { stateDescription = state }) {
+        Row(
+            Modifier.fillMaxWidth().padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(first.bookTitle.ifBlank { stringResource(R.string.notebook_untitled) }, style = MaterialTheme.typography.titleMedium)
+                first.bookAuthor?.takeIf(String::isNotBlank)?.let {
+                    Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                val passages = pluralStringResource(R.plurals.notebook_passages, size, size)
+                val selection = if (selected > 0) " · " + stringResource(R.string.notebook_selected, selected) else ""
+                Text(passages + selection, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            }
+            Icon(Icons.Default.KeyboardArrowDown, null, Modifier.rotate(if (open) 0f else -90f))
         }
     }
 }

@@ -41,7 +41,7 @@ import io.theficos.ereader.ui.components.SectionLabel
 import io.theficos.quire.R
 
 // Change this when a new entry becomes the lead story. Editing copy keeps its ID.
-internal const val WHATS_NEW_LATEST_ENTRY_ID = "profile-and-catalog"
+internal const val WHATS_NEW_LATEST_ENTRY_ID = "notebook-books"
 
 @Composable
 internal fun WhatsNewSettingsRow(unread: Boolean, onOpen: () -> Unit) {
@@ -107,6 +107,12 @@ internal fun WhatsNewScreen(onBack: () -> Unit) {
             ) {
                 UpdateEntry(
                     group = stringResource(R.string.whats_new_latest),
+                    title = stringResource(R.string.whats_new_notebook_title),
+                    description = stringResource(R.string.whats_new_notebook_description),
+                )
+                HorizontalDivider()
+                UpdateEntry(
+                    group = stringResource(R.string.whats_new_earlier),
                     title = stringResource(R.string.whats_new_profile_title),
                     description = stringResource(R.string.whats_new_profile_description),
                 )
@@ -115,9 +121,8 @@ internal fun WhatsNewScreen(onBack: () -> Unit) {
                     title = stringResource(R.string.whats_new_sources_title),
                     description = stringResource(R.string.whats_new_sources_description),
                 )
-                HorizontalDivider()
                 UpdateEntry(
-                    group = stringResource(R.string.whats_new_earlier),
+                    group = null,
                     title = stringResource(R.string.whats_new_explore_title),
                     description = stringResource(
                         R.string.whats_new_explore_description,

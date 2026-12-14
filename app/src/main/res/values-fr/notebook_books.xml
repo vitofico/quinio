@@ -1,0 +1,13 @@
+<resources>
+    <string name="notebook_expand_all">Tout déplier</string>
+    <string name="notebook_collapse_all">Tout replier</string>
+    <string name="notebook_expanded">Déplié</string>
+    <string name="notebook_collapsed">Replié</string>
+    <string name="notebook_untitled">Livre sans titre</string>
+    <string name="notebook_selected">Sélection : %1$d</string>
+    <string name="notebook_select_book">Sélectionner tous les passages affichés de ce livre</string>
+    <plurals name="notebook_passages">
+        <item quantity="one">%1$d passage</item>
+        <item quantity="other">%1$d passages</item>
+    </plurals>
+</resources>

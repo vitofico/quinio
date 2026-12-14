@@ -169,6 +169,8 @@ class AppNavGraphLifecycleTest {
             context.getString(R.string.reader_map),
             context.getString(R.string.reader_past),
         )).assertExists()
+        assertThat(WHATS_NEW_LATEST_ENTRY_ID).isNotEqualTo("profile-and-catalog")
+        composeRule.onNodeWithText(context.getString(R.string.whats_new_notebook_title)).assertExists()
         composeRule.onNodeWithText(context.getString(R.string.whats_new_profile_title)).assertExists()
         composeRule.onNodeWithText(context.getString(R.string.whats_new_sources_title)).assertExists()
         composeRule.onNodeWithText(context.getString(R.string.whats_new_recovery_title)).assertExists()
