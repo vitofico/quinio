@@ -77,7 +77,7 @@ class QueuePresentationTest {
             compose.onNode(hasSetTextAction()).assertDoesNotExist()
             compose.onNodeWithText("Import reading lists").assertExists()
             compose.onNodeWithText("Export reading lists").assertExists()
-            compose.onNodeWithText("Pause searches and downloads").performClick()
+            compose.onNodeWithText("Pause catalog searches and downloads").performClick()
             compose.runOnIdle { assertThat(store.state.value.paused).isTrue() }
             compose.onNodeWithText("Resume").performClick()
             compose.runOnIdle { assertThat(store.state.value.paused).isFalse() }
