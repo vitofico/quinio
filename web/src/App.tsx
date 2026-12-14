@@ -38,8 +38,6 @@ import { ServerBooks, StorageSettings, removableDownloads } from './settings/Sto
 import { downloadHosted, joining, keepFailed, keepOnServer, keepsOnItsOwn, removeFromServer } from './books/hosted'
 import { readBackgroundStyle, readThemeChoice, resolveTheme, type BackgroundStyle, type ThemeChoice } from './settings/theme'
 import { EditionComparison } from './ReadingLists'
-import { BookDetails } from './BookDetails'
-import { TidyDetails } from './TidyDetails'
 import { GuestImport, GuestPrompt } from './GuestImport'
 import { authors, findProgress, indexProgress, Shelf, shelfFilters, shelfSortOrders } from './Shelf'
 import { useReplica } from './useReplica'
@@ -47,6 +45,8 @@ import noticesUrl from './legal/notices.txt?url'
 import { translator, languages } from './language'
 import { catalogInsightIdentity, promotePreview } from './discovery/api'
 import { missingProvider, useAiState } from './discovery/aiState'
+import { useTaste } from './discovery/useTaste'
+import { useRatingPrompt } from './discovery/useRatingPrompt'
 import { useReadingActivitySync } from './discovery/useReadingActivitySync'
 import { bookIdentity, fetchCover, fillDetails } from './details'
 import { ConversionList, useConversions } from './Conversions'
@@ -57,9 +57,23 @@ import { useHostingConsent } from './settings/useHostingConsent'
 import { allowsBasic, allowsNative } from './account/useAccount'
 import { Welcome } from './Welcome'
 import { Icon, type IconName } from './icons'
+import { BookDetails } from './BookDetails'
 import { Mark } from './Mark'
 import { Menu } from './Menu'
 import { ask } from './ask'
+// A first visit may go offline before the service worker controls the page.
+// Keep the core book actions available and resume optional panels on reconnect.
+async function optionalPanel<T>(load: () => Promise<T>) {
+  if (!navigator.onLine && !navigator.serviceWorker?.controller) {
+    await new Promise<void>(resolve => window.addEventListener('online', () => resolve(), { once: true }))
+  }
+  return load()
+}
+
+const TidyDetails = lazy(() => optionalPanel(() => import('./TidyDetails')).then(m => ({default: m.TidyDetails})))
+
+const BookRating = lazy(() => optionalPanel(() => import('./discovery/TasteUi')).then(m => ({default: m.BookRating})))
+const TasteProfile = lazy(() => import('./discovery/TasteUi').then(m => ({default: m.TasteProfile})))
 const DetailsHistory = lazy(() => import('./DetailsHistory').then(m => ({default: m.DetailsHistory})))
 const DataResidency = lazy(() => import('./settings/DataResidency').then(m => ({default: m.DataResidency})))
 const ReadingDefaults = lazy(() => import('./settings/ReadingDefaults').then(m => ({default: m.ReadingDefaults})))
@@ -280,6 +294,10 @@ function Workspace({
     return () => { live = false }
   }, [replica])
   const readingSync = useReadingActivitySync(replica, transport)
+  const taste = useTaste(replica, snapshot, transport, readingSync.snapshot?.sessions)
+  const prompt = useRatingPrompt(replica, report)
+  const completed = taste.ready && prompt.pending && !taste.ratings.has(prompt.pending)
+    ? snapshot.books.find(b => b.key === prompt.pending) : undefined
   const [epub, setEpub] = useState<Epub>(),
     [jump, setJump] = useState<Highlight>()
   const [catalogOverride, setCatalogOverride] = useState(''),
@@ -491,6 +509,8 @@ function Workspace({
   useEffect(() => {
     const previous = previousRoute.current
     previousRoute.current = route
+    // Let the reader finish the last page. Ask after leaving it, then let navigation dismiss the question.
+    if (previous.view !== 'read' && (previous.view !== route.view || previous.id !== route.id)) prompt.dismiss()
     if (previous.view === 'book' && previous.id && route.view === 'library') {
       const row = main.current?.querySelector<HTMLButtonElement>(`[data-book-key="${CSS.escape(previous.id)}"]`)
       if (row) {
@@ -655,6 +675,8 @@ function Workspace({
       finished_at: status === 'finished' ? now : null,
       abandoned_at: status === 'abandoned' ? now : null,
     })
+    if (status === 'finished' && !taste.ratings.has(b.key)) prompt.finish(b.key)
+    else prompt.dismiss()
     if (!status) setNotice(t('Reading status cleared. Your position is saved.'))
   }
   const catalogSessions = useRef(new Map<string, CatalogSession>()).current
@@ -808,9 +830,9 @@ function Workspace({
         highlights={hs}
         jumpTo={jump}
         onBack={() => { if (readerReturn.current) location.hash = readerReturn.current; else details(book.key) }}
-        onProgress={(locator, percent, reachedEnd = false) => {
+        onProgress={async (locator, percent, reachedEnd = false) => {
           const now = new Date().toISOString()
-          return replica
+          await replica
             .putProgress({
               ...current,
               document: bookDocument(book),
@@ -821,6 +843,9 @@ function Workspace({
                 (reachedEnd && !current?.abandoned_at ? now : null),
               client_updated_at: now,
             })
+          if (reachedEnd && !current?.finished_at && !current?.abandoned_at && !taste.ratings.has(book.key)) {
+            prompt.finish(book.key)
+          }
         }}
         onCreateHighlight={async (input) => {
           const now = Date.now()
@@ -872,6 +897,8 @@ function Workspace({
           loadCover={loadCover}
           progress={current}
           t={t}
+          rating={replica && <Suspense fallback={null}><BookRating key={book.key} lang={lang}
+            book={book} taste={taste} prompt={completed?.key === book.key ? prompt : undefined} /></Suspense>}
           conflict={
             editionConflict && (
               <p role="status">
@@ -891,10 +918,10 @@ function Workspace({
           }
           back={back}
           tidy={
-            <TidyDetails
+            <Suspense fallback={null}><TidyDetails
               key={book.key} book={book} store={replica} request={detailsRequest} loadCover={loadCover} t={t}
               coverChoice={ai?.config.cover_choice_supported} painting={ai?.config.cover_painting_supported}
-            />
+            /></Suspense>
           }
           actions={
             <div className="actions">
@@ -1286,6 +1313,8 @@ function Workspace({
           t={t}
           readingStorage={replica ?? undefined}
           readingSync={readingSync}
+          tasteProfile={replica && !completed && <TasteProfile lang={lang} taste={taste} prompt={prompt}
+            books={snapshot.books} open={details} syncAvailable={syncEnabled} />}
           syncAvailable={syncEnabled}
           request={active.request}
           aiAvailable={aiAvailable}
@@ -1537,7 +1566,11 @@ function Workspace({
               {t('Loading…')}
             </p>
           }
-        >{content}</Suspense>
+        >
+          {completed && route.view !== 'read' && !(route.view === 'book' && completed.key === book?.key) &&
+            <Suspense fallback={null}><BookRating key={completed.key} book={completed} lang={lang} taste={taste} prompt={prompt} /></Suspense>}
+          {content}
+        </Suspense>
         {route.view !== 'read' && importOutcomes.length > 0 && <section aria-label={t('Import results')}>
           <ul>{importOutcomes.map((item, index) => <li key={index}>
             {item.file.name}: {t(item.status === 'imported' ? 'Imported' : item.status === 'duplicate' ? 'Already in library' :

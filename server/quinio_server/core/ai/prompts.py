@@ -43,7 +43,8 @@ PROMPT_VERSION = "10"
 # v2 (2026-11-26): the narrative and rationales follow the reader's insight
 # language (the app's language by default) instead of always coming out in
 # English. Profiles regenerate only when the reader refreshes them.
-READER_PROFILE_PROMPT_VERSION = "2"
+# v3: optional reader ratings on existing history and library rows.
+READER_PROFILE_PROMPT_VERSION = "3"
 
 READER_PROFILE_PROMPT = (
     "You are a thoughtful librarian helping a reader reflect on their library.\n"
@@ -58,6 +59,10 @@ READER_PROFILE_PROMPT = (
     "- A `discovery_candidates` list — books from authors the reader finishes,"
     ' fetched from OpenLibrary. Each has a `candidate_id` like "dis-001".\n'
     "\n"
+    "Optional manual_stars are the reader's own ratings on a 1–5 scale. Prefer these"
+    " explicit opinions over reading progress. Recommend works similar to 4–5 star"
+    " favorites, avoid 1–2 star books, treat 3 as neutral and missing ratings as unknown."
+    " Do not invent ratings or mention private scores in rationales.\n"
     "You produce a structured profile:\n"
     "\n"
     "1. `narrative`: 3-6 sentences. Describe the reader's taste honestly and"

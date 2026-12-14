@@ -123,3 +123,16 @@ async def test_stats_returns_200_without_ai_tables(sync_only_app, partial_postgr
     assert data["top_authors"] == [{"name": "Ann Leckie", "count": 1}]
     # The load-bearing assertion: themes are gated off, not queried.
     assert data["top_themes"] == []
+
+
+async def test_ratings_do_not_require_the_profile_table(sync_only_app, cwa_users):
+    cwa_users["ratings-only"] = "pw"
+    async with AsyncClient(
+        transport=ASGITransport(app=sync_only_app),
+        base_url="http://test",
+        auth=("ratings-only", "pw"),
+    ) as client:
+        body = {"ratings": [{"book_key": "off-grid", "stars": 3, "updated_at": 42}]}
+        result = await client.post("/library/v1/book-ratings", json=body)
+        assert result.status_code == 200, result.text
+        assert result.json() == body

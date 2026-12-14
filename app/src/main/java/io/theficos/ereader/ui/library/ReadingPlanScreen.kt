@@ -4,6 +4,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.saveable.rememberSaveable
 import io.theficos.ereader.queue.QueueItem
 import io.theficos.ereader.queue.QueueStore
+import io.theficos.ereader.queue.matchesRecommendation
+import io.theficos.ereader.queue.QueueSource
 import io.theficos.ereader.sideload.SideloadImporter
 import io.theficos.ereader.sideload.SideloadResult
 import io.theficos.ereader.sideload.messageRes
@@ -72,6 +74,7 @@ internal fun ReadingPlanScreen(
     queueStore: QueueStore, sideloadImporter: SideloadImporter,
     onSearchCatalog: (String) -> Unit, onInsights: () -> Unit,
     onOpen: (Long) -> Unit, onBack: () -> Unit, onSourceBook: (Long) -> Unit,
+    picks: List<io.theficos.ereader.taste.TastePick> = emptyList(),
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -195,6 +198,12 @@ internal fun ReadingPlanScreen(
             } finally { checking = false }
         }
     }
+    val suggestions = remember(picks, queue.items) {
+        picks.filterNot { pick ->
+            queue.items.any { it.matchesRecommendation(pick.book.title, pick.book.author, pick.book.identity.contentHash) }
+        }.take(3)
+    }
+    val actions = recommendationQueue(queueStore, books) {}
     val hashes = remember(plan.queue) { plan.queue.toSet() }
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -263,6 +272,26 @@ internal fun ReadingPlanScreen(
                     scope.launch { list.animateScrollToItem(0) }
                 },
             )
+        }
+        if (suggestions.isNotEmpty() && query.isBlank()) {
+            item { SectionLabel(stringResource(R.string.taste_picks_header), Modifier.padding(vertical = 8.dp)) }
+            items(suggestions) { pick ->
+                val reason = stringResource(
+                    if (pick.sameAuthor) R.string.taste_pick_author else R.string.taste_pick_subject,
+                    pick.basedOn.title,
+                )
+                OutlinedCard(onClick = { onSourceBook(pick.book.id) }, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text(pick.book.title, style = MaterialTheme.typography.titleMedium)
+                        pick.book.author?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                        Text(reason, style = MaterialTheme.typography.bodySmall)
+                        RecommendationQueueButton(
+                            Recommendation(pick.book.title, pick.book.author, QueueSource.BOOK_INSIGHTS,
+                                reason, pick.book, pick.basedOn.identity.contentHash), actions,
+                        )
+                    }
+                }
+            }
         }
         plan.collections.forEach { (name, keys) ->
             item { Text(name, style = MaterialTheme.typography.titleLarge) }

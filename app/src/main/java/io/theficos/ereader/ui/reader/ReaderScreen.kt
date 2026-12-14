@@ -72,6 +72,7 @@ import io.theficos.ereader.ui.components.QuireLoading
 import io.theficos.ereader.ui.components.rememberSaveEpubAs
 import io.theficos.ereader.ui.theme.AppTheme
 import io.theficos.ereader.ui.uiText
+import io.theficos.ereader.ui.taste.FinishRating
 import io.theficos.quire.R
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -269,6 +270,12 @@ private fun ReaderScreenContent(
             ReaderUiState.Loading -> QuireLoading(Modifier.align(Alignment.Center))
             is ReaderUiState.Error -> Text(s.message.asString(), Modifier.align(Alignment.Center))
             is ReaderUiState.Open -> {
+                val finishedHere by viewModel.finishedHere.collectAsState()
+                if (finishedHere) {
+                    FinishRating(s.document, canShow = !isDragging && !showFontSheet && !showDetails &&
+                        !showReadingPause && !showNavigation && !showBookmarks && !showReadAloud &&
+                        !highlightMode && !selectionActive && highlightEditor == null && !highlightsVisible)
+                }
                 // Scoped to the Open state so Loading/Error keep normal, themed system bars.
                 ImmersiveWindowEffects(
                     immersive = preferences.immersiveReading,

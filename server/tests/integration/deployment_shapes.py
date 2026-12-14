@@ -11,6 +11,7 @@ _BRANCH_TABLES = {
         "library_items",
         "highlights",
         "library_sync_receipts",
+        "book_ratings",
         "reading_activity",
         "reading_activity_resets",
         "reading_activity_removals",

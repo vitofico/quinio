@@ -62,6 +62,7 @@ import java.util.Locale
 internal fun LibraryInsightsScreen(
     queueStore: QueueStore,
     books: List<Document>,
+    picks: List<io.theficos.ereader.taste.TastePick> = emptyList(),
     onOpenQueue: () -> Unit,
     viewModel: LibraryInsightsViewModel,
     onBack: () -> Unit,
@@ -72,8 +73,18 @@ internal fun LibraryInsightsScreen(
 ) {
     LaunchedEffect(Unit) { viewModel.reload() }
     val state by viewModel.state.collectAsState()
+    // Personalize existing candidates on device without sending inferred scores to the model.
+    val ranked = androidx.compose.runtime.remember(state, picks) {
+        val loaded = state as? LibraryInsightsUiState.Loaded
+        if (loaded == null || picks.isEmpty()) state else {
+            val ranks = picks.mapIndexed { i, pick -> pick.book.identity.contentHash to i }.toMap()
+            val payload = loaded.profile.payload
+            val ordered = payload.inLibraryRecommendations.sortedBy { ranks[it.identity?.contentHash] ?: Int.MAX_VALUE }
+            loaded.copy(profile = loaded.profile.copy(payload = payload.copy(inLibraryRecommendations = ordered)))
+        }
+    }
     LibraryInsightsScreenContent(
-        state = state,
+        state = ranked,
         queue = recommendationQueue(queueStore, books, onOpenQueue),
         onBack = onBack,
         onOpenBook = onOpenBook,

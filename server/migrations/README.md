@@ -36,7 +36,8 @@ added `book_details` (the shared table of tidied book records),
 given for a book) and the `details` kind, without rewriting any deployed
 revision.
 
-The current progress head is `progress_013`, with assistant disclosure preferences.
+The current progress head is `progress_014`, with account-scoped manual book ratings
+and clear markers. Its parent `progress_013` added assistant disclosure preferences.
 The preceding changes add position revisions (`012`), activity revisions and
 individual removal records (`011`), shared pause notes (`010`), cover selections
 (`009`), reading activity (`008`), catalog identity (`007`) and library receipts
@@ -65,7 +66,7 @@ From the split point onward, every new migration belongs to exactly one branch:
 | `convert`  | `"convert"`  | shared | `convert_001` (PDF conversions started from the apps); always upgraded. |
 | `books`    | `"books"`    | shared | `books_001` (EPUBs an account keeps on the server for its devices); always upgraded. |
 | `core`     | `"core"`     | shared | Reserved; no migrations yet.                                                                     |
-| `progress` | `"progress"` | sync   | `progress_001` through `progress_013`, spliced from `0004`. |
+| `progress` | `"progress"` | sync   | `progress_001` through `progress_014`, spliced from `0004`. |
 | `ai`       | `"ai"`       | AI     | `ai_001` through `ai_015`, including task preferences. |
 
 ### Adding the FIRST migration on a branch (splice)

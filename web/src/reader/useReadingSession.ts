@@ -1,4 +1,6 @@
 import { useEffect, useRef } from 'react'
+import type { Epub } from '../books/epub'
+import { chapterSearchText } from './publication'
 import type { ReadingRecording, ReadingSession, Replica } from '../data'
 
 const minimum = 30_000
@@ -20,22 +22,41 @@ export function wordsInView(doc: Document, views: number): number | undefined {
   return count ? count / views : undefined
 }
 
-type Activity = (estimate?: () => number | undefined) => void
+// Same bounded proxy as Android. Persist a band only, never the book text.
+export function sampledDifficulty(sample: string): ReadingSession['difficulty'] {
+  const words = sample.match(/\p{L}+/gu) ?? []
+  const sentences = sample.match(/[.!?…]+/g)?.length ?? 0
+  if (words.length < 150 || sentences < 3) return
+  const band = (n: number, low: number, high: number) => n <= low ? -1 : n >= high ? 1 : 0
+  const score = band(words.length / sentences, 13, 22) +
+    band(words.filter(w => w.length >= 8).length / words.length, .12, .24)
+  return score > 0 ? 'advanced' : score < 0 ? 'light' : 'standard'
+}
 
-export function useReadingSession(storage: Replica, bookId: string, title: string, ready: boolean): Activity {
+function sampleBook(epub: Epub) {
+  try {
+    const indices = new Set([Math.floor(epub.spine.length / 3), Math.floor(epub.spine.length / 2)])
+    return sampledDifficulty([...indices].map(i => chapterSearchText(epub, epub.spine[i].href).slice(0, 6000)).join(' '))
+  } catch { return undefined }
+}
+
+type Activity = (estimate?: () => number | undefined, forwardFraction?: number) => void
+
+export function useReadingSession(storage: Replica, bookId: string, title: string, ready: boolean, epub: Epub): Activity {
   const activity = useRef<Activity | undefined>(undefined)
   useEffect(() => {
     if (!ready) return
     let recording: ReadingRecording | undefined
     let session: { row: ReadingSession; start: number; lastActivity: number } | undefined
     let released = false
+    let difficulty: ReadingSession['difficulty']
 
     function start(now = performance.now()) {
       if (session || !recording?.enabled || document.hidden) return
       const date = new Date()
       session = {start: now, lastActivity: now, row: {
         id: crypto.randomUUID(), bookId, title, startedAt: date.getTime(),
-        utcOffsetMinutes: -date.getTimezoneOffset(), seconds: 0,
+        utcOffsetMinutes: -date.getTimezoneOffset(), seconds: 0, progressionRead: 0, difficulty,
       }}
     }
 
@@ -57,15 +78,17 @@ export function useReadingSession(storage: Replica, bookId: string, title: strin
     void storage.readReadingRecording().then(value => {
       if (released) return
       recording = value
+      if (value.enabled) difficulty = sampleBook(epub)
       start()
     }).catch(() => {})
-    activity.current = estimate => {
+    activity.current = (estimate, forwardFraction) => {
       if (document.hidden) return
       const now = performance.now()
       if (session && now - session.lastActivity >= idleAfter) save(now, true)
       start(now)
       if (!session) return
       session.lastActivity = now
+      if (forwardFraction) session.row.progressionRead = (session.row.progressionRead ?? 0) + forwardFraction
       const words = estimate?.()
       if (words !== undefined) session.row.words = (session.row.words ?? 0) + words
     }
@@ -82,6 +105,6 @@ export function useReadingSession(storage: Replica, bookId: string, title: strin
       window.removeEventListener('pageshow', visibility)
       finish()
     }
-  }, [storage, bookId, title, ready])
-  return estimate => activity.current?.(estimate)
+  }, [storage, bookId, title, ready, epub])
+  return (...args) => activity.current?.(...args)
 }

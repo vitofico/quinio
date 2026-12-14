@@ -173,6 +173,34 @@ class ReaderStatsWiringTest {
         assertThat(recorded.single().progressionRead).isWithin(1e-9).of(0.005)
     }
 
+    @Test fun `only a newly committed finish offers a rating`() = runTest {
+        open()
+        val end = here.copy(locations = Locator.Locations(totalProgression = 0.99))
+        vm.onNavigatorPosition(end)
+        vm.onReaderPaused()
+        testScheduler.runCurrent()
+        assertThat(vm.finishedHere.value).isFalse()
+        vm.recognizeReadingGesture()
+        vm.onNavigatorPosition(end)
+        vm.onReaderPaused()
+        vm.finishedHere.first { it }
+        assertThat(ProgressRepository(db.progressDao()).get(1)?.finishedAt).isNotNull()
+    }
+
+    @Test fun `a finished book does not ask again on rereading`() = runTest {
+        val progress = ProgressRepository(db.progressDao())
+        val end = here.copy(locations = Locator.Locations(totalProgression = 0.99))
+        progress.save(io.theficos.ereader.core.model.Progress(
+            documentId = 1, locator = io.theficos.ereader.reader.ProgressTracker.serialize(end),
+            percent = 0.99, updatedAt = 50L, finishedAt = 50L,
+        ))
+        open()
+        turn(0.25)
+        vm.onReaderPaused()
+        progress.observe(1).first { it?.percent == 0.25 }
+        assertThat(vm.finishedHere.value).isFalse()
+    }
+
     @Test fun `passive navigator emissions preserve an abandoned position and a backward gesture writes`() = runTest {
         val progress = ProgressRepository(db.progressDao())
         val locator = here.copy(locations = Locator.Locations(totalProgression = 0.2))

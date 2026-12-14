@@ -325,6 +325,7 @@ PRIVATE_ROWS = {
     "library_items": "user_id",
     "library_sync_receipts": "user_id",
     "cover_selections": "user_id",
+    "book_ratings": "user_id",
     "reading_activity": "user_id",
     "reading_activity_resets": "user_id",
     "reading_activity_removals": "user_id",
@@ -460,6 +461,12 @@ async def test_export_close_purge_isolation_and_shared_cache(
                 },
             )
             assert selected.status_code == 200, selected.text
+            rating = await client.post(
+                "/library/v1/book-ratings",
+                headers=headers,
+                json={"ratings": [{"book_key": "private-book", "stars": 4, "updated_at": 1}]},
+            )
+            assert rating.status_code == 200
             reset = await client.delete(activity, headers=headers)
             assert reset.status_code == 200, reset.text
             cutoff = reset.json()["cleared_before"]
@@ -490,12 +497,16 @@ async def test_export_close_purge_isolation_and_shared_cache(
             "exported_at",
             "highlights",
             "library_items",
+            "book_ratings",
             "reading_activity",
             "pause_bookmarks",
             "progress",
         }
         assert "comment" in reading["highlights"][0]
         assert "opds_href" not in reading["library_items"][0]
+        assert reading["book_ratings"] == [
+            {"book_key": "private-book", "stars": 4, "updated_at": 1}
+        ]
         assert "user_id" not in reading["reading_activity"][0]
         exported_response = await client.get("/auth/v1/account/export", headers=auth)
         assert exported_response.headers["Cache-Control"] == "no-store"
@@ -509,6 +520,7 @@ async def test_export_close_purge_isolation_and_shared_cache(
         assert [(row["user_id"], row["cover_url"]) for row in exported["cover_selections"]] == [
             (account, "https://covers.openlibrary.org/b/id/42-L.jpg")
         ]
+        assert [row["user_id"] for row in exported["book_ratings"]] == [account]
         assert [row["user_id"] for row in exported["reading_activity"]] == [account]
         assert [row["user_id"] for row in exported["reading_activity_resets"]] == [account]
         assert "password_hash" not in str(exported) and "token_hash" not in str(exported)

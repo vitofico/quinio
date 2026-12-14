@@ -50,6 +50,19 @@ class CoverSelection(Base):
     mutation_id: Mapped[UUID] = mapped_column(Uuid)
 
 
+class BookRating(Base):
+    __tablename__ = "book_ratings"
+    __table_args__ = (
+        CheckConstraint("stars BETWEEN 1 AND 5", name="book_rating_range"),
+        CheckConstraint("updated_at >= 0", name="book_rating_time"),
+    )
+
+    user_id: Mapped[str] = mapped_column(String, primary_key=True)
+    book_key: Mapped[str] = mapped_column(String(256, collation="C"), primary_key=True)
+    stars: Mapped[int | None]
+    updated_at: Mapped[int] = mapped_column(BigInteger)
+
+
 class ReadingActivity(Base):
     __tablename__ = "reading_activity"
 

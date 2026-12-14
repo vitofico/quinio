@@ -69,6 +69,7 @@ async def _truncate_ai_tables_between_tests(request, engine: AsyncEngine):
                 "highlights",
                 "highlight_sync_state",
                 "library_sync_receipts",
+                "book_ratings",
                 "reading_activity",
                 "reading_activity_resets",
                 "reading_activity_removals",

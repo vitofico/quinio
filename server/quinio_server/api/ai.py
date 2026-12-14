@@ -64,6 +64,7 @@ from quinio_server.core.ai.service import (
     IdentityUnresolvable,
     InsightOrchestrator,
     ProfileGenerationError,
+    ProfileRatingsChanged,
     PromoteOwnershipError,
     QuotaExceeded,
 )
@@ -989,6 +990,8 @@ async def refresh_profile(
         )
     except QuotaExceeded as exc:
         raise _quota_http_exception(exc) from exc
+    except ProfileRatingsChanged as exc:
+        raise HTTPException(status_code=409, detail="profile_ratings_changed") from exc
     except ProfileGenerationError as exc:
         # Issue #102: the orchestrator wraps the provider exception (raise ...
         # from exc). When that is what failed, answer with the same structured
@@ -1017,8 +1020,7 @@ async def refresh_profile(
 
     # Re-read the persisted row to surface the envelope metadata
     # (``model_id``, ``prompt_version``, ``input_fingerprint``,
-    # ``generated_at``). ``refresh_profile`` always upserts before
-    # returning, so the row is guaranteed to exist.
+    # ``generated_at``). A concurrent rating update may invalidate it after commit.
     row = (
         await session.execute(
             select(ReaderProfile).where(
@@ -1027,11 +1029,8 @@ async def refresh_profile(
             )
         )
     ).scalar_one_or_none()
-    if row is None:  # pragma: no cover — defensive; orchestrator always upserts.
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="profile_missing_after_refresh",
-        )
+    if row is None:
+        raise HTTPException(status_code=409, detail="profile_invalidated")
     return ReaderProfileResponse(
         payload=payload,
         schema_version=row.schema_version,

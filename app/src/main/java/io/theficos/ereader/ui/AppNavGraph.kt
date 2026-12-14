@@ -411,7 +411,9 @@ fun AppNavGraph(
             androidx.compose.runtime.key(owner) {
                 val books by remember { container.documentRepository.observeLibrary() }.collectAsState(emptyList())
                 InsetSurface {
+                    val picks by container.taste.picks.collectAsState()
                     io.theficos.ereader.ui.library.ReadingPlanScreen(
+                        picks = picks,
                         queueStore = container.queues.store(owner),
                         sideloadImporter = container.sideloadImporter,
                         onSourceBook = { id -> nav.navigate("book/$id") },
@@ -700,7 +702,9 @@ fun AppNavGraph(
             val context = LocalContext.current
             val scope = rememberCoroutineScope()
             val books by remember { container.documentRepository.observeLibrary() }.collectAsState(emptyList())
+            val picks by container.taste.picks.collectAsState()
             LibraryInsightsScreen(
+                picks = picks,
                 books = books,
                 queueStore = queueStore,
                 onOpenQueue = {

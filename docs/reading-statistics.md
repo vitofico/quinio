@@ -105,3 +105,68 @@ universal words-per-minute comparison. Completion estimates require this edition
 own minimum reading history; another book's overall speed is no longer borrowed.
 Per-section density calibration remains future work, so illustrations and coarse
 position updates are stated sources of uncertainty rather than hidden assumptions.
+
+## Ratings and estimated enjoyment
+
+Open book details to give a book one to five stars, change your vote or clear
+it. You can also rate it when you finish reading. The optional question hides
+the estimate so you can choose independently. Turn the question off or back
+on from **Reading statistics** on Android or **Discover** on the web.
+
+Your own stars take precedence. **Engagement** measures your reading pattern
+on a scale of 0–100. **Estimated enjoyment** is a separate prediction on a
+one-to-five scale. Confidence indicates the amount of evidence available.
+A high value cannot establish how you actually felt about a book.
+
+### How the estimate works
+
+Quinio can use existing sessions for books still in your library. It looks for
+at least ten minutes across two or more sessions of at least a minute each.
+One sitting can suffice for a finished book. Historical or synced sessions
+can lack page-turn data. A book without sufficient evidence stays unrated
+unless you give it stars yourself.
+
+The initial weights are returns (25%), share of active reading time (20%),
+session duration (15%), continuity (15%), completion (10%), relative speed
+(5%), highlight density (5%) and possible rereading (5%). Only the first
+four contribute to engagement. The other signals help estimate enjoyment.
+Ordinary forward reading beyond one book length suggests rereading. A jump
+to the end does not. Speed can give a small bonus. Reading slowly carries
+no penalty. Days without reading any book do not break continuity. Manuals
+and reference works omit completion, returns, share, continuity and pace.
+
+Where data allows, comparisons reflect personal habits by genre, language,
+difficulty and length. Subjects supply a broad genre. Sentence length and
+the share of longer words in short local samples provide a rough difficulty
+band, with genre as a fallback. Samples are discarded. Technical vocabulary,
+translations, poetry and unusual layouts can make these estimates unreliable.
+
+The model adapts with other books that have both usable sessions and manual
+ratings. From six it adjusts the overall level, from twenty it adapts the
+influence of individual signals, and from fifty it can adjust for a genre
+with at least five examples. Each prediction excludes the target's own
+vote. These thresholds are heuristics. Scores can differ between devices
+with different local history, edition metadata or reading samples.
+
+### Suggestions and sharing
+
+The Android reading queue and the web Discover page can suggest unread books
+from the same author or on a shared subject. A rating of four or five stars,
+or a strong estimate with sufficient evidence when no rating exists, can
+supply a starting point. On Android these matches also help order existing
+library recommendations. Local ranking works offline.
+
+**Sync my ratings** is off by default. Enable it on each device to share
+existing and future manual ratings separately from reading activity. The
+server stores the book key, stars and last update time. Clearing a vote
+sends an empty rating with a timestamp to prevent older copies from bringing
+it back. The latest edit wins. At equal timestamps a clear takes precedence,
+then the higher vote. A device can retry offline changes on reconnection.
+Disabling sync leaves previously sent ratings on the server. To remove a
+synced vote, clear it with sync enabled and let the change sync.
+
+With AI enabled, generating a reader profile can include synced stars for
+books already selected for the request. Rating a book does not itself call
+the model. The rating feature sends no reading sessions, excerpts, inferred
+scores or confidence values to the AI provider. The sync endpoint requires
+the server progress branch at revision `progress_014` or later.

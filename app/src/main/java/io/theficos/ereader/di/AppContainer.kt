@@ -363,6 +363,17 @@ class AppContainer internal constructor(context: Context, private val db: EReade
         progressScopes = progressScopes,
     )
 
+    internal val ratings = io.theficos.ereader.taste.RatingStore(
+        appContext, credentialStore.accountFlow, { it.detailsOwner() },
+        { account -> LibraryClient({ account.quireServerUrlOrNull() }, opdsHttp.quireHttpFor(account)) },
+        appScope,
+        deviceOnly = { account ->
+            db.librarySyncStateDao().forOwner(account.highlightScope())
+                .filter { it.removed || it.readdPending || it.conflictFingerprint != null }
+                .mapTo(mutableSetOf()) { it.contentHash }
+        },
+    )
+
     val readingActivitySync = ReadingActivitySync(
         repository = readingStats,
         preferences = appContext.getSharedPreferences("reading_activity_sync", Context.MODE_PRIVATE),
@@ -634,6 +645,18 @@ class AppContainer internal constructor(context: Context, private val db: EReade
         coverSync = bookCoverSync,
     )
 
+    internal val taste by lazy {
+        io.theficos.ereader.taste.TasteRepository(
+            appScope, documentRepository.observeLibrary(), bookDetailsRepository.shown,
+            readingStats, readingActivitySync, ratings,
+            notes = { owner ->
+                db.highlightDao().observeNotebook(owner).map { rows -> rows.groupingBy { it.contentHash }.eachCount() }
+            },
+            progress = db.readingSessionDao()::observeBookProgress,
+            owners = credentialStore.accountFlow.map { it?.detailsOwner() to it.highlightScope() },
+        )
+    }
+
     val bookDetailViewModelFactory: BookDetailViewModelFactory = BookDetailViewModelFactory(
         documents = documentRepository,
         progress = progressRepository,
@@ -810,6 +833,7 @@ class AppContainer internal constructor(context: Context, private val db: EReade
         appScope.launch {
             network.collect {
                 if (it != null) {
+                    ratings.refresh()
                     readingActivitySync.refresh()
                     bookCoverSync.refresh()
                 }

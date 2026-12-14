@@ -74,6 +74,7 @@ from quinio_server.core.ai.profile import (
     _materialize_discovery_recs,
     _materialize_lib_recs,
     _PrincipalLike,
+    _profile_ratings,
     _serialize_profile_user_prompt,
     _themes_by_metadata,
 )
@@ -90,6 +91,7 @@ from quinio_server.core.ai.prompts import (
 )
 from quinio_server.core.ai.provider_errors import describe
 from quinio_server.core.ai.themes import normalize_theme
+from quinio_server.core.book_ratings import lock_ratings
 from quinio_server.core.logging_ctx import request_id_var
 from quinio_server.db.models import (
     AIGenerationLog,
@@ -141,6 +143,10 @@ class PromoteResult:
 
 class PromoteOwnershipError(Exception):
     """Caller does not own a ``library_items`` row at the ``to`` identity."""
+
+
+class ProfileRatingsChanged(Exception):
+    """A rating used for a generation changed while the provider was working."""
 
 
 class ProfileGenerationError(Exception):
@@ -1843,13 +1849,6 @@ class InsightOrchestrator:
                 abandoned = await _list_abandoned(session, principal, limit=20)
                 in_progress = await _list_in_progress(session, principal, limit=10)
                 themes_by_metadata = await _themes_by_metadata(session, principal)
-                digest = _build_reading_history_digest(
-                    finished=finished,
-                    abandoned=abandoned,
-                    in_progress=in_progress,
-                    themes_by_metadata=themes_by_metadata,
-                )
-
                 lib_candidates = await _build_in_library_candidates(
                     session,
                     principal,
@@ -1866,11 +1865,27 @@ class InsightOrchestrator:
                     owned_norm_pairs=extended.owned_normalized_pairs,
                 )
 
+                # Discovery may take tens of seconds. Read ratings after it completes
+                # so a score cleared during retrieval stays out of the model request.
+                # Reuse the existing 50 + 20 + 10 history and 30 candidate limits.
+                # Neither the key nor any additional titles go to the provider.
+                keys = {row.content_hash for row in [*finished, *abandoned, *in_progress]}
+                keys.update(candidate.content_hash for candidate in lib_candidates)
+                ratings = await _profile_ratings(session, principal, keys)
+                digest = _build_reading_history_digest(
+                    finished=finished,
+                    abandoned=abandoned,
+                    in_progress=in_progress,
+                    themes_by_metadata=themes_by_metadata,
+                    ratings=ratings,
+                )
+
                 user_prompt = _serialize_profile_user_prompt(
                     stats=stats,
                     digest=digest,
                     lib_candidates=lib_candidates,
                     dis_candidates=dis_candidates,
+                    ratings=ratings,
                 )
                 directive = profile_language_directive(language)
                 if directive is not None:
@@ -1893,6 +1908,12 @@ class InsightOrchestrator:
                         # reported as a timeout instead of as invalid output.
                         timeout=2 * self._profile_timeout_s + 1.0,
                     )
+                    # Never hold the write lock during retrieval or the provider call.
+                    # Serialize the final check and publication with rating invalidation.
+                    if principal.tenant_id == "local":
+                        await lock_ratings(session, principal.subject)
+                        if await _profile_ratings(session, principal, keys) != ratings:
+                            raise ProfileRatingsChanged()
                 except Exception as exc:
                     latency_ms = _ms_since(started_at)
                     await self._write_profile_log(
@@ -1913,10 +1934,14 @@ class InsightOrchestrator:
                         latency_ms,
                         type(exc).__name__,
                     )
+                    if isinstance(exc, ProfileRatingsChanged):
+                        raise
                     raise ProfileGenerationError(str(exc)) from exc
 
                 latency_ms = _ms_since(started_at)
-                lib_map = {c.candidate_id: c for c in lib_candidates}
+                lib_map = {
+                    c.candidate_id: c for c in lib_candidates if ratings.get(c.content_hash, 3) >= 3
+                }
                 dis_map = {c.candidate_id: c for c in dis_candidates}
                 in_lib_recs = _materialize_lib_recs(
                     llm_output.in_library_recommendations,

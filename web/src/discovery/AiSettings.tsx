@@ -176,6 +176,7 @@ function ProfileDisclosure({config, preferences, t}: {config: AiConfig; preferen
   return <p className="hint">
     <strong>{provider?.label ?? preferences.provider_id} {provider?.model_id}</strong>{' · '}
     {t('Profiles share titles, authors, themes and counts for finished, in-progress and abandoned books. Timed sessions stay separate.')}
+    {' '}{t('profile.ratings')}
     {' '}{t('Example: The Odyssey, Homer, finished.')}
     {' '}{t('The model may also receive suggested titles, authors and links.')}
     {config.sources_enabled?.includes('openlibrary') && <> {t('Open Library can receive up to five frequently read author names.')}</>}

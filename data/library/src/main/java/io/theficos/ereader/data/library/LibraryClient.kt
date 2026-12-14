@@ -25,7 +25,7 @@ class LibraryClient(
     private val baseUrlProvider: () -> String?,
     private val http: OkHttpClient,
     private val json: Json = Json { ignoreUnknownKeys = true },
-) {
+) : BookRatingSync {
     /**
      * Json instance used for `/library/v1/sync` (Phase 0, task A-4).
      *
@@ -78,6 +78,14 @@ class LibraryClient(
             if (!response.isSuccessful) throw LibraryHttpException(response.code, body)
             body
         }
+    }
+
+    override suspend fun syncRatings(changes: List<BookRating>): List<BookRating> {
+        require(changes.size <= 100)
+        val body = syncJson.encodeToString(BookRatings.serializer(), BookRatings(changes))
+        val request = Request.Builder().url(resolveBaseUrl() + LibraryApi.PATH_BOOK_RATINGS)
+            .post(body.toRequestBody(JSON_MEDIA_TYPE)).build()
+        return json.decodeFromString(BookRatings.serializer(), activityResponse(request)).ratings
     }
 
     suspend fun listReadingActivity(after: String?): ReadingActivityPage {
