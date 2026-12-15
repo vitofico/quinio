@@ -3,6 +3,7 @@ import type { TasteGenre, TasteReason } from './taste'
 // Loaded with the profile or book panel, in the same locale order as messages.ts.
 type Text = [string, string, string, string, string]
 const labels = {
+  noPicks: ['Rate a book you enjoyed to find similar unread books in your library.', 'Valora un libro que te haya gustado para encontrar otros similares entre los que tienes pendientes.', 'Dai un voto a un libro che ti è piaciuto per trovare letture simili tra i libri che hai ancora da leggere.', 'Évaluez un livre que vous avez aimé pour découvrir des titres similaires parmi vos livres à lire.', 'Bewerte ein Buch, das dir gefallen hat, um ähnliche ungelesene Bücher in deiner Bibliothek zu finden.'],
   rating: ['Your rating', 'Tu valoración', 'Il tuo voto', 'Votre note', 'Deine Bewertung'],
   score: ['{n} out of 5', '{n} de 5', '{n} su 5', '{n} sur 5', '{n} von 5'],
   clear: ['Clear rating', 'Quitar valoración', 'Rimuovi voto', 'Effacer la note', 'Bewertung löschen'],

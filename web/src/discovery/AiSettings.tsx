@@ -147,7 +147,7 @@ function PreferenceForm({ request, config, preferences, t }: {
       </Setting>
       {saving && <p role="status">{t("Saving AI preferences…")}</p>}
       {failed && <p role="alert">{failed}</p>}
-      {profilesAvailable && <p className="hint">{t("Your reader profile, and deleting it, are in Discover.")} <a href="#/discover">{t("Discover")}</a></p>}
+      {profilesAvailable && <p className="hint">{t("View or delete your reader profile under Recommendations.")} <a href="#/profile/recommendations">{t("Recommendations")}</a></p>}
     </>
   );
 }

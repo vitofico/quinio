@@ -1,0 +1,234 @@
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { move, PortableLists, useReadingPlan, type CatalogPick } from './ReadingLists'
+import { authors, Cover, indexProgress, type LoadCover } from './Shelf'
+import { withDetails } from './details'
+import type { Progress, Replica, ShelfBook } from './data'
+import { normalizeIsbn } from './discovery/books'
+import { tasteLabels } from './discovery/tasteLabels'
+import { queueLabels } from './queueLabels'
+import { QueueStores } from './QueueStores'
+import './readingQueue.css'
+
+type Props = {
+  replica: Replica
+  books: ShelfBook[]
+  progress: Progress[]
+  isolatedEditions?: ReadonlySet<string>
+  suggestions: readonly string[]
+  hosted?: boolean
+  onReopen?: (entry: CatalogPick) => void
+  read: (key: string) => void
+  details: (key: string) => void
+  prepare?: (book: ShelfBook) => Promise<void>
+  loadCover?: LoadCover
+  choose?: () => void
+  conversions?: ReactNode
+  t: (key: string) => string
+  lang: string
+}
+
+type Wish = { isbn: string; title: string; author?: string | null; bookId?: string }
+
+// ISBN wishes stay separate from the exact editions used for queue exports.
+function useWishes(replica: Replica) {
+  const [state, setState] = useState<{ replica: Replica; items: Wish[]; failed?: boolean }>()
+  useEffect(() => {
+    let live = true
+    const load = () => void replica.getPreference<Wish[]>('want-to-read').then(items => {
+      if (live) setState({ replica, items: Array.isArray(items) ? items : [] })
+    }, () => { if (live) setState({ replica, items: [], failed: true }) })
+    load()
+    window.addEventListener('focus', load)
+    return () => { live = false; window.removeEventListener('focus', load) }
+  }, [replica])
+  return state?.replica === replica ? state : undefined
+}
+
+function BookLine({ book, details, loadCover, children }: Pick<Props, 'details' | 'loadCover'> & {
+  book: ShelfBook; children?: ReactNode
+}) {
+  return <button className="queue-book" onClick={() => details(book.key)}>
+    <span aria-hidden="true"><Cover book={book} load={loadCover} /></span>
+    <span><strong>{book.title}</strong><small>{authors(book)}</small>{children}</span>
+  </button>
+}
+
+function QueueDownload({ book, prepare, checking, t }: {
+  book: ShelfBook; prepare: NonNullable<Props['prepare']>; checking: boolean; t: Props['t']
+}) {
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  async function download() {
+    setFailed(false)
+    setBusy(true)
+    try { await prepare(book) }
+    catch { setFailed(true) }
+    finally { setBusy(false) }
+  }
+  return <div>
+    <button disabled={busy || checking} onClick={download}>{t(busy ? 'Downloading…' : 'Download EPUB')}</button>
+    {failed && <p role="alert">{t('shelf.check')}</p>}
+  </div>
+}
+
+const pageSize = 12
+const queuePageSize = 30
+
+export function ReadingQueue({ replica, books, progress, isolatedEditions, suggestions, read, details,
+  t, lang, prepare, loadCover, choose, conversions, hosted, onReopen }: Props) {
+  const label = queueLabels(lang)
+  const [query, setQuery] = useState('')
+  const [requestedPage, setPage] = useState(0)
+  const [limit, setLimit] = useState(pageSize)
+  const [browsing, setBrowsing] = useState(false)
+  const rows = useMemo(() => {
+    const lookup = indexProgress(progress, isolatedEditions)
+    return books.map(book => ({ book: withDetails(book), p: lookup(book) }))
+  }, [books, progress, isolatedEditions])
+  const { stored, byKey, save, failed, checking, checkOffline, status, remaining, stop } = useReadingPlan(replica, rows, t, prepare)
+  const wishes = useWishes(replica)
+  const editions = useMemo(() => {
+    const index = new Map<string, ShelfBook>()
+    if (wishes?.items.length) for (const {book} of rows) {
+      const isbn = normalizeIsbn(book.isbn)
+      if (isbn && !index.has(isbn)) index.set(isbn, book)
+    }
+    return index
+  }, [wishes, rows])
+  if (stored?.owner !== replica) return <>{conversions}{failed && <p role="alert">{t('shelf.unavailable')}</p>}</>
+  const { queue, collections, catalog = [] } = stored.value
+  const total = queue.length + catalog.length
+  const pages = Math.ceil(total / queuePageSize)
+  const page = Math.max(0, Math.min(requestedPage, pages - 1))
+  const start = page * queuePageSize
+  const end = start + queuePageSize
+  const localStart = Math.max(0, start - catalog.length)
+  const queued = new Set(queue)
+  const add = (key: string) => save(old => old.queue.includes(key) ? old : { ...old, queue: [...old.queue, key] })
+  const suggested = suggestions.filter(key => !queued.has(key) && byKey.has(key)).slice(0, 5)
+  const terms = query.toLocaleLowerCase(lang).trim().split(/\s+/)
+  const matches = browsing ? rows.filter(({book}) => {
+    if (queued.has(book.key)) return false
+    if (!terms[0]) return true
+    const text = (book.title + ' ' + authors(book)).toLocaleLowerCase(lang)
+    return terms.every(term => text.includes(term))
+  }) : []
+  const candidate = (book: ShelfBook) => <li key={book.key}>
+    <BookLine {...{book, details, loadCover}} />
+    <button aria-label={t('shelf.enqueue') + ' · ' + book.title} onClick={() => add(book.key)}>{t('Add')}</button>
+  </li>
+  return <section className="reading-queue" aria-label={label('title')}>
+    <div className="queue-heading">
+      <h1>{label('title')} <small>({total})</small></h1>
+      <details className="queue-options" onToggle={event => setBrowsing(event.currentTarget.open)}>
+        <summary>{label('options')}</summary>
+        <div className="queue-controls">
+          <label>{label('search')}
+            <input type="search" value={query} onChange={event => { setQuery(event.target.value); setLimit(pageSize) }} />
+          </label>
+          {browsing && (matches.length ? <>
+            <ul className="queue-results">{matches.slice(0, limit).map(({book}) => candidate(book))}</ul>
+            {matches.length > limit && <button onClick={() => setLimit(limit + pageSize)}>{label('more')}</button>}
+          </> : <p className="hint">{label('none')}</p>)}
+          <div className="actions">
+            {choose && <button onClick={() => choose()}>{t('Import EPUB')}</button>}
+            <a href="#/catalog">{label('catalog')}</a>
+            {!!queue.length && <button disabled={checking} onClick={() => checkOffline(queue)}>{t('shelf.prepare')}</button>}
+          </div>
+          {!!collections.length && <details>
+            <summary>{label('collections')}</summary>
+            {collections.map(list => <details key={list.name}>
+              <summary>{list.name} ({list.keys.length})</summary>
+              <ul>{list.keys.map(key => <li key={key}>
+                <button disabled={!byKey.has(key)} onClick={() => details(key)}>{byKey.get(key)?.book.title ?? t('shelf.missing')}</button>
+              </li>)}</ul>
+            </details>)}
+          </details>}
+          {!!catalog.length && <p className="hint">{label('export')}</p>}
+          <PortableLists value={stored.value} keys={byKey} t={t} save={save} />
+          <QueueStores lang={lang} initial="" />
+        </div>
+      </details>
+    </div>
+    {failed && <p role="alert">{t('shelf.unavailable')}</p>}
+    {checking ? <button onClick={() => { stop.current = true }}>{t('Stop after this book')}</button>
+      : remaining.length > 0 && <button onClick={() => checkOffline(remaining, true)}>{t('Resume offline preparation')} ({remaining.length})</button>}
+    <div role="status">{status.map((line, i) => <p key={i}>{line}</p>)}</div>
+    {conversions}
+    {!total && <p className="hint">{label('hint')}</p>}
+    {pages > 1 && <div className="actions">
+      <button disabled={!page} onClick={() => setPage(page - 1)}>{t('Previous page')}</button>
+      <span aria-live="polite">{page + 1} / {pages}</span>
+      <button disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>{t('Next page')}</button>
+    </div>}
+    <ol className="queue-books" start={start + 1}>
+      {catalog.slice(start, end).map(pick => <li key={'catalog:' + pick.id}>
+        <div className="queue-row">
+          <span><strong>{pick.title}</strong><small>{pick.author}</small></span>
+          {onReopen && <button className="primary" onClick={() => onReopen(pick)}>{label('reopen')}</button>}
+        </div>
+        <details>
+          <summary aria-label={t('More actions') + ' · ' + pick.title}>{t('More actions')}</summary>
+          <button onClick={() => save(old => ({ ...old, catalog: old.catalog?.filter(item => item.id !== pick.id) }))}>{t('Remove')}</button>
+          <QueueStores lang={lang} initial={pick.title + ' ' + pick.author} />
+        </details>
+      </li>)}
+      {queue.slice(localStart, Math.max(0, end - catalog.length)).map((key, offsetInPage) => {
+        const index = localStart + offsetInPage
+        const row = byKey.get(key)
+        const downloadable = row && prepare && (row.book.opds_href || (hosted && row.book.hosted_book_id))
+        const title = row?.book.title ?? t('shelf.missing') + ' · ' + key.slice(0, 8)
+        return <li key={key}>
+          <div className="queue-row">
+            {row ? <BookLine book={row.book} details={details} loadCover={loadCover}>
+              <small className="queue-status">{row.p?.finished_at ? t('Finished') : row.p?.abandoned_at ? t('Abandoned')
+                : row.book.hasDownload ? label('ready') : t('Needs file')}</small>
+            </BookLine> : <strong>{title}</strong>}
+            {row?.book.hasDownload ? <button className="primary" onClick={() => read(key)}>{t('Read')}</button>
+              : downloadable && row && prepare ? <QueueDownload book={row.book} prepare={prepare} checking={checking} t={t} />
+              : choose && <button onClick={() => choose()}>{t('Import EPUB')}</button>}
+          </div>
+          <details>
+            <summary aria-label={t('More actions') + ' · ' + title}>{t('More actions')}</summary>
+            <div className="actions">
+              {downloadable && choose && !row?.book.hasDownload &&
+                <button onClick={() => choose()}>{t('Import EPUB')}</button>}
+              {index > 0 && <button onClick={() => {
+                setPage(Math.floor(catalog.length / queuePageSize))
+                void save(old => ({ ...old, queue: move(old.queue, key, -old.queue.indexOf(key)) }))
+              }}>{label('first')}</button>}
+              {[-1, 1].map(offset => <button key={offset} disabled={!queue[index + offset]}
+                onClick={() => save(old => ({ ...old, queue: move(old.queue, key, offset) }))}>
+                {t(offset < 0 ? 'shelf.moveUp' : 'shelf.moveDown')}
+              </button>)}
+              <button onClick={() => save(old => ({ ...old, queue: old.queue.filter(k => k !== key) }))}>{t('Remove')}</button>
+            </div>
+            {row && !row.book.hasDownload && <QueueStores lang={lang} initial={title + ' ' + authors(row.book)} bookLanguage={row.book.language} />}
+          </details>
+        </li>
+      })}
+    </ol>
+    {!!suggested.length && <>
+      <h3>{tasteLabels(lang)('suggestions')}</h3>
+      <ul className="queue-results">{suggested.map(key => candidate(byKey.get(key)!.book))}</ul>
+    </>}
+    {wishes?.failed && <p role="alert">{t('Storage is unavailable.')}</p>}
+    {!!wishes?.items.length && <>
+      <h3>{t('Want to read')}</h3>
+      <ul className="queue-wishes">{wishes.items.map(item => {
+        const isbn = normalizeIsbn(item.isbn)
+        const book = (item.bookId && byKey.get(item.bookId)?.book)
+          || (isbn && editions.get(isbn))
+        return <li key={item.isbn}>
+          <div className="queue-row">
+            <span><strong>{item.title}</strong><small>{item.author}</small></span>
+            {book && (queued.has(book.key)
+              ? <button onClick={() => details(book.key)}>{t('Book details')}</button>
+              : <button onClick={() => add(book.key)}>{t('shelf.enqueue')}</button>)}
+          </div>
+          {!book && <QueueStores lang={lang} initial={[item.title, item.author].filter(Boolean).join(' ')} />}
+        </li>
+      })}</ul>
+    </>}
+  </section>
+}

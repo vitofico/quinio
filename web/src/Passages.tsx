@@ -6,6 +6,7 @@ import { Discussion } from './Discussion'
 import { passagesOf } from './discuss'
 import { notebook, passageSearch } from './notebook'
 import { Icon } from './icons'
+import './Passages.css'
 
 type Props = {
   storage?: Replica
@@ -73,16 +74,20 @@ function useBookFolds(storage: Replica | undefined, report: Props['report']) {
 
 export function Passages({ storage, passages, books, t, open, report, discuss }: Props) {
   const [query, setQuery] = useState('')
+  const [exporting, setExporting] = useState<string>()
   // Search can be folded independently, and each new search reveals all matches.
   const [booksOpen, changeBooks] = useBookFolds(storage, report)
   const [matchesOpen, setMatchesOpen] = useState(new Map<string, boolean>())
   function search(value: string) {
+    if (exporting?.startsWith('book:')) setExporting(undefined)
     setQuery(value)
     setMatchesOpen(new Map())
   }
   const searchPassage = useRef(passageSearch()).current
   passages = passages.filter(item => item.deleted_at == null)
-  const [selecting, setSelecting] = useState(false)
+  const [selection, setSelection] = useState<'general' | 'chat'>()
+  const chat = selection === 'chat' && !!discuss
+  const selecting = !!selection
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [discussing, setDiscussing] = useState<Highlight[]>()
   const opener = useRef<HTMLButtonElement>(null)
@@ -90,9 +95,10 @@ export function Passages({ storage, passages, books, t, open, report, discuss }:
   const stop = useCallback(() => setDiscussing(undefined), [])
   const available = !!discuss
   useEffect(() => {
-    // AI settings gone (an error, the opt-in withdrawn): leave selection and close the panel.
+    // Revoking AI leaves ordinary notebook selection available.
     if (available) return
     setDiscussing(undefined)
+    setSelection(mode => mode === 'chat' ? 'general' : mode)
   }, [available])
   useEffect(() => {
     // Focus goes back to the button that opened the conversation.
@@ -109,22 +115,36 @@ export function Passages({ storage, passages, books, t, open, report, discuss }:
   const byKey = new Map(books.map(book => [book.key, book]))
   const expanded = normalizedQuery ? matchesOpen : booksOpen
   function setExpanded(patch: BookFolds) {
+    if (exporting?.startsWith('book:') && patch[exporting.slice(5)] === false) setExporting(undefined)
     if (normalizedQuery) setMatchesOpen(current => new Map([...current, ...Object.entries(patch)]))
     else changeBooks(patch)
   }
   const defaultOpen = !!normalizedQuery || groups.length === 1
   const isOpen = (group: Highlight[]) => expanded.get(group[0].document.content_hash) ?? defaultOpen
   const expandAll = (open: boolean) => setExpanded(Object.fromEntries(groups.map(group => [group[0].document.content_hash, open])))
-  const toggle = (id: string) =>
-    setSelected((current) => {
+  function choose(rows: Highlight[], checked: boolean) {
+    setSelection(mode => mode ?? 'general')
+    setSelected(current => {
       const next = new Set(current)
-      if (!next.delete(id)) next.add(id)
+      for (const { id } of rows) {
+        if (checked) next.add(id)
+        else next.delete(id)
+      }
       return next
     })
+  }
+  function exportPanel(scope: string, title: string, rows: Highlight[]) {
+    const expanded = exporting === scope
+    return <>
+      <button type="button" className="export-toggle" aria-expanded={expanded}
+        onClick={() => setExporting(expanded ? undefined : scope)}>{title} ({rows.length})</button>
+      {expanded && <div className="export-choices"><ExportChoices rows={rows} t={t} /></div>}
+    </>
+  }
   const checking = selecting && !discussing
   const list = (
     <div>
-      <h1>{t('Highlights')}</h1>
+      <h1>{t('Notebook')}</h1>
       {passages.length > 0 ? (
         <div className="tools">
           <label className="search">
@@ -137,9 +157,13 @@ export function Passages({ storage, passages, books, t, open, report, discuss }:
               onChange={(e) => search(e.target.value)}
             />
           </label>
-          {!selecting && (
-            <button onClick={() => setSelecting(true)}>{t('Select')}</button>
-          )}
+          {!selecting && <>
+            <button onClick={() => setSelection('general')}>{t('Select')}</button>
+            {discuss && <button className="primary" disabled={!filtered.some(selectable)}
+              onClick={() => { setExporting(undefined); setSelection('chat') }}>
+              {t('Think it through')}
+            </button>}
+          </>}
         </div>
       ) : (
         <section className="empty">
@@ -152,8 +176,8 @@ export function Passages({ storage, passages, books, t, open, report, discuss }:
       )}
       {passages.length > 0 && <div className="actions notebook-actions">
         {query && <button onClick={() => search('')}>{t('Show all passages')}</button>}
-        {storage && <ReviewCards storage={storage} t={t} passages={checking ? chosen : filtered} />}
-        <ExportPreview t={t} rows={checking ? chosen : filtered} title={t('Export notebook')} />
+        {!chat && !discussing && storage && <ReviewCards storage={storage} t={t} passages={checking ? chosen : filtered} />}
+        {!chat && !discussing && exportPanel('notebook', t('Export notebook'), checking ? chosen : filtered)}
         {groups.length > 1 && <div className="book-folds">
           <button type="button" className="ghost" disabled={groups.every(isOpen)} onClick={() => expandAll(true)}>{t('Expand all')}</button>
           <button type="button" className="ghost" disabled={!groups.some(isOpen)} onClick={() => expandAll(false)}>{t('Collapse all')}</button>
@@ -162,6 +186,7 @@ export function Passages({ storage, passages, books, t, open, report, discuss }:
       {/* The live region stays in place; only its text changes. */}
       <div className={checking ? 'tools select-bar' : undefined}>
         <span role="status">
+          {checking && chat && !chosen.length && <>{t('Choose passages from one or more books.')}<br /></>}
           {checking && interpolate(t, 'Selected: {count}', { count: chosen.length })}
           {checking && tooMany && <><br />{interpolate(t, 'Discussion accepts up to {max} passages.', { max })}</>}
         </span>
@@ -178,7 +203,8 @@ export function Passages({ storage, passages, books, t, open, report, discuss }:
           <button
             className="ghost"
             onClick={() => {
-              setSelecting(false)
+              setSelection(undefined)
+              setExporting(undefined)
               setSelected(new Set())
             }}
           >
@@ -196,13 +222,16 @@ export function Passages({ storage, passages, books, t, open, report, discuss }:
         const author = first.book_author || book?.authors?.join(', ') || book?.author
         const source = [first.book_title, first.book_author].filter(Boolean).join(', ')
         const visible = isOpen(group)
-        const picked = checking ? group.filter(h => selected.has(h.id) && selectable(h)) : []
+        const scope = 'book:' + key
+        const showSelection = checking || (!discussing && (exporting === 'notebook' || exporting === scope))
+        const choices = showSelection ? group.filter(selectable) : []
+        const picked = choices.filter(h => selected.has(h.id))
         return (
           <section className="quote-group" key={key}>
             <h2>
               <button type="button" className="book-disclosure" aria-expanded={visible}
                 onClick={() => setExpanded({ [key]: !visible })}>
-                <span>{title}{' '}{author && <small>{author}</small>}</span>{' '}
+                <span id={`notebook-title-${groupIndex}`}>{title}{' '}{author && <small>{author}</small>}</span>{' '}
                 <span className="passage-count">
                   {group.length === 1 ? t('1 passage') : interpolate(t, '{count} passages', { count: group.length })}
                   {' '}{picked.length > 0 && <small>{interpolate(t, 'Selected: {count}', { count: picked.length })}</small>}
@@ -210,16 +239,23 @@ export function Passages({ storage, passages, books, t, open, report, discuss }:
               </button>
             </h2>
             {visible && <>
-              <ExportPreview t={t} rows={checking ? picked : group} title={t('Export this book') + ' · ' + title} />
+              {!chat && !discussing && exportPanel(scope, t('Export this book') + ' · ' + title, checking ? picked : group)}
+              {choices.length > 0 && <label className="check notebook-select-book">
+                <input type="checkbox" checked={picked.length === choices.length}
+                  aria-describedby={`notebook-title-${groupIndex}`}
+                  ref={node => { if (node) node.indeterminate = picked.length > 0 && picked.length < choices.length }}
+                  onChange={event => choose(choices, event.target.checked)} />
+                {t('Select all shown passages in this book')}
+              </label>}
               {group.map((h, index) => (
                 <article className="quote" key={h.id}>
-                  {checking && selectable(h) && (
+                  {showSelection && selectable(h) && (
                     <label className="check">
                       <input
                         type="checkbox"
                         checked={selected.has(h.id)}
                         aria-label={interpolate(t, 'Select: {passage}', { passage: excerpt(h.text) })}
-                        onChange={() => toggle(h.id)}
+                        onChange={event => choose([h], event.target.checked)}
                       />
                       {t('Select')}
                     </label>
@@ -273,15 +309,6 @@ export function Passages({ storage, passages, books, t, open, report, discuss }:
       )}
     </div>
   )
-}
-
-function ExportPreview({rows, title, t}: {rows: Highlight[]; title: string; t: Props['t']}) {
-  const [expanded, setExpanded] = useState(false)
-  return <>
-    <button type="button" className="export-toggle" aria-expanded={expanded}
-      onClick={() => setExpanded(value => !value)}>{title} ({rows.length})</button>
-    {expanded && <div className="export-choices"><ExportChoices rows={rows} t={t} /></div>}
-  </>
 }
 
 function ExportChoices({rows, t}: {rows: Highlight[]; t: Props['t']}) {

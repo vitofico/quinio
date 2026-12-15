@@ -265,3 +265,16 @@ test('a failed bootstrap can be retried without clearing a locked library', asyn
   await expect(page.getByRole('textbox', {name: 'Email', exact: true})).toBeVisible()
   expect(await page.evaluate(key => localStorage.getItem(key), key)).toEqual(JSON.stringify(retained))
 })
+
+test('a queued catalog book reopens after reload without downloading it', async ({ page }) => {
+  const server = await connect(page)
+  await page.goto('/quire/#/catalog')
+  await page.getByRole('button', { name: 'Add to reading queue', exact: true }).click()
+  await page.getByRole('link', { name: 'In reading queue', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Open in catalog' })).toBeVisible()
+  await page.reload()
+  await page.getByRole('button', { name: 'Open in catalog' }).click()
+  await expect(page.getByRole('heading', { name: 'A Calibre book' })).toBeVisible()
+  expect(server.fetches.some(path => decodeURIComponent(path).includes('/download/'))).toBe(false)
+  expect(server.direct).toEqual([])
+})

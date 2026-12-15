@@ -222,6 +222,7 @@ export function Shelf({
       <div className="heading library-heading">
         <div>
           <h1>{t('Your library')}</h1>
+          <a className="notebook-link" href="#/highlights"><Icon name="highlights" />{t('Notebook')}</a>
           {rows.length > 0 && (
             <p className="muted">
               {t(rows.length === 1 ? '{count} book' : '{count} books').replace(

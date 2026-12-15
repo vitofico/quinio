@@ -114,11 +114,11 @@ export const settingsLabels: Record<string, [string, string, string, string]> = 
     'Quinio n’a pas pu enregistrer cette modification, le réglage précédent est donc conservé.',
     'Quinio konnte diese Änderung nicht speichern, daher bleibt die vorherige Einstellung.',
   ],
-  'Your reader profile, and deleting it, are in Discover.': [
-    'Tu perfil lector, y la opción de borrarlo, están en Descubrir.',
-    'Il tuo profilo di lettura, e la sua eliminazione, sono in Scopri.',
-    'Votre profil de lecture, et sa suppression, se trouvent dans Découvrir.',
-    'Dein Leseprofil und das Löschen davon findest du unter Entdecken.',
+  'View or delete your reader profile under Recommendations.': [
+    'Consulta o elimina tu perfil de lectura en Recomendaciones.',
+    'Visualizza o elimina il tuo profilo di lettura nei Consigli.',
+    'Consultez ou supprimez votre profil de lecture dans les recommandations.',
+    'Unter Empfehlungen kannst du dein Leseprofil ansehen oder löschen.',
   ],
   'Retry': ['Reintentar', 'Riprova', 'Réessayer', 'Erneut versuchen'],
   'Version': ['Versión', 'Versione', 'Version', 'Version'],

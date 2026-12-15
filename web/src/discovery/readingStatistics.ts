@@ -5,8 +5,13 @@ const day = 24 * hour
 const dayMs = day * 1_000
 const streakMinimum = 5 * 60
 
-export function readingStatistics(sessions: readonly ReadingSession[], now = new Date()) {
+export type ReadingPeriod = 'week' | 'month' | 'year' | 'all'
+
+export function readingStatistics(sessions: readonly ReadingSession[], now = new Date(), period: ReadingPeriod = 'all') {
   const today = Math.floor((now.getTime() - now.getTimezoneOffset() * 60_000) / dayMs)
+  const end = new Date(today * dayMs)
+  const start = period === 'week' ? today - 6 : period === 'month' ? today - 29 :
+    period === 'year' ? Date.UTC(end.getUTCFullYear(), end.getUTCMonth() - 11, 1) / dayMs : -Infinity
   const daily = new Map<number, number>()
   const hours = Array<number>(24).fill(0)
   const weekdays = Array<number>(7).fill(0)
@@ -15,22 +20,7 @@ export function readingStatistics(sessions: readonly ReadingSession[], now = new
   }>()
   let total = 0
   for (const session of sessions) {
-    total += session.seconds
-    const book = books.get(session.bookId) ?? {
-      title: session.title, latest: session.startedAt, seconds: 0, sessions: 0, words: 0, measuredSeconds: 0,
-    }
-    if (session.startedAt > book.latest) {
-      book.title = session.title
-      book.latest = session.startedAt
-    }
-    book.sessions++
-    book.seconds += session.seconds
-    if (session.words !== undefined) {
-      book.words += session.words
-      book.measuredSeconds += session.seconds
-    }
-    books.set(session.bookId, book)
-
+    let included = 0
     // Shift by the offset captured when reading, then split at local hour
     // boundaries. Travel does not move a session to a different day.
     let cursor = Math.floor(session.startedAt / 1000) + Math.round(session.utcOffsetMinutes * 60)
@@ -40,11 +30,31 @@ export function readingStatistics(sessions: readonly ReadingSession[], now = new
       const date = Math.floor(hourIndex / 24)
       const span = Math.min(remaining, (hourIndex + 1) * hour - cursor)
       daily.set(date, (daily.get(date) ?? 0) + span)
-      hours[hourIndex - date * 24] += span
-      weekdays[(new Date(date * dayMs).getUTCDay() + 6) % 7] += span
+      // Goals and streaks use all days. Only the in-period share contributes to book time and pace.
+      if (period === 'all' || (date >= start && date <= today)) {
+        included += span
+        hours[hourIndex - date * 24] += span
+        weekdays[(new Date(date * dayMs).getUTCDay() + 6) % 7] += span
+      }
       cursor += span
       remaining -= span
     }
+    if (!included) continue
+    total += included
+    const book = books.get(session.bookId) ?? {
+      title: session.title, latest: session.startedAt, seconds: 0, sessions: 0, words: 0, measuredSeconds: 0,
+    }
+    if (session.startedAt > book.latest) {
+      book.title = session.title
+      book.latest = session.startedAt
+    }
+    book.sessions++
+    book.seconds += included
+    if (session.words !== undefined) {
+      book.words += Math.round(session.words * included / session.seconds)
+      book.measuredSeconds += included
+    }
+    books.set(session.bookId, book)
   }
 
   const streakDays = [...daily].filter(([, seconds]) => seconds >= streakMinimum)
@@ -72,22 +82,49 @@ export function readingStatistics(sessions: readonly ReadingSession[], now = new
     const date = today - 29 + i
     return {date: new Date(date * dayMs), seconds: daily.get(date) ?? 0}
   })
-  const year = new Map<string, {date: Date; seconds: number}>()
-  const month = new Date(today * dayMs)
-  const monthKey = (date: Date) => date.toISOString().slice(0, 7)
-  for (let i = 11; i >= 0; i--) {
-    const date = new Date(Date.UTC(month.getUTCFullYear(), month.getUTCMonth() - i, 1))
-    year.set(monthKey(date), {date, seconds: 0})
+  let first = period === 'all' ? today : start
+  let last = today
+  let activeDays = 0
+  for (const date of daily.keys()) {
+    if (period === 'all') {
+      first = Math.min(first, date)
+      last = Math.max(last, date)
+    }
+    if (date >= first && date <= last) activeDays++
   }
-  for (const [date, seconds] of daily) {
-    const bucket = year.get(monthKey(new Date(date * dayMs)))
-    if (bucket) bucket.seconds += seconds
-  }
+  const days = last - first + 1
+  const chart = activityBars(daily, first, last)
   const sum = (buckets: typeof recent) => buckets.reduce((seconds, bucket) => seconds + bucket.seconds, 0)
   const week = recent.slice(-7)
   return {
     today: daily.get(today) ?? 0, weekSeconds: sum(week), monthSeconds: sum(recent), total,
-    currentStreak, longest, pace, week, month: recent, year: [...year.values()], hours, weekdays,
+    currentStreak, longest, pace, week, chart, activeDays, dailyAverage: Math.round(total / days), hours, weekdays,
     books: [...books.entries()].sort(([, a], [, b]) => b.seconds - a.seconds || b.latest - a.latest),
   }
+}
+
+// Bound sparse all-time histories to at most 30 bars, as on Android.
+function activityBars(daily: Map<number, number>, first: number, last: number) {
+  const from = new Date(first * dayMs)
+  const to = new Date(last * dayMs)
+  const years = to.getUTCFullYear() - from.getUTCFullYear()
+  const months = years * 12 + to.getUTCMonth() - from.getUTCMonth()
+  const unit = last - first < 30 ? 'day' : months < 24 ? 'month' : 'year'
+  const step = Math.ceil((years + 1) / 24)
+  const size = unit === 'day' ? last - first : unit === 'month' ? months : Math.floor(years / step)
+  const bars = Array.from({length: size + 1}, (_, i) => ({
+    date: unit === 'day' ? new Date((first + i) * dayMs) : unit === 'month'
+      ? new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth() + i, 1))
+      : new Date(Date.UTC(from.getUTCFullYear() + i * step, 0, 1)),
+    seconds: 0,
+  }))
+  for (const [day, seconds] of daily) {
+    if (day < first || day > last) continue
+    const date = new Date(day * dayMs)
+    const year = date.getUTCFullYear() - from.getUTCFullYear()
+    const index = unit === 'day' ? day - first : unit === 'month'
+      ? year * 12 + date.getUTCMonth() - from.getUTCMonth() : Math.floor(year / step)
+    bars[index].seconds += seconds
+  }
+  return {unit, bars, step, lastYear: to.getUTCFullYear()}
 }

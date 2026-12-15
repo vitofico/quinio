@@ -711,38 +711,12 @@ a.account-chip:hover {
   margin-inline-start: 1rem;
   overflow-wrap: anywhere;
 }
-.settings-index ul {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.45rem;
-  margin: 0 0 2rem;
-  padding: 0;
-  list-style: none;
-}
-.settings-index a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 2.2rem;
-  padding: 0.3rem 0.9rem;
-  border-radius: 999px;
-  box-shadow: inset 0 0 0 1px var(--line);
-  color: var(--ink);
-  font-size: 0.9rem;
-  text-decoration: none;
-}
-.settings-index a:hover {
-  box-shadow: inset 0 0 0 1px var(--control-line);
-}
 .settings-section {
   margin: 0 0 2rem;
   scroll-margin-top: 1.5rem;
 }
 .settings-section:focus {
   outline: none;
-}
-.settings-section:focus-visible > h2 {
-  text-decoration: underline;
-  text-decoration-color: var(--accent);
 }
 .settings-section > .panel {
   padding-block: 0.4rem;
@@ -2138,3 +2112,52 @@ label.check:has(> input[type='radio']) {
 .edition-comparison article { overflow-wrap: anywhere; }
 
 .assistant-preview { max-height: 24rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.notebook-link, .source-tabs a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  gap: .5rem;
+  font-weight: 600;
+  color: var(--accent);
+  text-decoration: none;
+}
+.notebook-link:hover, .source-tabs a:hover { text-decoration: underline; }
+.source-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+  padding-bottom: .85rem;
+  margin-bottom: 1.25rem;
+  border-bottom: 1px solid var(--line);
+}
+.source-tabs a {
+  padding: .5rem .85rem;
+  border-radius: var(--radius-control);
+  overflow-wrap: anywhere;
+}
+.source-tabs a[aria-current] {
+  background: var(--accent-container);
+  color: var(--on-accent-container);
+}
+.server-shelf { padding: 0; list-style: none; }
+.server-shelf li {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+  padding-block: .8rem;
+}
+.server-shelf .server-book {
+  display: grid;
+  grid-template-columns: 3.5rem minmax(0, 1fr);
+  flex: 1 1 17rem;
+  text-align: start;
+  background: none;
+  border: none;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.server-book small { display: block; color: var(--muted); }
+.server-book:hover strong { text-decoration: underline; }

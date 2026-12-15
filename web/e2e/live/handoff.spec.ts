@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { resolve } from 'node:path'
 test.skip(process.env.QUINIO_LIVE_HANDOFF !== '1', 'Run only against the disposable emulator handoff server.')
 test('current browser reads actual offline Android anchors and returns a note and position', async ({page}) => {
-  await page.goto('/quire/#/settings')
+  await page.goto('/quire/#/settings/account')
   await page.getByRole('textbox',{name:'Email',exact:true}).fill('handoff@example.invalid')
   await page.getByLabel('Password',{exact:true}).fill(process.env.QUINIO_HANDOFF_PASSWORD!)
   await page.getByRole('button',{name:'Sign in',exact:true}).click()

@@ -21,7 +21,7 @@ import {
   type ShelfBook,
 } from './data'
 import { openEpub, type Epub } from './books/epub'
-import { MultiCatalogSearch, type SearchCatalog } from './books/MultiCatalogSearch'
+import type { SearchCatalog } from './books/MultiCatalogSearch'
 import { makeCatalogClient } from './books/opds'
 import type { CatalogSession } from './books/Catalog'
 import {
@@ -33,7 +33,7 @@ import {
   shownEntry,
   type SavedCatalog,
 } from './books/saved'
-import { BackgroundPicker, SettingsPage, Setting, ThemePicker, sectionFor, useVersion } from './settings/Settings'
+import { BackgroundPicker, Setting, ThemePicker, sectionFor, useVersion } from './settings/Settings'
 import { ServerBooks, StorageSettings, removableDownloads } from './settings/Storage'
 import { downloadHosted, joining, keepFailed, keepOnServer, keepsOnItsOwn, removeFromServer } from './books/hosted'
 import { readBackgroundStyle, readThemeChoice, resolveTheme, type BackgroundStyle, type ThemeChoice } from './settings/theme'
@@ -61,6 +61,11 @@ import { BookDetails } from './BookDetails'
 import { Mark } from './Mark'
 import { Menu } from './Menu'
 import { ask } from './ask'
+
+const MultiCatalogSearch = lazy(() => import('./books/MultiCatalogSearch').then(m => ({ default: m.MultiCatalogSearch })))
+const SettingsPage = lazy(() => import('./settings/SettingsPage'))
+const ReadingQueue = lazy(() => import('./ReadingQueue').then(m => ({ default: m.ReadingQueue })))
+const ServerShelf = lazy(() => import('./ServerShelf'))
 // A first visit may go offline before the service worker controls the page.
 // Keep the core book actions available and resume optional panels on reconnect.
 async function optionalPanel<T>(load: () => Promise<T>) {
@@ -92,12 +97,11 @@ const AiSettings = lazy(() =>
 const Insights = lazy(() =>
   import('./discovery').then((m) => ({ default: m.InsightPanel })),
 )
-const sections = ['Library', 'Catalog', 'Highlights', 'Discover', 'Settings']
+const sections = ['Library', 'Catalog', 'Profile', 'Settings']
 const sectionIcons: Record<string, IconName> = {
   Library: 'library',
   Catalog: 'catalog',
-  Highlights: 'highlights',
-  Discover: 'discover',
+  Profile: 'profile',
   Settings: 'settings',
 }
 const href = (section: string, id?: string) =>
@@ -126,7 +130,7 @@ function getRoute() {
   } catch {
     /* invalid URL */
   }
-  return { view: view || 'library', id }
+  return { view: view === 'discover' ? 'profile' : view || 'library', id }
 }
 function stored(key: string) {
   try {
@@ -316,7 +320,25 @@ function Workspace({
     [chosenCatalog, setChosenCatalog] = useState(''),
     // The account whose list has answered once (or failed to).
     [savedOf, setSavedOf] = useState<unknown>()
+  const [queueTarget, setQueueTarget] = useState<{id: string; catalogId: string; title: string}>()
+  const [catalogSource, setCatalogSource] = useState('')
   const viewingCatalog = route.view === 'catalog'
+  useEffect(() => {
+    if (!replica) return
+    let live = true
+    if (viewingCatalog) {
+      const source = route.id === 'queue' || route.id === 'server' ? route.id : ''
+      setCatalogSource(source)
+      void replica.setPreference('catalog-source', source).catch(() => undefined)
+      if (source) setQueueTarget(undefined)
+    } else {
+      setQueueTarget(undefined)
+      void replica.getPreference<string>('catalog-source').then(value => {
+        if (live && (value === 'queue' || value === 'server')) setCatalogSource(value)
+      }).catch(() => undefined)
+    }
+    return () => { live = false }
+  }, [replica, viewingCatalog, route.id])
   // Settings lists them too.
   const listingCatalogs = viewingCatalog || route.view === 'settings' ? route.view : ''
   useEffect(() => {
@@ -384,6 +406,7 @@ function Workspace({
   // After adding an open catalog, focus moves to the catalog it opened.
   const [focusCatalog, setFocusCatalog] = useState('')
   const chooseCatalog = (id: string) => {
+    setQueueTarget(undefined)
     setChosenCatalog(id)
     setFocusCatalog('')
     replica?.setPreference('savedCatalog', id).catch(() => undefined)
@@ -502,7 +525,7 @@ function Workspace({
   const pageTitle =
     (route.view === 'book' || route.view === 'read') && book
       ? book.title
-      : t(section)
+      : route.view === 'highlights' ? t('Notebook') : t(section)
   useEffect(() => {
     document.title = 'Quinio · ' + pageTitle
   }, [pageTitle])
@@ -790,7 +813,7 @@ function Workspace({
         {sections.map((name) => (
           <a
             key={name}
-            href={href(name)}
+            href={href(name, name === 'Catalog' && (catalogSource !== 'server' || hosting) ? catalogSource : undefined)}
             aria-current={section === name ? 'page' : undefined}
           >
             <Icon name={sectionIcons[name]} />
@@ -806,6 +829,22 @@ function Workspace({
       <Icon name="back" />
       {t('Back to library')}
     </a>
+  )
+  const prepare = (b: ShelfBook) => b.hosted_book_id && hosting ? fromLibrary(b) : download(b)
+  const conversionList = (
+    <ConversionList
+      onReviewOpen={(key, locator) => {
+        readerReturn.current = location.hash
+        setJump(undefined)
+        setReviewLocation({book: key, locator})
+        go('read', key)
+      }}
+      items={conversions.items}
+      queue={conversions.queue}
+      limits={conversions.limits}
+      pick={() => choose()}
+      t={t}
+    />
   )
   let content: ReactNode
   if (
@@ -1094,16 +1133,22 @@ function Workspace({
     )
   } else if (route.view === 'highlights') {
     content = (
-      <Passages storage={replica ?? undefined} key={active.namespace}
-        t={t}
-        report={report}
-        books={snapshot.books}
-        passages={passages}
-        discuss={discuss}
-        open={(book, h) =>
-          book.hasDownload ? read(book.key, h) : details(book.key)
-        }
-      />
+      <>
+        {back}
+        {aiAvailable && ai?.config.highlights_discuss && !discuss && (
+          <p className="hint"><a href="#/settings/ai">{t('AI features')}</a> · {t('Think it through')}</p>
+        )}
+        <Passages storage={replica ?? undefined} key={active.namespace}
+          t={t}
+          report={report}
+          books={snapshot.books}
+          passages={passages}
+          discuss={discuss}
+          open={(book, h) =>
+            book.hasDownload ? read(book.key, h) : details(book.key)
+          }
+        />
+      </>
     )
   } else if (route.view === 'catalog') {
     const source = (
@@ -1230,6 +1275,8 @@ function Workspace({
           </section>
         ) : (
           <Catalog
+            queueReplica={replica ?? undefined} queueCatalogId={activeSaved.id} queueBooks={snapshot.books}
+            queueTarget={queueTarget} onQueueTargetHandled={() => setQueueTarget(undefined)}
             session={catalogSession('saved:' + activeSaved.id + ':' + activeSaved.updated_at)}
             onRead={readFromCatalog}
             key={'saved:' + activeSaved.id + ':' + activeSaved.updated_at}
@@ -1257,6 +1304,8 @@ function Workspace({
     ) : catalogUrl ? (
       <>
         <Catalog
+          queueReplica={replica ?? undefined} queueCatalogId="" queueBooks={snapshot.books}
+          queueTarget={queueTarget} onQueueTargetHandled={() => setQueueTarget(undefined)}
           session={catalogSession(catalogUrl + ':' + (active.catalogRevision ?? 0))}
           onRead={readFromCatalog}
           key={catalogUrl + ':' + (active.catalogRevision ?? 0)}
@@ -1296,11 +1345,39 @@ function Workspace({
         {open}
       </>
     )
-  } else if (route.view === 'discover') {
+    const queue = route.id === 'queue'
+    const server = route.id === 'server' && !!hosting
+    const hosted = snapshot.books.filter(b => b.hosted_book_id)
+    content = <>
+      <nav className="source-tabs" aria-label={t('Catalog source')}>
+        <a href="#/catalog/queue" aria-current={queue ? 'page' : undefined}>
+          <Icon name="list" />{t('Reading queue')}
+        </a>
+        {hosting && <a href="#/catalog/server" aria-current={server ? 'page' : undefined}>
+          <Icon name="cloud" />{t('Books on your server')} ({hosted.length})
+        </a>}
+        <a href="#/catalog" aria-current={!queue && !server ? 'page' : undefined}>
+          <Icon name="catalog" />{t('Catalogs')}
+        </a>
+      </nav>
+      {queue ? (replica ? <ReadingQueue hosted={!!hosting} loadCover={loadCover} key={active.namespace} replica={replica} lang={lang}
+        books={snapshot.books} progress={snapshot.progress} isolatedEditions={snapshot.isolatedEditions}
+        onReopen={entry => {
+          chooseCatalog(entry.catalogId)
+          setQueueTarget(entry)
+          go('catalog')
+        }}
+        suggestions={taste.suggestions} t={t} read={readFromCatalog} details={details} prepare={prepare}
+        choose={() => choose()} conversions={conversionList} /> : <p role="status">{t('Storage is unavailable.')}</p>)
+        : server ? <ServerShelf books={hosted} t={t} load={loadCover} details={details} read={readFromCatalog}
+            download={b => run(() => fromLibrary(b))} busy={busy} sync={() => run(sync)} />
+        : content}
+    </>
+  } else if (route.view === 'profile') {
     const lookup = indexProgress(snapshot.progress, snapshot.isolatedEditions)
     content = (
       <>
-        <h1>{t('Discover')}</h1>
+        <h1>{t('Profile')}</h1>
         {!connected && bootstrap?.aiAvailable && signIn && (
           <p className="notice">
             {t('Sign in to get reading insights and check books against your library.')}{' '}
@@ -1309,13 +1386,13 @@ function Workspace({
             </button>
           </p>
         )}
-        <Discovery
+        <Discovery page={route.id}
           t={t}
           readingStorage={replica ?? undefined}
           readingSync={readingSync}
           tasteProfile={replica && !completed && (
             <Suspense fallback={null}>
-              <TasteProfile lang={lang} taste={taste} prompt={prompt}
+              <TasteProfile recommendations={route.id === 'recommendations'} lang={lang} taste={taste} prompt={prompt}
                 books={snapshot.books} open={details} syncAvailable={syncEnabled} />
             </Suspense>
           )}
@@ -1348,7 +1425,7 @@ function Workspace({
     const downloaded = snapshot.books.filter((b) => b.hasDownload)
     const removable = removableDownloads(snapshot.books, !!hosting)
     content = (
-      <SettingsPage t={t} focus={sectionFor(route.id)}>
+      <SettingsPage lang={lang} t={t} focus={sectionFor(route.id)}>
         {{
           appearance: (
             <>
@@ -1391,8 +1468,11 @@ function Workspace({
                 clear={clearNamespace}
                 t={t}
               />
-              {transport && (
-                <Setting
+            </>
+          ),
+          sync: transport && (
+            <>
+              <Setting
                   action
                   label={t('Sync now')}
                   description={t(snapshot.pending === 1 ? '{count} pending change.' : '{count} pending changes.').replace(
@@ -1405,8 +1485,7 @@ function Workspace({
                       {t(busy ? 'Syncing…' : 'Sync now')}
                     </button>
                   )}
-                </Setting>
-              )}
+              </Setting>
               {active.mode === 'connected' && syncEnabled && replica && (
                 <GuestImport destination={replica} t={t} />
               )}
@@ -1422,7 +1501,7 @@ function Workspace({
                 <p>{t('When enabled, automatic enrichment pauses. Use Improve details on a book to review each change first.')}</p>
                 <DetailsHistory storage={replica} books={snapshot.books} t={t} />
               </>}
-              <DataResidency books={snapshot.books} sync={syncEnabled} pending={snapshot.pending} hosting={!!hosting}
+              <DataResidency syncAvailable={!!transport} aiAvailable={aiAvailable} books={snapshot.books} sync={syncEnabled} pending={snapshot.pending} hosting={!!hosting}
                 activitySync={readingSync.snapshot?.enabled === true} ai={ai?.preferences.ai_enabled === true} t={t} />
               <StorageSettings
                 t={t}
@@ -1462,7 +1541,7 @@ function Workspace({
         <Shelf
           returnBook={previousRoute.current.view === 'book' ? previousRoute.current.id : undefined}
           replica={replica}
-          prepare={async (b) => b.hosted_book_id && hosting ? fromLibrary(b) : download(b)}
+          prepare={prepare}
           ready={!!replica && account.status !== 'loading'}
           local={!connected}
           t={t}
@@ -1478,21 +1557,7 @@ function Workspace({
           read={read}
           details={details}
           pdf={conversions.offered}
-          conversions={
-            <ConversionList
-              onReviewOpen={(key, locator) => {
-                readerReturn.current = location.hash
-                setJump(undefined)
-                setReviewLocation({book: key, locator})
-                go('read', key)
-              }}
-              items={conversions.items}
-              queue={conversions.queue}
-              limits={conversions.limits}
-              pick={() => choose()}
-              t={t}
-            />
-          }
+          conversions={conversionList}
         />
       </>
     )
@@ -1603,7 +1668,7 @@ function About({ t }: { t: (s: string) => string }) {
     <>
       <h3>{t('What’s new')}</h3>
       <ul className="updates">
-        <li>{t('Highlights remembers which books you left open on this device, even after a restart.')}</li>
+        <li>{t('Open Notebook in Library to discuss selected passages. Find your reading queue in Catalog and your statistics and tastes in Profile.')}</li>
         <li>{t('In Appearance, turn on the reading guide or save typography for just this edition.')}</li>
         <li>{t('Open Contents to preview a section in Book map. In Find, use Past mentions to search only what comes before your place.')}</li>
         <li>{t('In Highlights, review up to five passages offline or export quotations. Private comments and locations stay out unless you include them.')}</li>

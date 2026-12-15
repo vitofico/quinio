@@ -122,7 +122,8 @@ test('imports, selects across inline markup, reopens the passage and isolates ch
   await expect(chapter.getByText(followup)).toBeVisible()
 
   await page.getByRole('button', { name: 'Close book', exact: true }).click()
-  await page.getByRole('link', { name: 'Highlights', exact: true }).click()
+  await page.getByRole('link', { name: 'Library', exact: true }).click()
+  await page.getByRole('link', { name: 'Notebook', exact: true }).click()
   await expect(page.getByText(sentence, { exact: true })).toBeVisible()
   await expect(page.getByText(comment, { exact: true })).toHaveCount(1)
   await expect(page.getByText(comment, { exact: true })).toBeVisible()
@@ -172,7 +173,7 @@ test('recovers an offline edition rejected by the server from the shelf after re
     return route.fulfill({ json: { items: [], next_cursor: '0', has_more: false } })
   })
 
-  await page.goto('/quire/#/settings')
+  await page.goto('/quire/#/settings/account')
   await page.getByRole('textbox', { name: 'Email' }).fill('conflict@example.test')
   await page.getByLabel('Password', { exact: true }).fill('test-password')
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()

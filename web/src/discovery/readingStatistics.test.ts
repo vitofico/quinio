@@ -23,3 +23,36 @@ it('keeps skim time and excludes its implausible pace', () => {
   expect(stats.total).toBe(600)
   expect(stats.pace).toBe(200)
 })
+
+it('clips a midnight crossing in the recorded offset, including book time, habits and pace', () => {
+  const base = {id: '1', bookId: 'a', title: 'Book A', startedAt: Date.UTC(2026, 0, 1, 22, 55),
+    utcOffsetMinutes: 60, seconds: 600, words: 2000}
+  const stats = readingStatistics([
+    base, {...base, id: '2', bookId: 'old', startedAt: Date.UTC(2025, 11, 31)},
+  ], new Date(2026, 0, 8, 12), 'week')
+  expect(stats.total).toBe(300)
+  expect(stats.books).toHaveLength(1)
+  expect(stats.books[0][1].seconds).toBe(300)
+  expect(stats.hours[0]).toBe(300)
+  expect(stats.hours[23]).toBe(0)
+  expect(stats.pace).toBe(200)
+  expect(stats.longest).toBe(3)
+  expect(stats.chart.bars).toHaveLength(7)
+  expect(stats.chart.bars[0].seconds).toBe(300)
+  expect(stats.dailyAverage).toBe(43)
+  expect(stats.activeDays).toBe(1)
+})
+
+it('bounds all-time charts even with sparse histories and excludes out-of-range sessions', () => {
+  const row = {id: '1', bookId: 'a', title: 'Book A', startedAt: Date.UTC(1969, 5, 1), utcOffsetMinutes: 0, seconds: 60}
+  const now = new Date(2026, 1, 28, 12)
+  const stats = readingStatistics([row], now, 'all')
+  expect(stats.chart.bars.length).toBeLessThanOrEqual(24)
+  expect(stats.chart.unit).toBe('year')
+  expect(stats.chart.bars[0].seconds).toBe(60)
+  expect(stats.activeDays).toBe(1)
+  const year = readingStatistics([row], now, 'year')
+  expect(year.chart.bars).toHaveLength(12)
+  expect(year.total).toBe(0)
+  expect(year.books).toHaveLength(0)
+})

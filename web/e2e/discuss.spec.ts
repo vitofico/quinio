@@ -65,7 +65,7 @@ async function connect(page: Page, { discuss = true, bookDetails = true, expand 
     return route.fulfill({ status: 404 })
   })
   await page.goto('/quire/#/highlights')
-  await expect(page.getByRole('heading', { name: 'Highlights', level: 1 })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Notebook', level: 1 })).toBeVisible()
   // The app creates its storage as it starts: opening it first would leave a database without stores.
   await expect.poll(() => page.evaluate(async () => (await indexedDB.databases())
     .some(db => db.name === `quire-web:${JSON.stringify([location.origin, 'connected', 'native', 'reader'])}`))).toBe(true)
@@ -111,7 +111,7 @@ test('select passages across books, ask, follow up, see an error, then leave not
     { status: 409, json: { detail: 'ai_not_opted_in' } },
     { json: { answer: 'Without the note: still about control.', cited: [1] } },
   )
-  await page.getByRole('button', { name: 'Select', exact: true }).click()
+  await page.getByRole('button', { name: 'Think it through', exact: true }).click()
   await page.getByRole('checkbox', { name: 'Select: Fear is the mind-killer.' }).check()
   await page.getByRole('checkbox', { name: 'Select: Absence of evidence is not evidence of absence.' }).check()
   await expect(page.getByText('Selected: 2')).toBeVisible()
@@ -227,7 +227,8 @@ test('notebook selection remains available without the discussion feature, while
   // Details remain independent of notebook export and discussion permission.
   await expect(page.getByRole('button', { name: 'Improve details' })).toBeVisible()
   await expect.poll(() => details.length).toBeGreaterThan(0)
-  await page.getByRole('link', { name: 'Highlights', exact: true }).click()
+  await page.getByRole('link', { name: 'Library', exact: true }).click()
+  await page.getByRole('link', { name: 'Notebook', exact: true }).click()
   // Returning from book details restores the expanded notebook.
   await expect(page.locator('.quote')).toHaveCount(3)
   await expect(page.getByRole('button', { name: 'Expand all', exact: true })).toBeDisabled()

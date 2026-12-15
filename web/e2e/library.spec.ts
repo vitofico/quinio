@@ -80,7 +80,7 @@ test('wide libraries gain cover columns and other pages center beside the rail',
   expect(wide.width).toBeGreaterThan(1600)
   expect(wide.gutterDifference).toBeLessThan(2)
 
-  for (const name of ['Catalog', 'Highlights', 'Discover', 'Settings']) {
+  for (const name of ['Notebook', 'Catalog', 'Profile', 'Settings']) {
     await page.getByRole('link', { name, exact: true }).click()
     await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
     const destination = await geometry()
@@ -138,6 +138,7 @@ test('import from disk, read, change language, remove the download, and reopen a
     page.getByRole('button', { name: 'Read', exact: true }),
   ).toBeVisible()
   await page.getByRole('link', { name: 'Settings', exact: true }).click()
+  await page.getByRole('link', {name: 'Appearance', exact: true}).click()
   await page
     .getByRole('combobox', { name: 'Language', exact: true })
     .selectOption('it')

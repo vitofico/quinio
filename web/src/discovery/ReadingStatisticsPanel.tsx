@@ -3,7 +3,7 @@ import { ReadingHistoryRemoval } from './ReadingHistoryRemoval'
 import { useEffect, useId, useMemo, useState } from 'react'
 import type { ReadingRecording, ReadingSession, Replica } from '../data'
 import { ask } from '../ask'
-import { readingStatistics } from './readingStatistics'
+import { readingStatistics, type ReadingPeriod } from './readingStatistics'
 import { interpolate, type Translate } from './translation'
 import { mergeReadingActivity, type ReadingActivitySync } from './useReadingActivitySync'
 
@@ -31,7 +31,7 @@ function ActivityChart({title, buckets, duration, t}: {
       </span>)}
     </div>
     <div className="reading-chart-range hint" aria-hidden="true">
-      <span>{buckets[0].label}</span><span>{buckets[buckets.length - 1].label}</span>
+      <span>{buckets[0].label}</span>{buckets.length > 1 && <span>{buckets[buckets.length - 1].label}</span>}
     </div>
     <details>
       <summary>{t('Show values')}</summary>
@@ -55,7 +55,7 @@ export function ReadingStatisticsPanel({storage, sync, t, ids, open}: {ids?: Set
   const syncNote = useId()
   const [recording, setRecording] = useState<ReadingRecording>()
   const [local, setLocal] = useState<ReadingSession[]>([])
-  const [period, setPeriod] = useState<'week' | 'month' | 'year'>('week')
+  const [period, setPeriod] = useState<ReadingPeriod>('month')
   const [failed, setFailed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [syncFailed, setSyncFailed] = useState(false)
@@ -120,17 +120,29 @@ export function ReadingStatisticsPanel({storage, sync, t, ids, open}: {ids?: Set
     document.addEventListener('visibilitychange', refresh)
     return () => {clearInterval(timer); document.removeEventListener('visibilitychange', refresh)}
   }, [])
-  const stats = useMemo(() => readingStatistics(sessions, new Date(now)), [sessions, now])
+  const stats = useMemo(() => readingStatistics(sessions, new Date(now), period), [sessions, now, period])
   const duration = (seconds: number) => formatDuration(seconds, locale)
   const dayCount = new Intl.NumberFormat(locale, {style: 'unit', unit: 'day'})
-  const dateLabel = new Intl.DateTimeFormat(locale, period === 'year'
-    ? {month: 'short', year: 'numeric', timeZone: 'UTC'}
-    : {month: 'short', day: 'numeric', timeZone: 'UTC'})
+  const periods: [ReadingPeriod, string, string][] = [
+    ['week', 'Last 7 days', dayCount.format(7)],
+    ['month', 'Last 30 days', dayCount.format(30)],
+    ['year', 'Last 12 months', new Intl.NumberFormat(locale, {style: 'unit', unit: 'year'}).format(1)],
+    ['all', 'All time', t('All time')],
+  ]
+  const {unit, bars, step, lastYear} = stats.chart
+  const dateLabel = new Intl.DateTimeFormat(locale, unit === 'year' ? {year: 'numeric', timeZone: 'UTC'} :
+    unit === 'month' ? {month: 'short', year: 'numeric', timeZone: 'UTC'} :
+      {month: 'short', day: 'numeric', timeZone: 'UTC'})
+  const activity = bars.map(({date, seconds}) => {
+    const year = date.getUTCFullYear()
+    const until = Math.min(year + step - 1, lastYear)
+    return {label: unit === 'year' && until > year ? `${year}–${until}` : dateLabel.format(date), seconds}
+  })
   const weekdayLabel = new Intl.DateTimeFormat(locale, {weekday: 'short', timeZone: 'UTC'})
   const hourLabel = new Intl.DateTimeFormat(locale, {hour: 'numeric', timeZone: 'UTC'})
   const metrics: [string, string][] = [
     ['Today', duration(stats.today)], ['Last 7 days', duration(stats.weekSeconds)],
-    ['Last 30 days', duration(stats.monthSeconds)], ['Total time', duration(stats.total)],
+    ['Last 30 days', duration(stats.monthSeconds)],
   ]
   if (!hideStreak) metrics.push(['Current streak', dayCount.format(stats.currentStreak)], ['Longest streak', dayCount.format(stats.longest)])
   if (stats.pace !== undefined) {
@@ -138,6 +150,57 @@ export function ReadingStatisticsPanel({storage, sync, t, ids, open}: {ids?: Set
   }
   return <section className="discovery-panel panel reading-statistics" aria-labelledby={heading}>
     <h3 id={heading}>{t('Reading statistics')}</h3>
+    {failed && <p role="alert">{t('Could not access reading statistics.')}</p>}
+    {sessions.length ? <>
+      <div className="reading-period" role="group" aria-label={t('Activity period')}>
+        {periods.map(([value, name, label]) => <button key={value} aria-label={t(name)}
+          aria-pressed={period === value} onClick={() => setPeriod(value)}>{label}</button>)}
+      </div>
+      <dl className="reading-summary reading-metrics" aria-live="polite">
+        <div><dt>{t('Total time')}</dt><dd>{duration(stats.total)}</dd></div>
+        <div><dt>{t('Daily average')}</dt><dd>{duration(stats.dailyAverage)}</dd></div>
+        <div><dt>{t('Active days')}</dt><dd>{stats.activeDays.toLocaleString(locale)}</dd></div>
+      </dl>
+      {stats.total ? <ActivityChart title={t('Reading activity')} t={t} duration={duration} buckets={activity} />
+        : <p className="hint">{t('No reading in this period.')}</p>}
+      <dl className="discovery-stats reading-metrics">
+        {metrics.map(([label, value]) => <div key={label}><dt>{t(label)}</dt><dd>{value}</dd></div>)}
+      </dl>
+      {stats.pace !== undefined && <p className="hint">{t('Estimated from character counts. Writing systems differ.')}</p>}
+      <label><input type="checkbox" checked={hideStreak} onChange={e => {
+        const hidden = e.target.checked
+        void storage.setPreference('hide-streaks', hidden).then(() => setHideStreak(hidden)).catch(() => setFailed(true))
+      }} />{t('Hide streaks')}</label>
+      {!hideStreak && <p className="hint">{t('Reading for five minutes counts toward a streak.')}</p>}
+      {stats.total > 0 && <>
+        <details className="reading-patterns" open>
+          <summary>{t('When you read')}</summary>
+          <div>
+            <ActivityChart title={t('By day of the week')} t={t} duration={duration}
+              buckets={stats.weekdays.map((seconds, i) => ({label: weekdayLabel.format(Date.UTC(1970, 0, 5 + i)), seconds}))} />
+            <ActivityChart title={t('By hour of the day')} t={t} duration={duration}
+              buckets={stats.hours.map((seconds, i) => ({label: hourLabel.format(i * 3_600_000), seconds}))} />
+          </div>
+        </details>
+        <details open>
+          <summary>{t('Time by book')}</summary>
+          <dl className="reading-chart-values">
+            {stats.books.map(([key, book]) => <div key={key}>
+              <dt>{open && ids?.has(key) ? <button className="link" onClick={() => open(key)}>{book.title}</button> : book.title}</dt>
+              <dd>{duration(book.seconds)} · {interpolate(t, book.sessions === 1 ? '{count} session' : '{count} sessions', {count: book.sessions.toLocaleString(locale)})}</dd>
+            </div>)}
+          </dl>
+        </details>
+      </>}
+    </> : recording?.enabled && <p>{t('Open a book and read for at least 30 seconds to start seeing your activity.')}</p>}
+    <ReadingGoals storage={storage} seconds={stats.today} weekSeconds={stats.weekSeconds} recording={recording?.enabled === true} t={t} />
+    {sessions.length > 0 && <ReadingHistoryRemoval sessions={sessions} account={shared?.enabled === true} disabled={sync?.busy} t={t}
+      remove={async ids => {
+        if (shared?.enabled && sync) await sync.remove(ids)
+        else await storage.removeReadingSessions(ids)
+        const [, rows] = await storage.readingStatistics()
+        setLocal(rows)
+      }} />}
     {!sync?.available && <p className="hint">{t('Reading time and pace are stored in this browser.')}</p>}
     {sync?.available && <div className="reading-recording">
       <label><input type="checkbox" checked={shared?.enabled ?? false} disabled={!shared || sync.busy}
@@ -153,53 +216,6 @@ export function ReadingStatisticsPanel({storage, sync, t, ids, open}: {ids?: Set
         }}>{t('Retry')}</button>}
       </p>}
     </div>}
-    {failed && <p role="alert">{t('Could not access reading statistics.')}</p>}
-    {sessions.length ? <>
-      <dl className="discovery-stats reading-metrics">
-        {metrics.map(([label, value]) => <div key={label}><dt>{t(label)}</dt><dd>{value}</dd></div>)}
-      </dl>
-      {stats.pace !== undefined && <p className="hint">{t('Estimated from character counts. Writing systems differ.')}</p>}
-      <label><input type="checkbox" checked={hideStreak} onChange={e => {
-        const hidden = e.target.checked
-        void storage.setPreference('hide-streaks', hidden).then(() => setHideStreak(hidden)).catch(() => setFailed(true))
-      }} />{t('Hide streaks')}</label>
-      {!hideStreak && <p className="hint">{t('Reading for five minutes counts toward a streak.')}</p>}
-      <div className="reading-period">
-        <label>{t('Activity period')} <select value={period} onChange={event => setPeriod(event.target.value as typeof period)}>
-          <option value="week">{t('Last 7 days')}</option>
-          <option value="month">{t('Last 30 days')}</option>
-          <option value="year">{t('Last 12 months')}</option>
-        </select></label>
-      </div>
-      <ActivityChart title={t('Reading activity')} t={t} duration={duration}
-        buckets={stats[period].map(({date, seconds}) => ({label: dateLabel.format(date), seconds}))} />
-      <details className="reading-patterns" open>
-        <summary>{t('When you read')}</summary>
-        <div>
-          <ActivityChart title={t('By day of the week')} t={t} duration={duration}
-            buckets={stats.weekdays.map((seconds, i) => ({label: weekdayLabel.format(Date.UTC(1970, 0, 5 + i)), seconds}))} />
-          <ActivityChart title={t('By hour of the day')} t={t} duration={duration}
-            buckets={stats.hours.map((seconds, i) => ({label: hourLabel.format(i * 3_600_000), seconds}))} />
-        </div>
-      </details>
-      <details open>
-        <summary>{t('Time by book')}</summary>
-        <dl className="reading-chart-values">
-          {stats.books.map(([key, book]) => <div key={key}>
-            <dt>{open && ids?.has(key) ? <button className="link" onClick={() => open(key)}>{book.title}</button> : book.title}</dt>
-            <dd>{duration(book.seconds)} · {interpolate(t, book.sessions === 1 ? '{count} session' : '{count} sessions', {count: book.sessions.toLocaleString(locale)})}</dd>
-          </div>)}
-        </dl>
-      </details>
-    </> : recording?.enabled && <p>{t('Open a book and read for at least 30 seconds to start seeing your activity.')}</p>}
-    <ReadingGoals storage={storage} seconds={stats.today} weekSeconds={stats.weekSeconds} recording={recording?.enabled === true} t={t} />
-    {sessions.length > 0 && <ReadingHistoryRemoval sessions={sessions} account={shared?.enabled === true} disabled={sync?.busy} t={t}
-      remove={async ids => {
-        if (shared?.enabled && sync) await sync.remove(ids)
-        else await storage.removeReadingSessions(ids)
-        const [, rows] = await storage.readingStatistics()
-        setLocal(rows)
-      }} />}
     {recording && <div className="discovery-actions reading-recording">
       <label><input type="checkbox" checked={recording.enabled} disabled={busy}
         onChange={event => void update({enabled: event.target.checked})} /> {t('Record reading statistics')}</label>
