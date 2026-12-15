@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { CatalogDiagnostics } from './CatalogDiagnostics'
 import { InsightPanel } from '../discovery/Insights'
 import { catalogInsightIdentity } from '../discovery/api'
@@ -8,6 +8,9 @@ import type { Replica, ShelfBook } from '../data'
 import { usePlanStorage, type CatalogPick } from '../ReadingLists'
 import { queueLabels } from '../queueLabels'
 import { catalogPick, enqueuePublication } from './catalogQueue'
+import { ownership, isbn } from './catalogDiscovery'
+import { discoveryLabels } from './discoveryLabels'
+import { useTransfers } from './transfers'
 import { catalogLanguageFilter } from './catalogFilters'
 import { makeCatalogClient, type OpdsFacet, type OpdsFeed, type OpdsPublication, type OpdsSearch } from './opds'
 
@@ -112,6 +115,8 @@ export function Catalog({
   const { stored, failed, save } = usePlanStorage(queueReplica)
   const plan = stored && stored.owner === queueReplica ? stored.value : undefined
   const label = queueLabels(locale)
+  const {items, run} = useTransfers(queueReplica)
+  const inLibrary = useMemo(() => ownership(queueBooks ?? []), [queueBooks])
   const [unresolved, setUnresolved] = useState('')
   const [adding, setAdding] = useState('')
   const editions = new Map(queueBooks?.flatMap(book =>
@@ -120,7 +125,9 @@ export function Catalog({
   function queueAction(publication: OpdsPublication) {
     if (!plan) return null
     const pick = catalogPick(queueCatalogId, url, publication)
-    const key = acquired?.href === publication.epubHref ? acquired.key : editions.get(publication.epubHref)
+    const acquiredKey = acquired?.href === publication.epubHref ? acquired.key : undefined
+    const key = acquiredKey && (!queueBooks || queueBooks.some(b => b.key === acquiredKey))
+      ? acquiredKey : editions.get(publication.epubHref)
     if ((key && plan.queue.includes(key)) || plan.catalog?.some(item => item.id === pick.id)) {
       return <a className="catalog-queue-action" href="#/catalog/queue">{label('added')}</a>
     }
@@ -267,22 +274,23 @@ export function Catalog({
     acquisition.current = operation
     setDownloading(true)
     setError('')
+    const pick = catalogPick(queueCatalogId, url, publication)
     try {
-      const blob = await client.acquire(publication.epubHref, operation.signal)
-      // The catalog's cover stands in for books that carry none inside the EPUB.
-      const cover = publication.coverHref
-        ? await client.cover(publication.coverHref, operation.signal).catch(() => undefined)
-        : undefined
-      if (operation.signal.aborted) return
-      const key = await onAcquire(blob, publication, cover)
-      if (key && queueReplica) {
-        const pick = catalogPick(queueCatalogId, url, publication)
-        // Do not re-add a book the reader removed while the download was running.
-        await save(old => old.catalog?.some(item => item.id === pick.id) ? enqueuePublication(old, pick, key) : old)
-      }
-      if (!operation.signal.aborted) setAcquired({ href: publication.epubHref, key: key || undefined })
-    } catch (reason) {
-      if (!operation.signal.aborted) setError(reason instanceof Error ? reason.message : String(reason))
+      await run(pick.id, publication.title, async () => {
+        const blob = await client.acquire(publication.epubHref, operation.signal)
+        // The catalog's cover stands in for books that carry none inside the EPUB.
+        const cover = publication.coverHref
+          ? await client.cover(publication.coverHref, operation.signal).catch(() => undefined)
+          : undefined
+        operation.signal.throwIfAborted()
+        const key = await onAcquire(blob, publication, cover)
+        if (key && queueReplica) {
+          // Do not re-add a book the reader removed while the download was running.
+          await save(old => old.catalog?.some(item => item.id === pick.id) ? enqueuePublication(old, pick, key) : old)
+        }
+        if (!operation.signal.aborted) setAcquired({ href: publication.epubHref, key: key || undefined })
+        return key
+      })
     } finally {
       if (acquisition.current === operation) acquisition.current = null
       if (!operation.signal.aborted) setDownloading(false)
@@ -294,8 +302,14 @@ export function Catalog({
   useEffect(() => {
     if (needsSignIn) setShowCredentials(true)
   }, [needsSignIn])
-  const done = !!selected && acquired?.href === selected.epubHref
-  const openKey = done ? acquired?.key : undefined
+  const current = selected && items[catalogPick(queueCatalogId, url, selected).id]
+  const owned = selected && inLibrary(queueCatalogId, selected)
+  const acquiredHere = selected && acquired?.href === selected.epubHref
+  const openKey = owned?.hasDownload ? owned.key : acquiredHere && (!queueBooks || queueBooks.some(b =>
+    b.key === acquired?.key && b.hasDownload)) ? acquired?.key : undefined
+  // An ISBN may be shared by different files. Allow an explicit import unless the source matches.
+  const done = acquiredHere ? !!openKey || !acquired?.key : !!(openKey && selected && editions.get(selected.epubHref) === openKey)
+  const inFlight = downloading || current?.busy
 
   const home = !trail.length && !feed?.publications.length && latest?.publications.length ? latest : undefined
   const publications = home ? home.publications.slice(0, 12) : [...(feed?.publications ?? [])]
@@ -356,13 +370,17 @@ export function Catalog({
       <div className="catalog-summary">
         <h2>{selected.title}</h2>
         {selected.authors.length > 0 && <p>{selected.authors.join(', ')}</p>}
+        <p className="hint">{[discoveryLabels(locale)('epub'), selected.language, selected.year, isbn(selected.metadataId),
+          owned && t('In your library')].filter(Boolean).join(' · ')}</p>
+        {current?.error && <p role="alert">{t(current.error)}</p>}
         {selected.description && <p>{selected.description}</p>}
         <div className="catalog-actions">
           <button type="button" className={done ? undefined : 'primary'} onClick={() => void acquire(selected)}
-            disabled={downloading || !!adding || done}>
-            {t(downloading ? 'Downloading…' : done ? 'Download complete' : 'Download EPUB')}
+            disabled={inFlight || !!adding || !!done}>
+            {t(inFlight ? 'Downloading…' : done ? owned?.hasDownload ? 'Available offline' : 'Download complete' : 'Download EPUB')}
           </button>
           {queueAction(selected)}
+          {owned && !openKey && <a className="button" href={'#/book/' + encodeURIComponent(owned.key)}>{t('Open in library')}</a>}
           {openKey && <>
             <a className="button primary" href={'#/read/' + encodeURIComponent(openKey)} onClick={event => {
               if (onRead) { event.preventDefault(); onRead(openKey) }
@@ -393,6 +411,8 @@ export function Catalog({
             <span className="who">
               <strong>{book.title}</strong>{book.group && <small>{book.group}</small>}
               {book.authors.length > 0 && <small>{book.authors.join(', ')}</small>}
+              {book.language && <small>{book.language}</small>}
+              {inLibrary(queueCatalogId, book) && <small>{t('In your library')}</small>}
             </span>
           </button>
           {queueAction(book)}

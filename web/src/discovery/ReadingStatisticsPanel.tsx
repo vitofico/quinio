@@ -1,3 +1,4 @@
+import { ReadingCalendar } from './ReadingCalendar'
 import { ReadingGoals } from './ReadingGoals'
 import { ReadingHistoryRemoval } from './ReadingHistoryRemoval'
 import { useEffect, useId, useMemo, useState } from 'react'
@@ -163,6 +164,7 @@ export function ReadingStatisticsPanel({storage, sync, t, ids, open}: {ids?: Set
       </dl>
       {stats.total ? <ActivityChart title={t('Reading activity')} t={t} duration={duration} buckets={activity} />
         : <p className="hint">{t('No reading in this period.')}</p>}
+      <ReadingCalendar journal={{storage, sessions}} calendar={stats.calendar} locale={locale} duration={duration} open={open} ids={ids} />
       <dl className="discovery-stats reading-metrics">
         {metrics.map(([label, value]) => <div key={label}><dt>{t(label)}</dt><dd>{value}</dd></div>)}
       </dl>

@@ -1,9 +1,11 @@
 import { useState } from 'react'
-import type { ShelfBook } from './data'
+import { useTransfers } from './books/transfers'
+import type { Replica, ShelfBook } from './data'
 import { authors, Cover, type LoadCover } from './Shelf'
 import { Icon } from './icons'
 
 type Props = {
+  replica?: Replica
   books: ShelfBook[]
   t: (key: string) => string
   load: LoadCover
@@ -14,7 +16,8 @@ type Props = {
   busy: boolean
 }
 
-export default function ServerShelf({books, t, load, read, details, download, sync, busy}: Props) {
+export default function ServerShelf({replica, books, t, load, read, details, download, sync, busy}: Props) {
+  const {items, run} = useTransfers(replica)
   const [limit, setLimit] = useState(48)
   const [query, setQuery] = useState('')
   const term = query.trim().toLocaleLowerCase()
@@ -40,7 +43,12 @@ export default function ServerShelf({books, t, load, read, details, download, sy
         </button>
         {book.hasDownload
           ? <button onClick={() => read(book.key)}>{t('Read')}</button>
-          : <button disabled={busy} onClick={() => void download(book)}>{t('Download from your library')}</button>}
+          : <button disabled={busy || items['local:' + book.key]?.busy}
+              onClick={() => void run('local:' + book.key, book.title, async () => {
+                await download(book)
+                return book.key
+              })}>{t(items['local:' + book.key]?.busy ? 'Downloading…' : 'Download from your library')}</button>}
+        {items['local:' + book.key]?.error && <span role="alert">{t(items['local:' + book.key].error!)}</span>}
       </li>)}
     </ul>
     {matches.length > limit && <button onClick={() => setLimit(limit + 48)}>{t('Show more')}</button>}

@@ -1,5 +1,6 @@
 // Line icons on a 24-unit grid, drawn with the current text colour.
 const paths = {
+  home: 'M3 10 12 3l9 7v11h-6v-7H9v7H3z',
   library: 'M4 19.5V5a2 2 0 0 1 2-2h13v15H6.5A2.5 2.5 0 0 0 4 20.5 2.5 2.5 0 0 0 6.5 23H19v-5',
   catalog: 'M3 4h7a3 3 0 0 1 3 3v14a2 2 0 0 0-2-2H3zM21 4h-5a3 3 0 0 0-3 3v14a2 2 0 0 1 2-2h6z',
   highlights: 'M9 11l-5 5v4h4l5-5M14 6l4 4M15.5 4.5a2.1 2.1 0 0 1 3 3L11 15l-4-4z',

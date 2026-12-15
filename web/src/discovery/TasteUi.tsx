@@ -5,6 +5,7 @@ import type { TasteState } from './useTaste'
 import type { TasteEstimate, TasteGenre } from './taste'
 import { tasteLabels } from './tasteLabels'
 import './taste.css'
+import { profileLabels } from './profileLabels'
 
 type Shared = { lang: string; taste: TasteState }
 const stars = [1, 2, 3, 4, 5]
@@ -71,7 +72,15 @@ export function BookRating({book, taste, lang, prompt}: Shared & {book: ShelfBoo
     </div>
     {failed && <p role="alert">{label('storageError')}</p>}
     {taste.enabled && taste.failed && <p role="alert">{label('syncError')}</p>}
-    {!prompt && <Estimate lang={lang} estimate={taste.estimates.get(book.key)} />}
+    {!prompt && taste.exclude && <label className="taste-ignore">
+      <input type="checkbox" checked={taste.excluded?.has(book.key) ?? false} disabled={saving}
+        onChange={event => {
+          setSaving(true)
+          setFailed(false)
+          void taste.exclude!(book.key, event.target.checked).catch(() => setFailed(true)).finally(() => setSaving(false))
+        }} /> {profileLabels(lang)('omit')}
+    </label>}
+    {!prompt && !taste.excluded?.has(book.key) && <Estimate lang={lang} estimate={taste.estimates.get(book.key)} />}
   </section>
 }
 
@@ -87,16 +96,34 @@ export function TasteProfile({taste, lang, prompt, books, open, syncAvailable, r
   const label = tasteLabels(lang)
   const heading = useId()
   const disclosure = useId()
+  const [varied, setVaried] = useState(false)
+  const copy = profileLabels(lang)
   const [failed, setFailed] = useState(false)
   if (!taste.ready) return taste.failed ? <p role="alert">{label('unavailable')}</p> : null
   if (recommendations) {
     const library = new Map(books.map(b => [b.key, b]))
-    const suggestions = taste.suggestions.flatMap(key => library.get(key) ?? []).slice(0, 5)
+    const ranked = taste.suggestions.flatMap(key => library.get(key) ?? [])
+    const suggestions = varied ? diversePicks(ranked, taste) : ranked.slice(0, 5)
     return <section className="discovery-panel panel" aria-labelledby={heading}>
       <h3 id={heading}>{label('suggestions')}</h3>
-      {suggestions.length ? <ul>{suggestions.map(b => <li key={b.key}>
+      {ranked.length > 1 && <div className="discovery-actions" role="group" aria-label={label('suggestions')}>
+        <button aria-pressed={!varied} onClick={() => setVaried(false)}>{copy('familiar')}</button>
+        <button aria-pressed={varied} onClick={() => setVaried(true)}>{copy('varied')}</button>
+      </div>}
+      {suggestions.length ? <ul className="taste-picks">{suggestions.map(b => {
+        const reason = taste.reasons?.get(b.key)
+        const source = reason && library.get(reason.source)
+        const stars = source && taste.ratings.get(source.key)
+        const estimate = source && taste.estimates.get(source.key)
+        return <li key={b.key}>
         <button className="link" onClick={() => open(b.key)}>{b.title}</button>{b.author && ' · ' + b.author}
-      </li>)}</ul> : <p className="hint">{label('noPicks')}</p>}
+        {source && reason && <p className="hint">
+          {copy(reason.author ? 'sharedAuthor' : 'sharedTopic')} <em>{source.title}</em>
+          {!reason.author && reason.topic && ' · ' + reason.topic}
+          {stars ? ' · ' + label('rating') + ' ' + stars + ' ★'
+            : estimate && ' · ' + label('automatic') + ' · ' + label('confidence') + ' ' + rounded(lang, estimate.confidence) + '/100'}
+        </p>}
+      </li>})}</ul> : <p className="hint">{label('noPicks')}</p>}
     </section>
   }
   const votes: number[] = [], engagement: number[] = [], enjoyment: number[] = []
@@ -153,4 +180,30 @@ export function TasteProfile({taste, lang, prompt, books, open, syncAvailable, r
       {(failed || taste.failed) && <p role="alert">{label('syncError')}</p>}
     </> : <p className="hint">{label('local')}</p>}
   </section>
+}
+
+// Broaden the existing pool of qualified matches without recommending unread books at random.
+export function diversePicks(ranked: ShelfBook[], taste: TasteState) {
+  const remaining = new Set(ranked)
+  const seenAuthors = new Set<string>(), seenTopics = new Set<string>()
+  const picks: ShelfBook[] = []
+  const author = (book: ShelfBook) => (book.authors?.[0] || book.author || '').trim().toLowerCase()
+  while (remaining.size && picks.length < 5) {
+    let best: ShelfBook | undefined
+    let bestScore = -Infinity
+    for (const book of remaining) {
+      const match = taste.reasons?.get(book.key)
+      const score = (match?.score ?? 0) - (match?.author ? 40 : 0)
+        - (seenAuthors.has(author(book)) ? 100 : 0)
+        - (match?.topic && seenTopics.has(match.topic) ? 50 : 0)
+      if (score > bestScore) { best = book; bestScore = score }
+    }
+    if (!best) break
+    picks.push(best)
+    if (author(best)) seenAuthors.add(author(best))
+    const topic = taste.reasons?.get(best.key)?.topic
+    if (topic) seenTopics.add(topic)
+    remaining.delete(best)
+  }
+  return picks
 }

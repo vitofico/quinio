@@ -55,3 +55,19 @@ it('queues an existing edition only when the catalog and acquisition match', asy
   await screen.findByRole('link', {name:'In reading queue'})
   expect(await replica.getPreference('reading-lists-v1')).toMatchObject({queue:[edition],catalog:[]})
 })
+
+it('ignores a removed edition in the catalog session when queuing a publication again', async () => {
+  replica = await openReplica(crypto.randomUUID())
+  const request = vi.fn(async (address: string) => new Response(address === url ? feed : new Uint8Array([80,75,3,4])))
+  const props = {url, request, onAcquire: async () => edition, queueReplica: replica, queueCatalogId:'my-catalog'}
+  const view = render(<Catalog {...props} queueBooks={[]}/>)
+  fireEvent.click(await screen.findByRole('button', {name:/Winter/}))
+  fireEvent.click(await screen.findByRole('button', {name:'Download EPUB'}))
+  view.rerender(<Catalog {...props} queueBooks={[{key:edition, title:'Winter', synced:false, hasDownload:true, localOnly:true}]}/>)
+  await screen.findByRole('link', {name:'Read now'})
+  view.rerender(<Catalog {...props} queueBooks={[]}/>)
+  fireEvent.click(await screen.findByRole('button', {name:'Add to reading queue'}))
+  await waitFor(async () => expect(await replica.getPreference('reading-lists-v1')).toMatchObject({
+    queue:[], catalog:[{title:'Winter',catalogId:'my-catalog'}],
+  }))
+})

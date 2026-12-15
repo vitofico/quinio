@@ -1,0 +1,130 @@
+.reading-home {
+  overflow-wrap: anywhere;
+  max-width: 64rem;
+  margin: auto;
+}
+.home-heading,
+.home-heading a,
+.home-progress,
+.home-explore {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+.home-heading {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin: 2rem 0 1rem;
+}
+.home-heading:first-child {
+  margin-top: 0;
+}
+.home-heading :is(h1, h2) {
+  margin: 0;
+}
+.home-heading a,
+.home-explore {
+  text-decoration: none;
+  font-weight: 550;
+  min-height: 44px;
+}
+.home-heading a:hover,
+.home-explore:hover {
+  text-decoration: underline;
+}
+.home-hero,
+.home-excerpt,
+.home-explore {
+  padding: clamp(1.25rem, 4vw, 3rem);
+  background: var(--card);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+}
+.home-hero {
+  display: grid;
+  grid-template-columns: minmax(7rem, 25%) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(1.25rem, 4vw, 3rem);
+  background: linear-gradient(115deg, color-mix(in srgb, var(--accent) 12%, var(--card)), var(--card) 75%);
+}
+.home-hero h2 {
+  margin: 0.5rem 0;
+  font: 600 clamp(1.55rem, 3vw, 2.7rem)/1.16 var(--display);
+}
+.home-hero p {
+  color: var(--muted);
+  margin: 0.35rem 0;
+}
+.home-progress {
+  margin-top: 1.2rem;
+  flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
+}
+.home-progress progress {
+  max-width: 100%;
+  height: 0.6rem;
+  accent-color: var(--accent);
+}
+.home-hero .primary {
+  margin-top: 1.3rem;
+}
+.home-art,
+.home-stack button {
+  display: block;
+  text-align: start;
+  background: none;
+  padding: 0;
+  border: 0;
+  color: var(--ink);
+  min-width: 0;
+}
+.reading-home .cover {
+  display: grid;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 2/3;
+  margin-bottom: 0.75rem;
+  box-shadow: var(--shadow-cover);
+}
+.home-stack {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: clamp(0.8rem, 2vw, 1.65rem);
+  align-items: start;
+}
+.home-stack button strong,
+.home-stack button small,
+.home-excerpt blockquote {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.home-stack button small {
+  color: var(--muted);
+}
+.home-excerpt blockquote {
+  font: 500 clamp(1.15rem, 2vw, 1.45rem)/1.6 var(--display);
+  margin: 0 0 1rem;
+  -webkit-line-clamp: 5;
+}
+.home-excerpt button {
+  margin-inline-end: 1rem;
+}
+@media (max-width: 600px) {
+  .home-stack {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .home-hero {
+    grid-template-columns: 1fr;
+    gap: 0.6rem;
+    text-align: center;
+  }
+  .home-art {
+    width: 8rem;
+    margin: auto;
+  }
+  .home-progress {
+    justify-content: center;
+  }
+}

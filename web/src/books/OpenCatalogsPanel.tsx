@@ -1,7 +1,9 @@
+import './discoverySearch.css'
 import { useState } from 'react'
 import { ask } from '../ask'
 import { addOpenCatalog, addedEntry, openCatalogs, orderedFor, type OpenCatalog } from './openCatalogs'
-import { removeWithCopies, type SavedCatalog } from './saved'
+import { discoveryLabels } from './discoveryLabels'
+import { needsLogin, removeWithCopies, type SavedCatalog } from './saved'
 
 interface Props {
   language: string
@@ -69,15 +71,20 @@ export function OpenCatalogs({ language, saved, request, onAdded, onRemoved, t }
     <p className="hint">
       {t('Free, legal books to start with. Adding one lets your Quinio server contact that catalog’s site for you, and it shows on your phones too.')}
     </p>
-    <ul>
+    <ul className="source-directory">
       {orderedFor(openCatalogs, language).map(catalog => {
         const added = saved.find(c => c.id === entries[catalog.id]) ?? addedEntry(saved, catalog)
         const facts = [...catalog.languages.map(languageName), t(offerLabels[catalog.offers] ?? 'Public domain')]
+        const updated = added && Date.parse(added.updated_at)
         const adding = busy === catalog.id
         return <li key={catalog.id}>
           <div>
             <strong>{catalog.name}</strong>
             <span className="open-catalogs-facts">{facts.join(' · ')}</span>
+            {added?.needs_login && <span>{t(needsLogin)}</span>}
+            {updated != null && Number.isFinite(updated) && <small className="muted">
+              {discoveryLabels(language)('updated')} · <time dateTime={added?.updated_at}>{new Date(updated).toLocaleDateString(language)}</time>
+            </small>}
             <span>{catalog.description[language] ?? catalog.description.en}</span>
             <a href={catalog.home} target="_blank" rel="noopener noreferrer">
               {new URL(catalog.home).host.replace(/^www\./, '')}

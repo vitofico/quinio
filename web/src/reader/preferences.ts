@@ -92,7 +92,8 @@ export function chapterStyles(prefs: ReaderPreferences) {
       height: 100vh; box-sizing: border-box; overflow: hidden; padding: min(${prefs.margin}px, 5vh) 0;
       column-count: 1; column-gap: 0; column-fill: auto; direction: ltr; }
     ${prefs.layout === 'auto' ? `
-      @media (min-width: 75rem) {
+      /* Keep at least 28 em of prose per column when larger type or margins are chosen. */
+      @media (min-width: max(75rem, ${2 * (28 * prefs.size + 2 * prefs.margin)}px)) {
         ${prose}:not([data-quire-scroll]) { column-count: 2; }
         :root:not([data-quire-fixed]):has(body:dir(rtl)) { direction: rtl; }
         /* An empty, unfragmentable page lets an odd last spread align,

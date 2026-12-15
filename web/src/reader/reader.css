@@ -230,3 +230,50 @@
   .qr-bar .qr-tool span { display: none; }
   .qr-bar h1 { min-width: 0; flex-basis: 3rem; }
 }
+
+.qr-sample {
+  max-height: 12rem;
+  padding-block: .6rem;
+  border: 1px solid var(--qr-border);
+  border-radius: .65rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.qr-bar .qr-progress-text {
+  min-width: 0;
+  max-width: 38%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+.qr-seek-preview small { display: block; white-space: normal; overflow-wrap: anywhere; }
+.qr-shortcuts > div { display: flex; justify-content: space-between; gap: .75rem; padding: .6rem 0; border-bottom: 1px solid var(--qr-border); }
+.qr-shortcuts dd { margin: 0; }
+.qr-shortcuts kbd { padding: .15rem .4rem; border: 1px solid var(--qr-border); border-radius: .25rem; }
+.qr-reader .qr-toc button[aria-current] { background: color-mix(in srgb, var(--accent) 12%, transparent); border-inline-start: .25rem solid var(--accent); }
+.qr-toc details > summary { font-size: .85rem; margin-block: .25rem; }
+.qr-map-length { position: relative; height: .4rem; background: var(--qr-border); border-radius: 1rem; margin-block: .7rem .3rem; }
+.qr-map-length span { display: block; background: var(--accent); opacity: .48; height: 100%; border-radius: inherit; }
+.qr-map-here .qr-map-length span { opacity: 1; }
+.qr-map-length i { position: absolute; top: -.1rem; width: .2rem; height: .6rem; background: var(--qr-ink); }
+.qr-map-length i[data-highlight=true] { border-radius: 50%; width: .5rem; height: .5rem; background: #d89634; }
+.qr-selection details { margin-bottom: .5rem; font-size: .85rem; }
+.qr-selection summary { cursor: pointer; }
+.qr-search-results h3 { font-size: .9rem; margin-bottom: .35rem; }
+.qr-passages article, .qr-fields, .qr-fields > * { min-width: 0; overflow-wrap: anywhere; }
+.qr-fields :is(input, select) { max-width: 100%; }
+@media (min-width: 671px) and (max-width: 1160px) {
+  .qr-reader .qr-tools .qr-tool { width: 2.5rem; padding: 0; }
+  .qr-tools .qr-tool span { display: none; }
+}
+@media (max-width: 670px) {
+  .qr-bar .qr-progress-text { font-size: .8rem; }
+  .qr-reader .qr-return { max-width: 25%; }
+}
+.qr-reflection { flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; }
+.qr-reflection small { color: var(--muted); }
+@media (max-width: 365px) {
+  .qr-reader .qr-tools { gap: .1rem; }
+  .qr-reader .qr-tools .qr-tool { flex: 1 1 2.5rem; min-width: 2rem; }
+}

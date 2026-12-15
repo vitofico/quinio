@@ -125,3 +125,55 @@ it('keeps restored global and edition styles when the cached fonts arrive before
   expect(styles).toContain('margin-block: 2em')
   expect(onProgress).not.toHaveBeenCalled()
 })
+
+it('opens keyboard help and searches nested contents without seeking until a section is chosen', async () => {
+  const spine = [...epub.spine, {...epub.spine[0],href:'next.xhtml'}]
+  const toc = [{href:'one.xhtml', title:'Opening', children:[{href:'next.xhtml',title:'Journey',children:[]}]},
+    {href:'next.xhtml#end', title:'Conclusion', children:[]}]
+  const {onProgress} = await open({...epub,spine,toc})
+  const reader = screen.getByRole('region',{name:'Reader'})
+  fireEvent.keyDown(reader,{key:'?', shiftKey:true})
+  expect(screen.getByRole('heading', {name:'Keyboard shortcuts'})).toBeDefined()
+  fireEvent.keyDown(reader,{key:'Escape'})
+  fireEvent.keyDown(reader,{key:'c'})
+  const input = screen.getByLabelText('Search contents')
+  fireEvent.change(input,{target:{value:'jour'}})
+  expect(screen.queryByText('Conclusion')).toBeNull()
+  expect(screen.getByText('Opening').getAttribute('aria-current')).toBe('location')
+  expect(onProgress).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByText('Journey'))
+  await waitFor(() => expect(onProgress).toHaveBeenLastCalledWith(expect.any(String), .5, false))
+  fireEvent.click(screen.getByRole('button',{name:'Back to previous position'}))
+  await waitFor(() => expect(onProgress).toHaveBeenLastCalledWith(expect.any(String), 0, false))
+})
+
+it('allows a deliberate turn past the last page to review passages or choose a queued book', async () => {
+  await open()
+  for (let turn = 0; turn < 3; turn++) fireEvent.click(screen.getByRole('button', {name:'Next'}))
+  expect(screen.getByText('End of book')).toBeDefined()
+  expect(screen.getByRole('link',{name:'Reading queue'}).getAttribute('href')).toBe('#/catalog/queue')
+  fireEvent.click(screen.getByText('Review passages'))
+  expect(screen.getByText('No saved passages')).toBeDefined()
+})
+
+it('reschedules idle hiding on activity, keeps an open panel visible and restores controls on Escape', async () => {
+  const store = storage()
+  vi.mocked(store.getPreference).mockImplementation(key => Promise.resolve(key === 'reader-tools' ? {autoHide:true} : undefined))
+  await open(epub, store)
+  const reader = screen.getByRole('region',{name:'Reader'})
+  vi.useFakeTimers()
+  try {
+    fireEvent.pointerMove(reader)
+    act(() => vi.advanceTimersByTime(7000))
+    fireEvent.pointerMove(reader)
+    act(() => vi.advanceTimersByTime(2000))
+    expect(reader.classList.contains('qr-quiet')).toBe(false)
+    act(() => vi.advanceTimersByTime(6000))
+    expect(reader.classList.contains('qr-quiet')).toBe(true)
+    fireEvent.keyDown(reader,{key:'Escape'})
+    expect(reader.classList.contains('qr-quiet')).toBe(false)
+    fireEvent.click(screen.getByRole('button',{name:'Appearance'}))
+    act(() => vi.advanceTimersByTime(9000))
+    expect(reader.classList.contains('qr-quiet')).toBe(false)
+  } finally { vi.useRealTimers() }
+})

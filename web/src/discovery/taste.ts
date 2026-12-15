@@ -27,10 +27,13 @@ const genres: [TasteGenre, string][] = [
   ['ESSAY', 'essay sagg essai ensayo sachbuch nonfiction'],
 ]
 const stems = genres.map(([genre, prefixes]) => [genre, prefixes.split(' ')] as const)
-function profile(book: TasteBook) {
-  const tokens = (book.subjects ?? []).join(' ').toLowerCase().normalize('NFKD').replace(/\p{M}+/gu, '')
+export function bookGenre(subjects: string[] = []) {
+  const tokens = subjects.join(' ').toLowerCase().normalize('NFKD').replace(/\p{M}+/gu, '')
     .replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\bnon fiction\b/g, 'nonfiction').split(' ')
-  const genre = stems.find(([, prefixes]) => tokens.some(t => prefixes.some(p => t.startsWith(p))))?.[0] ?? 'OTHER'
+  return stems.find(([, prefixes]) => tokens.some(t => prefixes.some(p => t.startsWith(p))))?.[0] ?? 'OTHER'
+}
+function profile(book: TasteBook) {
+  const genre = bookGenre(book.subjects)
   const reference = genre === 'REFERENCE' || genre === 'MANUAL'
   const difficulty: Difficulty|null = book.difficulty ?? (reference || genre === 'SCIENCE' || genre === 'PHILOSOPHY'
     ? 'advanced' : genre === 'FICTION' ? 'light' : genre === 'OTHER' ? null : 'standard')

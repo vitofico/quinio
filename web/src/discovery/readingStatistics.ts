@@ -12,6 +12,7 @@ export function readingStatistics(sessions: readonly ReadingSession[], now = new
   const end = new Date(today * dayMs)
   const start = period === 'week' ? today - 6 : period === 'month' ? today - 29 :
     period === 'year' ? Date.UTC(end.getUTCFullYear(), end.getUTCMonth() - 11, 1) / dayMs : -Infinity
+  const calendar = new Map<number, Map<string, {title: string; seconds: number; sessions: number}>>()
   const daily = new Map<number, number>()
   const hours = Array<number>(24).fill(0)
   const weekdays = Array<number>(7).fill(0)
@@ -25,11 +26,19 @@ export function readingStatistics(sessions: readonly ReadingSession[], now = new
     // boundaries. Travel does not move a session to a different day.
     let cursor = Math.floor(session.startedAt / 1000) + Math.round(session.utcOffsetMinutes * 60)
     let remaining = session.seconds
+    let previousDay: number | undefined
     while (remaining > 0) {
       const hourIndex = Math.floor(cursor / hour)
       const date = Math.floor(hourIndex / 24)
       const span = Math.min(remaining, (hourIndex + 1) * hour - cursor)
       daily.set(date, (daily.get(date) ?? 0) + span)
+      const entries = calendar.get(date) ?? new Map()
+      const entry = entries.get(session.bookId) ?? {title: session.title, seconds: 0, sessions: 0}
+      entry.seconds += span
+      if (previousDay !== date) entry.sessions++
+      previousDay = date
+      entries.set(session.bookId, entry)
+      calendar.set(date, entries)
       // Goals and streaks use all days. Only the in-period share contributes to book time and pace.
       if (period === 'all' || (date >= start && date <= today)) {
         included += span
@@ -97,7 +106,7 @@ export function readingStatistics(sessions: readonly ReadingSession[], now = new
   const sum = (buckets: typeof recent) => buckets.reduce((seconds, bucket) => seconds + bucket.seconds, 0)
   const week = recent.slice(-7)
   return {
-    today: daily.get(today) ?? 0, weekSeconds: sum(week), monthSeconds: sum(recent), total,
+    calendar, today: daily.get(today) ?? 0, weekSeconds: sum(week), monthSeconds: sum(recent), total,
     currentStreak, longest, pace, week, chart, activeDays, dailyAverage: Math.round(total / days), hours, weekdays,
     books: [...books.entries()].sort(([, a], [, b]) => b.seconds - a.seconds || b.latest - a.latest),
   }

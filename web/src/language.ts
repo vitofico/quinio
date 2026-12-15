@@ -824,13 +824,7 @@ const labels: Record<string, [string, string, string, string]> = {
   ],
 }
 export const legacyCatalogs = [labels, reviewLabels, replicaLanguage, accountLabels, discoveryLabels, settingsLabels, integrationLabels, notebookLabels]
-export const languages = {
-  en: 'English',
-  es: 'Español',
-  it: 'Italiano',
-  fr: 'Français',
-  de: 'Deutsch',
-}
+export { languages } from './locales'
 const translators = new Map<string, (english: string) => string>()
 
 /** The app's text in [lang]: the same function each time, so it changes only with the language. */

@@ -23,6 +23,8 @@ export interface OpdsPublication {
   metadataId: string | null
   calibreBookId: string | null
   language?: string
+  subjects?: string[]
+  year?: number
 }
 
 export interface OpdsLink {
@@ -168,6 +170,9 @@ export function parseOpdsFeed(source: string, url: string, relayed?: string, loc
       [ACQUISITION, ACQUISITION + '/open-access'].includes(rel(link)))
     const epubHref = hrefOf(acquisition, url, relayed)
     if (!epubHref) {
+      if (entryLinks.some(link => rel(link).startsWith(ACQUISITION))) {
+        feed.unsupportedAcquisitions = (feed.unsupportedAcquisitions ?? 0) + 1
+      }
       const navigation = entryLinks.find(link => mediaType(link) === 'application/atom+xml' &&
         (['subsection', 'alternate', 'related'].includes(rel(link)) ||
           /^http:\/\/opds-spec\.org\/(sort\/|featured|recommended|shelf|subscriptions)/.test(rel(link))))
@@ -198,6 +203,8 @@ export function parseOpdsFeed(source: string, url: string, relayed?: string, loc
         .map(identifier => identifier.textContent?.trim()).find(Boolean) ?? null,
       language: [DC_TERMS, DC].flatMap(namespace => Array.from(entry.getElementsByTagNameNS(namespace, 'language')))
         .map(value => value.textContent?.trim()).find(Boolean),
+      subjects: children(entry, 'category').flatMap(category => category.getAttribute('label') || category.getAttribute('term') || []),
+      year: Number(field(entry, 'published')?.match(/^\d{4}/)?.[0]) || undefined,
       calibreBookId: new URL(epubHref).pathname.match(/\/opds\/download\/(\d+)\/[^/]+\/?$/)?.[1] ?? null,
     })
   }

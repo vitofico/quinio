@@ -53,9 +53,14 @@ export function parseOpds2Feed(source: string, url: string, resolve: (href: stri
     })
     const image = objects(entry.images).find(link => /^image\//.test(String(link.type))) ?? objects(entry.images)[0]
     const language = Array.isArray(metadata.language) ? metadata.language[0] : metadata.language
+    const subject = metadata.subject
+    const subjects = (Array.isArray(subject) ? subject : [subject]).flatMap(value =>
+      (typeof value === 'string' ? value : text(object(value).name)) || [])
     publications.push({...(group ? {group} : {}), id: text(metadata.identifier) || epubHref, title: text(metadata.title) || 'Untitled', authors,
       description: text(metadata.description).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() || null,
       epubHref, coverHref: href(image), detailHref: href(entryLinks.find(link => relations(link).includes('alternate'))),
+      year: Number(text(metadata.published).match(/^\d{4}/)?.[0]) || undefined,
+      subjects,
       metadataId: text(metadata.identifier) || null, calibreBookId: null,
       language: typeof language === 'string' ? language : undefined,
     })

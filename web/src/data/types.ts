@@ -141,6 +141,11 @@ export type CoverSelection = {
 export type CoverEdit = { url: string | null; followPainting?: boolean }
 
 export interface ShelfBook extends LocalBook {
+  /** Browser-only index. Older and server-only copies may have neither value. */
+  importedAt?: number
+  wordCount?: number
+  /** Browser-only display changes. Never part of the underlying import or remote lookup. */
+  displayEdits?: { title?: string; authors?: string[] }
   hasDownload: boolean
   synced: boolean
   localOnly: boolean

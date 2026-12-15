@@ -257,3 +257,57 @@
   .reading-summary { grid-template-columns: 2fr 1fr 1fr; align-items: end; }
   .reading-summary > div:first-child { grid-column: auto; }
 }
+
+.profile-calendar { min-inline-size: 0; }
+.profile-calendar > div { margin-block-start: .8rem; }
+.profile-calendar .discovery-actions { gap: .35rem; }
+.profile-calendar button[aria-pressed=true] {
+  background: var(--accent-container);
+  color: var(--on-accent-container);
+}
+.calendar-month {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: .3rem;
+}
+.calendar-month select { width: 100%; min-width: 0; text-align: center; }
+.calendar-month button { font-size: 1.4rem; padding: 0; width: 2.75rem; }
+.calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: clamp(.125rem, .5vw, .35rem);
+  margin-inline: auto;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.calendar-grid span { font-size: .75rem; color: var(--muted); }
+.calendar-grid button {
+  min-width: 0;
+  min-height: 2.75rem;
+  padding: 0;
+  color: inherit;
+  font-size: .9rem;
+  border: 0;
+}
+.calendar-grid button[aria-pressed=true] { box-shadow: inset 0 0 0 2px var(--accent); color: inherit; }
+.calendar-grid button:disabled { background: transparent; opacity: .7; }
+.calendar-books > div, .genre-trend > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .5rem;
+  padding-block: .3rem;
+}
+.calendar-books dd, .genre-trend dd { margin: 0; }
+.calendar-books button { text-align: start; }
+.genre-trend dd { flex: 1 1 75%; }
+.genre-trend meter { inline-size: min(40%, 15rem); accent-color: var(--accent); }
+.profile-year .discovery-actions { align-items: center; justify-content: space-between; }
+.profile-year article {
+  border-top: 1px solid var(--line);
+  padding-block: .6rem;
+}
+.profile-year time { color: var(--muted); margin-inline-end: .75rem; }
+.profile-year blockquote { margin-inline: 0; padding-inline-start: 1rem; border-inline-start: 3px solid var(--accent); }
+.profile-year blockquote footer { color: var(--muted); font-size: .9rem; }
