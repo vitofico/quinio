@@ -194,6 +194,7 @@ export function useAccount() {
   const epoch = useRef(0)
   const busy = useRef(false)
   const configuration = useRef<Bootstrap | undefined>(undefined)
+  const reloadSettings = useRef<() => void>(() => {})
   const signing = useRef(false)
   const catalogEpoch = useRef(0)
 
@@ -282,23 +283,31 @@ export function useAccount() {
   useEffect(() => {
     const controller = new AbortController()
     let loading = false
-    async function load() {
-      if (loading || configuration.current) return
+    const requestSignal = () => typeof AbortSignal.any === 'function'
+      ? AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)])
+      : controller.signal
+    async function load(retry = false) {
+      if (loading || configuration.current || controller.signal.aborted || busy.current) return
       loading = true
+      if (retry) setStatus('busy')
       const startingEpoch = epoch.current
       try {
         const response = await fetchPrivate('/quire/v1/bootstrap', {
-          signal: controller.signal, credentials: 'omit',
+          signal: requestSignal(), credentials: 'omit',
         })
         if (!response.ok) throw new Error('Unable to load server settings.')
         const config = await response.json() as Bootstrap
-        if (config.version !== 1) throw new Error('Unsupported server settings.')
+        if (config?.version !== 1 || !['none', 'basic', 'native', 'transition'].includes(config.login) ||
+            (config.login === 'native' && config.password !== true && config.oidc !== true)) {
+          throw new Error('Unsupported server settings.')
+        }
         if (controller.signal.aborted) return
+        setError(message => message === 'Unable to load server settings.' || message === 'Unsupported server settings.' ? '' : message)
         configuration.current = config
         setBootstrap(config)
         if (!allowsNative(config) ||
             (stored<boolean>(logoutKey) && sessionStorage.getItem(oidcKey) === null)) return
-        const login = await getSession('/auth/v1/me', 'native').catch(() => undefined)
+        const login = await getSession('/auth/v1/me', 'native', undefined, requestSignal()).catch(() => undefined)
         if (!login || controller.signal.aborted || epoch.current !== startingEpoch || signing.current ||
             current.current.mode === 'connected') return
         const remember = sessionStorage.getItem(oidcKey)
@@ -310,15 +319,20 @@ export function useAccount() {
           announce()
         }
       } catch (reason) {
-        if (!controller.signal.aborted && navigator.onLine) setError(reason instanceof Error ? reason.message : 'Unable to load server settings.')
+        if (!controller.signal.aborted && navigator.onLine) {
+          setError(reason instanceof Error && reason.message === 'Unsupported server settings.'
+            ? reason.message : 'Unable to load server settings.')
+        }
       } finally {
         loading = false
         if (!controller.signal.aborted && !busy.current) setStatus('ready')
       }
     }
+    // Manual retries and reconnects share the same in-flight request and session checks.
+    reloadSettings.current = () => { void load(true) }
     const connectivity = () => {
       setOnline(navigator.onLine)
-      if (navigator.onLine) void load()
+      if (navigator.onLine) reloadSettings.current()
     }
     window.addEventListener('online', connectivity)
     window.addEventListener('offline', connectivity)
@@ -403,6 +417,8 @@ export function useAccount() {
 
   return {
     active, bootstrap, status, error, online, revalidate, rememberedIdentity,
+    bootstrapFailed: !bootstrap && status !== 'loading',
+    retryBootstrap: () => reloadSettings.current(),
     nativeWebUrl: !allowsNative(bootstrap) ? parseNativeWebUrl(bootstrap?.nativeWebUrl)?.href : undefined,
     retained: retained.map(identity => ({ identity, namespace: connectedNamespace(identity) })),
     openLocal: () => openGuest('local'),

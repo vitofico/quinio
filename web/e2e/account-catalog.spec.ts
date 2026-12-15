@@ -241,3 +241,27 @@ test('removing all downloads clears a catalog book, which downloads again, and k
   await page.getByRole('button', { name: 'Download from catalog' }).click()
   await expect(page.getByRole('button', { name: 'Read', exact: true })).toBeVisible()
 })
+
+test('a failed bootstrap can be retried without clearing a locked library', async ({ page }) => {
+  const key = 'quire-web:v1:locked-accounts'
+  const retained = [{ id: 'native:5', backend: 'native' }]
+  await page.addInitScript(({key, retained}) => {
+    Reflect.deleteProperty(Navigator.prototype, 'serviceWorker')
+    localStorage.setItem(key, JSON.stringify(retained))
+  }, {key, retained})
+  let available = false
+  await page.route('**/quire/v1/bootstrap', route => available
+    ? route.fulfill({ json: { version: 1, sync: true, login: 'transition', password: true, guestReading: false } })
+    : route.abort())
+  await page.route('**/auth/v1/me', route => route.fulfill({ status: 401 }))
+  await page.goto('/quire/')
+  await page.getByRole('link', {name: 'Sign in again', exact: true}).click()
+  await expect(page).toHaveURL(/#\/settings\/account$/)
+  const account = page.locator('#settings-account')
+  await expect(account.getByText('Locked offline data for native:5')).toBeVisible()
+  await expect(account.getByRole('button', {name: 'Clear device data'})).toHaveCount(0)
+  available = true
+  await account.getByRole('button', {name: 'Retry sign-in options'}).click()
+  await expect(page.getByRole('textbox', {name: 'Email', exact: true})).toBeVisible()
+  expect(await page.evaluate(key => localStorage.getItem(key), key)).toEqual(JSON.stringify(retained))
+})

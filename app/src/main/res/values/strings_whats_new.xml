@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="whats_new_notebook_title">Browse passages by book</string>
-    <string name="whats_new_notebook_description">Open a book to see its passages. Search opens matching books, and clearing the search restores your view.</string>
+    <string name="whats_new_notebook_title">Discuss passages across books</string>
+    <string name="whats_new_notebook_description">Notebook remembers which books you left open. With AI enabled, tap Think it through and select passages. Turn on Include my notes to share notes with AI.</string>
     <string name="whats_new_explore_title">Explore without losing your place</string>
     <string name="whats_new_explore_description">In a book, open %1$s → %2$s. Preview sections in %3$s or use %4$s to search only the text before your page.</string>
     <string name="whats_new_recovery_title">Get ready to read offline</string>

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="whats_new_notebook_title">Textstellen nach Buch</string>
-    <string name="whats_new_notebook_description">Öffne ein Buch, um seine Textstellen zu sehen. Bei der Suche öffnen sich Bücher mit Treffern. Leere das Suchfeld, um zur vorherigen Ansicht zurückzukehren.</string>
+    <string name="whats_new_notebook_title">Textstellen aus mehreren Büchern vergleichen</string>
+    <string name="whats_new_notebook_description">Das Notizbuch merkt sich geöffnete Bücher. Tippe bei aktivierter KI auf Durchdenken und wähle Textstellen aus. Aktiviere Meine Notizen einbeziehen, um sie mit der KI zu teilen.</string>
     <string name="whats_new_explore_title">Im Buch stöbern und die Leseposition behalten</string>
     <string name="whats_new_explore_description">Öffne im Buch %1$s → %2$s. Unter „%3$s“ kannst du dir Abschnitte vorab ansehen. Mit „%4$s“ durchsuchst du nur den Text vor der aktuellen Seite.</string>
     <string name="whats_new_recovery_title">Offline lesen vorbereiten</string>

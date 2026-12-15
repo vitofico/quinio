@@ -1451,7 +1451,11 @@ function Workspace({
               '{account}',
               account.retained.map(({ identity }) => identity.id).join(', '),
             )}{' '}
-            <a href="#/settings">{t('Sign in again')}</a>
+            {account.bootstrapFailed && <>
+              {t('Check your connection and retry. Your saved books and unsent changes stay on this device.')}{' '}
+              <button disabled={account.status !== 'ready'} onClick={account.retryBootstrap}>{t('Retry sign-in options')}</button>{' '}
+            </>}
+            <a href="#/settings/account">{t('Sign in again')}</a>
           </p>
         )}
         {connected && syncEnabled && replica && <GuestPrompt key={active.namespace} destination={replica} t={t} />}
@@ -1599,7 +1603,7 @@ function About({ t }: { t: (s: string) => string }) {
     <>
       <h3>{t('What’s new')}</h3>
       <ul className="updates">
-        <li>{t('In Highlights, open a book to see its passages. Clear a search to restore your open books.')}</li>
+        <li>{t('Highlights remembers which books you left open on this device, even after a restart.')}</li>
         <li>{t('In Appearance, turn on the reading guide or save typography for just this edition.')}</li>
         <li>{t('Open Contents to preview a section in Book map. In Find, use Past mentions to search only what comes before your place.')}</li>
         <li>{t('In Highlights, review up to five passages offline or export quotations. Private comments and locations stay out unless you include them.')}</li>
