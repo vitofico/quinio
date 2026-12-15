@@ -191,7 +191,7 @@ test('preserves a private pause through chapter changes, reader resize and reloa
   try {
     const file = join(temp, 'fixture.epub')
     execFileSync('python3', ['../scripts/make-reader-pause-fixture.py', file])
-    await page.goto(base)
+    await page.goto(new URL('#/library', base).href)
     await expect(page.getByRole('button', {name: 'Import EPUB', exact: true}).first()).toBeEnabled()
     await page.locator('input[type=file]').setInputFiles(file)
     await page.getByRole('button', {name: 'Read', exact: true}).click()
@@ -247,7 +247,7 @@ test('turns facing pages on wide screens and keeps the passage when switching la
     .replace('</head>', '<meta name="viewport" content="width=600,height=800"/></head>'))
 
   await page.setViewportSize({ width: 1800, height: 840 })
-  await page.goto(base)
+  await page.goto(new URL('#/library', base).href)
   await expect(page.getByRole('button', { name: 'Import EPUB', exact: true }).first()).toBeEnabled()
   await page.locator('input[type=file]').setInputFiles({
     name: 'facing-pages.epub', mimeType: 'application/epub+zip', buffer: Buffer.from(zipSync(fixture)),
@@ -354,7 +354,7 @@ test('turns one page per trackpad swipe, even when the next swipe starts during 
   try {
     const file = join(temp, 'fixture.epub')
     execFileSync('python3', ['../scripts/make-reader-pause-fixture.py', file])
-    await page.goto(base)
+    await page.goto(new URL('#/library', base).href)
     await expect(page.getByRole('button', {name: 'Import EPUB', exact: true}).first()).toBeEnabled()
     await page.locator('input[type=file]').setInputFiles(file)
     await page.getByRole('button', {name: 'Read', exact: true}).click()
@@ -376,7 +376,7 @@ test('turns one page per trackpad swipe, even when the next swipe starts during 
 
 for (const mode of ['normal', 'fullscreen'] as const) test(`clicks and chevrons turn pages in ${mode} reading mode`, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 740 })
-  await page.goto(base)
+  await page.goto(new URL('#/library', base).href)
   await expect(page.getByRole('button', {name: 'Import EPUB', exact: true}).first()).toBeEnabled()
   await page.locator('input[type=file]').setInputFiles(fileURLToPath(new URL('../../app/src/test/resources/reader-pause.epub', import.meta.url)))
   await page.getByRole('button', {name: 'Read', exact: true}).click()

@@ -10,7 +10,7 @@ Base 1fec8444 includes the notebook, queue and profile work on top of 31fec9f4. 
 
 ## Implementation record
 
-The numbers refer to the original 100 proposals. The rows describe the implemented behavior and its limits. The redesign builds on the four primary navigation links in the Android-aligned web branch. Library remains the default. Home and Discover are shortcuts, and Notebook stays accessible from Library, Home and global search.
+The numbers refer to the original 100 proposals. The rows describe the implemented behavior and its limits. The redesign builds on the four primary navigation links in the Android-aligned web branch. Home is the default unless a reader chooses Library or their last book. Home and Discover are shortcuts, and Notebook stays accessible from Library, Home and global search.
 
 ### Workspace
 

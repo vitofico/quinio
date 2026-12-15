@@ -10,7 +10,7 @@ async function open(page: Page, chapters: string[], rtl = false) {
   const files = unzipSync(original)
   chapters.forEach((text, i) => { files['EPUB/part' + (i + 1) + '.xhtml'] = strToU8(text) })
   if (rtl) files['EPUB/package.opf'] = strToU8(strFromU8(files['EPUB/package.opf']).replace('<spine>', '<spine page-progression-direction="rtl">'))
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   await expect(page.getByRole('button', {name:'Import EPUB', exact:true}).first()).toBeEnabled()
   await page.locator('input[type=file]').setInputFiles({
     name: 'controls.epub', mimeType: 'application/epub+zip', buffer: Buffer.from(zipSync(files)),

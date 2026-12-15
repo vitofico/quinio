@@ -13,7 +13,7 @@ export function useStartPage(
   books: ShelfBook[],
   report: (msg: string) => void,
 ) {
-  const [value, set] = useState('library')
+  const [value, set] = useState('home')
   const launch = useRef(!location.hash)
   const currentBooks = useRef(books)
   currentBooks.current = books
@@ -24,10 +24,10 @@ export function useStartPage(
       .getPreference<string>('start-page')
       .then((page) => {
         if (!live) return
-        set(page || 'library')
+        set(page || 'home')
         if (!launch.current || location.hash) return
         launch.current = false
-        if (page === 'home') location.replace('#/home')
+        if (page === 'library') location.replace('#/library')
         if (page === 'last')
           void replica
             .getPreference<string>('last-reader')

@@ -125,7 +125,7 @@ function catalogLabel(url: string, t: (key: string) => string, withPath = false)
   }
 }
 function getRoute() {
-  const [view = 'library', encoded = ''] = location.hash
+  const [view, encoded = ''] = location.hash
     .replace(/^#\/?/, '')
     .split('/')
   let id = ''
@@ -134,7 +134,7 @@ function getRoute() {
   } catch {
     /* invalid URL */
   }
-  return { view: view || 'library', id }
+  return { view: view || 'home', id }
 }
 function stored(key: string) {
   try {
@@ -1576,20 +1576,6 @@ function Workspace({
   } else
     content = (
       <>
-        {active.mode !== 'connected' && account.retained.length > 0 && (
-          <p className="notice">
-            {t('Your library for {account} is locked on this device.').replace(
-              '{account}',
-              account.retained.map(({ identity }) => identity.id).join(', '),
-            )}{' '}
-            {account.bootstrapFailed && <>
-              {t('Check your connection and retry. Your saved books and unsent changes stay on this device.')}{' '}
-              <button disabled={account.status !== 'ready'} onClick={account.retryBootstrap}>{t('Retry sign-in options')}</button>{' '}
-            </>}
-            <a href="#/settings/account">{t('Sign in again')}</a>
-          </p>
-        )}
-        {connected && syncEnabled && replica && <GuestPrompt key={active.namespace} destination={replica} t={t} />}
         <Shelf key={active.namespace} shortcut={shortcut} clearShortcut={() => setShortcut(undefined)}
           ratings={taste.ratings} canPrepare={canPrepare}
           markFinished={b => void run(() => saveStatus(b,'finished'))}
@@ -1702,6 +1688,22 @@ function Workspace({
         >
           {completed && route.view !== 'read' && !(route.view === 'book' && completed.key === book?.key) &&
             <Suspense fallback={null}><BookRating key={completed.key} book={completed} lang={lang} taste={taste} prompt={prompt} /></Suspense>}
+          {(route.view === 'home' || route.view === 'library') && <>
+            {active.mode !== 'connected' && account.retained.length > 0 && (
+              <p className="notice">
+                {t('Your library for {account} is locked on this device.').replace(
+                  '{account}',
+                  account.retained.map(({ identity }) => identity.id).join(', '),
+                )}{' '}
+                {account.bootstrapFailed && <>
+                  {t('Check your connection and retry. Your saved books and unsent changes stay on this device.')}{' '}
+                  <button disabled={account.status !== 'ready'} onClick={account.retryBootstrap}>{t('Retry sign-in options')}</button>{' '}
+                </>}
+                <a href="#/settings/account">{t('Sign in again')}</a>
+              </p>
+            )}
+            {connected && syncEnabled && replica && <GuestPrompt key={active.namespace} destination={replica} t={t} />}
+          </>}
           {content}
         </Suspense>
         {route.view !== 'read' && importOutcomes.length > 0 && <section aria-label={t('Import results')}>
