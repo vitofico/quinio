@@ -91,7 +91,7 @@ test('a messy book gets found details once, labelled, kept offline, and the read
 
   const title = page.getByRole('heading', { level: 1 })
   await expect(title).toHaveText('Dune')
-  await expect(page.getByText('Frank Herbert')).toBeVisible()
+  await expect(page.locator('.byline').filter({ hasText: 'Frank Herbert' })).toBeVisible()
   await expect(page.getByText('Generated cover')).toBeVisible()
   await expect(page.locator('.detail-cover img')).toBeVisible()
   await expect(page.getByText('Written by AI')).toBeVisible()
