@@ -1,6 +1,11 @@
 package io.theficos.ereader.ui.reader
 
 import android.content.Context
+import androidx.compose.material3.Button
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -59,7 +64,7 @@ internal fun searchNotebook(items: List<Highlight>, query: String): List<Highlig
 // Match downloaded editions by content, even when the title or catalog aliases changed.
 internal fun notebookBooks(found: List<Highlight>) = found.groupBy {
     it.identity.contentHash?.takeIf(String::isNotBlank)?.let { hash -> "hash:$hash" }
-        ?: "identity:${it.identity}"
+        ?: notebookAliasKey(it.identity)
 }
 
 /** Owning route supplies only the current account's notebook and resolves downloaded editions. */
@@ -68,6 +73,7 @@ internal fun notebookBooks(found: List<Highlight>) = found.groupBy {
 fun NotebookScreen(
     items: List<Highlight>, ownerScope: String,
     canOpen: (Highlight) -> Boolean, onOpen: (Highlight) -> Unit, onBack: () -> Unit,
+    discussion: HighlightsDiscussionViewModel? = null,
 ) {
     var query by rememberSaveable(ownerScope) { mutableStateOf("") }
     val context = LocalContext.current
@@ -76,19 +82,41 @@ fun NotebookScreen(
     val books = remember(found) { notebookBooks(found) }
     // Search has its own temporary folds. Clearing the query restores browsing exactly.
     // Keep unbounded book sets out of Android's saved-state bundle.
-    var browsing by remember(ownerScope) { mutableStateOf<Set<String>?>(null) }
+    val folds = remember(context, ownerScope) { NotebookFoldStore(context, ownerScope) }
+    var browsing by remember(folds) { mutableStateOf(folds.read()) }
     var matches by remember(ownerScope, query) { mutableStateOf<Set<String>?>(null) }
     val expanded = if (query.isBlank()) {
         browsing ?: if (books.size == 1) books.keys else emptySet()
     } else matches ?: books.keys
     fun showBooks(keys: Set<String>) {
-        if (query.isBlank()) browsing = keys else matches = keys
+        if (query.isBlank()) {
+            browsing = keys
+            folds.save(keys)
+        } else matches = keys
     }
     val prefs = remember(context) { context.getSharedPreferences("notebook_review", Context.MODE_PRIVATE) }
     var deck by remember(ownerScope) { mutableStateOf<List<String>?>(null) }
     val activeCards = deck?.mapNotNull { id -> items.find { it.id == id && it.deletedAt == null } }
     var exporting by remember(ownerScope) { mutableStateOf(false) }
     var selected by remember(ownerScope, query) { mutableStateOf(emptySet<String>()) }
+    val limits = discussion?.limits?.collectAsState()?.value
+    var choosing by remember(ownerScope, limits != null) { mutableStateOf(false) }
+    var picked by remember(ownerScope, choosing) { mutableStateOf(emptySet<String>()) }
+    val chosen = remember(items, picked) {
+        if (picked.isEmpty()) emptyList() else notebookBooks(items.filter {
+            it.id in picked && it.deletedAt == null && it.text.isNotBlank()
+        }).values.flatten()
+    }
+    if (discussion != null && limits != null) {
+        DisposableEffect(ownerScope, discussion) { onDispose { discussion.close() } }
+        if (discussion.state.collectAsState().value.open) {
+            Dialog(
+                onDismissRequest = discussion::close,
+                properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+            ) { HighlightsDiscussionScreen(discussion) }
+        }
+    }
+    androidx.activity.compose.BackHandler(enabled = choosing) { choosing = false }
     if (activeCards != null) {
         androidx.activity.compose.BackHandler { deck = null }
         LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -139,85 +167,110 @@ fun NotebookScreen(
         }
         format to picker
     }
-    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
-            TextButton(onClick = onBack) { Text(stringResource(R.string.common_back)) }
-            Text(stringResource(R.string.reader_notebook), style = MaterialTheme.typography.headlineSmall)
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                label = { Text(stringResource(R.string.reader_notebook_search)) },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                trailingIcon = if (query.isEmpty()) null else ({
-                    IconButton(onClick = { query = "" }) {
-                        Icon(Icons.Default.Close, stringResource(R.string.common_clear))
-                    }
-                }),
-            )
-            if (found.isNotEmpty()) {
-                FlowRow {
-                    TextButton(onClick = { deck = duePassages(found, System.currentTimeMillis()) { prefs.getLong("$ownerScope:$it", 0) } }) {
-                        Text(stringResource(R.string.notebook_review))
-                    }
-                    TextButton(onClick = { exporting = !exporting }) { Text(stringResource(R.string.notebook_export)) }
-                }
-                if (exporting) {
-                    val chosen = if (selected.isEmpty()) found else found.filter { it.id in selected }
-                    Text(stringResource(R.string.notebook_scope, chosen.size))
-                    LabeledCheckbox(stringResource(R.string.notebook_notes), notes) { notes = it }
-                    LabeledCheckbox(stringResource(R.string.notebook_locations), locations) { locations = it }
-                    exportButtons.forEach { (format, picker) ->
-                        TextButton(enabled = pending == null && chosen.isNotEmpty(), onClick = {
-                            status = null
-                            pending = chosen.map { it.id }.toSet()
-                            picker.launch("quinio-notebook.${format.extension}")
-                        }) { Text(when (format) {
-                            NotebookFormat.JSON -> "JSON"
-                            NotebookFormat.MARKDOWN -> "Markdown"
-                            NotebookFormat.ANNOTATION -> "Web Annotation (JSON-LD)"
-                        }) }
-                    }
-                }
-            } else Text(stringResource(R.string.reader_notebook_empty))
-            status?.let { Text(stringResource(it)) }
-        }
-        if (books.size > 1) item {
-            FlowRow {
-                TextButton(enabled = !expanded.containsAll(books.keys), onClick = { showBooks(books.keys.toSet()) }) {
-                    Text(stringResource(R.string.notebook_expand_all))
-                }
-                TextButton(enabled = books.keys.any { it in expanded }, onClick = { showBooks(emptySet()) }) {
-                    Text(stringResource(R.string.notebook_collapse_all))
-                }
-            }
-        }
-        books.forEach { (key, rows) ->
-            val open = key in expanded
-            item(key = "book:$key") {
-                val count = if (exporting) rows.count { it.id in selected } else 0
-                NotebookBookHeader(rows.first(), rows.size, count, open) {
-                    showBooks(if (open) expanded - key else expanded + key)
-                }
-            }
-            if (!open) return@forEach
-            if (exporting) item(key = "select:$key") {
-                LabeledCheckbox(stringResource(R.string.notebook_select_book), rows.all { it.id in selected }) { checked ->
-                    val ids = rows.map { it.id }.toSet()
-                    selected = if (checked) selected + ids else selected - ids
-                }
-            }
-            items(rows, key = { "passage:${it.id}" }) { item ->
-                OutlinedCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (exporting) LabeledCheckbox(stringResource(R.string.discuss_select), item.id in selected) {
-                            selected = if (it) selected + item.id else selected - item.id
+    Column(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item {
+                TextButton(onClick = { if (choosing) choosing = false else onBack() }) { Text(stringResource(R.string.common_back)) }
+                Text(stringResource(R.string.reader_notebook), style = MaterialTheme.typography.headlineSmall)
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    label = { Text(stringResource(R.string.reader_notebook_search)) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    trailingIcon = if (query.isEmpty()) null else ({
+                        IconButton(onClick = { query = "" }) {
+                            Icon(Icons.Default.Close, stringResource(R.string.common_clear))
                         }
-                        Text(item.text)
-                        item.comment?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                        if (canOpen(item)) TextButton(onClick = { onOpen(item) }) { Text(stringResource(R.string.reader_read_here)) }
-                        else Text(stringResource(R.string.reader_not_downloaded), style = MaterialTheme.typography.bodySmall)
+                    }),
+                )
+                if (found.isNotEmpty() && !choosing) {
+                    FlowRow {
+                        if (limits != null && !exporting) {
+                            Button(onClick = { choosing = true }) { Text(stringResource(R.string.discuss_title)) }
+                        }
+                        TextButton(onClick = { deck = duePassages(found, System.currentTimeMillis()) { prefs.getLong("$ownerScope:$it", 0) } }) {
+                            Text(stringResource(R.string.notebook_review))
+                        }
+                        TextButton(onClick = { exporting = !exporting }) { Text(stringResource(R.string.notebook_export)) }
                     }
+                    if (exporting) {
+                        val chosen = if (selected.isEmpty()) found else found.filter { it.id in selected }
+                        Text(stringResource(R.string.notebook_scope, chosen.size))
+                        LabeledCheckbox(stringResource(R.string.notebook_notes), notes) { notes = it }
+                        LabeledCheckbox(stringResource(R.string.notebook_locations), locations) { locations = it }
+                        exportButtons.forEach { (format, picker) ->
+                            TextButton(enabled = pending == null && chosen.isNotEmpty(), onClick = {
+                                status = null
+                                pending = chosen.map { it.id }.toSet()
+                                picker.launch("quinio-notebook.${format.extension}")
+                            }) { Text(when (format) {
+                                NotebookFormat.JSON -> "JSON"
+                                NotebookFormat.MARKDOWN -> "Markdown"
+                                NotebookFormat.ANNOTATION -> "Web Annotation (JSON-LD)"
+                            }) }
+                        }
+                    }
+                } else if (found.isEmpty()) Text(stringResource(R.string.reader_notebook_empty))
+                status?.let { Text(stringResource(it)) }
+            }
+            if (books.size > 1) item {
+                FlowRow {
+                    TextButton(enabled = !expanded.containsAll(books.keys), onClick = { showBooks(books.keys.toSet()) }) {
+                        Text(stringResource(R.string.notebook_expand_all))
+                    }
+                    TextButton(enabled = books.keys.any { it in expanded }, onClick = { showBooks(emptySet()) }) {
+                        Text(stringResource(R.string.notebook_collapse_all))
+                    }
+                }
+            }
+            books.forEach { (key, rows) ->
+                val open = key in expanded
+                item(key = "book:$key") {
+                    val count = if (choosing) rows.count { it.id in picked } else if (exporting) rows.count { it.id in selected } else 0
+                    NotebookBookHeader(rows.first(), rows.size, count, open) {
+                        showBooks(if (open) expanded - key else expanded + key)
+                    }
+                }
+                if (!open) return@forEach
+                if (exporting) item(key = "select:$key") {
+                    LabeledCheckbox(stringResource(R.string.notebook_select_book), rows.all { it.id in selected }) { checked ->
+                        val ids = rows.map { it.id }.toSet()
+                        selected = if (checked) selected + ids else selected - ids
+                    }
+                }
+                items(rows, key = { "passage:${it.id}" }) { item ->
+                    OutlinedCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (exporting) LabeledCheckbox(stringResource(R.string.discuss_select), item.id in selected) {
+                                selected = if (it) selected + item.id else selected - item.id
+                            }
+                            if (choosing && item.text.isNotBlank()) {
+                                LabeledCheckbox(stringResource(R.string.discuss_select), item.id in picked) {
+                                    picked = if (it) picked + item.id else picked - item.id
+                                }
+                            }
+                            Text(item.text)
+                            item.comment?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            if (canOpen(item)) TextButton(onClick = { onOpen(item) }) { Text(stringResource(R.string.reader_read_here)) }
+                            else Text(stringResource(R.string.reader_not_downloaded), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+        }
+        if (choosing && limits != null) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text(stringResource(R.string.discuss_selected_count, chosen.size))
+                if (chosen.size > limits.maxHighlights) {
+                    Text(pluralStringResource(R.plurals.discuss_select_limit, limits.maxHighlights, limits.maxHighlights),
+                        color = MaterialTheme.colorScheme.error)
+                }
+                FlowRow {
+                    Button(enabled = chosen.size in 1..limits.maxHighlights, onClick = { discussion.open(chosen) }) {
+                        Text(stringResource(R.string.discuss_title))
+                    }
+                    TextButton(onClick = { choosing = false }) { Text(stringResource(R.string.discuss_cancel_selection)) }
                 }
             }
         }

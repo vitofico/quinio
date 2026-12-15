@@ -1,7 +1,8 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import 'fake-indexeddb/auto'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Passages } from './Passages'
-import type { Highlight } from './data'
+import { openReplica, type Highlight, type Replica } from './data'
 const rows: Highlight[] = [{id:'1', document:{content_hash:'edition'},locator:'{}',text:'È una frase',comment:'note',book_title:'Libro',colour:'YELLOW',created_at:1,updated_at:1}]
 afterEach(cleanup)
 describe('offline notebook controls', () => {
@@ -33,6 +34,60 @@ describe('book disclosures', () => {
   }
   const button = (name: string | RegExp) => screen.getByRole('button', { name })
   const click = (name: string | RegExp) => fireEvent.click(button(name))
+
+  it('restores folds per library, including bulk actions, without persisting search folds', async () => {
+    const id = crypto.randomUUID()
+    const first = await openReplica(id)
+    const second = await openReplica(crypto.randomUUID())
+    const reopened = await openReplica(id)
+    const props = { passages: notebook, books: [], t: (key: string) => key, open: vi.fn(), report: vi.fn() }
+    try {
+      const view = render(<Passages {...props} storage={first} />)
+      click('Expand all')
+      click(/Libro Ada/)
+      fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'note' } })
+      click('Collapse all')
+      click('Show all passages')
+      view.rerender(<Passages {...props} storage={second} />)
+      expect(screen.queryAllByRole('article')).toHaveLength(0)
+      click(/Libro Ada/)
+      view.unmount()
+      render(<Passages {...props} storage={reopened} />)
+      await screen.findByText('Second edition')
+      expect(screen.queryByText('Another line')).toBeNull()
+      expect(props.report).not.toHaveBeenCalled()
+    } finally {
+      first.close()
+      second.close()
+      reopened.close()
+    }
+  })
+
+  it('keeps early clicks while restoring untouched books from a slow read', async () => {
+    let finish!: (value: Record<string, boolean>) => void
+    const saved = new Promise<Record<string, boolean>>(resolve => { finish = resolve })
+    const storage = {
+      getPreference: () => saved,
+      updatePreference: vi.fn(async () => ({})),
+    } as unknown as Replica
+    render(<Passages storage={storage} passages={notebook} books={[]} t={key => key} open={vi.fn()} report={vi.fn()} />)
+    click(/Libro Ada/)
+    await act(async () => finish({ edition: false, other: true }))
+    expect(screen.getAllByRole('article')).toHaveLength(3)
+    expect(storage.updatePreference).toHaveBeenCalledTimes(1)
+  })
+
+  it('remains usable when preference storage fails', async () => {
+    const report = vi.fn()
+    const storage = {
+      getPreference: async () => { throw new Error('unavailable') },
+      updatePreference: async () => { throw new Error('unavailable') },
+    } as unknown as Replica
+    render(<Passages storage={storage} passages={notebook} books={[]} t={key => key} open={vi.fn()} report={report} />)
+    click(/Libro Ada/)
+    await waitFor(() => expect(report).toHaveBeenCalledTimes(2))
+    expect(screen.getByText('Another line')).toBeTruthy()
+  })
 
   it('groups interleaved rows by edition, skipping deleted passages and keeping export independent of folds', () => {
     show()

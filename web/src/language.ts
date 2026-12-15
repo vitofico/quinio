@@ -81,11 +81,11 @@ const labels: Record<string, [string, string, string, string]> = {
     'Copier le livre et les passages',
     'Buch und Passagen kopieren',
   ],
-  'In Highlights, open a book to see its passages. Clear a search to restore your open books.': [
-    'En Subrayados, abre un libro para ver sus pasajes. Borra la búsqueda para volver a los libros que tenías abiertos.',
-    'In Evidenziazioni, apri un libro per vedere i passaggi. Cancella la ricerca per ritrovare i libri aperti.',
-    'Dans Surlignages, ouvrez un livre pour voir ses passages. Effacez la recherche pour retrouver vos livres ouverts.',
-    'Öffne unter Markierungen ein Buch, um seine Textstellen zu sehen. Leere das Suchfeld, um die zuvor geöffneten Bücher wieder anzuzeigen.',
+  'Highlights remembers which books you left open on this device, even after a restart.': [
+    'Subrayados recuerda qué libros dejaste abiertos en este dispositivo, incluso después de reiniciar.',
+    'Evidenziazioni ricorda quali libri hai lasciato aperti su questo dispositivo, anche dopo un riavvio.',
+    'Surlignages mémorise les livres laissés ouverts sur cet appareil, même après un redémarrage.',
+    'Markierungen merkt sich auch nach einem Neustart, welche Bücher auf diesem Gerät geöffnet waren.',
   ],
   'What’s new': ['Novedades', 'Novità', 'Nouveautés', 'Neuigkeiten'],
   Malachite: ['Malaquita', 'Malachite', 'Malachite', 'Malachit'],

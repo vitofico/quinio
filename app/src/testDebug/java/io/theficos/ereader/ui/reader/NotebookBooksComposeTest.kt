@@ -1,6 +1,12 @@
 package io.theficos.ereader.ui.reader
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import io.theficos.ereader.data.ai.DiscussAnswer
+import io.theficos.ereader.data.ai.DiscussLimits
+import io.theficos.ereader.data.ai.DiscussRequest
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -64,5 +70,43 @@ class NotebookBooksComposeTest {
         rule.onNodeWithText("Letters").performClick()
         rule.onNodeWithText("First text").assertDoesNotExist()
         rule.onNodeWithText("2 passages · Selected: 2").assertIsDisplayed()
+    }
+
+    @Test fun discussAcrossBooksKeepsFoldedPicksAndRequiresConsentForNotes() {
+        val limits = MutableStateFlow<DiscussLimits?>(DiscussLimits(maxHighlights = 1))
+        val requests = mutableListOf<DiscussRequest>()
+        val discussion = HighlightsDiscussionViewModel(limits) { requests.add(it); DiscussAnswer("Answer") }
+        rule.setContent {
+            QuireTheme { NotebookScreen(listOf(first, second), "chat", { false }, {}, {}, discussion) }
+        }
+        rule.onNodeWithText("Think it through").performClick()
+        rule.onNodeWithText("Letters").performClick()
+        rule.onNodeWithText("Select").performClick()
+        rule.onNodeWithText("Letters").performClick()
+        rule.onNodeWithText("Poems").performClick()
+        rule.onNodeWithText("Select").performClick()
+        rule.onNodeWithText("Selected: 2").assertIsDisplayed()
+        rule.onNodeWithText("Think it through").assertIsNotEnabled()
+        rule.runOnIdle { limits.value = DiscussLimits(maxHighlights = 2) }
+        rule.onNodeWithText("Think it through").performClick()
+        rule.runOnIdle {
+            assertEquals(listOf("Letters", "Poems"), discussion.state.value.passages.map { it.title })
+            assertEquals(0, requests.size)
+            discussion.ask("Compare")
+        }
+        rule.waitForIdle()
+        rule.runOnIdle {
+            assertEquals(listOf(null, null), requests.single().highlights.map { it.note })
+            discussion.startAgain()
+            discussion.setIncludeNotes(true)
+            discussion.ask("With notes")
+        }
+        rule.waitForIdle()
+        rule.runOnIdle {
+            assertEquals("needle", requests.last().highlights.last().note)
+            limits.value = null
+        }
+        rule.onNodeWithText("Think it through").assertDoesNotExist()
+        rule.runOnIdle { assertEquals(false, discussion.state.value.open) }
     }
 }

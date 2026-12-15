@@ -516,7 +516,19 @@ fun AppNavGraph(
             androidx.compose.runtime.key(owner) {
                 val notes by remember(owner) { container.highlightRepository.observeNotebook() }.collectAsState(emptyList())
                 val books by remember { container.documentRepository.observeLibrary() }.collectAsState(emptyList())
+                val notebookDiscussion: HighlightsDiscussionViewModel = viewModel(
+                    key = "notebook-discussion:$owner",
+                    factory = viewModelFactory {
+                        initializer {
+                            HighlightsDiscussionViewModel(
+                                limits = container.highlightsDiscussLimits,
+                                discuss = container.aiRepository::discussHighlights,
+                            )
+                        }
+                    },
+                )
                 io.theficos.ereader.ui.reader.NotebookScreen(
+                    discussion = notebookDiscussion,
                     items = notes, ownerScope = owner,
                     canOpen = { note -> books.any { it.identity.contentHash == note.identity.contentHash } },
                     onOpen = { note ->

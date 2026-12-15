@@ -108,6 +108,10 @@ export function AccountSettings({ account, pending, sync, clear, t = label => la
 
   return <>
     {error && <p role="alert" className="notice">{t(error)}</p>}
+    {account.bootstrapFailed && <div className="notice">
+      <p>{t('Check your connection and retry. Your saved books and unsent changes stay on this device.')}</p>
+      <button type="button" disabled={busy} onClick={account.retryBootstrap}>{t('Retry sign-in options')}</button>
+    </div>}
     {account.nativeWebUrl && <p><a href={account.nativeWebUrl} target="_blank" rel="noopener noreferrer">
       {t('Open Quinio sign-in')}
     </a></p>}
@@ -126,10 +130,10 @@ export function AccountSettings({ account, pending, sync, clear, t = label => la
         <button type="button" disabled={busy} onClick={() => void account.signOut({ pending, sync, clear, discard })}>
           {pending > 0 && !active.remembered && !discard ? t('Sync pending changes') : t('Sign out')}
         </button>
-        {active.remembered && !review && <button type="button" disabled={busy} onClick={() => setReview(true)}>
+        {bootstrap && active.remembered && !review && <button type="button" disabled={busy} onClick={() => setReview(true)}>
           {t('Clear device data')}
         </button>}
-        {active.remembered && review && <div className="notice">
+        {bootstrap && active.remembered && review && <div className="notice">
           <p>{t('Clearing this account deletes saved books and unsent changes on this device.')}</p>
           <p>{pendingMessage(pending)}</p>
           <button type="button" disabled={busy} className="danger" onClick={() =>
@@ -162,7 +166,7 @@ export function AccountSettings({ account, pending, sync, clear, t = label => la
       {bootstrap?.ai && !bootstrap.aiAvailable && <p className="hint">{t('Insights are unavailable for browser accounts on this server.')}</p>}
       {account.retained.map(({ identity, namespace }) => <div key={namespace} className="notice">
         <p>{t('Locked offline data for {account}').replace('{account}', identity.id)}</p>
-        {clearTarget?.namespace === namespace ? <>
+        {bootstrap && (clearTarget?.namespace === namespace ? <>
           <p>{t('Clearing this account deletes saved books and unsent changes on this device.')}</p>
           <p>{clearTarget.pending === null
             ? t('The pending change count is unavailable.')
@@ -175,7 +179,7 @@ export function AccountSettings({ account, pending, sync, clear, t = label => la
             }}>{t('Delete offline data and unsent changes')}</button>
             <button type="button" onClick={() => setClearTarget(undefined)}>{t('Cancel')}</button>
           </div>
-        </> : <button type="button" disabled={busy || inspecting} onClick={() => void inspect(namespace)}>{t('Clear device data')}</button>}
+        </> : <button type="button" disabled={busy || inspecting} onClick={() => void inspect(namespace)}>{t('Clear device data')}</button>)}
       </div>)}
     </>}
   </>

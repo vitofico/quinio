@@ -1,0 +1,1 @@
+Notebook remembers open books across restarts. With AI enabled, select passages across books to ask questions and follow up. Notes stay private unless you choose to include them.

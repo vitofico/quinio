@@ -1,12 +1,14 @@
-import { act, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { AccountSettings } from './AccountSettings'
 import { useAccount } from './useAccount'
+import { translator } from '../language'
 
 const config = { version: 1, sync: true, ai: false, aiAvailable: false, login: 'basic',
   password: false, oidc: false, catalogUrl: '/opds', accountManagement: null }
 
 afterEach(() => {
+  cleanup()
   localStorage.clear()
   sessionStorage.clear()
   vi.unstubAllGlobals()
@@ -341,4 +343,59 @@ test('names the app’s language to the server, so AI insights are written in it
   } finally {
     document.documentElement.lang = ''
   }
+})
+
+test('retries sign-in options without clearing locked data or reopening a signed-out native account', async () => {
+  const key = 'quire-web:v1:locked-accounts'
+  const retained = JSON.stringify([{ backend: 'native', id: 'reader' }])
+  localStorage.setItem(key, retained)
+  localStorage.setItem('quire-web:v1:native-locked', 'true')
+  const clear = vi.fn()
+  let respond!: (response: Response) => void
+  const retry = new Promise<Response>(resolve => { respond = resolve })
+  const fetcher = vi.fn().mockRejectedValueOnce(new TypeError('Failed to fetch')).mockReturnValueOnce(retry)
+  vi.stubGlobal('fetch', fetcher)
+  function Settings() {
+    return <AccountSettings account={useAccount()} pending={0} sync={async () => {}} clear={clear} t={translator('it')} />
+  }
+  const view = render(<Settings />)
+  try {
+    expect((await screen.findByRole('alert')).textContent).toBe('Impossibile caricare le impostazioni del server.')
+    expect(screen.getByText(/Controlla la connessione e riprova/)).toBeTruthy()
+    expect(screen.getByText(/Dati offline bloccati per reader/)).toBeTruthy()
+    expect(screen.queryByText('Cancella i dati del dispositivo')).toBeNull()
+    expect(screen.queryByLabelText('Email')).toBeNull()
+    const button = screen.getByRole('button', { name: 'Riprova a caricare le opzioni di accesso' })
+    fireEvent.click(button)
+    expect(button.hasAttribute('disabled')).toBe(true)
+    fireEvent(window, new Event('online'))
+    expect(screen.queryByText('Cancella i dati del dispositivo')).toBeNull()
+    await act(async () => respond(Response.json({ ...config, login: 'native', password: true })))
+    expect(screen.getByLabelText('Email')).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByText(/Controlla la connessione/)).toBeNull()
+    expect(screen.getByText('Cancella i dati del dispositivo')).toBeTruthy()
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['/quire/v1/bootstrap', '/quire/v1/bootstrap'])
+    expect(localStorage.getItem(key)).toBe(retained)
+    expect(clear).not.toHaveBeenCalled()
+  } finally { view.unmount() }
+})
+
+test.each([{ version: 2 }, { version: 1 }, {version: 1, login: 'native', guestReading: false}])('retries invalid settings %j on reconnect and keeps the library local when no session is available', async invalid => {
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json(invalid))
+    .mockResolvedValueOnce(Response.json({ ...config, login: 'native', password: true }))
+    .mockResolvedValueOnce(new Response(null, { status: 401 }))
+  vi.stubGlobal('fetch', fetcher)
+  const { result, unmount } = renderHook(() => useAccount())
+  await waitFor(() => expect(result.current.bootstrapFailed).toBe(true))
+  expect(result.current.error).toBe('Unsupported server settings.')
+  fireEvent(window, new Event('online'))
+  await waitFor(() => expect(result.current.status).toBe('ready'))
+  expect(result.current.bootstrap?.password).toBe(true)
+  expect(result.current.error).toBe('')
+  expect(result.current.active.mode).toBe('local')
+  expect(result.current.bootstrapFailed).toBe(false)
+  expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['/quire/v1/bootstrap', '/quire/v1/bootstrap', '/auth/v1/me'])
+  unmount()
 })

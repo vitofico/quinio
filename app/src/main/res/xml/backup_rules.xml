@@ -13,4 +13,5 @@
          contains only edition hashes, collections and saved searches. -->
     <exclude domain="sharedpref" path="reading_queue.xml" />
     <exclude domain="sharedpref" path="book_ratings.xml" />
+    <exclude domain="sharedpref" path="notebook_folds.xml" />
 </full-backup-content>

@@ -32,10 +32,49 @@ function byBook(list: Highlight[]) {
   return [...groups.values()]
 }
 
+const foldPreference = 'notebook-book-disclosures'
+type BookFolds = Record<string, boolean>
+
+function useBookFolds(storage: Replica | undefined, report: Props['report']) {
+  const [state, setState] = useState({ storage, folds: new Map<string, boolean>() })
+  useEffect(() => {
+    if (!storage) return
+    let live = true
+    async function restore(library: Replica) {
+      try {
+        const saved = await library.getPreference<BookFolds>(foldPreference)
+        if (!live || !saved) return
+        const entries = Object.entries(saved).filter(([, value]) => typeof value === 'boolean')
+        // A click before IndexedDB resolves takes precedence over the stored value.
+        setState(current => ({
+          storage: library,
+          folds: new Map([...entries, ...(current.storage === library ? current.folds : [])]),
+        }))
+      } catch {
+        if (live) report('Storage is unavailable.')
+      }
+    }
+    void restore(storage)
+    return () => { live = false }
+  }, [storage, report])
+
+  const folds = state.storage === storage ? state.folds : new Map<string, boolean>()
+  function change(patch: BookFolds) {
+    setState(current => ({
+      storage,
+      folds: new Map([...(current.storage === storage ? current.folds : []), ...Object.entries(patch)]),
+    }))
+    // Update only the affected editions so concurrent tabs retain each other's choices.
+    void storage?.updatePreference<BookFolds>(foldPreference, old => ({ ...old, ...patch }))
+      .catch(() => report('Storage is unavailable.'))
+  }
+  return [folds, change] as const
+}
+
 export function Passages({ storage, passages, books, t, open, report, discuss }: Props) {
   const [query, setQuery] = useState('')
   // Search can be folded independently, and each new search reveals all matches.
-  const [booksOpen, setBooksOpen] = useState(new Map<string, boolean>())
+  const [booksOpen, changeBooks] = useBookFolds(storage, report)
   const [matchesOpen, setMatchesOpen] = useState(new Map<string, boolean>())
   function search(value: string) {
     setQuery(value)
@@ -69,10 +108,13 @@ export function Passages({ storage, passages, books, t, open, report, discuss }:
   const groups = byBook(filtered)
   const byKey = new Map(books.map(book => [book.key, book]))
   const expanded = normalizedQuery ? matchesOpen : booksOpen
-  const setExpanded = normalizedQuery ? setMatchesOpen : setBooksOpen
+  function setExpanded(patch: BookFolds) {
+    if (normalizedQuery) setMatchesOpen(current => new Map([...current, ...Object.entries(patch)]))
+    else changeBooks(patch)
+  }
   const defaultOpen = !!normalizedQuery || groups.length === 1
   const isOpen = (group: Highlight[]) => expanded.get(group[0].document.content_hash) ?? defaultOpen
-  const expandAll = (open: boolean) => setExpanded(new Map(groups.map(group => [group[0].document.content_hash, open])))
+  const expandAll = (open: boolean) => setExpanded(Object.fromEntries(groups.map(group => [group[0].document.content_hash, open])))
   const toggle = (id: string) =>
     setSelected((current) => {
       const next = new Set(current)
@@ -159,7 +201,7 @@ export function Passages({ storage, passages, books, t, open, report, discuss }:
           <section className="quote-group" key={key}>
             <h2>
               <button type="button" className="book-disclosure" aria-expanded={visible}
-                onClick={() => setExpanded(current => new Map(current).set(key, !visible))}>
+                onClick={() => setExpanded({ [key]: !visible })}>
                 <span>{title}{' '}{author && <small>{author}</small>}</span>{' '}
                 <span className="passage-count">
                   {group.length === 1 ? t('1 passage') : interpolate(t, '{count} passages', { count: group.length })}
