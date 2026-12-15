@@ -8,7 +8,7 @@ test('finish, rate blindly, reopen, clear and opt out of future prompts offline'
     version: 1, sync: false, ai: false, aiAvailable: false, login: 'none',
   } }))
   await page.setViewportSize({width: 320, height: 800})
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   await expect(page.getByRole('button', {name: 'Import EPUB', exact: true})).toBeEnabled()
   await page.locator('input[type=file]').setInputFiles(fileURLToPath(new URL('../../app/src/test/resources/reader-pause.epub', import.meta.url)))
   const finish = page.getByRole('button', {name: 'Mark finished', exact: true})

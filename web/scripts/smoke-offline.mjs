@@ -28,6 +28,8 @@ try {
 
   // The default server offers sign-in, so a new visitor starts on the welcome page.
   await page.getByRole("button", { name: "Read on this device without an account" }).click();
+  await expect(page.getByRole("heading", { name: "Home", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Library", exact: true }).click();
   // The guest shelf opens its browser store after the click; import stays disabled until then.
   await expect(page.locator('input[type="file"]')).toBeEnabled();
   await page.locator('input[type="file"]').setInputFiles(fixture);

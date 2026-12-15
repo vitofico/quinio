@@ -19,7 +19,7 @@ const passageCount = 5000
 const budgets = { coldShelfMs: 1500, shelfSearchMs: 500, passageSearchMs: 900, scrollP95Ms: 55, firstChapterMs: 3500, epubHeapDeltaMiB: 150 }
 
 async function seedShelf(seed: Page, bookCount: number, passageCount: number) {
-  await seed.goto('/quire/')
+  await seed.goto('/quire/#/library')
   await expect(seed.getByRole('button', { name: 'Import EPUB' })).toBeEnabled()
   await seed.evaluate(async ({ bookCount, passageCount }) => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -61,7 +61,7 @@ test('a 10,000-book shelf reaches every page and returns keyboard focus to the s
   const page = await context.newPage()
   await seed.close()
   await page.setViewportSize({width: 390, height: 844})
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   const entries = page.locator('.book-entry')
   const pages = page.getByRole('combobox', {name: 'Library pages'}).first()
   await expect(entries).toHaveCount(250)
@@ -107,7 +107,7 @@ test('cold shelf, long-shelf scrolling and search on a 1,500-book, 5,000-passage
   const cdp = await context.newCDPSession(page)
   await cdp.send('Network.enable')
   await cdp.send('Network.setCacheDisabled', { cacheDisabled: true })
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   await expect(page.locator('.book-entry')).toHaveCount(bookCount)
   const coldShelfMs = await page.evaluate(() => performance.now())
 
@@ -195,7 +195,7 @@ test('opens the first illustrated chapter of a 32 MiB EPUB within time and heap 
   test.skip(browserName !== 'chromium' || process.platform === 'win32', 'The reference memory check uses Chromium DevTools and POSIX process RSS.')
   const epub = largeEpub()
   expect(epub.byteLength).toBeGreaterThan(32 * 1024 * 1024)
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   // Buffer uploads via the automation protocol add hundreds of MiB to
   // Chromium RSS. Use the same on-disk input as a real file picker.
   const path = testInfo.outputPath('large-benchmark.epub')

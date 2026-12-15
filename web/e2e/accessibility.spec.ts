@@ -21,7 +21,7 @@ function fixture() {
 }
 
 test('keyboard import, frame and panel focus, annotation controls, RTL and offline restart', async ({ page, context, browserName }) => {
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   const importButton = page.getByRole('button', { name: 'Import EPUB' })
   await expect(importButton).toBeEnabled()
   const tab = browserName === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab'
@@ -119,7 +119,7 @@ test('keyboard import, frame and panel focus, annotation controls, RTL and offli
 test('shell and reader stay reachable at 320 CSS px and 200% layout zoom', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 740 })
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)
   expect(await fits()).toBe(true)
   await page.getByRole('link', { name: 'Settings', exact: true }).click()

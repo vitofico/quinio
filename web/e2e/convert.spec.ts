@@ -125,7 +125,7 @@ test('a PDF becomes a book: confirmed, uploaded, converted, imported once, and k
     job.review = { reason: '<b>1 page</b> needs review', affected_pages: [{ page: 12, label: 'xii' }], issues: [] }
     return ['running', 'review']
   } })
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   await expect(page.getByRole('button', { name: 'Import EPUB or PDF' })).toBeEnabled()
   await expect(page.locator('input[type=file]')).toHaveAttribute('accept', /\.pdf/)
   await page.locator('input[type=file]').setInputFiles(pdf())
@@ -174,7 +174,7 @@ test('a conversion checklist survives reload and opens verified surrounding text
     ], issues: [] }
     return ['review']
   } })
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   await page.locator('input[type=file]').setInputFiles(pdf())
   const item = list(page).getByRole('listitem').filter({ hasText: 'Field notes.pdf' })
   await item.getByRole('button', { name: 'Convert to EPUB' }).click()
@@ -208,7 +208,7 @@ test('failures explain themselves and offer a retry only when the server says it
       return job.id === 'job-3' ? ['running', 'ready'] : ['failed']
     },
   })
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   await page.locator('input[type=file]').setInputFiles([pdf('locked', 'Locked.pdf'), pdf('scan', 'Scan.pdf'), pdf('x'.repeat(3_000), 'Huge.pdf')])
   const huge = list(page).getByRole('listitem').filter({ hasText: 'Huge.pdf' })
   await expect(huge).toContainText('This PDF is 3 KB. This server converts PDFs up to 2 KB.')
@@ -234,7 +234,7 @@ test('failures explain themselves and offer a retry only when the server says it
 
 test('a reload during the upload asks for the file again and finishes the same job', async ({ page }) => {
   const server = await connect(page, { holdUpload: true })
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   await page.locator('input[type=file]').setInputFiles(pdf())
   await list(page).getByRole('button', { name: 'Convert to EPUB' }).click()
   const item = list(page).getByRole('listitem').filter({ hasText: 'Field notes.pdf' })
@@ -254,7 +254,7 @@ test('a reload during the upload asks for the file again and finishes the same j
 
 test('a cancelled conversion stops on the server and leaves the list', async ({ page }) => {
   const server = await connect(page, { script: () => ['running', 'running', 'running', 'ready'] })
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   await page.locator('input[type=file]').setInputFiles(pdf())
   await list(page).getByRole('button', { name: 'Convert to EPUB' }).click()
   await expect(list(page)).toContainText(/Waiting to convert|Converting/)
@@ -268,7 +268,7 @@ test('a cancelled conversion stops on the server and leaves the list', async ({ 
 
 test('without conversion on the server, choosing a PDF says why', async ({ page }) => {
   await connect(page, { capability: false })
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   await expect(page.getByRole('button', { name: 'Import EPUB', exact: true })).toBeEnabled()
   await expect(page.locator('input[type=file]')).toHaveAttribute('accept', '.epub,application/epub+zip')
   await page.locator('input[type=file]').setInputFiles(pdf())
@@ -277,7 +277,7 @@ test('without conversion on the server, choosing a PDF says why', async ({ page 
 
 test('with the converter stopped, choosing a PDF says so', async ({ page }) => {
   await connect(page, { available: false })
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   await page.locator('input[type=file]').setInputFiles(pdf())
   await expect(page.getByRole('status').filter({ hasText: 'The PDF converter on this server is not running right now. Try again later.' })).toBeVisible()
   await expect(list(page)).toHaveCount(0)
@@ -289,7 +289,7 @@ test('the conversions list stays readable, focusable and inside a phone screen',
     return ['failed']
   } })
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   await page.locator('input[type=file]').setInputFiles([pdf('a', 'A very long file name for a scanned field notebook from 1974, volume two.pdf'), pdf('b', 'Second.pdf')])
   const first = list(page).getByRole('listitem').first()
   await first.getByRole('button', { name: 'Convert to EPUB' }).click()

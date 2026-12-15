@@ -24,7 +24,7 @@ function fixture() {
 }
 
 async function open(page: Page) {
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   await page.locator('input[type=file]').first().setInputFiles({ name: 'selection.epub', mimeType: 'application/epub+zip', buffer: fixture() })
   await expect(page.getByRole('heading', { name: title })).toBeVisible()
   await page.getByRole('button', { name: 'Read', exact: true }).click()

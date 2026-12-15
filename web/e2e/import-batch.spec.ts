@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 const valid = {name: 'fixture.epub', mimeType: 'application/epub+zip', buffer: readFileSync('../app/src/test/resources/reader-pause.epub')}
 const invalid = {name: 'damaged.epub', mimeType: 'application/epub+zip', buffer: Buffer.from('bad copy')}
 for (const damageFirst of [false, true]) test(`batch import preserves valid books with damaged file first=${damageFirst}`, async ({page}) => {
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   await expect(page.getByRole('button', {name: 'Import EPUB', exact: true})).toBeEnabled()
   const duplicate = {...valid, name: 'duplicate.epub'}
   await page.locator('input[type=file]').setInputFiles(damageFirst ? [invalid, valid, duplicate] : [valid, invalid, duplicate])

@@ -86,7 +86,7 @@ async function connect(page: Page, server: Server = {}) {
 
 test('a messy book gets found details once, labelled, kept offline, and the reader can tidy or keep the original', async ({ page }) => {
   const calls = await connect(page)
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   await page.locator('input[type=file]').setInputFiles(messyBook())
 
   const title = page.getByRole('heading', { level: 1 })
@@ -155,7 +155,7 @@ test('book facts use even columns on desktop and stack on a narrow phone', async
   })
   await page.addInitScript(() => localStorage.setItem('quire-ui:language', 'it'))
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   await page.locator('input[type=file]').setInputFiles(messyBook())
 
   const facts = page.locator('.book-detail .facts')
@@ -188,7 +188,7 @@ test('book facts use even columns on desktop and stack on a narrow phone', async
 test('details labels and controls stay readable, focusable and inside a phone screen', async ({ page, browserName }) => {
   await connect(page)
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   await page.locator('input[type=file]').setInputFiles(messyBook())
   await expect(page.getByText('Generated cover')).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true)
@@ -258,7 +258,7 @@ test('the reader keeps only the changes they tick, and a chosen cover replaces t
     lookup: body => improvement(body),
     tidy: body => improvement(body, { description: blurb, series_name: 'Dune Chronicles', series_index: 1 }),
   })
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   await page.locator('input[type=file]').setInputFiles(coveredBook())
   const title = page.getByRole('heading', { level: 1 })
   await expect(title).toHaveText('Dune')
@@ -307,7 +307,7 @@ test('the reader keeps only the changes they tick, and a chosen cover replaces t
 
 test('a book that needs nothing says so and opens no preview', async ({ page }) => {
   const calls = await connect(page, { lookup: body => improvement(body), tidy: body => improvement(body) })
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   await page.locator('input[type=file]').setInputFiles(coveredBook())
   await page.getByRole('button', { name: 'Improve details' }).click()
   await expect(page.getByRole('status')).toHaveText('These details already look right.')
@@ -322,7 +322,7 @@ test('a painted cover is asked for only on apply and the preview fits a phone', 
     tidy: body => improvement(body),
   })
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   await page.locator('input[type=file]').setInputFiles(coveredBook())
   const improve = page.getByRole('button', { name: 'Improve details' })
   await improve.click()
@@ -356,7 +356,7 @@ test('a cover that fails to download does not hold back the text changes', async
     tidy: body => improvement(body, { description: 'A desert planet.' }),
     coverStatus: 500,
   })
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   await page.locator('input[type=file]').setInputFiles(coveredBook())
   await expect.poll(() => calls.filter(call => call.path === '/details/v1/lookup').length).toBe(1)
   await page.getByRole('button', { name: 'Improve details' }).click()

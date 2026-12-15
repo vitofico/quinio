@@ -11,7 +11,7 @@ test('global search is local until a catalog is chosen and typing never puts ter
   page.on('request', (req) => {
     if ((req.url() + req.postData()).includes('privatequery')) sent.push(req.url())
   })
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   await expect(page.getByRole('heading', { name: 'Your library' })).toBeVisible()
   await page.keyboard.press('Control+k')
   const dialog = page.getByRole('dialog')
@@ -35,6 +35,20 @@ test('global search is local until a catalog is chosen and typing never puts ter
   await dialog.getByRole('searchbox').fill('Settings')
   await page.keyboard.press('Enter')
   await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible()
+})
+
+test('Home opens by default and a saved Library preference survives a new launch', async ({ page }) => {
+  await page.goto('/quire/')
+  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible()
+  await page.goto('/quire/#/settings/appearance')
+  const start = page.getByLabel('Start page')
+  await expect(start).toHaveValue('home')
+  await start.selectOption('library')
+  await expect(start).toHaveValue('library')
+  await page.goto('/quire/?reopen')
+  await expect(page.getByRole('heading', { name: 'Your library' })).toBeVisible()
+  await page.goto('/quire/?link#/home')
+  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible()
 })
 
 test('startup preferences respect explicit links, sidebar state and narrow screens', async ({ page }) => {
@@ -62,7 +76,7 @@ test('startup preferences respect explicit links, sidebar state and narrow scree
 test('the last-book preference opens a downloaded edition without overriding explicit routes', async ({
   page,
 }) => {
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   await page.locator('input[type=file]').setInputFiles(fixture)
   await page.getByRole('button', { name: 'Read', exact: true }).click()
   await page.getByRole('button', { name: 'Close book', exact: true }).click()
@@ -78,7 +92,7 @@ test('the last-book preference opens a downloaded edition without overriding exp
 test('word count is computed on demand and visible in the sortable shelf table after reload', async ({
   page,
 }) => {
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   await page.locator('input[type=file]').setInputFiles(fixture)
   await page.getByRole('button', { name: 'Count words' }).click()
   await expect(page.locator('.book-duration')).toContainText(/About [0-9,]+ words/)

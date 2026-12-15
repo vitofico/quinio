@@ -9,7 +9,7 @@ test('Profile shows browser reading activity, even with AI off', async ({ page }
     version: 1, sync: false, ai: false, aiAvailable: false, login: 'none',
   } }))
   await page.setViewportSize({ width: 320, height: 844 })
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   await expect(page.getByRole('button', { name: 'Import EPUB', exact: true })).toBeEnabled()
   await page.locator('input[type=file]').setInputFiles(fileURLToPath(new URL('../../app/src/test/resources/reader-pause.epub', import.meta.url)))
   await page.getByRole('button', { name: 'Read', exact: true }).click()
@@ -92,7 +92,7 @@ test('Profile syncs existing phone and browser sessions only after opt-in', asyn
       await route.fulfill({ json: { cleared_before: cutoff, sessions: history, next: null } })
     }
   })
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   await expect(page.getByRole('button', { name: 'Import EPUB', exact: true })).toBeEnabled()
   await page.locator('input[type=file]').setInputFiles(fileURLToPath(new URL('../../app/src/test/resources/reader-pause.epub', import.meta.url)))
   await page.getByRole('button', { name: 'Read', exact: true }).click()

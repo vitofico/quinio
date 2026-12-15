@@ -56,7 +56,7 @@ test('imports, selects across inline markup, reopens the passage and isolates ch
     await route.abort()
   })
 
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   const importButton = page.getByRole('button', { name: 'Import EPUB', exact: true }).first()
   await expect(importButton).toBeEnabled()
   const directory = await mkdtemp(join(tmpdir(), 'quire-interoperability-'))

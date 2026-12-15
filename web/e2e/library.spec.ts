@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 const readerFixture = fileURLToPath(new URL('../../app/src/test/resources/reader-pause.epub', import.meta.url))
 
 test('the library keeps its status filter, sort order and view after navigation and reload', async ({ page }) => {
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   await expect(page.getByRole('button', { name: 'Import EPUB', exact: true })).toBeEnabled()
   await page.locator('input[type=file]').setInputFiles(readerFixture)
   await page.getByRole('button', { name: 'Mark finished', exact: true }).click()
@@ -56,7 +56,7 @@ test('the library keeps its status filter, sort order and view after navigation 
 
 test('wide libraries gain cover columns and other pages center beside the rail', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   await expect(page.getByRole('button', { name: 'Import EPUB', exact: true })).toBeEnabled()
   await page.locator('input[type=file]').setInputFiles(readerFixture)
   await page.getByRole('link', { name: 'Back to library' }).click()
@@ -102,7 +102,7 @@ test('import from disk, read, change language, remove the download, and reopen a
     mimeType: 'application/epub+zip',
     buffer,
   }
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   await expect(page.getByRole('button', { name: 'Import EPUB' })).toBeEnabled()
   await expect(
     page.getByRole('button', { name: 'Import EPUB', exact: true }).first(),

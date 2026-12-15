@@ -160,7 +160,7 @@ test('one theme stays selected in every mode and System follows the device', asy
 test('the first paint uses Paper / Ink or the saved theme before the app loads', async ({ page }) => {
   await page.route(/\/assets\/.*\.js$/, (route) => route.abort())
   await page.emulateMedia({ colorScheme: 'dark' })
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   expect(await theme(page)).toBe('ink')
   await expect(page.locator('meta[name=theme-color]')).toHaveAttribute('content', '#1a1612')
 
@@ -324,7 +324,7 @@ test('an AI preference the server refuses goes back and says so', async ({ page 
 })
 
 test('reading defaults set in settings are the ones the reader opens with', async ({ page }) => {
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   await page.locator('input[type=file]').setInputFiles(book())
   await expect(page.getByRole('heading', { name: 'Settings Fixture' })).toBeVisible()
   await page.goto('/quire/#/settings/reading')
@@ -384,7 +384,7 @@ test('books added from a file keep their files, synced or still waiting to uploa
 })
 
 test('a book imported without an account is never offered for removal', async ({ page }) => {
-  await page.goto('/quire/')
+  await page.goto('/quire/#/library')
   await page.locator('input[type=file]').setInputFiles(book('Local Fixture'))
   await expect(page.getByRole('heading', { name: 'Local Fixture' })).toBeVisible()
   await page.goto('/quire/#/settings/storage')
