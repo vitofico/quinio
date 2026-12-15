@@ -6,53 +6,12 @@ import {
 
 export type Translate = (label: string) => string
 
-export const settingsSections = [
-  { id: 'appearance', title: 'Appearance' },
-  { id: 'reading', title: 'Reading' },
-  { id: 'ai', title: 'AI features' },
-  { id: 'catalogs', title: 'Catalogs' },
-  { id: 'account', title: 'Account' },
-  { id: 'storage', title: 'Storage and offline' },
-  { id: 'about', title: 'About' },
-] as const
-export type SettingsSectionId = (typeof settingsSections)[number]['id']
+const topics = ['appearance', 'reading', 'account', 'sync', 'catalogs', 'storage', 'ai', 'about'] as const
+export type SettingsSectionId = (typeof topics)[number]
 
-/** The section an address names; `insights` is the AI tab's old address. */
+/** Keep the former AI tab address usable in existing links. */
 export function sectionFor(id: string): SettingsSectionId | undefined {
-  const name = id === 'insights' ? 'ai' : id
-  return settingsSections.find((section) => section.id === name)?.id
-}
-
-/** The page: a title, a list of its sections, then each section that has something to show. */
-export function SettingsPage({ t, focus, children }: {
-  t: Translate
-  /** The section the address names: it takes focus once it shows. */
-  focus?: SettingsSectionId
-  children: Partial<Record<SettingsSectionId, ReactNode>>
-}) {
-  const shown = settingsSections.filter(({ id }) => children[id])
-  const present = shown.some(({ id }) => id === focus)
-  useEffect(() => {
-    if (focus && present) document.getElementById('settings-' + focus)?.focus()
-  }, [focus, present])
-  return (
-    <div className="settings">
-      <h1>{t('Settings')}</h1>
-      <nav className="settings-index" aria-label={t('Settings sections')}>
-        <ul>
-          {shown.map(({ id, title }) => (
-            <li key={id}><a href={'#/settings/' + id}>{t(title)}</a></li>
-          ))}
-        </ul>
-      </nav>
-      {shown.map(({ id, title }) => (
-        <section key={id} id={'settings-' + id} className="settings-section" aria-labelledby={'settings-' + id + '-title'} tabIndex={-1}>
-          <h2 id={'settings-' + id + '-title'}>{t(title)}</h2>
-          <div className="panel">{children[id]}</div>
-        </section>
-      ))}
-    </div>
-  )
+  return topics.find(topic => topic === (id === 'insights' ? 'ai' : id))
 }
 
 type Ids = { id: string; describedBy?: string }

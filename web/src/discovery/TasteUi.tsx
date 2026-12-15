@@ -76,21 +76,31 @@ export function BookRating({book, taste, lang, prompt}: Shared & {book: ShelfBoo
 }
 
 type ProfileProps = Shared & {
+  recommendations?: boolean
   prompt: RatingPrompt
   books: ShelfBook[]
   open: (key: string) => void
   syncAvailable: boolean
 }
 
-export function TasteProfile({taste, lang, prompt, books, open, syncAvailable}: ProfileProps) {
+export function TasteProfile({taste, lang, prompt, books, open, syncAvailable, recommendations}: ProfileProps) {
   const label = tasteLabels(lang)
   const heading = useId()
   const disclosure = useId()
   const [failed, setFailed] = useState(false)
   if (!taste.ready) return taste.failed ? <p role="alert">{label('unavailable')}</p> : null
+  if (recommendations) {
+    const library = new Map(books.map(b => [b.key, b]))
+    const suggestions = taste.suggestions.flatMap(key => library.get(key) ?? []).slice(0, 5)
+    return <section className="discovery-panel panel" aria-labelledby={heading}>
+      <h3 id={heading}>{label('suggestions')}</h3>
+      {suggestions.length ? <ul>{suggestions.map(b => <li key={b.key}>
+        <button className="link" onClick={() => open(b.key)}>{b.title}</button>{b.author && ' · ' + b.author}
+      </li>)}</ul> : <p className="hint">{label('noPicks')}</p>}
+    </section>
+  }
   const votes: number[] = [], engagement: number[] = [], enjoyment: number[] = []
   const genres = new Map<TasteGenre, number[]>()
-  const library = new Map(books.map(b => [b.key, b]))
   for (const book of books) {
     const estimate = taste.estimates.get(book.key)
     if (estimate?.engagement != null) engagement.push(estimate.engagement)
@@ -103,7 +113,6 @@ export function TasteProfile({taste, lang, prompt, books, open, syncAvailable}: 
     list.push(rating)
     genres.set(genre, list)
   }
-  const suggestions = taste.suggestions.flatMap(key => library.get(key) ?? []).slice(0, 5)
   return <section className="discovery-panel panel" aria-labelledby={heading}>
     <h3 id={heading}>{label('profile')}</h3>
     <dl className="discovery-stats reading-metrics">
@@ -111,12 +120,6 @@ export function TasteProfile({taste, lang, prompt, books, open, syncAvailable}: 
       {!!votes.length && <div><dt>{label('average')}</dt><dd>{rounded(lang, mean(votes))}/5</dd></div>}
     </dl>
     {!votes.length && <p className="hint">{label('prompt')}</p>}
-    {!!suggestions.length && <div>
-      <h4>{label('suggestions')}</h4>
-      <ul>{suggestions.map(b => <li key={b.key}>
-        <button className="link" onClick={() => open(b.key)}>{b.title}</button>{b.author && ' · ' + b.author}
-      </li>)}</ul>
-    </div>}
     <details>
       <summary>{label('advanced')}</summary>
       {!engagement.length && !enjoyment.length && <p className="hint">{label('INSUFFICIENT')}</p>}

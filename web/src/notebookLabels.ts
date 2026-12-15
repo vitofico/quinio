@@ -1,5 +1,9 @@
 /** Spanish, Italian, French and German notebook labels. */
 export const notebookLabels: Record<string, [string, string, string, string]> = {
+  'Choose passages from one or more books.': ['Elige pasajes de uno o varios libros.', 'Scegli brani da uno o più libri.', 'Choisissez des passages dans un ou plusieurs livres.', 'Wähle Textstellen aus einem oder mehreren Büchern.'],
+  'Select all shown passages in this book': ['Seleccionar todos los pasajes visibles de este libro', 'Seleziona tutti i brani mostrati per questo libro', 'Sélectionner tous les passages affichés de ce livre', 'Alle angezeigten Textstellen dieses Buchs auswählen'],
+  'Each question also sends the conversation so far.': ['Cada pregunta envía también la conversación anterior.', 'Con ogni domanda viene inviata anche la conversazione precedente.', 'Chaque question envoie aussi la conversation précédente.', 'Mit jeder Frage wird auch der bisherige Gesprächsverlauf gesendet.'],
+  'Your notes are excluded.': ['Tus notas no se incluyen.', 'Le tue note sono escluse.', 'Vos notes sont exclues.', 'Deine Notizen werden nicht mitgesendet.'],
   'Expand all': ['Expandir todo', 'Espandi tutto', 'Tout déplier', 'Alle ausklappen'],
   'Collapse all': ['Contraer todo', 'Comprimi tutto', 'Tout replier', 'Alle einklappen'],
   'Untitled book': ['Libro sin título', 'Libro senza titolo', 'Livre sans titre', 'Buch ohne Titel'],

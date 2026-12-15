@@ -1,0 +1,67 @@
+.topic-index ul {
+  margin: 0 0 1rem;
+  padding: 0;
+  background: var(--card);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+  list-style: none;
+}
+.topic-index li + li::before {
+  content: '';
+  display: block;
+  margin-inline: 3.25rem 1rem;
+  border-top: 1px solid var(--line);
+}
+.topic-index a {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 1.5rem minmax(0, 1fr) 1.25rem;
+  gap: .75rem;
+  padding: .8rem 1rem;
+  text-decoration: none;
+  border-radius: var(--radius-card);
+  color: var(--accent);
+}
+.topic-index a:hover,
+.topic-heading a:hover {
+  background: var(--surface);
+}
+.topic-index strong,
+.topic-index small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.topic-index strong {
+  font-weight: 600;
+  color: var(--ink);
+}
+.topic-index small {
+  margin-top: .1rem;
+  font-size: .9rem;
+  color: var(--muted);
+}
+.topic-index .icon:first-child {
+  font-size: 1.15rem;
+}
+.topic-heading {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  margin-bottom: 1.25rem;
+}
+.topic-heading h1 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.topic-heading a {
+  display: grid;
+  place-items: center;
+  min-height: 2.75rem;
+  min-width: 2.75rem;
+  border-radius: 50%;
+  color: var(--accent);
+}
+.settings-section:focus-visible .topic-heading h1 {
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+}

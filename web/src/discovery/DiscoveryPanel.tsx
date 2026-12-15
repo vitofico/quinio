@@ -14,6 +14,7 @@ import { localLibraryStats, lookupIsbn, normalizeIsbn, readingStatus, seriesCont
 import { themeLabel } from "./themes";
 
 type DiscoveryPanelProps = AiPanelProps & {
+  page?: string;
   books: readonly DiscoveryBook[];
   syncAvailable?: boolean;
   readingStorage?: Replica;
@@ -43,25 +44,40 @@ type Affinity = {
   reasons: { message: string }[];
 };
 
-export function DiscoveryPanel({ books, onOpenBook, request, aiAvailable, syncAvailable = true, readingStorage, readingSync, tasteProfile, t = english }: DiscoveryPanelProps) {
+const profilePages = [
+  ["statistics", "Statistics"],
+  ["tastes", "My tastes"],
+  ["recommendations", "Recommendations"],
+] as const;
+
+export function DiscoveryPanel({ page, books, onOpenBook, request, aiAvailable, syncAvailable = true, readingStorage, readingSync, tasteProfile, t = english }: DiscoveryPanelProps) {
+  const active = profilePages.find(([key]) => key === page)?.[0] ?? "statistics";
   return (
-    <section className="discovery-panel" aria-label={t("Discovery")}>
-      <LibraryStats books={books} onOpenBook={onOpenBook} request={syncAvailable ? request : undefined} t={t} />
-      {tasteProfile}
-      <IsbnLookup readingStorage={readingStorage} books={books} onOpenBook={onOpenBook} request={request} aiAvailable={aiAvailable} syncAvailable={syncAvailable} t={t} />
-      {syncAvailable && <ReaderProfilePanel library={{books, onOpenBook}} request={request} aiAvailable={aiAvailable} t={t} />}
-      {readingStorage && <ReadingStatisticsPanel ids={new Set(books.map(b => b.id))} open={onOpenBook} storage={readingStorage} sync={readingSync} t={t} />}
+    <section className="discovery-panel profile-pages">
+      <nav className="profile-tabs" aria-label={t("Profile")}>
+        {profilePages.map(([key, title]) => (
+          <a key={key} href={`#/profile/${key}`} aria-current={active === key ? "page" : undefined}>{t(title)}</a>
+        ))}
+      </nav>
+      {active === "statistics" ? <>
+        {readingStorage && <ReadingStatisticsPanel ids={new Set(books.map(b => b.id))} open={onOpenBook} storage={readingStorage} sync={readingSync} t={t} />}
+        <LibraryStats books={books} request={syncAvailable ? request : undefined} t={t} />
+      </> : active === "tastes" ? tasteProfile : <>
+        {tasteProfile}
+        <ContinueSeries books={books} onOpenBook={onOpenBook} t={t} />
+        {syncAvailable && <ReaderProfilePanel library={{books, onOpenBook}} request={request} aiAvailable={aiAvailable} t={t} />}
+        <IsbnLookup readingStorage={readingStorage} books={books} onOpenBook={onOpenBook} request={request} aiAvailable={aiAvailable} syncAvailable={syncAvailable} t={t} />
+      </>}
     </section>
   );
 }
 
-function LibraryStats({ books, onOpenBook, request, t = english }: DiscoveryPanelProps) {
+function LibraryStats({ books, request, t = english }: DiscoveryPanelProps) {
   const [syncedStats, setSyncedStats] = useState<{ request: NonNullable<typeof request>; stats: ServerStats }>();
   const local = localLibraryStats(books);
   const synced = syncedStats?.request === request ? syncedStats?.stats : undefined;
   const stats = synced ?? local;
   const authors = synced?.top_authors.map(({ name, count }) => ({ author: name, count })) ?? local.top_authors;
-  const continuation = seriesContinuation(books);
 
   useEffect(() => {
     if (!request) return;
@@ -92,17 +108,22 @@ function LibraryStats({ books, onOpenBook, request, t = english }: DiscoveryPane
           <p>{t(synced.themes_caveat)}</p>
         </details>
       )}
-      {continuation.length > 0 && (
-        <div>
-          <h4>{t("Continue a series")}</h4>
-          <ul>{continuation.map((book) => (
-            <li key={book.id}>
-              {onOpenBook ? <button onClick={() => onOpenBook(book.id)}>{book.title}</button> : book.title}
-              {" · "}{book.seriesName} #{book.seriesPosition}
-            </li>
-          ))}</ul>
-        </div>
-      )}
+    </section>
+  );
+}
+
+function ContinueSeries({ books, onOpenBook, t = english }: DiscoveryPanelProps) {
+  const continuation = seriesContinuation(books);
+  if (!continuation.length) return null;
+  return (
+    <section className="discovery-panel panel">
+      <h3>{t("Continue a series")}</h3>
+      <ul>{continuation.map((book) => (
+        <li key={book.id}>
+          {onOpenBook ? <button className="link" onClick={() => onOpenBook(book.id)}>{book.title}</button> : book.title}
+          {" · "}{book.seriesName} #{book.seriesPosition}
+        </li>
+      ))}</ul>
     </section>
   );
 }

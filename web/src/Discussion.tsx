@@ -193,16 +193,19 @@ export function Discussion({ request, limits, passages: originals, t, close }: P
           <input
             type="checkbox"
             checked={includeNotes}
+            aria-describedby="discuss-sharing"
             disabled={busy || exchanges.length > 0}
             onChange={(e) => setIncludeNotes(e.target.checked)}
           />
           {t('Include my notes')} <span aria-hidden="true">({passages.filter(p => p.note).length})</span>
         </label>
       )}
-      <p className="hint">
+      <p className="hint" id="discuss-sharing">
         {t(notesSent
           ? 'Sent to your server’s AI provider: the selected passages, your notes on them, and the books’ titles and authors.'
           : 'Sent to your server’s AI provider: the selected passages and the books’ titles and authors.')}
+        {' '}{t('Each question also sends the conversation so far.')}
+        {hasNotes && !notesSent && <> {t('Your notes are excluded.')}</>}
       </p>
       <div className="discuss-log" role="log" aria-live="polite" aria-label={t('Conversation')}>
         {exchanges.map((e, index) => (

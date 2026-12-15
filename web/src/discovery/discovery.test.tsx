@@ -67,7 +67,7 @@ describe("discovery", () => {
       ? response({ band: "high", score: 95, reasons: [{ message: "You read this author." }] })
       : response(null, 404));
     const open = vi.fn();
-    render(<DiscoveryPanel books={[{ id: "owned", title: "Sample", isbn: "080442957X" }]} request={request} aiAvailable={false} onOpenBook={open} />);
+    render(<DiscoveryPanel page="recommendations" books={[{ id: "owned", title: "Sample", isbn: "080442957X" }]} request={request} aiAvailable={false} onOpenBook={open} />);
     expect(screen.queryByRole("button", { name: "Scan barcode" })).toBeNull();
     fireEvent.change(screen.getByLabelText("ISBN"), { target: { value: "0-8044-2957-X" } });
     fireEvent.click(screen.getByRole("button", { name: "Look up on Open Library" }));
@@ -75,7 +75,7 @@ describe("discovery", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open book" }));
     expect(open).toHaveBeenCalledWith("owned");
     expect(openLibrary).toHaveBeenCalledWith(expect.any(URL), expect.objectContaining({ credentials: "omit" }));
-    expect(request.mock.calls.map(([path]) => path)).toEqual(["/library/v1/stats", "/library/v1/affinity"]);
+    expect(request.mock.calls.map(([path]) => path)).toEqual(["/library/v1/affinity"]);
   });
 
   it.each([
@@ -84,9 +84,12 @@ describe("discovery", () => {
     ["fr", "Rechercher un ISBN", "Statistiques de la bibliothèque"],
     ["de", "ISBN nachschlagen", "Bibliotheksstatistik"],
   ])("renders discovery headings in %s in local mode", (locale, isbn, stats) => {
-    render(<DiscoveryPanel books={[]} t={translator(locale)} />);
-    expect(screen.getByRole("heading", { name: isbn })).toBeTruthy();
+    const view = render(<DiscoveryPanel books={[]} t={translator(locale)} />);
     expect(screen.getByRole("heading", { name: stats })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: isbn })).toBeNull();
+    view.rerender(<DiscoveryPanel page="recommendations" books={[]} t={translator(locale)} />);
+    expect(screen.getByRole("heading", { name: isbn })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: stats })).toBeNull();
   });
 
   it("only sends allowlisted metadata and identity values", () => {

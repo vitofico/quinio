@@ -111,7 +111,7 @@ const theme = (page: Page) => page.evaluate(() => document.documentElement.datas
 
 test('one theme stays selected in every mode and System follows the device', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'light' })
-  await page.goto('/quire/#/settings')
+  await page.goto('/quire/#/settings/appearance')
   const mode = page.getByRole('group', { name: 'Mode' })
   const themes = page.getByRole('group', { name: 'Theme', exact: true })
   const paper = themes.getByRole('radio', { name: 'Paper / Ink' })
@@ -185,7 +185,7 @@ test('the first paint uses Paper / Ink or the saved theme before the app loads',
 
 test('a theme kept by the earlier single picker carries over', async ({ page }) => {
   await page.addInitScript(() => { if (!sessionStorage.getItem('seeded')) { localStorage.setItem('quire-ui:theme', 'Midnight'); sessionStorage.setItem('seeded', '1') } })
-  await page.goto('/quire/#/settings')
+  await page.goto('/quire/#/settings/appearance')
   expect(await theme(page)).toBe('aegean-dark')
   await expect(page.getByRole('group', { name: 'Mode' }).getByRole('radio', { name: 'Dark' })).toBeChecked()
   await expect(page.getByRole('group', { name: 'Theme', exact: true }).getByRole('radio', { name: 'Aegean' })).toBeChecked()
@@ -193,7 +193,7 @@ test('a theme kept by the earlier single picker carries over', async ({ page }) 
 
 test('the original artwork and the curves can each use either palette and persist independently', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'light' })
-  await page.goto('/quire/#/settings')
+  await page.goto('/quire/#/settings/appearance')
   const background = page.getByRole('group', { name: 'Background' })
   const shell = page.locator('.shell')
   const mask = () => shell.evaluate(element => getComputedStyle(element, '::before').maskImage)
@@ -215,6 +215,7 @@ test('the original artwork and the curves can each use either palette and persis
   await expect(shell).toHaveAttribute('data-background', 'curves')
   await expect.poll(mask).toContain('malachite-curves')
   await page.getByRole('link', { name: 'Settings', exact: true }).click()
+  await page.getByRole('link', {name: 'Appearance', exact: true}).click()
   await background.getByRole('radio', { name: 'Plain' }).check()
   await expect(shell).toHaveAttribute('data-background', 'plain')
   await page.reload()
@@ -234,39 +235,46 @@ for (const width of [320, 1280]) {
       await page.goto('/quire/#/settings')
       await page.evaluate(code => localStorage.setItem('quire-ui:language', code), lang)
       await page.reload()
-      // Every section with its content, AI and catalogs included.
-      await expect(page.locator('#settings-ai select')).toHaveCount(3)
-      await expect(page.locator('#settings-catalogs li')).toHaveCount(3)
-      await expect(page.locator('#settings-reading input[type=range]')).toHaveCount(3)
-      for (const scheme of ['malachite-light', 'malachite-dark']) {
-        await page.evaluate(name => { document.documentElement.dataset.theme = name }, scheme)
-        const overflow = await page.evaluate(() => {
-          // A visually hidden name is clipped on purpose.
-          const clipped = [...document.querySelectorAll<HTMLElement>('.settings *:not(.visually-hidden)')]
-            .filter(element => element.getClientRects().length && element.scrollWidth > element.clientWidth + 1 && element.clientWidth > 0)
-            .map(element => `${element.tagName.toLowerCase()}.${element.className}: ${element.textContent?.slice(0, 40)}`)
-          const root = document.documentElement
-          // Each control's box stays inside its panel.
-          const outside = [...document.querySelectorAll<HTMLElement>('.settings .panel *:not(.visually-hidden)')].filter(element => {
-            const panel = element.closest('.panel')!.getBoundingClientRect()
-            const box = element.getBoundingClientRect()
-            return box.width > 0 && (box.right > panel.right + 1 || box.left < panel.left - 1)
-          }).map(element => `${element.tagName.toLowerCase()}.${element.className}: ${element.textContent?.slice(0, 40)}`)
-          // A native select cuts its text without changing scrollWidth: compare it with a
-          // copy holding only the chosen option, which takes the width that text needs.
-          const cut = [...document.querySelectorAll<HTMLSelectElement>('.settings select')].filter(select => {
-            if (!select.getClientRects().length) return false
-            const copy = select.cloneNode(false) as HTMLSelectElement
-            copy.append(new Option(select.selectedOptions[0]?.text ?? ''))
-            Object.assign(copy.style, { position: 'absolute', visibility: 'hidden', width: 'max-content', maxWidth: 'none' })
-            select.parentElement!.append(copy)
-            const needed = copy.getBoundingClientRect().width
-            copy.remove()
-            return needed > select.getBoundingClientRect().width + 1
-          }).map(select => `select: ${select.selectedOptions[0]?.text}`)
-          return { clipped: [...clipped, ...cut], outside, page: root.scrollWidth - root.clientWidth }
-        })
-        expect(overflow, `${lang} ${scheme}`).toEqual({ clipped: [], outside: [], page: 0 })
+      // Measure the index and each real topic, including asynchronous controls.
+      await expect(page.locator('.topic-index a[href="#/settings/catalogs"]')).toBeVisible()
+      for (const topic of ['', 'appearance', 'reading', 'account', 'sync', 'catalogs', 'storage', 'ai', 'about']) {
+        if (topic) {
+          await page.evaluate(id => { location.hash = '#/settings/' + id }, topic)
+          await expect(page.locator('#settings-' + topic)).toBeVisible()
+        }
+        if (topic === 'ai') await expect(page.locator('#settings-ai select')).toHaveCount(3)
+        if (topic === 'catalogs') await expect(page.locator('#settings-catalogs li')).toHaveCount(3)
+        if (topic === 'reading') await expect(page.locator('#settings-reading input[type=range]')).toHaveCount(3)
+        for (const scheme of ['malachite-light', 'malachite-dark']) {
+          await page.evaluate(name => { document.documentElement.dataset.theme = name }, scheme)
+          const overflow = await page.evaluate(() => {
+            // A visually hidden name is clipped on purpose.
+            const clipped = [...document.querySelectorAll<HTMLElement>('.settings *:not(.visually-hidden)')]
+              .filter(element => element.getClientRects().length && element.scrollWidth > element.clientWidth + 1 && element.clientWidth > 0)
+              .map(element => `${element.tagName.toLowerCase()}.${element.className}: ${element.textContent?.slice(0, 40)}`)
+            const root = document.documentElement
+            // Each control's box stays inside its panel.
+            const outside = [...document.querySelectorAll<HTMLElement>('.settings .panel *:not(.visually-hidden)')].filter(element => {
+              const panel = element.closest('.panel')!.getBoundingClientRect()
+              const box = element.getBoundingClientRect()
+              return box.width > 0 && (box.right > panel.right + 1 || box.left < panel.left - 1)
+            }).map(element => `${element.tagName.toLowerCase()}.${element.className}: ${element.textContent?.slice(0, 40)}`)
+            // A native select cuts its text without changing scrollWidth: compare it with a
+            // copy holding only the chosen option, which takes the width that text needs.
+            const cut = [...document.querySelectorAll<HTMLSelectElement>('.settings select')].filter(select => {
+              if (!select.getClientRects().length) return false
+              const copy = select.cloneNode(false) as HTMLSelectElement
+              copy.append(new Option(select.selectedOptions[0]?.text ?? ''))
+              Object.assign(copy.style, { position: 'absolute', visibility: 'hidden', width: 'max-content', maxWidth: 'none' })
+              select.parentElement!.append(copy)
+              const needed = copy.getBoundingClientRect().width
+              copy.remove()
+              return needed > select.getBoundingClientRect().width + 1
+            }).map(select => `select: ${select.selectedOptions[0]?.text}`)
+            return { clipped: [...clipped, ...cut], outside, page: root.scrollWidth - root.clientWidth }
+          })
+          expect(overflow, `${lang} ${topic} ${scheme}`).toEqual({ clipped: [], outside: [], page: 0 })
+        }
       }
       if (width === 320) {
         const nav = await page.evaluate(() => {
@@ -275,7 +283,7 @@ for (const width of [320, 1280]) {
             Boolean(link.textContent?.trim()) && link.scrollWidth <= link.clientWidth + 1 &&
             link.getBoundingClientRect().bottom <= innerHeight + 1)
         })
-        expect(nav, lang).toEqual([true, true, true, true, true])
+        expect(nav, lang).toEqual([true, true, true, true])
       }
     }
   })
@@ -365,8 +373,9 @@ test('books added from a file keep their files, synced or still waiting to uploa
   server.refuseUploads.add('Waiting Fixture')
   await page.locator('input[type=file]').setInputFiles(book('Waiting Fixture'))
   await expect(page.getByRole('heading', { name: 'Waiting Fixture' })).toBeVisible()
+  await page.goto('/quire/#/settings/sync')
+  await page.getByRole('region', { name: 'Sync' }).getByRole('button', { name: 'Sync now' }).click()
   await page.goto('/quire/#/settings/storage')
-  await page.getByRole('region', { name: 'Account' }).getByRole('button', { name: 'Sync now' }).click()
   await expect.poll(() => server.rows.map(row => row.title)).toEqual(['Synced Fixture'])
   const storage = page.getByRole('region', { name: 'Storage and offline' })
   await expect(storage.locator('dl.facts > div').filter({ hasText: 'Downloaded books' }).getByRole('definition')).toHaveText('2')
@@ -414,7 +423,23 @@ test('the saved theme is on the page before the app itself loads', async ({ page
 test('a server without AI shows no AI settings', async ({ page }) => {
   await signedIn(page, { noAi: true })
   await page.goto('/quire/#/settings')
-  await expect(page.getByRole('region', { name: 'Catalogs' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Catalogs', exact: true })).toBeVisible()
   await expect(page.getByRole('region', { name: 'AI features' })).toHaveCount(0)
   await expect(page.getByRole('link', { name: 'AI features' })).toHaveCount(0)
+})
+
+test('grouped settings open one topic, preserve deep links and return to the index', async ({page}) => {
+  await signedIn(page)
+  await page.goto('/quire/#/settings')
+  const index = page.getByRole('navigation', {name: 'Settings sections'})
+  await expect(index.getByRole('link', {name: 'Reading goal'})).toHaveAttribute('href', '#/profile/statistics')
+  await index.getByRole('link', {name: 'Account', exact: true}).click()
+  await expect(page.getByRole('region', {name: 'Account'})).toBeFocused()
+  await expect(page.getByRole('button', {name: 'Sign out', exact: true})).toBeVisible()
+  await expect(page.getByRole('region', {name: 'Appearance'})).toHaveCount(0)
+  await page.getByRole('link', {name: 'Back', exact: true}).click()
+  await index.getByRole('link', {name: 'What’s new'}).click()
+  await expect(page.getByRole('heading', {name: 'What’s new'})).toBeVisible()
+  await page.goBack()
+  await expect(index).toBeVisible()
 })

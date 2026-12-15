@@ -8,6 +8,7 @@ afterEach(cleanup)
 describe('offline notebook controls', () => {
   it('supports selection and export with no AI/account service', async () => {
     render(<Passages passages={rows} books={[]} t={key => key} open={vi.fn()} report={vi.fn()} />)
+    expect(screen.getByRole('heading', { name: 'Notebook', level: 1 })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', {name:'Select'}))
     expect(screen.queryByRole('button', {name:'Think it through'})).toBeNull()
     fireEvent.click(screen.getByRole('checkbox', {name:'Select: È una frase'}))
@@ -119,6 +120,40 @@ describe('book disclosures', () => {
     click('Show all passages')
     expect(button(/Libro Ada/).getAttribute('aria-expanded')).toBe('true')
     expect(button(/Libro Leo/).getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('selects only visible search results per book and preserves other choices through export', () => {
+    show()
+    click('Export notebook (3)')
+    click('Expand all')
+    const bulk = () => screen.getAllByRole('checkbox', { name: 'Select all shown passages in this book' }) as HTMLInputElement[]
+    fireEvent.click(bulk()[1])
+    expect(button('Export notebook (1)')).toBeTruthy()
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'note' } })
+    fireEvent.click(bulk()[0])
+    expect(button('Export notebook (2)')).toBeTruthy()
+    click('Show all passages')
+    expect(bulk()[0].indeterminate).toBe(true)
+    expect(bulk()[1].checked).toBe(true)
+    fireEvent.click(bulk()[0])
+    expect(button('Export notebook (3)')).toBeTruthy()
+    fireEvent.click(bulk()[0])
+    expect(button('Export notebook (1)')).toBeTruthy()
+    fireEvent.click(bulk()[1])
+    expect(button('Export notebook (0)')).toBeTruthy()
+    expect(button('Export Markdown').hasAttribute('disabled')).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Think it through' })).toBeNull()
+  })
+
+  it('offers bulk selection for a single book export without enabling unselected exports', () => {
+    show()
+    click('Expand all')
+    click('Export this book · Libro (2)')
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all shown passages in this book' }))
+    expect(button('Export notebook (2)')).toBeTruthy()
+    expect(button('Export this book · Libro (0)')).toBeTruthy()
+    click('Cancel')
+    expect(screen.queryAllByRole('checkbox')).toHaveLength(0)
   })
 
   it('keeps the selection visible in the folded row and restores checked boxes', () => {

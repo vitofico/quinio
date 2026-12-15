@@ -121,7 +121,7 @@ describe('discuss errors', () => {
   })
 })
 
-describe('the Highlights selection and the conversation panel', () => {
+describe('the Notebook selection and the conversation panel', () => {
   beforeEach(() => {
     // jsdom has no dialog behaviour.
     HTMLDialogElement.prototype.show = HTMLDialogElement.prototype.showModal = function () { this.open = true }
@@ -170,6 +170,36 @@ describe('the Highlights selection and the conversation panel', () => {
         view.rerender(<Passages {...props} passages={next} discuss={on ? { request, limits } : undefined} />),
     }
   }
+
+  it('starts selection directly, respects the discussion cap and waits for a question before sharing', async () => {
+    const request = vi.fn<DiscoveryRequest>(async () => json({ answer: 'Answer', cited: [] }))
+    page(request, three, { ...defaultLimits, max_highlights: 1 })
+    const start = () => screen.getByRole('button', { name: 'Think it through' })
+    fireEvent.click(start())
+    expect(start().hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('status').textContent).toContain('Choose passages')
+    const books = screen.getAllByRole('checkbox', { name: 'Select all shown passages in this book' })
+    fireEvent.click(books[0])
+    expect(screen.getByRole('status').textContent).toBe('Selected: 1')
+    fireEvent.click(books[1])
+    expect(start().hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('status').textContent).toContain('Discussion accepts up to 1')
+    fireEvent.click(books[1])
+    fireEvent.click(start())
+    expect(request).not.toHaveBeenCalled()
+    const consent = screen.getByRole('checkbox', { name: 'Include my notes' }) as HTMLInputElement
+    expect(consent.checked).toBe(false)
+    expect(screen.getByText(/Your notes are excluded/)).toBeTruthy()
+    fireEvent.click(consent)
+    expect(screen.queryByText(/Your notes are excluded/)).toBeNull()
+    expect(screen.getByText(/your notes on them/)).toBeTruthy()
+    fireEvent.click(consent)
+    fireEvent.click(screen.getByRole('button', { name: 'What connects these?' }))
+    await screen.findByText('Answer')
+    const body = JSON.parse(String(request.mock.calls[0][1]?.body))
+    expect(body.highlights).toHaveLength(1)
+    expect(body.highlights[0]).not.toHaveProperty('note')
+  })
 
   it('counts only highlights that still exist, names each box by its passage and skips blank ones', () => {
     const { rerender } = page(vi.fn())

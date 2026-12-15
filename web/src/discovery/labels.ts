@@ -1,4 +1,11 @@
 export const discoveryLabels: Record<string, [string, string, string, string]> = {
+  "Statistics": ["Estadísticas", "Statistiche", "Statistiques", "Statistik"],
+  "My tastes": ["Mis gustos", "I miei gusti", "Mes goûts", "Mein Geschmack"],
+  "Recommendations": ["Recomendaciones", "Consigli", "Recommandations", "Empfehlungen"],
+  "Daily average": ["Media diaria", "Media giornaliera", "Moyenne quotidienne", "Tagesdurchschnitt"],
+  "Active days": ["Días de lectura", "Giorni di lettura", "Jours de lecture", "Lesetage"],
+  "All time": ["Todo", "Tutto", "Tout", "Gesamt"],
+  "No reading in this period.": ["No hay lecturas en este periodo.", "Nessuna lettura in questo periodo.", "Aucune lecture sur cette période.", "Keine Lesezeit in diesem Zeitraum."],
   "Discovery": ["Descubrimiento", "Scoperte", "Découvertes", "Entdecken"],
   "Sync reading activity": ["Sincronizar actividad de lectura", "Sincronizza l’attività di lettura", "Synchroniser l’activité de lecture", "Leseaktivität synchronisieren"],
   "Share this browser’s existing and future reading activity with your Quinio account.": ["Comparte la actividad de lectura anterior y futura de este navegador con tu cuenta de Quinio.", "Condividi l’attività di lettura passata e futura di questo browser con il tuo account Quinio.", "Partagez l’activité de lecture passée et future de ce navigateur avec votre compte Quinio.", "Teile bisherige und künftige Leseaktivitäten dieses Browsers mit deinem Quinio-Konto."],

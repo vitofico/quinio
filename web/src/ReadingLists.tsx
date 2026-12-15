@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { openEpub, resolveEpubHref, type Epub } from './books/epub'
 import type { Replica, ReplicaSnapshot, ShelfBook, Progress } from './data'
 import { shelfFilters, shelfSortOrders } from './Shelf'
 
 type Search = { search: string; filter: typeof shelfFilters[number]; sort: typeof shelfSortOrders[number] }
 type List = { name: string; keys: string[] }
-type Lists = { queue: string[]; collections: List[]; searches: Search[] }
+/** Pending results have no edition hash. Keep them private to this browser. */
+export type CatalogPick = { id: string; catalogId: string; title: string; author: string }
+export type Lists = { queue: string[]; collections: List[]; searches: Search[]; catalog?: CatalogPick[] }
 type Row = { book: ShelfBook; p?: Progress }
 type Translate = (key: string) => string
 const empty: Lists = { queue: [], collections: [], searches: [] }
@@ -108,17 +110,21 @@ export function parseLists(raw: string): Lists {
 export function mergeLists(before: Lists, after: Lists): Lists {
   const collections = after.collections.reduce((all, list) => membership(all, list.name, list.keys, true), before.collections)
   const queries = new Map([...before.searches, ...after.searches].map(item => [JSON.stringify(item), item]))
-  return {queue: Array.from(new Set([...before.queue, ...after.queue])), collections, searches: [...queries.values()]}
+  return {...before, queue: Array.from(new Set([...before.queue, ...after.queue])), collections, searches: [...queries.values()]}
 }
 
-function PortableLists({value, t, save, keys}: {
+export function portablePlan({ queue, collections, searches }: Lists, includeSearches: boolean) {
+  return JSON.stringify({format:'quinio-reading-lists', version:1, queue, collections, searches: includeSearches ? searches : []})
+}
+
+export function PortableLists({value, t, save, keys}: {
   value: Lists; t: Translate; save: (apply: (old: Lists) => Lists) => Promise<void>; keys: Map<string, Row>
 }) {
   const [preview, setPreview] = useState<Lists>()
   const [failed, setFailed] = useState(false)
   const [includeSearches, setSearches] = useState(false)
   function download() {
-    const body = JSON.stringify({format:'quinio-reading-lists', version:1, ...value, searches: includeSearches ? value.searches : []})
+    const body = portablePlan(value, includeSearches)
     const link = document.createElement('a')
     link.href = URL.createObjectURL(new Blob([body], {type:'application/json'}))
     link.download = 'quinio-lists.json'
@@ -151,37 +157,22 @@ function PortableLists({value, t, save, keys}: {
   </details>
 }
 
-export function ReadingLists(props: Search & {
-  replica: Replica; rows: Row[]; matches: Row[]
-  prepare?: (book: ShelfBook) => Promise<void>
-  t: Translate; details: (key: string) => void; read: (key: string) => void
-  selected?: List; select: (collection?: List) => void; restore: (search: Search) => void
-}) {
-  const { replica, rows, matches, prepare, t, details, read, selected, select, restore, search, filter, sort } = props
+/** The Catalog queue and Library collections edit the same account-local plan. */
+export function usePlanStorage(replica?: Replica) {
   const [stored, setStored] = useState<{ owner: Replica; value: Lists }>()
-  const [name, setName] = useState('')
-  const [checked, setChecked] = useState<string[]>([])
-  const [expanded, setExpanded] = useState(false)
   const [failed, setFailed] = useState(false)
-  const [checking, setChecking] = useState(false)
-  const [status, setStatus] = useState<string[]>([])
   const generation = useRef(0)
-  const stop = useRef(false)
-  const [remaining, setRemaining] = useState<string[]>([])
-  useEffect(() => {
-    if (!selected || stored?.owner !== replica) return
-    const latest = stored.value.collections.find(c => c.name === selected.name)
-    if (latest !== selected) select(latest)
-  }, [selected, select, replica, stored])
   useEffect(() => {
     const current = ++generation.current
-    setRemaining([]); setChecked([]); setName(''); setStatus([]); setChecking(false); setFailed(false)
+    setFailed(false)
+    if (!replica) return
     replica.getPreference<Lists>(preference).then(value => {
       if (current === generation.current) setStored({ owner: replica, value: value ?? empty })
     }, () => { if (current === generation.current) setFailed(true) })
     return () => { generation.current++ }
   }, [replica])
   const save = async (change: (value: Lists) => Lists) => {
+    if (!replica) return
     const current = generation.current
     try {
       const value = await replica.updatePreference<Lists>(preference, old => change(old ?? empty))
@@ -191,6 +182,21 @@ export function ReadingLists(props: Search & {
       }
     } catch { if (current === generation.current) setFailed(true) }
   }
+  return {stored, failed, save}
+}
+
+export function useReadingPlan(replica: Replica, rows: Row[], t: Translate, prepare?: (book: ShelfBook) => Promise<void>) {
+  const byKey = useMemo(() => new Map(rows.map(row => [row.book.key, row])), [rows])
+  const { stored, failed, save } = usePlanStorage(replica)
+  const [checking, setChecking] = useState(false)
+  const [status, setStatus] = useState<string[]>([])
+  const generation = useRef(0)
+  const stop = useRef(false)
+  const [remaining, setRemaining] = useState<string[]>([])
+  useEffect(() => {
+    setRemaining([]); setStatus([]); setChecking(false)
+    return () => { generation.current++ }
+  }, [replica])
   const checkOffline = async (keys: string[], resume = false) => {
     const current = generation.current
     stop.current = false
@@ -214,9 +220,28 @@ export function ReadingLists(props: Search & {
     }
     setChecking(false)
   }
+  return {stored, byKey, save, failed, checking, checkOffline, status, remaining, stop}
+}
+
+export function ReadingLists(props: Search & {
+  replica: Replica; rows: Row[]; matches: Row[]
+  prepare?: (book: ShelfBook) => Promise<void>
+  t: Translate; details: (key: string) => void; read: (key: string) => void
+  selected?: List; select: (collection?: List) => void; restore: (search: Search) => void
+}) {
+  const { replica, rows, matches, prepare, t, details, read, selected, select, restore, search, filter, sort } = props
+  const [name, setName] = useState('')
+  const [checked, setChecked] = useState<string[]>([])
+  const [expanded, setExpanded] = useState(false)
+  const {stored, byKey, save, failed, checking, checkOffline, status, remaining, stop} = useReadingPlan(replica, rows, t, prepare)
+  useEffect(() => { setChecked([]); setName('') }, [replica])
+  useEffect(() => {
+    if (!selected || stored?.owner !== replica) return
+    const latest = stored.value.collections.find(c => c.name === selected.name)
+    if (latest !== selected) select(latest)
+  }, [selected, select, replica, stored])
   if (stored?.owner !== replica) return failed ? <p role="alert">{t('shelf.unavailable')}</p> : null
   const { queue, collections, searches } = stored.value
-  const byKey = new Map(rows.map(row => [row.book.key, row]))
   const next = queue.map(key => byKey.get(key)).find(row => row && !row.p?.finished_at && !row.p?.abandoned_at)
   const pending = { search, filter, sort }
   const same = (s: Search) => s.search === search && s.filter === filter && s.sort === sort
@@ -235,20 +260,7 @@ export function ReadingLists(props: Search & {
         <p>{t('shelf.saved')}</p>
         <PortableLists value={stored.value} t={t} save={save} keys={byKey} />
         {failed && <p role="alert">{t('shelf.unavailable')}</p>}
-        <ol>{queue.map((key, index) => {
-          const row = byKey.get(key)
-          const title = row?.book.title ?? t('shelf.missing')
-          return <li key={key}>
-            <button disabled={!row} onClick={() => details(key)}>{title}</button>
-            {([-1, 1] as const).map(offset => <button key={offset}
-              disabled={!queue[index + offset]} aria-label={t(offset < 0 ? 'shelf.moveUp' : 'shelf.moveDown') + ' ' + title}
-              onClick={() => save(old => ({ ...old, queue: move(old.queue, key, offset) }))}>
-              {offset < 0 ? '↑' : '↓'}
-            </button>)}
-            <button aria-label={t('Remove') + ' ' + title}
-              onClick={() => save(old => ({ ...old, queue: old.queue.filter(k => k !== key) }))}>×</button>
-          </li>
-        })}</ol>
+        <a href="#/catalog/queue">{t('Reading queue')} ({queue.length + (stored.value.catalog?.length ?? 0)})</a>
         <div>{collections.map(list => <button key={list.name} aria-pressed={selected?.name === list.name}
           onClick={() => { setName(list.name); select(list) }}>{list.name} ({list.keys.length})</button>)}</div>
         <button disabled={searches.some(same) || (!search && filter === 'All books')}

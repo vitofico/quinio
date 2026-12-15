@@ -3,6 +3,11 @@ import { CatalogDiagnostics } from './CatalogDiagnostics'
 import { InsightPanel } from '../discovery/Insights'
 import { catalogInsightIdentity } from '../discovery/api'
 import './catalog.css'
+import './catalogQueue.css'
+import type { Replica, ShelfBook } from '../data'
+import { usePlanStorage, type CatalogPick } from '../ReadingLists'
+import { queueLabels } from '../queueLabels'
+import { catalogPick, enqueuePublication } from './catalogQueue'
 import { catalogLanguageFilter } from './catalogFilters'
 import { makeCatalogClient, type OpdsFacet, type OpdsFeed, type OpdsPublication, type OpdsSearch } from './opds'
 
@@ -26,6 +31,11 @@ export interface CatalogProps {
   onAcquire: (blob: Blob, publication: OpdsPublication, cover?: Blob) => Promise<string | void>
   onImport?: () => void
   onRead?: (key: string) => void
+  queueReplica?: Replica
+  queueCatalogId?: string
+  queueBooks?: ShelfBook[]
+  queueTarget?: Pick<CatalogPick, 'id' | 'catalogId' | 'title'>
+  onQueueTargetHandled?: () => void
   session?: CatalogSession
   t?: (key: string) => string
   locale?: string
@@ -69,6 +79,7 @@ function Cover({ client, publication }: { client: Client; publication: OpdsPubli
 }
 
 export function Catalog({
+  queueReplica, queueCatalogId = '', queueBooks, queueTarget, onQueueTargetHandled,
   url, authorization, request, onAcquire, onImport, t = key => key, locale = 'en', apiRequest, aiAvailable,
   catalogAuthenticated, signInCatalog: signIn, signOutCatalog, signInOnError, children, focusHeading, onRead, session,
 }: CatalogProps) {
@@ -98,12 +109,46 @@ export function Catalog({
   const [authenticating, setAuthenticating] = useState(false)
   const navigation = useRef<AbortController | null>(null)
   const acquisition = useRef<AbortController | null>(null)
+  const { stored, failed, save } = usePlanStorage(queueReplica)
+  const plan = stored && stored.owner === queueReplica ? stored.value : undefined
+  const label = queueLabels(locale)
+  const [unresolved, setUnresolved] = useState('')
+  const [adding, setAdding] = useState('')
+  const editions = new Map(queueBooks?.flatMap(book =>
+    book.opds_href && (book.catalog_id ?? '') === queueCatalogId ? [[book.opds_href, book.key] as const] : []))
+
+  function queueAction(publication: OpdsPublication) {
+    if (!plan) return null
+    const pick = catalogPick(queueCatalogId, url, publication)
+    const key = acquired?.href === publication.epubHref ? acquired.key : editions.get(publication.epubHref)
+    if ((key && plan.queue.includes(key)) || plan.catalog?.some(item => item.id === pick.id)) {
+      return <a className="catalog-queue-action" href="#/catalog/queue">{label('added')}</a>
+    }
+    return <button type="button" className="catalog-queue-action" disabled={!!adding || loading || downloading}
+      onClick={async () => {
+        setAdding(pick.id)
+        try { await save(old => enqueuePublication(old, pick, key)) }
+        finally { setAdding('') }
+      }}>{label('add')}</button>
+  }
+
+  useEffect(() => {
+    if (!queueTarget || !feed || loading || queueTarget.catalogId !== queueCatalogId) return
+    const target = [...feed.publications, ...(latest?.publications ?? []), ...trail.flatMap(page => page.publications)]
+      .find(publication => catalogPick(queueCatalogId, url, publication).id === queueTarget.id)
+    // Only use URLs from this live catalog. After a reload, let the reader submit a new search.
+    setSelected(target)
+    setUnresolved(target ? '' : queueTarget.title)
+    if (!target) setQuery(queueTarget.title)
+    onQueueTargetHandled?.()
+  }, [queueTarget, queueCatalogId, url, feed, trail, latest, loading, onQueueTargetHandled])
 
   async function load(active: Client, destination: Destination, history: OpdsFeed[]) {
     navigation.current?.abort()
     const operation = new AbortController()
     navigation.current = operation
     setLoading(true)
+    setUnresolved('')
     setError('')
     setSelected(undefined)
     try {
@@ -230,6 +275,11 @@ export function Catalog({
         : undefined
       if (operation.signal.aborted) return
       const key = await onAcquire(blob, publication, cover)
+      if (key && queueReplica) {
+        const pick = catalogPick(queueCatalogId, url, publication)
+        // Do not re-add a book the reader removed while the download was running.
+        await save(old => old.catalog?.some(item => item.id === pick.id) ? enqueuePublication(old, pick, key) : old)
+      }
       if (!operation.signal.aborted) setAcquired({ href: publication.epubHref, key: key || undefined })
     } catch (reason) {
       if (!operation.signal.aborted) setError(reason instanceof Error ? reason.message : String(reason))
@@ -282,6 +332,8 @@ export function Catalog({
       <label>{t('Catalog password')} <input name="catalogPassword" type="password" autoComplete="current-password" required /></label>
       <button type="submit" className="primary" disabled={authenticating}>{t(authenticating ? 'Signing in…' : 'Catalog sign-in')}</button>
     </form>}
+    {failed && <p role="alert">{t('shelf.unavailable')}</p>}
+    {unresolved && <p role="status">{label('find')} · {unresolved}</p>}
     {error && !needsSignIn && <p role="alert">{t(error)}</p>}
     {loading && <p role="status">{t('Loading catalog…')}</p>}
     {!loading && error && !needsSignIn && !feed && client &&
@@ -307,9 +359,10 @@ export function Catalog({
         {selected.description && <p>{selected.description}</p>}
         <div className="catalog-actions">
           <button type="button" className={done ? undefined : 'primary'} onClick={() => void acquire(selected)}
-            disabled={downloading || done}>
+            disabled={downloading || !!adding || done}>
             {t(downloading ? 'Downloading…' : done ? 'Download complete' : 'Download EPUB')}
           </button>
+          {queueAction(selected)}
           {openKey && <>
             <a className="button primary" href={'#/read/' + encodeURIComponent(openKey)} onClick={event => {
               if (onRead) { event.preventDefault(); onRead(openKey) }
@@ -342,6 +395,7 @@ export function Catalog({
               {book.authors.length > 0 && <small>{book.authors.join(', ')}</small>}
             </span>
           </button>
+          {queueAction(book)}
         </li>)}
       </ul>}
       {home && feed.navigation.length > 0 && <h2>{t('Browse')}</h2>}

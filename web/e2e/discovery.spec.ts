@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url'
 
 test.use({ actionTimeout: 10_000, navigationTimeout: 15_000 })
 
-test('Discover shows browser reading activity, even with AI off', async ({ page }) => {
+test('Profile shows browser reading activity, even with AI off', async ({ page }) => {
   await page.clock.install()
   await page.route('**/quire/v1/bootstrap', route => route.fulfill({ json: {
     version: 1, sync: false, ai: false, aiAvailable: false, login: 'none',
@@ -32,12 +32,19 @@ test('Discover shows browser reading activity, even with AI off', async ({ page 
   })).toBe(true)
   await page.clock.fastForward(65_000)
   await page.getByRole('button', { name: 'Close book', exact: true }).click()
-  await page.getByRole('link', { name: 'Discover', exact: true }).click()
+  await page.getByRole('link', { name: 'Profile', exact: true }).click()
 
   const stats = page.getByRole('region', { name: 'Reading statistics', exact: true })
   await expect(stats.locator('.reading-metrics > div').filter({ hasText: 'Total time' }).locator('dd')).toHaveText('1 min')
-  await stats.getByRole('combobox', { name: 'Activity period' }).selectOption('month')
-  await expect(stats.locator('.reading-chart-bars').first().locator(':scope > span')).toHaveCount(30)
+  await expect(page.getByRole('link', {name: 'Statistics'})).toHaveAttribute('aria-current', 'page')
+  const bars = stats.locator('.reading-chart-bars').first().locator(':scope > span')
+  await expect(bars).toHaveCount(30)
+  await stats.getByRole('button', {name: 'Last 7 days'}).click()
+  await expect(bars).toHaveCount(7)
+  await stats.getByRole('button', {name: 'Last 12 months'}).click()
+  await expect(bars).toHaveCount(12)
+  await stats.getByRole('button', {name: 'All time'}).click()
+  await expect(stats.locator('.reading-summary').getByText('Active days')).toBeVisible()
   await expect(stats.getByText('By day of the week', { exact: true })).toBeVisible()
   await expect(stats.locator('.reading-chart-values').getByText('Reader Pause Fixture', { exact: true })).toBeVisible()
   expect(await stats.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
@@ -52,7 +59,7 @@ test('Discover shows browser reading activity, even with AI off', async ({ page 
   await expect(recording).not.toBeChecked()
 })
 
-test('Discover syncs existing phone and browser sessions only after opt-in', async ({ page }) => {
+test('Profile syncs existing phone and browser sessions only after opt-in', async ({ page }) => {
   await page.clock.install()
   await page.addInitScript(() => Reflect.deleteProperty(Navigator.prototype, 'serviceWorker'))
   await page.route('**/quire/v1/bootstrap', route => route.fulfill({ json: {
@@ -93,7 +100,7 @@ test('Discover syncs existing phone and browser sessions only after opt-in', asy
   await page.clock.runFor(200)
   await page.clock.fastForward(65_000)
   await page.getByRole('button', { name: 'Close book', exact: true }).click()
-  await page.getByRole('link', { name: 'Discover', exact: true }).click()
+  await page.getByRole('link', { name: 'Profile', exact: true }).click()
 
   const stats = page.getByRole('region', { name: 'Reading statistics', exact: true })
   const sync = stats.getByRole('checkbox', { name: 'Sync reading activity' })
@@ -154,18 +161,21 @@ test('the Italian reader profile keeps its disclosure and actions in a narrow ca
   })
   const panel = page.locator('.reader-profile')
   try {
-    await page.goto('/quire/#/discover', {waitUntil: 'domcontentloaded'})
+    await page.goto('/quire/#/profile/recommendations', {waitUntil: 'domcontentloaded'})
     await expect(panel.getByText('Un profilo già salvato')).toBeVisible()
   } finally {
     resume()
   }
-  await expect(page.getByRole('region', {name: 'I miei gusti di lettura'})).toBeVisible()
-  await expect(panel.getByText('Un profilo già salvato')).toBeVisible()
+  await expect(page.getByRole('link', {name: 'Consigli', exact: true})).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByRole('region', {name: 'I miei gusti di lettura'})).toHaveCount(0)
   await expect(panel.getByRole('button', { name: 'Aggiorna profilo' }))
     .toHaveAccessibleDescription(/statistiche della biblioteca connessa/)
   await panel.getByRole('button', { name: 'Elimina profilo', exact: true }).click()
   await expect(panel.getByRole('button', { name: 'Mantieni profilo' })).toBeVisible()
   expect(await panel.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
+  await page.getByRole('link', {name: 'I miei gusti', exact: true}).click()
+  await expect(page.getByRole('region', {name: 'I miei gusti di lettura'})).toBeVisible()
+  await expect(panel).toHaveCount(0)
 })
 
 test('French discovery in AI-only mode needs opt-in and sends only ISBN metadata', async ({ page }) => {
@@ -216,7 +226,8 @@ test('French discovery in AI-only mode needs opt-in and sends only ISBN metadata
   await page.goto('/quire/#/settings/insights')
   const optIn = page.getByRole('switch', { name: 'Activer les analyses par IA', exact: true })
   await expect(optIn).toBeVisible()
-  await page.getByRole('link', { name: 'Découvrir', exact: true }).click()
+  await page.getByRole('link', { name: 'Profil', exact: true }).click()
+  await page.getByRole('link', { name: 'Recommandations', exact: true }).click()
   const lookup = async () => {
     await page.getByLabel('ISBN', { exact: true }).fill(isbn)
     await page.getByRole('button', { name: 'Rechercher sur Open Library' }).click()
@@ -227,13 +238,15 @@ test('French discovery in AI-only mode needs opt-in and sends only ISBN metadata
   expect(generationBodies).toEqual([])
 
   await page.getByRole('link', { name: 'Réglages', exact: true }).click()
+  await page.locator('a[href="#/settings/ai"]').click()
   const [saved] = await Promise.all([
     page.waitForResponse(response => new URL(response.url()).pathname === '/ai/v1/preferences' && response.request().method() === 'PUT', { timeout: 10_000 }),
     optIn.check(),
   ])
   expect(saved.ok()).toBe(true)
   expect(await saved.json()).toMatchObject({ ai_enabled: true })
-  await page.getByRole('link', { name: 'Découvrir', exact: true }).click()
+  await page.getByRole('link', { name: 'Profil', exact: true }).click()
+  await page.getByRole('link', { name: 'Recommandations', exact: true }).click()
   await lookup()
   await expect(page.getByRole('heading', { name: 'Profil de lecture' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Obtenir une analyse' }).click()

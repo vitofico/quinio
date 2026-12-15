@@ -1,0 +1,25 @@
+.select-bar.tools {
+  border-block-end: 1px solid var(--line);
+  padding-block-start: max(.6rem, env(safe-area-inset-top));
+}
+.select-bar.tools > [role='status'] {
+  flex-basis: 9rem;
+  font-variant-numeric: tabular-nums;
+}
+.notebook-select-book.check {
+  min-height: 2.75rem;
+  margin-block-end: .5rem;
+  cursor: pointer;
+}
+.notebook-select-book input,
+.quote .check input {
+  scroll-margin-block-start: 10rem;
+}
+@media (max-width: 32rem) {
+  .select-bar.tools {
+    gap: .3rem;
+  }
+  .select-bar.tools button {
+    padding-inline: .75rem;
+  }
+}

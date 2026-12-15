@@ -70,6 +70,8 @@ it('uses only library books for stats, links to suggestions, and requires separa
   const view = render(<TasteProfile {...props} syncAvailable={false} />)
   expect(screen.queryByText('Sync my ratings')).toBeNull()
   expect(screen.getAllByText('4/5')).toHaveLength(2)
+  expect(screen.queryByText('A new book')).toBeNull()
+  view.rerender(<TasteProfile {...props} recommendations syncAvailable={false} />)
   fireEvent.click(screen.getByText('A new book'))
   expect(open).toHaveBeenCalledWith('next')
   view.rerender(<TasteProfile {...props} syncAvailable />)
