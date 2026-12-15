@@ -56,9 +56,9 @@ export function QueueStores({ lang, initial, bookLanguage }: { lang: string; ini
         </label>
       </div>
       <p className="hint">{label('guide')} {label('privacy')}</p>
-      {query.trim() && <ul>
+      {query.trim() && <ul className="store-links">
         {storeLinks(query, country, language).map(({name, url}) => <li key={name}>
-          <a href={url} target="_blank" rel="noopener noreferrer">{name}</a>
+          <a href={url} target="_blank" rel="noopener noreferrer">{name} <span aria-hidden="true">↗</span></a>
           {name === 'Unilibro' && <small> · {label('manual')}</small>}
         </li>)}
       </ul>}

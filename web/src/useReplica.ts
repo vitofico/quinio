@@ -26,6 +26,7 @@ export function useReplica(
   const [unavailable, setUnavailable] = useState(false)
   const ready = useMemo<{attempt?: Promise<Replica>}>(() => ({}), [namespace, request, report, syncEnabled])
   const storage = () => ready.attempt ?? Promise.reject(new Error('Storage is unavailable.'))
+  const [syncStatus, setSyncStatus] = useState<{last?:number; failed:boolean}>({failed:false})
   const failures = useRef(0)
   const running = useRef<Promise<void> | null>(null)
   useEffect(() => {
@@ -87,9 +88,11 @@ export function useReplica(
         .then(
           () => {
             failures.current = 0
+            setSyncStatus({last:Date.now(),failed:false})
           },
           (error) => {
             failures.current++
+            setSyncStatus(last => ({...last,failed:true}))
             throw error
           },
         )
@@ -140,5 +143,5 @@ export function useReplica(
     )
     return () => clearTimeout(id)
   }, [busy, snapshot.readyToSync, sync, request, report])
-  return { replica, storage, snapshot, sync, busy, unavailable }
+  return { replica, storage, snapshot, sync, busy, syncStatus, unavailable }
 }

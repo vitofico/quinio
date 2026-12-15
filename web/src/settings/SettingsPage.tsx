@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useState, useRef, type ReactNode } from 'react'
 import { Icon } from '../icons'
 import type { SettingsSectionId, Translate } from './Settings'
 import './topics.css'
@@ -43,6 +43,10 @@ export default function SettingsPage({ t, lang, focus, children }: {
     account: t('Account'), sync: sync[language], catalogs: t('Catalogs'),
     storage: t('Storage and offline'), ai: t('AI features'), about: t('About'),
   }
+  const [search, setSearch] = useState('')
+  const matches = (id:Topic) => (titles[id] + ' ' + hints[id][language] + (id === 'about' ? ' ' + t('What’s new') : id === 'appearance' ? ' ' + t('home.start') : ''))
+    .toLocaleLowerCase(lang).includes(search.trim().toLocaleLowerCase(lang))
+  const available = (id:Topic) => (id === 'goals' || children[id]) && matches(id)
   const active = focus && children[focus] ? focus : undefined
   const section = useRef<HTMLElement>(null)
   useEffect(() => {
@@ -62,12 +66,16 @@ export default function SettingsPage({ t, lang, focus, children }: {
 
   return <div className="settings">
     <h1>{t('Settings')}</h1>
+    <label className="search settings-search"><Icon name="search" />
+      <input type="search" aria-label={t('home.settings')} placeholder={t('home.settings')} value={search} onChange={e => setSearch(e.target.value)}/>
+    </label>
+    {!groups.flat().some(available) && <p role="status">{t('home.none')}</p>}
     <nav className="topic-index" aria-label={t('Settings sections')}>
       {groups.map(group => {
-        const available = group.filter(id => id === 'goals' || children[id])
-        if (!available.length) return null
+        const topics = group.filter(available)
+        if (!topics.length) return null
         return <ul key={group[0]}>
-          {available.map(id => <li key={id}>
+          {topics.map(id => <li key={id}>
             <a href={id === 'goals' ? '#/profile/statistics' : '#/settings/' + id}
               aria-labelledby={'topic-' + id} aria-describedby={'hint-' + id}>
               <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d={paths[id]} /></svg>

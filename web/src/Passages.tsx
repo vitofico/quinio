@@ -6,10 +6,15 @@ import { Discussion } from './Discussion'
 import { passagesOf } from './discuss'
 import { notebook, passageSearch } from './notebook'
 import { Icon } from './icons'
+import { FormattedNote } from './FormattedNote'
+import { allFilters, applyFilters, colourNames, tagsOf, type Filters } from './notebookOrganisation'
+import { NotebookFilters, PassageDialog, useOrganisation, type StoreHighlight } from './NotebookTools'
 import './Passages.css'
 
 type Props = {
   storage?: Replica
+  bookKey?: string
+  storeHighlight?: StoreHighlight
   passages: Highlight[]
   books: ShelfBook[]
   t: (key: string) => string
@@ -72,7 +77,15 @@ function useBookFolds(storage: Replica | undefined, report: Props['report']) {
   return [folds, change] as const
 }
 
-export function Passages({ storage, passages, books, t, open, report, discuss }: Props) {
+export function Passages({ storage, passages, books, t, open, report, discuss, bookKey, storeHighlight }: Props) {
+  const {data, edit, failed} = useOrganisation(storage)
+  const [detail, showDetail] = useState<string>()
+  const [filtering, setFiltering] = useState(false)
+  const [filters, setFilters] = useState<Filters>({...allFilters, book: bookKey ?? ''})
+  function changeFilters(next: Filters) {
+    setFilters(next)
+    search(query)
+  }
   const [query, setQuery] = useState('')
   const [exporting, setExporting] = useState<string>()
   // Search can be folded independently, and each new search reveals all matches.
@@ -110,16 +123,24 @@ export function Passages({ storage, passages, books, t, open, report, discuss }:
   const max = discuss?.limits.max_highlights ?? 0
   const tooMany = !!discuss && chosen.length > max
   const normalizedQuery = query.trim().toLocaleLowerCase()
-  const filtered = normalizedQuery ? passages.filter(item => searchPassage(item, normalizedQuery)) : passages
+  const activeFilters = Object.values(filters).filter(Boolean).length
+  const searching = !!normalizedQuery || !!activeFilters
+  const matches = activeFilters ? applyFilters(passages, filters, data) : passages
+  const filtered = normalizedQuery ? matches.filter(item => searchPassage(item, normalizedQuery)) : matches
+  const current = detail && passages.find(item => item.id === detail)
   const groups = byBook(filtered)
   const byKey = new Map(books.map(book => [book.key, book]))
-  const expanded = normalizedQuery ? matchesOpen : booksOpen
+  // Removed editions can still have local notes. Without the book, the writer can no
+  // longer distinguish a browser-only edition from one that may be synchronized.
+  const sourceBook = current ? byKey.get(current.document.content_hash) : undefined
+  const writable = sourceBook && !sourceBook.editionConflict && (sourceBook.localOnly || sourceBook.synced || sourceBook.hasDownload)
+  const expanded = searching ? matchesOpen : booksOpen
   function setExpanded(patch: BookFolds) {
     if (exporting?.startsWith('book:') && patch[exporting.slice(5)] === false) setExporting(undefined)
-    if (normalizedQuery) setMatchesOpen(current => new Map([...current, ...Object.entries(patch)]))
+    if (searching) setMatchesOpen(current => new Map([...current, ...Object.entries(patch)]))
     else changeBooks(patch)
   }
-  const defaultOpen = !!normalizedQuery || groups.length === 1
+  const defaultOpen = searching || groups.length === 1
   const isOpen = (group: Highlight[]) => expanded.get(group[0].document.content_hash) ?? defaultOpen
   const expandAll = (open: boolean) => setExpanded(Object.fromEntries(groups.map(group => [group[0].document.content_hash, open])))
   function choose(rows: Highlight[], checked: boolean) {
@@ -157,6 +178,9 @@ export function Passages({ storage, passages, books, t, open, report, discuss }:
               onChange={(e) => search(e.target.value)}
             />
           </label>
+          <button aria-expanded={filtering} onClick={() => setFiltering(!filtering)}>
+            {t('Filters')}{activeFilters > 0 && ' (' + activeFilters + ')'}
+          </button>
           {!selecting && <>
             <button onClick={() => setSelection('general')}>{t('Select')}</button>
             {discuss && <button className="primary" disabled={!filtered.some(selectable)}
@@ -174,8 +198,18 @@ export function Passages({ storage, passages, books, t, open, report, discuss }:
           <p>{t('Select text while reading and choose Save highlight. Your passages and notes collect here.')}</p>
         </section>
       )}
+      {filtering && <NotebookFilters rows={passages} filters={filters} change={changeFilters} data={data} t={t} />}
+      {failed && <p role="alert">{t('Storage is unavailable.')}</p>}
+      {current && <PassageDialog key={current.id} item={current} rows={passages} data={data} edit={edit} save={writable ? storeHighlight : undefined}
+        show={showDetail} close={() => showDetail(undefined)} t={t} />}
       {passages.length > 0 && <div className="actions notebook-actions">
-        {query && <button onClick={() => search('')}>{t('Show all passages')}</button>}
+        {(query || !!activeFilters) && <button onClick={() => {
+          search('')
+          setFilters(allFilters)
+          if (bookKey) location.hash = '#/highlights'
+        }}>{t('Show all passages')}</button>}
+        {!selecting && !discussing && filtered.length > 0 && <button onClick={() =>
+          showDetail(filtered[Math.floor(Math.random() * filtered.length)].id)}>{t('Random passage')}</button>}
         {!chat && !discussing && storage && <ReviewCards storage={storage} t={t} passages={checking ? chosen : filtered} />}
         {!chat && !discussing && exportPanel('notebook', t('Export notebook'), checking ? chosen : filtered)}
         {groups.length > 1 && <div className="book-folds">
@@ -248,7 +282,7 @@ export function Passages({ storage, passages, books, t, open, report, discuss }:
                 {t('Select all shown passages in this book')}
               </label>}
               {group.map((h, index) => (
-                <article className="quote" key={h.id}>
+                <article className="quote" key={h.id} data-colour={h.colour}>
                   {showSelection && selectable(h) && (
                     <label className="check">
                       <input
@@ -261,7 +295,12 @@ export function Passages({ storage, passages, books, t, open, report, discuss }:
                     </label>
                   )}
                   <blockquote>{h.text}</blockquote>
-                  {h.comment && <p>{h.comment}</p>}
+                  {h.comment && <FormattedNote text={h.comment} />}
+                  <small className="passage-labels">
+                    {t(colourNames[h.colour])}{data.legend[h.colour] && ' · ' + data.legend[h.colour]}
+                    {tagsOf(data,h.id).map(tag => <button key={tag} onClick={() =>
+                      changeFilters({...filters, tag})}>#{tag}</button>)}
+                  </small>
                   <div className="actions">
                     <button
                       className="ghost"
@@ -276,6 +315,8 @@ export function Passages({ storage, passages, books, t, open, report, discuss }:
                     >
                       {t('Copy as quote')}
                     </button>
+                    <button className="ghost" aria-label={[t('Passage details'),excerpt(h.text),groupIndex+1,index+1].join(' · ')}
+                      onClick={() => showDetail(h.id)}>{t('Passage details')}</button>
                     {book && (
                       <button className="ghost" aria-label={[t(book.hasDownload ? 'Open passage' : 'Open your copy'), excerpt(h.text), groupIndex + 1, index + 1].join(' · ')}
                         onClick={() => open(book, h)}>
@@ -313,6 +354,7 @@ export function Passages({ storage, passages, books, t, open, report, discuss }:
 
 function ExportChoices({rows, t}: {rows: Highlight[]; t: Props['t']}) {
   const [includeNotes, setIncludeNotes] = useState(false)
+  const [preview, setPreview] = useState<'md' | 'json' | 'jsonld'>()
   const [includeLocations, setIncludeLocations] = useState(false)
   function exportNotes(rows: Highlight[], format: 'json' | 'md' | 'jsonld') {
     const url = URL.createObjectURL(new Blob([notebook(rows, format, includeNotes, includeLocations)], {type: format === 'jsonld' ? 'application/ld+json' : format === 'json' ? 'application/json' : 'text/markdown;charset=utf-8'}))
@@ -329,10 +371,17 @@ function ExportChoices({rows, t}: {rows: Highlight[]; t: Props['t']}) {
     <label><input type="checkbox" checked={includeLocations} onChange={event => setIncludeLocations(event.target.checked)} />{t('Include locations')}</label>
     <button onClick={() => {setIncludeLocations(false); setIncludeNotes(false)}}>{t('Quotations only')}</button>
     <div className="actions">
+      <button aria-expanded={!!preview} disabled={!rows.length} onClick={() => setPreview(preview ? undefined : 'md')}>{t('Preview export')}</button>
       <button onClick={() => exportNotes(rows, 'md')} disabled={!rows.length}>{t('Export Markdown')}</button>
       <button onClick={() => exportNotes(rows, 'json')} disabled={!rows.length}>{t('Export JSON')}</button>
       <button onClick={() => exportNotes(rows, 'jsonld')} disabled={!rows.length}>Web Annotation (JSON-LD)</button>
     </div>
+    {preview && <section className="notebook-preview">
+      <label>{t('Preview format')}<select value={preview} onChange={event => setPreview(event.target.value as typeof preview)}>
+        <option value="md">Markdown</option><option value="json">JSON</option><option value="jsonld">Web Annotation (JSON-LD)</option>
+      </select></label>
+      <pre tabIndex={0}>{notebook(rows,preview,includeNotes,includeLocations)}</pre>
+    </section>}
   </>
 }
 

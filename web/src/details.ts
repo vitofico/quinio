@@ -453,6 +453,7 @@ function shown(book: ShelfBook, field: keyof DetailsFields): boolean {
 
 /** What to say about a value that is not the book's own; `null` when it is. */
 export function originLabel(book: ShelfBook, field: keyof DetailsFields | 'cover', t: (key: string) => string): string | null {
+  if ((field === 'title' || field === 'authors') && book.displayEdits?.[field]) return null
   const record = book.details
   if (field === 'cover' && book.sharedCover !== undefined) {
     return book.sharedCover ? t(book.sharedCover.startsWith('/') ? 'Tidied by AI' : 'From Open Library') : null
@@ -466,6 +467,11 @@ export function originLabel(book: ShelfBook, field: keyof DetailsFields | 'cover
 
 /** The book as the reader sees it: its tidied details and found cover, unless they chose the original. */
 export function withDetails(book: ShelfBook): ShelfBook {
+  const shown = withFoundDetails(book)
+  return book.displayEdits ? { ...shown, ...book.displayEdits } : shown
+}
+
+function withFoundDetails(book: ShelfBook): ShelfBook {
   const record = book.details
   const answer = record?.answer
   if (!answer || record.original) return book

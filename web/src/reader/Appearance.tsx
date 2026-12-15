@@ -1,8 +1,12 @@
 import { useEffect, useState } from 'react'
-import { pageLayouts, paletteNames, shownValue, type ReaderPreferences } from './preferences'
+import { footers, zones, type ReadingTools } from './ReadingTools'
+import { fonts, pagePalette, defaults, pageLayouts, paletteNames, shownValue, type ReaderPreferences } from './preferences'
 import { readerStrings } from './strings'
 
 interface Props {
+  tools: ReadingTools
+  update: (patch: Partial<ReadingTools>) => void
+  apply: (preset: ReaderPreferences) => void
   lang: string
   doc?: Document
   preferences: ReaderPreferences
@@ -13,8 +17,16 @@ interface Props {
   setZoom: (zoom: number) => void
 }
 
-export function Appearance({lang, doc, preferences, edition, change, setEdition, zoom, setZoom}: Props) {
+export function Appearance({tools, update, apply, lang, doc, preferences, edition, change, setEdition, zoom, setZoom}: Props) {
   const t = readerStrings(lang)
+  const [name, setName] = useState('')
+  const palette = pagePalette(preferences)
+  const presets: [string, ReaderPreferences][] = [
+    ['Daylight', {...defaults, palette: 'paper'}],
+    ['Bedtime', {...defaults, palette: 'midnight', size: 21, spacing: 1.8}],
+    ['Study', {...defaults, font: 'sans', margin: 48, paragraphSpacing: 1}],
+    ['Large print', {...defaults, size: 28, spacing: 1.8}],
+  ]
   const fixed = doc?.documentElement.hasAttribute('data-quire-fixed')
   const [cap, setCap] = useState(64)
   useEffect(() => {
@@ -37,14 +49,34 @@ export function Appearance({lang, doc, preferences, edition, change, setEdition,
     </div>
   }
   function paragraph(key: 'paragraphSpacing' | 'paragraphIndent', label: string) {
-    return <label>{t(label)}
-      <select value={preferences[key] ?? ''} onChange={event => change({[key]: event.target.value === '' ? undefined : Number(event.target.value)})}>
-        <option value="">{t('Publisher default')}</option>
-        {[0, 0.25, 0.5, 1, 1.5, 2, 3].map(value => <option key={value} value={value}>{value.toLocaleString(lang || 'en')} em</option>)}
-      </select>
-    </label>
+    const value = preferences[key]
+    const shown = value == null ? t('Publisher default') : value.toLocaleString(lang || 'en') + ' em'
+    return <div><label>{t(label)}
+      <input type="range" min={-0.25} max={3} step={0.25} value={value ?? -0.25}
+        aria-valuetext={shown} onChange={event => change({[key]: +event.target.value < 0 ? undefined : +event.target.value})} />
+    </label><output>{shown}</output></div>
   }
   return <div className="qr-fields">
+    {!fixed && <>
+      <div className="qr-sample" style={{background: palette.background, color: palette.text, fontFamily: fonts[preferences.font],
+        fontSize: preferences.size, lineHeight: preferences.spacing, paddingInline: Math.min(preferences.margin, 30)}}>
+        <div style={{textIndent: (preferences.paragraphIndent ?? 0) + 'em'}}>{t('The sun rose above the hills.')}</div>
+        <div style={{textIndent: (preferences.paragraphIndent ?? 0) + 'em', marginTop: (preferences.paragraphSpacing ?? 0.5) + 'em'}}>{t('The valley filled with light.')}</div>
+      </div>
+      <details>
+        <summary>{t('Reading presets')}</summary>
+        <div className="qr-actions">
+          {presets.map(([label, preset]) => <button key={label} type="button" onClick={() => apply(preset)}>{t(label)}</button>)}
+        </div>
+        {tools.saved.map((row, i) => <div className="qr-actions" key={i}>
+          <button type="button" onClick={() => apply(row.settings)}>{row.name}</button>
+          <button type="button" aria-label={t('Delete') + ' ' + row.name} onClick={() => update({saved: tools.saved.filter((_, n) => n !== i)})}>×</button>
+        </div>)}
+        <label>{t('Preset name')}<input value={name} onChange={e => setName(e.target.value)} maxLength={40} /></label>
+        <button type="button" disabled={!name.trim() || tools.saved.length >= 12 || tools.saved.some(row => row.name === name.trim())}
+          onClick={() => {update({saved: [...tools.saved, {name: name.trim(), settings: preferences}]}); setName('')}}>{t('Save preset')}</button>
+      </details>
+    </>}
     {fixed ? <>
       <p>{t('Fixed page. Use zoom to inspect details without changing text settings.')}</p>
       <label>{t('Zoom')} <select value={zoom} onChange={event => setZoom(+event.target.value)}>
@@ -69,9 +101,7 @@ export function Appearance({lang, doc, preferences, edition, change, setEdition,
       {slider('spacing', 'Line spacing', 1.2, 2.4, 0.05)}
       {slider('margin', 'Margins', Math.min(12, cap), cap, 1)}
       {cap < 64 && <div>
-        <label>{t('Preferred margin')} <select value={preferences.margin} onChange={event => change({margin: +event.target.value})}>
-          {Array.from({length: 53}, (_, i) => <option key={i} value={12 + i}>{shownValue('margin', 12 + i, lang)}</option>)}
-        </select></label>
+        {slider('margin', 'Preferred margin', 12, 64, 1)}
         <p>{t('Side margins are limited here to')} {shownValue('margin', cap, lang)}</p>
       </div>}
       <details>
@@ -81,5 +111,20 @@ export function Appearance({lang, doc, preferences, edition, change, setEdition,
         <button type="button" onClick={() => change({paragraphSpacing: undefined, paragraphIndent: undefined})}>{t('Publisher default')}</button>
       </details>
     </>}
+    <details>
+      <summary>{t('Reading controls')}</summary>
+      <div className="qr-fields">
+        <label className="qr-check"><input type="checkbox" checked={tools.autoHide} onChange={e => update({autoHide: e.target.checked})} />{t('Hide controls after 8 seconds')}</label>
+        <label>{t('Tap zones')}<select value={tools.taps} onChange={e => update({taps: e.target.value as ReadingTools['taps']})}>
+          {zones.map(item => <option key={item} value={item}>{t(item)}</option>)}
+        </select></label>
+        <label>{t('Reading progress')}<select value={tools.footer} onChange={e => update({footer: e.target.value as ReadingTools['footer']})}>
+          {footers.map(item => <option key={item} value={item}>{t(item)}</option>)}
+        </select></label>
+        {tools.footer === 'Time remaining' && <label>{t('Estimated words per minute')} · {tools.pace}
+          <input type="range" min="50" max="600" step="10" value={tools.pace} onChange={e => update({pace: +e.target.value})} />
+        </label>}
+      </div>
+    </details>
   </div>
 }

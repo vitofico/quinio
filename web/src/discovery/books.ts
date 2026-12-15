@@ -7,6 +7,8 @@ export type DiscoveryBook = {
   author?: string | null;
   isbn?: string | null;
   status?: string | null;
+  completedAt?: string;
+  subjects?: string[] | null;
   percent?: number | null;
   seriesName?: string | null;
   seriesPosition?: number | null;

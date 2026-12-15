@@ -10,6 +10,9 @@ import {
   useState,
   type ReactNode,
 } from 'react'
+import { ShellTools, useStartPage, useScrollMemory, SyncSummary } from './ShellTools'
+import { type ShelfShortcut, usePlanStorage } from './ReadingLists'
+const Home = lazy(() => import('./Home'))
 import { useAccount, AccountSettings, type AccountState } from './account'
 import {
   openReplica,
@@ -42,7 +45,8 @@ import { GuestImport, GuestPrompt } from './GuestImport'
 import { authors, findProgress, indexProgress, Shelf, shelfFilters, shelfSortOrders } from './Shelf'
 import { useReplica } from './useReplica'
 import noticesUrl from './legal/notices.txt?url'
-import { translator, languages } from './language'
+import { languages } from './locales'
+import { messages } from './messages'
 import { catalogInsightIdentity, promotePreview } from './discovery/api'
 import { missingProvider, useAiState } from './discovery/aiState'
 import { useTaste } from './discovery/useTaste'
@@ -130,7 +134,7 @@ function getRoute() {
   } catch {
     /* invalid URL */
   }
-  return { view: view === 'discover' ? 'profile' : view || 'library', id }
+  return { view: view || 'library', id }
 }
 function stored(key: string) {
   try {
@@ -178,6 +182,7 @@ class ErrorBoundary extends Component<
     )
   }
 }
+const english = (key:string) => Object.hasOwn(messages,key) ? messages[key][0] : key
 function usePreferences() {
   const [lang, setLang] = useOption(
     'language',
@@ -185,6 +190,16 @@ function usePreferences() {
       ? navigator.language.split('-')[0]
       : 'en',
   )
+  // The other four translations are available offline, but English needs only the stable message IDs.
+  const initialLanguage = useRef(lang)
+  const [locales, setLocales] = useState<typeof import('./language') | null>()
+  useEffect(() => {
+    if (lang === 'en' || locales) return
+    const load = () => { void import('./language').then(setLocales, () => setLocales(null)) }
+    load()
+    window.addEventListener('online',load)
+    return () => window.removeEventListener('online',load)
+  }, [lang, locales])
   const [theme, chooseTheme] = useState(() => readThemeChoice(stored))
   const [deviceDark, setDeviceDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches)
   const [art, chooseBackground] = useState(() => readBackgroundStyle(stored('art')))
@@ -218,7 +233,7 @@ function usePreferences() {
       .querySelector('meta[name=theme-color]')
       ?.setAttribute('content', getComputedStyle(root).getPropertyValue('--paper').trim())
   }, [theme, deviceDark])
-  return { lang, setLang, theme, deviceDark, setTheme, art, setArt, t: translator(lang) }
+  return { lang, setLang, theme, deviceDark, setTheme, art, setArt, t: lang === 'en' ? english : locales?.translator(lang) ?? english, waiting: initialLanguage.current !== 'en' && locales === undefined }
 }
 type Preferences = ReturnType<typeof usePreferences>
 export default function App() {
@@ -229,7 +244,7 @@ export default function App() {
   const signInOffered = allowsBasic(bootstrap) || allowsNative(bootstrap)
   const guestAllowed = bootstrap?.guestReading !== false
   // Wait for the server's answer so a signed-in reader never sees the front door flash by.
-  if (status === 'loading' && active.mode !== 'connected')
+  if (prefs.waiting || (status === 'loading' && active.mode !== 'connected'))
     return <div className="splash" aria-busy="true" />
   if (signInOffered && active.mode !== 'connected' && !(guestAllowed && guest === 'yes'))
     return (
@@ -270,6 +285,9 @@ function Workspace({
   const main = useRef<HTMLElement>(null)
   const [savedShelfFilter, setShelfFilter] = useOption('shelf-filter', shelfFilters[0])
   const [savedShelfSort, setShelfSort] = useOption('shelf-sort', shelfSortOrders[0])
+  const [collapsed, setCollapsed] = useOption('compact-nav', '')
+  const [shortcut, setShortcut] = useState<ShelfShortcut>()
+  const [catalogQuery, setCatalogQuery] = useState('')
   const [savedShelfView, setShelfView] = useOption('shelf-view', 'cover')
   const { lang, setLang, theme, deviceDark, setTheme, art, setArt, t } = prefs
   const report = useCallback((s: string) => setNotice(s), [])
@@ -279,13 +297,18 @@ function Workspace({
   const transport = syncEnabled ? active.request : undefined
   // Books kept on the server: only beside sync, which says which book each file is.
   const hosting = syncEnabled && active.capabilities?.book_hosting === true ? active.request : undefined
-  const { replica, storage, snapshot, sync, busy, unavailable: storageUnavailable } = useReplica(
+  const { replica, storage, snapshot, sync, busy, syncStatus, unavailable: storageUnavailable } = useReplica(
     active.namespace,
     transport,
     report,
     syncEnabled,
-    route.view === 'library' || route.view === 'book',
+    route.view === 'library' || route.view === 'home' || route.view === 'book',
   )
+  const {stored: plan} = usePlanStorage(replica ?? undefined)
+  const lists = plan?.owner === replica ? plan.value : undefined
+  const [startPage, setStartPage] = useStartPage(replica, route, snapshot.books, report)
+  useScrollMemory(route)
+  useEffect(() => { if (route.view !== 'catalog') setCatalogQuery('') }, [route.view])
   const [keepNew, setKeepNew, consentReady] = useHostingConsent(replica, report)
   const [reviewLocation, setReviewLocation] = useState<{book: string; locator: string}>()
   const [reviewDetailsFirst, setReviewDetailsFirst] = useState(true)
@@ -468,6 +491,7 @@ function Workspace({
     target = useRef<string | undefined>(undefined),
     alive = useRef(true)
   const book = snapshot.books.find((b) => b.key === route.id)
+  const sourceBook = useMemo(() => book && {...book, displayEdits: undefined}, [book])
   const current = book && findProgress(book, snapshot.progress, snapshot.isolatedEditions)
   const editionConflict = book?.editionConflict
   const aiAvailable = bootstrap?.aiAvailable === true && !!active.request
@@ -517,7 +541,7 @@ function Workspace({
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
-  const section =
+  const section = route.view === 'home' ? 'home.title' : route.view === 'discover' ? 'Discover' :
     route.view === 'book' || route.view === 'read'
       ? 'Library'
       : (sections.find((name) => name.toLowerCase() === route.view) ??
@@ -718,7 +742,7 @@ function Workspace({
   const details = (id: string) => go('book', id)
   const read = (id: string, h?: Highlight) => {
     setReviewLocation(undefined)
-    readerReturn.current = undefined
+    readerReturn.current = route.view === 'home' ? '#/home' : undefined
     setJump(h)
     go('read', id)
   }
@@ -765,6 +789,7 @@ function Workspace({
     await replica.putHighlight(h)
   }
   const connected = active.mode === 'connected'
+  const offline = !!active.offline || !account.online
   const accountChip = connected ? (
     <a className="account-chip" href="#/settings/account">
       <Icon name="cloud" />
@@ -773,23 +798,24 @@ function Workspace({
           {active.identity?.id} · {active.identity?.backend === 'native' ? 'Quinio' : 'Calibre-Web'}
         </strong>
         <small>
-          {active.offline
+          {offline
             ? t('Offline')
             : !syncEnabled
               ? t('Signed in')
               : busy
                 ? t('Syncing…')
-                : snapshot.pending
+                : syncStatus.failed ? t('home.syncFailed') : snapshot.pending
                   ? t(snapshot.pending === 1 ? '{count} pending change.' : '{count} pending changes.').replace(
                       '{count}',
                       String(snapshot.pending),
                     )
-                  : t('Up to date')}
+                  : t(syncStatus.last ? 'Up to date' : 'Signed in')}
         </small>
       </span>
     </a>
   ) : (
     <div className="account-chip">
+      <a className="compact-account" href="#/settings/account" aria-label={t('Account')} title={t('Account')}><Icon name="device" /></a>
       <Icon name="device" />
       <span>
         <strong>{t('On this device only')}</strong>
@@ -805,14 +831,19 @@ function Workspace({
   )
   const nav = (
     <header className="rail">
-      <a className="brand" href="#/library">
+      <a className="brand" href="#/home" aria-label="Quinio">
         <Mark />
         <span>Quinio</span>
       </a>
+      <ShellTools lang={lang} data={snapshot} t={t} view={route.view} replica={replica} lists={lists}
+        collapsed={!!collapsed} toggle={() => setCollapsed(collapsed ? '' : 'yes')}
+        onShortcut={value => { setShortcut(value); go('library') }}
+        onCatalog={value => { setCatalogQuery(value); go('catalog') }}
+        details={details} read={read} choose={() => choose()} />
       <nav aria-label="Quinio">
         {sections.map((name) => (
           <a
-            key={name}
+            key={name} title={t(name)}
             href={href(name, name === 'Catalog' && (catalogSource !== 'server' || hosting) ? catalogSource : undefined)}
             aria-current={section === name ? 'page' : undefined}
           >
@@ -830,6 +861,7 @@ function Workspace({
       {t('Back to library')}
     </a>
   )
+  const canPrepare = (b: ShelfBook) => !!((hosting && b.hosted_book_id) || (b.opds_href && catalogFor(b)))
   const prepare = (b: ShelfBook) => b.hosted_book_id && hosting ? fromLibrary(b) : download(b)
   const conversionList = (
     <ConversionList
@@ -912,6 +944,7 @@ function Workspace({
           if (h) {
             const now = Math.max(Date.now(), h.updated_at + 1)
             await storeHighlight({ ...h, deleted_at: now, updated_at: now })
+            return () => storeHighlight({ ...h, deleted_at: null, updated_at: Math.max(Date.now(), now + 1) })
           }
         }}
       />
@@ -932,6 +965,9 @@ function Workspace({
             dismiss={() => void run(() => replica.dismissPreviousPosition(book.key))} />
         )}
         <BookDetails
+          key={active.namespace + ':' + book.key} data={snapshot} sessions={readingSync.snapshot?.sessions}
+          cutoff={readingSync.snapshot?.cutoff} storage={replica ?? undefined} lang={lang}
+          openBook={details} openHighlight={book.hasDownload ? h => read(book.key, h) : undefined}
           book={book}
           loadCover={loadCover}
           progress={current}
@@ -958,7 +994,7 @@ function Workspace({
           back={back}
           tidy={
             <Suspense fallback={null}><TidyDetails
-              key={book.key} book={book} store={replica} request={detailsRequest} loadCover={loadCover} t={t}
+              key={book.key} book={sourceBook!} store={replica} request={detailsRequest} loadCover={loadCover} t={t}
               coverChoice={ai?.config.cover_choice_supported} painting={ai?.config.cover_painting_supported}
             /></Suspense>
           }
@@ -1131,6 +1167,9 @@ function Workspace({
         )}
       </section>
     )
+  } else if (route.view === 'home') {
+    content = <Home unavailable={storageUnavailable} remote={readingSync.snapshot?.sessions} replica={replica} data={snapshot} lists={lists} t={t} lang={lang}
+      cutoff={readingSync.snapshot?.cutoff} loadCover={loadCover} read={read} details={details} choose={() => choose()} />
   } else if (route.view === 'highlights') {
     content = (
       <>
@@ -1138,7 +1177,8 @@ function Workspace({
         {aiAvailable && ai?.config.highlights_discuss && !discuss && (
           <p className="hint"><a href="#/settings/ai">{t('AI features')}</a> · {t('Think it through')}</p>
         )}
-        <Passages storage={replica ?? undefined} key={active.namespace}
+        <Passages storage={replica ?? undefined} key={active.namespace + ':' + route.id}
+          bookKey={route.id || undefined} storeHighlight={storeHighlight}
           t={t}
           report={report}
           books={snapshot.books}
@@ -1252,10 +1292,12 @@ function Workspace({
       ...shownSaved.filter(source => !source.needs_login).map(source => ({id: source.id, name: source.name,
         url: savedCatalogHome(source), request: active.request ? savedCatalogRequest(active.request, source) : undefined})),
     ].flatMap(source => {
-      try { return [{id: source.id, name: source.name, client: makeCatalogClient(source)}] }
+      try { return [{id: source.id, name: source.name, url: source.url, client: makeCatalogClient(source)}] }
       catch { return [] } // The ordinary catalog panel explains an invalid URL.
     })
-    const searchAll = searchSources.length > 1 && <MultiCatalogSearch sources={searchSources} t={t} onRead={readFromCatalog}
+    const searchAll = <MultiCatalogSearch key={active.namespace + ':' + catalogQuery} initialQuery={catalogQuery}
+      locale={lang} data={snapshot} onDetails={details} replica={replica ?? undefined} onPrepare={prepare} onChoose={choose} canPrepare={canPrepare}
+      conversions={route.id !== 'queue' ? conversionList : undefined} hosting={!!hosting} sources={searchSources} t={t} onRead={readFromCatalog}
       onAcquire={(blob, publication, source) => imported(blob, {acquisition: publication.epubHref, catalogId: source.id || null})} />
     const otherSource = (!active.catalogUrl || open) && (
       <details className="catalog-source">
@@ -1296,7 +1338,6 @@ function Workspace({
             {removeSaved}
           </Catalog>
         )}
-        {searchAll}
         {otherSource}
       </>
     ) : catalogUrl && !savedReady ? (
@@ -1327,7 +1368,6 @@ function Workspace({
         >
           {switcher}
         </Catalog>
-        {searchAll}
         {otherSource}
         {savedHint}
       </>
@@ -1360,7 +1400,8 @@ function Workspace({
           <Icon name="catalog" />{t('Catalogs')}
         </a>
       </nav>
-      {queue ? (replica ? <ReadingQueue hosted={!!hosting} loadCover={loadCover} key={active.namespace} replica={replica} lang={lang}
+      {searchAll}
+      {queue ? (replica ? <ReadingQueue cutoff={readingSync.snapshot?.cutoff} hosted={!!hosting} loadCover={loadCover} key={active.namespace} replica={replica} lang={lang}
         books={snapshot.books} progress={snapshot.progress} isolatedEditions={snapshot.isolatedEditions}
         onReopen={entry => {
           chooseCatalog(entry.catalogId)
@@ -1368,16 +1409,16 @@ function Workspace({
           go('catalog')
         }}
         suggestions={taste.suggestions} t={t} read={readFromCatalog} details={details} prepare={prepare}
-        choose={() => choose()} conversions={conversionList} /> : <p role="status">{t('Storage is unavailable.')}</p>)
+        choose={choose} canPrepare={canPrepare} conversions={conversionList} /> : <p role="status">{t('Storage is unavailable.')}</p>)
         : server ? <ServerShelf books={hosted} t={t} load={loadCover} details={details} read={readFromCatalog}
-            download={b => run(() => fromLibrary(b))} busy={busy} sync={() => run(sync)} />
+            replica={replica ?? undefined} download={fromLibrary} busy={busy} sync={() => run(sync)} />
         : content}
     </>
-  } else if (route.view === 'profile') {
+  } else if (route.view === 'profile' || route.view === 'discover') {
     const lookup = indexProgress(snapshot.progress, snapshot.isolatedEditions)
     content = (
       <>
-        <h1>{t('Profile')}</h1>
+        <h1>{t(route.view === 'discover' ? 'Discover' : 'Profile')}</h1>
         {!connected && bootstrap?.aiAvailable && signIn && (
           <p className="notice">
             {t('Sign in to get reading insights and check books against your library.')}{' '}
@@ -1386,7 +1427,8 @@ function Workspace({
             </button>
           </p>
         )}
-        <Discovery page={route.id}
+        <Discovery key={active.namespace} page={route.view === 'discover' ? 'discover' : route.id}
+          lang={lang} highlights={snapshot.highlights} estimates={taste.estimates}
           t={t}
           readingStorage={replica ?? undefined}
           readingSync={readingSync}
@@ -1410,6 +1452,8 @@ function Workspace({
               isbn: b.isbn,
               seriesName: b.series_name,
               seriesPosition: b.series_index,
+              subjects: b.subjects,
+              completedAt: p?.finished_at ?? undefined,
               percent: p?.percent,
               status: p?.finished_at
                 ? 'finished'
@@ -1429,6 +1473,13 @@ function Workspace({
         {{
           appearance: (
             <>
+              <Setting label={t('home.start')}>
+                {({id}) => <select id={id} value={startPage} onChange={event => setStartPage(event.target.value)}>
+                  <option value="library">{t('Library')}</option>
+                  <option value="home">{t('home.title')}</option>
+                  <option value="last">{t('home.last')}</option>
+                </select>}
+              </Setting>
               <ThemePicker choice={theme} deviceDark={deviceDark} onChange={setTheme} t={t} />
               <BackgroundPicker artwork={art} onChange={setArt} t={t} />
               <Setting label={t('Language')} description={t('The language of Quinio’s menus and messages in this browser.')}>
@@ -1472,6 +1523,7 @@ function Workspace({
           ),
           sync: transport && (
             <>
+              <SyncSummary status={syncStatus} data={snapshot} offline={offline} busy={busy} lang={lang} t={t} />
               <Setting
                   action
                   label={t('Sync now')}
@@ -1481,7 +1533,7 @@ function Workspace({
                   )}
                 >
                   {({ id, describedBy }) => (
-                    <button id={id} aria-describedby={describedBy} disabled={busy} onClick={() => void run(sync)}>
+                    <button id={id} aria-describedby={describedBy} disabled={busy || offline} onClick={() => void run(sync)}>
                       {t(busy ? 'Syncing…' : 'Sync now')}
                     </button>
                   )}
@@ -1538,7 +1590,9 @@ function Workspace({
           </p>
         )}
         {connected && syncEnabled && replica && <GuestPrompt key={active.namespace} destination={replica} t={t} />}
-        <Shelf
+        <Shelf key={active.namespace} shortcut={shortcut} clearShortcut={() => setShortcut(undefined)}
+          ratings={taste.ratings} canPrepare={canPrepare}
+          markFinished={b => void run(() => saveStatus(b,'finished'))}
           returnBook={previousRoute.current.view === 'book' ? previousRoute.current.id : undefined}
           replica={replica}
           prepare={prepare}
@@ -1550,7 +1604,7 @@ function Workspace({
           onFilterChange={setShelfFilter}
           sort={shelfSortOrders.find(sort => sort === savedShelfSort) ?? shelfSortOrders[0]}
           onSortChange={setShelfSort}
-          view={savedShelfView === 'list' ? 'list' : 'cover'}
+          view={savedShelfView === 'list' || savedShelfView === 'table' ? savedShelfView : 'cover'}
           onViewChange={setShelfView}
           loadCover={loadCover}
           choose={() => choose()}
@@ -1564,6 +1618,7 @@ function Workspace({
   return (
     <div
       className={route.view === 'read' ? undefined : 'shell'}
+      data-compact={collapsed || undefined}
       data-background={route.view === 'read' ? undefined : art}
     >
       <a
@@ -1604,6 +1659,11 @@ function Workspace({
             void run(() => importFiles(Array.from(e.dataTransfer.files)))
         }}
       >
+        {route.view !== 'read' && <a className="mobile-state" href={transport ? '#/settings/sync' : '#/settings/account'}>
+          <Icon name={connected ? 'cloud' : 'device'} />
+          {t(!connected ? 'On this device only' : offline ? 'Offline' : !transport ? 'Signed in' :
+            busy ? 'Syncing…' : syncStatus.failed ? 'home.syncFailed' : snapshot.pending ? 'home.pending' : syncStatus.last ? 'Up to date' : 'Signed in')}
+        </a>}
         {route.view !== 'read' && !!snapshot.unsyncedPassages?.length && <aside className="notice">
           {t('Some highlights could not sync. A copy stays in this browser.')}
           <button onClick={() => {
@@ -1635,7 +1695,7 @@ function Workspace({
         />}
         <Suspense
           fallback={
-            <p aria-busy="true" className="muted">
+            <p aria-busy="true" className="muted shell-loading">
               {t('Loading…')}
             </p>
           }

@@ -19,7 +19,7 @@ export type DetailsHistoryEntry = {id: string; key: string; at: number; before?:
 type StoredBlob = { bytes: ArrayBuffer; type: string }
 type LocalHighlight = Highlight & {syncRefused?: boolean}
 type StoredBook = Omit<LocalBook, 'cover'> & { cover?: LocalBook['cover'] | StoredBlob }
-type LocalRecord = { book: StoredBook; localOnly: boolean }
+type LocalRecord = { book: StoredBook; localOnly: boolean; importedAt?: number; wordCount?: number }
 
 async function encodeBlob(blob: Blob): Promise<StoredBlob> {
   return { bytes: await blob.arrayBuffer(), type: blob.type }
@@ -258,13 +258,14 @@ export class Replica {
           cached('localHighlights', 'all', () => result<LocalHighlight[]>(store('localHighlights').getAll())),
           cached('queue', 'all', () => result<Queued[]>(store('queue').getAll())),
         ])
-        const [pauses, previous] = await Promise.all([
+        const [edits, pauses, previous] = await Promise.all([
+          cached('settings', 'displayEdits', () => result<{key: string; fields: ShelfBook['displayEdits']}[]>(store('settings').getAll(prefixRange('display-edits:')))),
           result<PendingPause[]>(store('settings').getAll(prefixRange(pausePending))),
           result<PreviousPosition[]>(store('settings').getAll(prefixRange(previousPosition))),
         ])
         const covers = new Map(coverKeys.map((key, index) => [String(key).slice('cover:'.length), coverBlobs[index]]))
         const details = new Map(detailKeys.map((key, index) => [String(key).slice('details:'.length), detailRecords[index]]))
-        return { pauses, previous, covers, details, selectedCovers, local, downloads, library, progress, highlights, localProgress, localHighlights, queue }
+        return { pauses, previous, edits, covers, details, selectedCovers, local, downloads, library, progress, highlights, localProgress, localHighlights, queue }
       },
     )
     this.assertActive()
@@ -277,13 +278,13 @@ export class Replica {
       })
     }
     const pending = new Map(data.queue.filter((entry) => entry.kind === 'library').map((entry) => [entry.value.key, entry.value]))
-    for (const { book: stored, localOnly } of data.local) {
+    for (const { book: stored, localOnly, importedAt, wordCount } of data.local) {
       const book = decodeBook(stored)
       const remote = books.get(book.key)
       const mutation = pending.get(book.key)
       if (mutation?.deleted || (!localOnly && !mutation && library.get(book.key)?.deleted_at)) continue
       books.set(book.key, {
-        ...remote, ...book,
+        ...remote, ...book, importedAt, wordCount,
         opds_href: book.opds_href ?? remote?.opds_href,
         catalog_id: book.catalog_id !== undefined ? book.catalog_id : remote?.catalog_id,
         hosted_book_id: remote?.hosted_book_id,
@@ -318,6 +319,10 @@ export class Replica {
     for (const [key, cover] of data.covers) {
       const book = books.get(key)
       if (book && !(book.cover instanceof Blob)) book.cover = decodeBlob(cover)
+    }
+    for (const {key, fields} of data.edits) {
+      const book = books.get(key)
+      if (book) book.displayEdits = fields
     }
     for (const [key, details] of data.details) {
       const book = books.get(key)
@@ -391,7 +396,8 @@ export class Replica {
           remote.map((row) => ({ ...row, key: row.content_hash })).find(otherEdition)
         if (existing) throw new EditionConflict(decodeBook(existing))
       }
-      await result(store('books').put({ book: { ...book, cover: storedCover }, localOnly } satisfies LocalRecord, book.key))
+      await result(store('books').put({ book: { ...book, cover: storedCover }, localOnly,
+        importedAt: priorBook ? priorBook.importedAt : Date.now(), wordCount: priorBook?.wordCount } satisfies LocalRecord, book.key))
       if (storedEpub) await result(store('epubs').put(storedEpub, book.key))
       if (localOnly) {
         await this.restoreLocalReading(store, book.key)
@@ -405,6 +411,15 @@ export class Replica {
         await this.enqueue(store, { kind: 'library', value: { key: book.key, book: mirror, deleted: false, editionConflict } }, book.key)
         if (options.reading) await this.importReading(store, book, options.reading)
       }
+    })
+  }
+
+  /** Local indexing data stays beside the file and out of the library sync payload. */
+  setWordCount(key: string, wordCount: number): Promise<void> {
+    if (!Number.isSafeInteger(wordCount) || wordCount < 1) throw Error('Invalid word count')
+    return this.write(['books'], async store => {
+      const row = await result<LocalRecord | undefined>(store('books').get(key))
+      if (row) await result(store('books').put({...row, wordCount}, key))
     })
   }
 
@@ -492,6 +507,7 @@ export class Replica {
         result(store('settings').delete(`bookmark:positions:${key}`)),
         result(store('settings').delete(`bookmark:relinks:${key}`)),
         result(store('settings').delete(`bookmark:pause-sync:${key}`)), result(store('settings').delete(`details:${key}`)),
+        result(store('settings').delete(`display-edits:${key}`)),
         result(store('settings').delete(`foundCover:${key}`)),
       ])
       const history = await result<DetailsHistoryEntry[] | undefined>(store('settings').get('details-history'))
@@ -680,6 +696,14 @@ export class Replica {
       return mutation_id
     }
     return {current, queue}
+  }
+
+  setDisplayEdits(key: string, fields?: ShelfBook['displayEdits']): Promise<void> {
+    return this.write(['settings'], async store => {
+      const id = 'display-edits:' + key
+      if (fields?.title || fields?.authors?.length) await result(store('settings').put({key, fields}, id))
+      else await result(store('settings').delete(id))
+    }, ['settings'])
   }
 
   async setDetails(key: string, details: BookDetails, cover?: Blob, edit?: CoverEdit): Promise<void> {

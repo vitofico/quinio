@@ -1,5 +1,22 @@
 /** Stable keys keep translations independent of English copy changes. */
 export const messages: Record<string, [string, string, string, string, string]> = {
+  'home.title': ["Home", "Inicio", "Home", "Accueil", "Start"],
+  'home.start': ["Start page", "Página de inicio", "Pagina iniziale", "Page de démarrage", "Startseite"],
+  'home.last': ["Last opened book", "Último libro abierto", "Ultimo libro aperto", "Dernier livre ouvert", "Zuletzt geöffnetes Buch"],
+  'home.settings': ["Search settings", "Buscar ajustes", "Cerca nelle impostazioni", "Rechercher un réglage", "Einstellungen durchsuchen"],
+  'home.search': ["Search books, notes and actions", "Buscar libros, notas y acciones", "Cerca libri, note e azioni", "Rechercher des livres, des notes et des actions", "Bücher, Notizen und Aktionen suchen"],
+  'home.none': ["No local matches", "Sin resultados locales", "Nessun risultato locale", "Aucun résultat local", "Keine lokalen Treffer"],
+  'home.collapse': ["Collapse sidebar", "Contraer barra lateral", "Comprimi barra laterale", "Réduire la barre latérale", "Seitenleiste einklappen"],
+  'home.expand': ["Expand sidebar", "Expandir barra lateral", "Espandi barra laterale", "Développer la barre latérale", "Seitenleiste ausklappen"],
+  'home.today': ["{n} min today", "{n} min hoy", "{n} min oggi", "{n} min aujourd’hui", "Heute {n} Min."],
+  'home.remaining': ["About {n} min left", "Quedan unos {n} min", "Circa {n} min rimanenti", "Encore environ {n} min", "Noch etwa {n} Min."],
+  'home.find': ["Find your next book", "Encuentra tu próximo libro", "Trova il prossimo libro", "Trouvez votre prochain livre", "Nächstes Buch finden"],
+  'home.upcoming': ["On your shelf", "En tu estantería", "Sul tuo scaffale", "Sur votre étagère", "In deinem Regal"],
+  'home.another': ["Another passage", "Otro pasaje", "Un altro brano", "Un autre passage", "Weitere Passage"],
+  'home.synced': ["Last sync this session", "Última sincronización de esta sesión", "Ultima sincronizzazione della sessione", "Dernière synchronisation de la session", "Letzte Synchronisierung dieser Sitzung"],
+  'home.syncFailed': ["Sync interrupted", "Sincronización interrumpida", "Sincronizzazione interrotta", "Synchronisation interrompue", "Synchronisierung unterbrochen"],
+  'home.pending': ["Changes pending", "Cambios pendientes", "Modifiche in sospeso", "Modifications en attente", "Ausstehende Änderungen"],
+  'home.undo': ["Undo", "Deshacer", "Annulla", "Annuler", "Rückgängig"],
   'profile.ratings': [
     'The provider also receives your synced star ratings for books in the profile request. Local estimates stay private.',
     'El proveedor también recibe tus valoraciones sincronizadas de los libros incluidos en la solicitud de perfil. Las estimaciones locales son privadas.',

@@ -6,7 +6,10 @@ import { discoveryJson, insightBundle, jsonBody, type InsightMetadata } from "./
 import { ReaderProfilePanel } from "./AiSettings";
 import { ReadingStatisticsPanel } from "./ReadingStatisticsPanel";
 import type { ReadingActivitySync } from "./useReadingActivitySync";
-import type { Replica } from "../data";
+import type { Highlight, Replica } from "../data";
+import type { TasteEstimate } from "./taste";
+import { profileLabels } from "./profileLabels";
+import { YearReview } from "./YearReview";
 import { CameraScan, supportsCameraScanning } from "./CameraScan";
 import { Icon } from "../icons";
 import { InsightPanel, type AiPanelProps } from "./Insights";
@@ -15,6 +18,9 @@ import { themeLabel } from "./themes";
 
 type DiscoveryPanelProps = AiPanelProps & {
   page?: string;
+  lang?: string;
+  highlights?: readonly Highlight[];
+  estimates?: ReadonlyMap<string, TasteEstimate>;
   books: readonly DiscoveryBook[];
   syncAvailable?: boolean;
   readingStorage?: Replica;
@@ -48,18 +54,25 @@ const profilePages = [
   ["statistics", "Statistics"],
   ["tastes", "My tastes"],
   ["recommendations", "Recommendations"],
+  ["review", "review"],
 ] as const;
 
-export function DiscoveryPanel({ page, books, onOpenBook, request, aiAvailable, syncAvailable = true, readingStorage, readingSync, tasteProfile, t = english }: DiscoveryPanelProps) {
+export function DiscoveryPanel({ page, books, lang = "en", highlights, estimates, onOpenBook, request, aiAvailable, syncAvailable = true, readingStorage, readingSync, tasteProfile, t = english }: DiscoveryPanelProps) {
+  if (page === "discover") return <section className="discovery-panel profile-pages">
+    <IsbnLookup readingStorage={readingStorage} books={books} onOpenBook={onOpenBook} request={request} aiAvailable={aiAvailable} syncAvailable={syncAvailable} t={t} />
+    <ContinueSeries books={books} onOpenBook={onOpenBook} t={t} />
+    <a href="#/profile/recommendations">{t("Recommendations")}</a>
+  </section>;
   const active = profilePages.find(([key]) => key === page)?.[0] ?? "statistics";
   return (
     <section className="discovery-panel profile-pages">
       <nav className="profile-tabs" aria-label={t("Profile")}>
         {profilePages.map(([key, title]) => (
-          <a key={key} href={`#/profile/${key}`} aria-current={active === key ? "page" : undefined}>{t(title)}</a>
+          <a key={key} href={`#/profile/${key}`} aria-current={active === key ? "page" : undefined}>{key === "review" ? profileLabels(lang)("review") : t(title)}</a>
         ))}
       </nav>
-      {active === "statistics" ? <>
+      {active === "review" ? <YearReview storage={readingStorage} lang={lang} t={t} books={books}
+        estimates={estimates} highlights={highlights} open={onOpenBook} /> : active === "statistics" ? <>
         {readingStorage && <ReadingStatisticsPanel ids={new Set(books.map(b => b.id))} open={onOpenBook} storage={readingStorage} sync={readingSync} t={t} />}
         <LibraryStats books={books} request={syncAvailable ? request : undefined} t={t} />
       </> : active === "tastes" ? tasteProfile : <>

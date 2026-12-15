@@ -23,3 +23,92 @@
     padding-inline: .75rem;
   }
 }
+.quote[data-colour="YELLOW"] { border-inline-start-color: #d3a315; }
+.quote[data-colour="GREEN"] { border-inline-start-color: #4a9c74; }
+.quote[data-colour="PINK"] { border-inline-start-color: #d16d92; }
+.passage-labels {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .4rem;
+  margin-top: .75rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.passage-labels button {
+  min-height: 2rem;
+  padding: .3rem .6rem;
+  border-radius: 2rem;
+  background: var(--surface);
+  color: var(--accent);
+  font-size: .9rem;
+  overflow-wrap: anywhere;
+}
+.notebook-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(12rem,100%),1fr));
+  gap: 1rem;
+  padding: 1rem;
+  margin-block: .75rem;
+  border-radius: var(--radius-card);
+  background: var(--card);
+}
+.notebook-filters label,
+.notebook-preview label,
+.passage-dialog label {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: .3rem;
+  font-size: .9rem;
+  color: var(--muted);
+}
+.notebook-filters :is(select,input), .passage-dialog :is(input,textarea) { width: 100%; min-width: 0; }
+.notebook-preview pre {
+  padding: 1rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 22rem;
+  overflow: auto;
+  background: var(--surface);
+  border-radius: var(--radius-control);
+}
+dialog.ask.passage-dialog {
+  width: min(36rem,calc(100vw - 1rem));
+  padding: 0 1.25rem 1.25rem;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+.passage-dialog > .actions {
+  position: sticky;
+  top: 0;
+  background: var(--card);
+  padding-block: .4rem;
+}
+.passage-dialog blockquote {
+  margin: 1rem 0;
+  font: 1.25rem/1.6 var(--display);
+  white-space: pre-wrap;
+}
+.passage-dialog > div:not(.actions), .notebook-card {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: .8rem;
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+.passage-dialog textarea {
+  resize: vertical;
+  font: inherit;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  padding: .7rem;
+  border-radius: var(--radius-control);
+}
+.passage-dialog button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.notebook-card canvas { width: 100%; height: auto; }
+.notebook-card [aria-pressed=true] { color: var(--card); background: var(--accent); }

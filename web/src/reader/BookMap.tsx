@@ -9,6 +9,8 @@ import type { navigation } from './navigation'
 
 type Mark = {name: string; locator: Locator; highlight?: ReaderHighlight}
 interface Props {
+  current: number
+  lengths?: number[]
   epub: Epub
   storage: Replica
   bookId: string
@@ -18,7 +20,7 @@ interface Props {
   jump: (index: number, fragment?: string, mark?: Mark) => void
 }
 
-export function BookMap({epub, storage, bookId, t, nav, highlights, jump}: Props) {
+export function BookMap({current, lengths, epub, storage, bookId, t, nav, highlights, jump}: Props) {
   const [bookmarks, setBookmarks] = useState<NamedBookmark[]>()
   const [failed, setFailed] = useState(false)
   const [preview, setPreview] = useState<{index: number; title: string; text: string; fragment?: string}>()
@@ -50,6 +52,7 @@ export function BookMap({epub, storage, bookId, t, nav, highlights, jump}: Props
       setPreview({index, title, text, fragment})
     } catch { setPreview({index, title, text: t('Chapter unavailable'), fragment}) }
   }
+  const longest = lengths?.reduce((max, n) => Math.max(max, n), 1) ?? 1
   // The preview owns only this excerpt. It never mounts or navigates the live chapter.
   return <section className="qr-map" aria-label={t('Book map')}>
     <p>{t('Choose a section to preview. Jump opens it.')}</p>
@@ -59,11 +62,16 @@ export function BookMap({epub, storage, bookId, t, nav, highlights, jump}: Props
         const sections = nav.sections.get(i) ?? [{title: t('Chapter') + ' ' + (i + 1), href: chapter.href}]
         const rows = marks.get(i) ?? []
         const named = rows.filter(row => !row.highlight).length
-        return <li key={i}>
+        return <li key={i} className={current === i ? 'qr-map-here' : ''}>
+          {lengths && lengths[i] > 0 && <div className="qr-map-length" aria-hidden="true">
+            <span style={{width: 100 * lengths[i] / longest + '%'}} />
+            {rows.map((row, mark) => <i key={mark} data-highlight={!!row.highlight}
+              style={{left: Math.min(1, Math.max(0, row.locator.locations?.progression ?? 0)) * 100 * lengths[i] / longest + '%'}} />)}
+          </div>}
           {sections.map((entry, n) => {
             const fragment = entry.href.split('#')[1]
             return <div key={n}>
-              <button type="button" onClick={() => show(i, entry.title, fragment)}>{entry.title}
+              <button type="button" aria-current={current === i && n === 0 ? 'location' : undefined} onClick={() => show(i, entry.title, fragment)}>{entry.title}
                 {n === 0 && named > 0 && <small>{t('Named bookmarks')} · {named}</small>}
                 {n === 0 && rows.length > named && <small>{t('Passages')} · {rows.length - named}</small>}
               </button>
