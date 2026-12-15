@@ -170,6 +170,9 @@ test('the Italian reader profile keeps its disclosure and actions in a narrow ca
   await expect(page.getByRole('region', {name: 'I miei gusti di lettura'})).toHaveCount(0)
   await expect(panel.getByRole('button', { name: 'Aggiorna profilo' }))
     .toHaveAccessibleDescription(/statistiche della biblioteca connessa/)
+  // Resuming TasteUi inserts recommendations above the profile on narrow screens.
+  // Wait for that layout change before clicking the destructive action.
+  await expect(page.getByRole('region', {name: 'Tra i tuoi libri da leggere'})).toBeVisible()
   await panel.getByRole('button', { name: 'Elimina profilo', exact: true }).click()
   await expect(panel.getByRole('button', { name: 'Mantieni profilo' })).toBeVisible()
   expect(await panel.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
