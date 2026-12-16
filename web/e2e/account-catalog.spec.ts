@@ -1,9 +1,6 @@
 import { readingSyncFixture } from './readingSyncFixture'
 import { expect, test, type Page } from '@playwright/test'
-import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { readFileSync } from 'node:fs'
 import { strToU8, zipSync } from 'fflate'
 import { sampledContentHash } from '../src/books/epub'
 
@@ -95,16 +92,7 @@ async function connect(page: Page, { books = [], copy = {}, again = {}, fetchFai
   return { fetches, direct, deletes }
 }
 
-const epub = fixture()
-
-function fixture() {
-  const dir = mkdtempSync(join(tmpdir(), 'quire-test-'))
-  const filename = join(dir, 'fixture.epub')
-  execFileSync('python3', ['../scripts/make-reader-pause-fixture.py', filename])
-  const buffer = readFileSync(filename)
-  rmSync(dir, { recursive: true })
-  return buffer
-}
+const epub = readFileSync(new URL('../../app/src/test/resources/reader-pause.epub', import.meta.url))
 
 test('the server’s catalog saved to the account shows once and opens without a catalog login', async ({ page }) => {
   const server = await connect(page)

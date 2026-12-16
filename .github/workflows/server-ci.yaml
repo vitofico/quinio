@@ -165,16 +165,30 @@ jobs:
         run: |
           npm install --global pnpm@9.15.9
           pnpm install --frozen-lockfile
-          pnpm exec playwright install --with-deps chromium firefox webkit &
-          browsers=$!
-          pnpm build
-          wait "$browsers"
           if [[ "$SUITE" == performance ]]; then
-            # Finish unit tests before measuring on an idle runner.
+            python3 ../scripts/make-reader-pause-fixture.py "$RUNNER_TEMP/fixture.epub"
+            cmp "$RUNNER_TEMP/fixture.epub" ../app/src/test/resources/reader-pause.epub
+            pnpm exec playwright install --with-deps --only-shell chromium firefox webkit &
+            browsers=$!
+            pnpm build
+            wait "$browsers"
             pnpm test
             pnpm test:e2e --workers=1 'performance[.]spec[.]ts' --output=test-results-perf
           else
-            pnpm test:e2e --grep-invert 'performance[.]spec[.]ts' --shard="$SUITE/8"
+            # Keep Playwright's own file partitioning. Most shards need only one browser.
+            args=(--grep-invert 'performance[.]spec[.]ts' --shard="$SUITE/8")
+            pnpm exec playwright test "${args[@]}" --list --reporter=json > "$RUNNER_TEMP/cases.json"
+            mapfile -t engines < <(jq -r '.. | objects | .projectName? // empty' "$RUNNER_TEMP/cases.json" | sort -u)
+            test "${#engines[@]}" -gt 0
+            deps=()
+            if [[ " ${engines[*]} " == *" webkit "* ]]; then deps=(--with-deps); fi
+            pnpm exec playwright install --only-shell "${deps[@]}" "${engines[@]}" &
+            browsers=$!
+            # The performance job runs the full type, notices and unit checks once.
+            pnpm exec vite build
+            node scripts/build-offline.mjs
+            wait "$browsers"
+            pnpm test:e2e "${args[@]}"
           fi
       - name: Retain failed browser diagnostics
         if: ${{ failure() && steps.web-tests.outcome == 'failure' }}
@@ -221,7 +235,7 @@ jobs:
           minimal=$!
           npm install --global pnpm@9.15.9
           pnpm --dir web install --frozen-lockfile
-          pnpm --dir web exec playwright install --with-deps chromium
+          pnpm --dir web exec playwright install --only-shell chromium
           status=0
           wait "$minimal" || status=$?
           wait "$full" || status=$?

@@ -82,37 +82,62 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699 # v4
-        with:
-          packages: 'emulator platform-tools platforms;android-35 build-tools;34.0.0 system-images;android-35;google_apis;x86_64'
       - uses: gradle/actions/setup-gradle@4c125117fe7c5aed11272ec4213f602f012f89f2 # v5
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: '26'
-      - name: Prepare real current and supported client artifacts
+      - name: Prepare the client, emulator, server and browser concurrently
+        shell: bash
         run: |
-          python3 scripts/prepare-handoff-client.py . handoff-client
-          cd handoff-client
-          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
-      - name: Boot emulator while preparing the disposable server and browser
-        run: |
-          bash scripts/start-reader-emulator &
+          set -euo pipefail
+          # The hosted runner includes the Android SDK and accepted licenses.
+          # Install all required packages in a single SDK manager invocation.
+          boot_emulator() {
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" emulator platform-tools \
+              'platforms;android-35' 'build-tools;34.0.0' 'system-images;android-35;google_apis;x86_64'
+            export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+            bash scripts/start-reader-emulator
+            adb shell svc power stayon true
+          }
+          build_client() {
+            python3 scripts/prepare-handoff-client.py . handoff-client
+            cd handoff-client
+            ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace --max-workers=2
+          }
+          start_server() {
+            docker build -f server/Dockerfile -t quinio-handoff .
+            docker run -d --name quinio-handoff --network host \
+              -e QUINIO_SERVER_DATABASE_URL=postgresql+asyncpg://handoff:disposable-handoff@127.0.0.1:5432/handoff \
+              -e QUINIO_SERVER_WEB_NATIVE_AUTH_ENABLED=true -e QUINIO_SERVER_AUTH_BACKEND=native -e QUINIO_SERVER_AI_ENABLED=false \
+              -e QUINIO_IDENTITY_PUBLIC_URL=http://127.0.0.1:8000 \
+              -e QUINIO_IDENTITY_ALLOW_INSECURE_LOOPBACK=true quinio-handoff
+            curl --fail --retry 60 --retry-delay 2 --retry-all-errors http://127.0.0.1:8000/readyz
+            docker exec -e QUINIO_HANDOFF_PASSWORD quinio-handoff python -c \
+              'import asyncio, os; from scripts.create_native_account import create; asyncio.run(create("handoff@example.invalid", os.environ["QUINIO_HANDOFF_PASSWORD"]))'
+          }
+          prepare_browser() {
+            npm install --global pnpm@9.15.9
+            pnpm --dir web install --frozen-lockfile
+            pnpm --dir web exec playwright install --only-shell chromium
+          }
+
+          boot_emulator &
           boot=$!
-          docker build -f server/Dockerfile -t quinio-handoff .
-          docker run -d --name quinio-handoff --network host \
-            -e QUINIO_SERVER_DATABASE_URL=postgresql+asyncpg://handoff:disposable-handoff@127.0.0.1:5432/handoff \
-            -e QUINIO_SERVER_WEB_NATIVE_AUTH_ENABLED=true -e QUINIO_SERVER_AUTH_BACKEND=native -e QUINIO_SERVER_AI_ENABLED=false \
-            -e QUINIO_IDENTITY_PUBLIC_URL=http://127.0.0.1:8000 \
-            -e QUINIO_IDENTITY_ALLOW_INSECURE_LOOPBACK=true quinio-handoff
-          curl --fail --retry 60 --retry-delay 2 --retry-all-errors http://127.0.0.1:8000/readyz
-          docker exec -e QUINIO_HANDOFF_PASSWORD quinio-handoff python -c \
-            'import asyncio, os; from scripts.create_native_account import create; asyncio.run(create("handoff@example.invalid", os.environ["QUINIO_HANDOFF_PASSWORD"]))'
-          npm install --global pnpm@9.15.9
-          pnpm --dir web install --frozen-lockfile
-          pnpm --dir web exec playwright install --with-deps chromium
+          start_server &
+          server=$!
+          prepare_browser &
+          browser=$!
+          build_client &
+          client=$!
           wait "$boot"
+          wait "$client"
+          wait "$server"
+          wait "$browser"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
       - name: Install client and instrumentation
         run: |
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
           adb install handoff-client/app/build/outputs/apk/debug/app-debug.apk
           adb install handoff-client/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
       - name: Exchange real offline annotation, note and position

@@ -1,8 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { execFileSync } from 'node:child_process'
-import { tmpdir } from 'node:os'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 const readerFixture = fileURLToPath(new URL('../../app/src/test/resources/reader-pause.epub', import.meta.url))
@@ -92,11 +89,7 @@ test('wide libraries gain cover columns and other pages center beside the rail',
 test('import from disk, read, change language, remove the download, and reopen a matching EPUB', async ({
   page,
 }) => {
-  const dir = mkdtempSync(join(tmpdir(), 'quire-test-'))
-  const filename = join(dir, 'fixture.epub')
-  execFileSync('python3', ['../scripts/make-reader-pause-fixture.py', filename])
-  const buffer = readFileSync(filename)
-  rmSync(dir, { recursive: true })
+  const buffer = readFileSync(readerFixture)
   const attached = {
     name: 'fixture.epub',
     mimeType: 'application/epub+zip',
