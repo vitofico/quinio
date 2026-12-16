@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from 'vitest'
 import { filterReadingHistory } from './ReadingHistoryRemoval'
 import type { ReadingSession } from '../data'

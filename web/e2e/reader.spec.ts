@@ -5,6 +5,7 @@ import { build } from 'vite'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { waitForSavedChapter } from './local-replica'
 
+const readerFixture = fileURLToPath(new URL('../../app/src/test/resources/reader-pause.epub', import.meta.url))
 const androidSource = readFileSync(new URL('../../reader/src/main/assets/quire-structural-anchors.js', import.meta.url), 'utf8')
 const href = 'OPS/chapter.xhtml'
 const html = (body: string) => `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Fixture</title></head><body>${body}</body></html>`
@@ -183,21 +184,10 @@ test('sizes a fixed page and applies package-local CSS and a bundled font', asyn
 
 
 test('preserves a private pause through chapter changes, reader resize and reload', async ({ page }) => {
-  const { execFileSync } = await import('node:child_process')
-  const { mkdtempSync, rmSync } = await import('node:fs')
-  const { tmpdir } = await import('node:os')
-  const { join } = await import('node:path')
-  const temp = mkdtempSync(join(tmpdir(), 'quire-reader-'))
-  try {
-    const file = join(temp, 'fixture.epub')
-    execFileSync('python3', ['../scripts/make-reader-pause-fixture.py', file])
-    await page.goto(new URL('#/library', base).href)
-    await expect(page.getByRole('button', {name: 'Import EPUB', exact: true}).first()).toBeEnabled()
-    await page.locator('input[type=file]').setInputFiles(file)
-    await page.getByRole('button', {name: 'Read', exact: true}).click()
-  } finally {
-    rmSync(temp, { recursive: true, force: true })
-  }
+  await page.goto(new URL('#/library', base).href)
+  await expect(page.getByRole('button', {name: 'Import EPUB', exact: true}).first()).toBeEnabled()
+  await page.locator('input[type=file]').setInputFiles(readerFixture)
+  await page.getByRole('button', {name: 'Read', exact: true}).click()
 
   const chapter = page.frameLocator('.qr-frame')
   const marker = chapter.locator('#nested')
@@ -300,21 +290,9 @@ test('turns facing pages on wide screens and keeps the passage when switching la
 })
 
 test('verifies an APK-recorded repeated passage and refuses the changed edition', async ({ page }) => {
-  const { execFileSync } = await import('node:child_process')
-  const { mkdtempSync, rmSync } = await import('node:fs')
-  const { tmpdir } = await import('node:os')
-  const { join } = await import('node:path')
   const apk = JSON.parse(readFileSync(new URL('./fixtures/android-v2026.11.22.346.json', import.meta.url), 'utf8'))
   const locator = JSON.parse(apk.highlight.locator)
-  const temp = mkdtempSync(join(tmpdir(), 'quire-apk-anchor-'))
-  let source: string
-  try {
-    const file = join(temp, 'fixture.epub')
-    execFileSync('python3', ['../scripts/make-reader-pause-fixture.py', file])
-    source = strFromU8(unzipSync(readFileSync(file))[locator.href])
-  } finally {
-    rmSync(temp, { recursive: true, force: true })
-  }
+  const source = strFromU8(unzipSync(readFileSync(readerFixture))[locator.href])
 
   await page.goto(new URL('test-reader', base).href)
   const result = await page.evaluate(async ({ base, locator, source, quote, comment }) => {
@@ -346,21 +324,10 @@ test('verifies an APK-recorded repeated passage and refuses the changed edition'
 })
 
 test('turns one page per trackpad swipe, even when the next swipe starts during the inertia tail', async ({ page }) => {
-  const { execFileSync } = await import('node:child_process')
-  const { mkdtempSync, rmSync } = await import('node:fs')
-  const { tmpdir } = await import('node:os')
-  const { join } = await import('node:path')
-  const temp = mkdtempSync(join(tmpdir(), 'quire-reader-'))
-  try {
-    const file = join(temp, 'fixture.epub')
-    execFileSync('python3', ['../scripts/make-reader-pause-fixture.py', file])
-    await page.goto(new URL('#/library', base).href)
-    await expect(page.getByRole('button', {name: 'Import EPUB', exact: true}).first()).toBeEnabled()
-    await page.locator('input[type=file]').setInputFiles(file)
-    await page.getByRole('button', {name: 'Read', exact: true}).click()
-  } finally {
-    rmSync(temp, { recursive: true, force: true })
-  }
+  await page.goto(new URL('#/library', base).href)
+  await expect(page.getByRole('button', {name: 'Import EPUB', exact: true}).first()).toBeEnabled()
+  await page.locator('input[type=file]').setInputFiles(readerFixture)
+  await page.getByRole('button', {name: 'Read', exact: true}).click()
   const frame = page.frameLocator('.qr-frame')
   await expect(frame.locator('p').first()).toBeVisible()
   const pageNumber = () => frame.locator('html').evaluate(root =>
@@ -378,7 +345,7 @@ for (const mode of ['normal', 'fullscreen'] as const) test(`clicks and chevrons 
   await page.setViewportSize({ width: 1440, height: 740 })
   await page.goto(new URL('#/library', base).href)
   await expect(page.getByRole('button', {name: 'Import EPUB', exact: true}).first()).toBeEnabled()
-  await page.locator('input[type=file]').setInputFiles(fileURLToPath(new URL('../../app/src/test/resources/reader-pause.epub', import.meta.url)))
+  await page.locator('input[type=file]').setInputFiles(readerFixture)
   await page.getByRole('button', {name: 'Read', exact: true}).click()
   const frame = page.frameLocator('.qr-frame')
   await expect(frame.locator('p').first()).toBeVisible()

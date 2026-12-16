@@ -52,7 +52,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [full, sync_only, ai_only]
+        include:
+          - {mode: full, shard: 1}
+          - {mode: full, shard: 2}
+          - {mode: full, shard: 3}
+          - {mode: sync_only}
+          - {mode: ai_only}
     defaults:
       run:
         working-directory: server
@@ -71,19 +76,20 @@ jobs:
       - name: Install
         run: uv sync --locked --extra dev --python 3.12
       - name: Lint
-        if: matrix.mode == 'full'
+        if: matrix.shard == 1
         run: uv run --no-sync ruff check . && uv run --no-sync ruff format --check .
       - name: Check for new Python type errors
-        if: matrix.mode == 'full'
+        if: matrix.shard == 1
         run: uv run --no-sync ty check --baseline ty-baseline.json --output-format github quinio_server quire_server tests
+      # Run the repository-wide guard on the shortest job.
       - name: Install ripgrep (rename guard)
-        if: matrix.mode == 'full'
+        if: matrix.mode == 'ai_only'
         run: |
           if ! command -v rg >/dev/null; then
             sudo apt-get update && sudo apt-get install -y ripgrep
           fi
       - name: Rename guard self-test
-        if: matrix.mode == 'full'
+        if: matrix.mode == 'ai_only'
         working-directory: ${{ github.workspace }}
         run: |
           set -e
@@ -99,7 +105,7 @@ jobs:
           fi
           rm -f "$tmp"
       - name: Rename guard
-        if: matrix.mode == 'full'
+        if: matrix.mode == 'ai_only'
         working-directory: ${{ github.workspace }}
         run: |
           set -o pipefail
@@ -127,14 +133,73 @@ jobs:
         id: pytest
         env:
           CI_MODE: ${{ matrix.mode }}
-        run: uv run --no-sync pytest -v --ci-mode="$CI_MODE" --junitxml="$RUNNER_TEMP/server-junit.xml"
+          SHARD: ${{ matrix.shard }}
+        run: |
+          uv run --no-sync pytest -v --ci-mode="$CI_MODE" ${SHARD:+--full-shard="$SHARD"} \
+            --junitxml="$RUNNER_TEMP/server-junit.xml"
       - name: Retain server test results
         if: ${{ !cancelled() && steps.pytest.outcome != 'skipped' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: server-tests-${{ matrix.mode }}
+          name: server-tests-${{ matrix.mode }}${{ matrix.shard && format('-{0}', matrix.shard) || '' }}
           path: ${{ runner.temp }}/server-junit.xml
           if-no-files-found: error
+          retention-days: 3
+
+  web-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [performance, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "26"
+      - name: Build and run browser tests
+        id: web-tests
+        working-directory: web
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          npm install --global pnpm@9.15.9
+          pnpm install --frozen-lockfile
+          if [[ "$SUITE" == performance ]]; then
+            python3 ../scripts/make-reader-pause-fixture.py "$RUNNER_TEMP/fixture.epub"
+            cmp "$RUNNER_TEMP/fixture.epub" ../app/src/test/resources/reader-pause.epub
+            pnpm exec playwright install --only-shell chromium &
+            browsers=$!
+            pnpm build
+            wait "$browsers"
+            pnpm test
+            pnpm test:e2e --workers=1 'performance[.]spec[.]ts' --output=test-results-perf
+          else
+            # Keep Playwright's own file partitioning. Most shards need only one browser.
+            args=(--grep-invert 'performance[.]spec[.]ts' --workers=3 --shard="$SUITE/3")
+            pnpm exec playwright test "${args[@]}" --list --reporter=json > "$RUNNER_TEMP/cases.json"
+            mapfile -t engines < <(jq -r '.. | objects | .projectName? // empty' "$RUNNER_TEMP/cases.json" | sort -u)
+            test "${#engines[@]}" -gt 0
+            deps=()
+            if [[ " ${engines[*]} " == *" webkit "* ]]; then deps=(--with-deps); fi
+            pnpm exec playwright install --only-shell "${deps[@]}" "${engines[@]}" &
+            browsers=$!
+            # The performance job runs the full type, notices and unit checks once.
+            pnpm exec vite build
+            node scripts/build-offline.mjs
+            wait "$browsers"
+            pnpm test:e2e "${args[@]}"
+          fi
+      - name: Retain failed browser diagnostics
+        if: ${{ failure() && steps.web-tests.outcome == 'failure' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: web-browser-test-failures-${{ matrix.suite }}
+          path: |
+            web/test-results/
+            web/test-results-perf/
+          if-no-files-found: ignore
           retention-days: 3
 
   web-package:
@@ -154,40 +219,32 @@ jobs:
           tags: quinio-server:ci
           build-args: QUINIO_VERSION=${{ github.sha }}
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # Only main can seed a cache shared across PRs. Avoid serial PR layer uploads.
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max' || '' }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: "26"
-      - name: Run web unit and cross-browser tests
-        id: web-tests
-        working-directory: web
+      - name: Start both deployments and install Chromium
+        env:
+          CADDY_HTTP_PORT: 18080
+          CADDY_HTTPS_PORT: 18443
         run: |
+          touch server/.env
+          docker compose -f server/docker-compose.full.yml config --quiet
+          docker compose -p quire-web-full -f server/docker-compose.full.yml up -d --wait --wait-timeout 180 &
+          full=$!
+          docker compose -f server/docker-compose.yml up -d --wait --wait-timeout 180 &
+          minimal=$!
           npm install --global pnpm@9.15.9
-          pnpm install --frozen-lockfile
-          pnpm test
-          pnpm build
-          pnpm exec playwright install --with-deps chromium firefox webkit
-          # Measure on an idle runner, preserving every browser project and timing budget.
+          pnpm --dir web install --frozen-lockfile
+          pnpm --dir web exec playwright install --only-shell chromium
           status=0
-          pnpm test:e2e --workers=1 'performance[.]spec[.]ts' --output=test-results-perf || status=$?
-          pnpm test:e2e --grep-invert 'performance[.]spec[.]ts' || status=$?
+          wait "$minimal" || status=$?
+          wait "$full" || status=$?
           exit "$status"
-      - name: Retain failed browser diagnostics
-        if: ${{ failure() && steps.web-tests.outcome == 'failure' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: web-browser-test-failures
-          path: |
-            web/test-results/
-            web/test-results-perf/
-          if-no-files-found: ignore
-          retention-days: 3
       - name: Smoke packaged Quinio Web
         working-directory: server
         run: |
-          touch .env
-          docker compose -f docker-compose.full.yml config --quiet
-          docker compose up -d --wait --wait-timeout 180
           curl --fail --retry 30 --retry-delay 2 --retry-all-errors http://localhost:8000/readyz
           python3 scripts/smoke_web.py http://localhost:8000 "$GITHUB_SHA"
       - name: Smoke the HTTPS Caddy and Calibre-Web topology
@@ -196,7 +253,6 @@ jobs:
           CADDY_HTTP_PORT: 18080
           CADDY_HTTPS_PORT: 18443
         run: |
-          docker compose -p quire-web-full -f docker-compose.full.yml up -d --wait --wait-timeout 180
           docker compose -p quire-web-full -f docker-compose.full.yml cp caddy:/data/caddy/pki/authorities/local/root.crt "$RUNNER_TEMP/quire-caddy.crt"
           SSL_CERT_FILE="$RUNNER_TEMP/quire-caddy.crt" python3 scripts/smoke_web.py https://localhost:18443 "$GITHUB_SHA"
           code=$(curl --cacert "$RUNNER_TEMP/quire-caddy.crt" --silent --show-error --output /dev/null --write-out '%{http_code}' https://localhost:18443/opds)
@@ -213,11 +269,15 @@ jobs:
         if: always()
         working-directory: server
         run: |
-          docker compose down -v
-          CADDY_HTTP_PORT=18080 CADDY_HTTPS_PORT=18443 docker compose -p quire-web-full -f docker-compose.full.yml down -v
+          docker compose down -v &
+          minimal=$!
+          status=0
+          CADDY_HTTP_PORT=18080 CADDY_HTTPS_PORT=18443 docker compose -p quire-web-full -f docker-compose.full.yml down -v || status=$?
+          wait "$minimal" || status=$?
+          exit "$status"
 
   image:
-    needs: [test, web-package]
+    needs: [test, web-tests, web-package]
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main'
     permissions:

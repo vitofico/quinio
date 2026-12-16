@@ -6,7 +6,8 @@
   "packageManager": "pnpm@9.15.9",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build && node scripts/web-notices.mjs && node scripts/build-offline.mjs",
+    "build": "pnpm run build:assets && node scripts/build-offline.mjs",
+    "build:assets": "tsc --noEmit && vite build && node scripts/web-notices.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test"

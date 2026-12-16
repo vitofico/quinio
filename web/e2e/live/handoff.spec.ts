@@ -30,12 +30,14 @@ test('current browser reads actual offline Android anchors and returns a note an
   await expect(chapter.locator('body')).toContainText('Second chapter')
   await page.getByRole('button',{name:'Close book',exact:true}).click()
   // Wait on actual server state, including the browser's normal background queue drain.
-  await expect.poll(async()=>page.evaluate(async()=>{
-    const response=await fetch('/sync/v1/highlights?since=0&limit=500',{credentials:'same-origin'})
-    const body=await response.json();return body.items?.[0]?.comment
-  })).toBe('Web return — café 字')
-  await expect.poll(async()=>page.evaluate(async()=>{
-    const response=await fetch('/sync/v1/progress?since=1970-01-01T00:00:00Z',{credentials:'same-origin'})
-    const body=await response.json();return body.items?.[0]?.locator
-  })).toContain('chapter-2.xhtml')
+  await Promise.all([
+    expect.poll(() => page.evaluate(async () => {
+      const response = await fetch('/sync/v1/highlights?since=0&limit=500', { credentials: 'same-origin' })
+      return (await response.json()).items?.[0]?.comment
+    })).toBe('Web return — café 字'),
+    expect.poll(() => page.evaluate(async () => {
+      const response = await fetch('/sync/v1/progress?since=1970-01-01T00:00:00Z', { credentials: 'same-origin' })
+      return (await response.json()).items?.[0]?.locator
+    })).toContain('chapter-2.xhtml'),
+  ])
 })

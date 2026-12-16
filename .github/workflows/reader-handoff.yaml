@@ -36,9 +36,12 @@ jobs:
       fail-fast: false
       matrix:
         client: [current, v2026.12.10.423]
+        # The highlight test clears app data and runs offline on the current client.
+        include:
+          - client: highlight
     services:
       postgres:
-        image: postgres:16-alpine
+        image: ${{ matrix.client != 'highlight' && 'postgres:16-alpine' || '' }}
         env:
           POSTGRES_USER: handoff
           POSTGRES_PASSWORD: disposable-handoff
@@ -65,12 +68,12 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED"
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
         with:
-          ref: ${{ matrix.client == 'current' && (inputs.source || github.sha) || matrix.client }}
+          ref: ${{ startsWith(matrix.client, 'v') && matrix.client || inputs.source || github.sha }}
           path: handoff-client
           fetch-depth: 0
           persist-credentials: false
       - name: Require the same candidate in the current Android job
-        if: matrix.client == 'current' && inputs.commit != ''
+        if: ${{ !startsWith(matrix.client, 'v') && inputs.commit != '' }}
         working-directory: handoff-client
         env:
           EXPECTED: ${{ inputs.commit }}
@@ -78,42 +81,96 @@ jobs:
         run: |
           bash scripts/ci-version "$BUILD_TIMESTAMP"
           test "$(git rev-parse HEAD)" = "$EXPECTED"
+      - name: Identify the supported release and its current test bridge
+        if: startsWith(matrix.client, 'v')
+        id: pinned
+        run: |
+          echo "commit=$(git -C handoff-client rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Reuse the pinned debug APK pair only on an exact input match
+        if: startsWith(matrix.client, 'v')
+        id: apks
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            handoff-client/app/build/outputs/apk/debug/app-debug.apk
+            handoff-client/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          key: handoff-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.pinned.outputs.commit }}-${{ hashFiles('scripts/prepare-handoff-client.py', 'app/src/androidTest/java/io/theficos/ereader/HandoffInstrumentedTest.kt', 'app/src/debug/res/xml/network_security_config.xml', '.github/workflows/reader-handoff.yaml') }}
       - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5
         with:
           distribution: temurin
           java-version: '21'
-      - uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699 # v4
-        with:
-          packages: 'emulator platform-tools platforms;android-35 build-tools;34.0.0 system-images;android-35;google_apis;x86_64'
       - uses: gradle/actions/setup-gradle@4c125117fe7c5aed11272ec4213f602f012f89f2 # v5
+        if: steps.apks.outputs.cache-hit != 'true'
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        if: matrix.client != 'highlight'
         with:
           node-version: '26'
-      - name: Prepare real current and supported client artifacts
+      - name: Prepare the client, emulator, server and browser concurrently
+        shell: bash
+        env:
+          CLIENT: ${{ matrix.client }}
+          CACHED: ${{ steps.apks.outputs.cache-hit }}
         run: |
-          python3 scripts/prepare-handoff-client.py . handoff-client
-          cd handoff-client
-          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
-      - name: Build current disposable server and browser
+          set -euo pipefail
+          # The hosted runner includes the Android SDK and accepted licenses.
+          # Install all required packages in a single SDK manager invocation.
+          boot_emulator() {
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" emulator platform-tools \
+              'platforms;android-35' 'build-tools;34.0.0' 'system-images;android-35;google_apis;x86_64'
+            export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+            bash scripts/start-reader-emulator
+            adb shell svc power stayon true
+          }
+          build_client() {
+            if [[ "$CACHED" == true ]]; then return; fi
+            python3 scripts/prepare-handoff-client.py . handoff-client
+            cd handoff-client
+            tasks=(:app:assembleDebug)
+            if [[ "$CLIENT" != highlight ]]; then tasks+=(:app:assembleDebugAndroidTest); fi
+            ./gradlew "${tasks[@]}" --stacktrace
+          }
+          start_server() {
+            if [[ "$CLIENT" == highlight ]]; then return; fi
+            docker build -f server/Dockerfile -t quinio-handoff .
+            docker run -d --name quinio-handoff --network host \
+              -e QUINIO_SERVER_DATABASE_URL=postgresql+asyncpg://handoff:disposable-handoff@127.0.0.1:5432/handoff \
+              -e QUINIO_SERVER_WEB_NATIVE_AUTH_ENABLED=true -e QUINIO_SERVER_AUTH_BACKEND=native -e QUINIO_SERVER_AI_ENABLED=false \
+              -e QUINIO_IDENTITY_PUBLIC_URL=http://127.0.0.1:8000 \
+              -e QUINIO_IDENTITY_ALLOW_INSECURE_LOOPBACK=true quinio-handoff
+            curl --fail --retry 60 --retry-delay 2 --retry-all-errors http://127.0.0.1:8000/readyz
+            docker exec -e QUINIO_HANDOFF_PASSWORD quinio-handoff python -c \
+              'import asyncio, os; from scripts.create_native_account import create; asyncio.run(create("handoff@example.invalid", os.environ["QUINIO_HANDOFF_PASSWORD"]))'
+          }
+          prepare_browser() {
+            if [[ "$CLIENT" == highlight ]]; then return; fi
+            npm install --global pnpm@9.15.9
+            pnpm --dir web install --frozen-lockfile
+            pnpm --dir web exec playwright install --only-shell chromium
+          }
+
+          boot_emulator &
+          boot=$!
+          start_server &
+          server=$!
+          prepare_browser &
+          browser=$!
+          build_client &
+          client=$!
+          wait "$boot"
+          wait "$client"
+          wait "$server"
+          wait "$browser"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - name: Install client
         run: |
-          docker build -f server/Dockerfile -t quinio-handoff .
-          docker run -d --name quinio-handoff --network host \
-            -e QUINIO_SERVER_DATABASE_URL=postgresql+asyncpg://handoff:disposable-handoff@127.0.0.1:5432/handoff \
-            -e QUINIO_SERVER_WEB_NATIVE_AUTH_ENABLED=true -e QUINIO_SERVER_AUTH_BACKEND=native -e QUINIO_SERVER_AI_ENABLED=false \
-            -e QUINIO_IDENTITY_PUBLIC_URL=http://127.0.0.1:8000 \
-            -e QUINIO_IDENTITY_ALLOW_INSECURE_LOOPBACK=true quinio-handoff
-          curl --fail --retry 60 --retry-delay 2 --retry-all-errors http://127.0.0.1:8000/readyz
-          docker exec -e QUINIO_HANDOFF_PASSWORD quinio-handoff python -c \
-            'import asyncio, os; from scripts.create_native_account import create; asyncio.run(create("handoff@example.invalid", os.environ["QUINIO_HANDOFF_PASSWORD"]))'
-          npm install --global pnpm@9.15.9
-          pnpm --dir web install --frozen-lockfile
-          pnpm --dir web exec playwright install --with-deps chromium
-      - name: Boot disposable emulator
-        run: |
-          bash scripts/start-reader-emulator
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
           adb install handoff-client/app/build/outputs/apk/debug/app-debug.apk
-          adb install handoff-client/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+      - name: Install handoff instrumentation
+        if: matrix.client != 'highlight'
+        run: adb install handoff-client/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
       - name: Exchange real offline annotation, note and position
+        if: matrix.client != 'highlight'
         run: python3 scripts/run-live-handoff.py
       - name: Verify that passive Android reopen preserves the synced position
         if: matrix.client == 'current'
@@ -125,9 +182,10 @@ jobs:
           grep -Fq 'OK (1 test)' handoff-results/android-passive.log
           if grep -Fq 'FAILURES' handoff-results/android-passive.log; then exit 1; fi
       - name: Check the returned chapter and visible passage
+        if: matrix.client != 'highlight'
         run: QUINIO_TEST_AVD=disposable python3 scripts/android-reader-smoke.py handoff
       - name: Create a highlight with the Android toolbar and comment picker
-        if: matrix.client == 'current'
+        if: matrix.client == 'highlight'
         run: QUINIO_TEST_AVD=disposable python3 scripts/android-reader-smoke.py highlight
       - name: Retain failure evidence
         if: failure()
@@ -142,6 +200,8 @@ jobs:
       - name: Print server diagnostics and stop disposable processes
         if: always()
         run: |
-          docker logs --tail 100 quinio-handoff || true
-          docker rm -f quinio-handoff || true
+          if [[ "${{ matrix.client }}" != highlight ]]; then
+            docker logs --tail 100 quinio-handoff || true
+            docker rm -f quinio-handoff || true
+          fi
           adb emu kill || true

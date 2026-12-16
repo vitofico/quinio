@@ -230,24 +230,35 @@ for (const width of [320, 1280]) {
   test(`no settings text overflows at ${width} px in any language`, async ({ page }) => {
     await signedIn(page)
     await page.setViewportSize({ width, height: 900 })
+    await page.goto('/quire/#/settings')
     for (const lang of languages) {
-      await page.evaluate(code => localStorage.setItem('quire-ui:language', code), lang).catch(() => undefined)
-      await page.goto('/quire/#/settings')
-      await page.evaluate(code => localStorage.setItem('quire-ui:language', code), lang)
+      // Start each language with one real reload, directly on the index.
+      await page.evaluate(code => {
+        localStorage.setItem('quire-ui:language', code)
+        history.replaceState(history.state, '', '#/settings')
+      }, lang)
       await page.reload()
       // Measure the index and each real topic, including asynchronous controls.
       await expect(page.locator('.topic-index a[href="#/settings/catalogs"]')).toBeVisible()
       for (const topic of ['', 'appearance', 'reading', 'account', 'sync', 'catalogs', 'storage', 'ai', 'about']) {
         if (topic) {
-          await page.evaluate(id => { location.hash = '#/settings/' + id }, topic)
+          // Resolve on the actual DOM change instead of waiting for a retry
+          // interval on every hash navigation. Keep the rendered visibility checks.
+          await page.evaluate(id => {
+            location.hash = '#/settings/' + id
+          }, topic)
+          await page.waitForFunction(id => document.getElementById('settings-' + id) !== null,
+            topic, { timeout: 5000 })
           await expect(page.locator('#settings-' + topic)).toBeVisible()
         }
         if (topic === 'ai') await expect(page.locator('#settings-ai select')).toHaveCount(3)
         if (topic === 'catalogs') await expect(page.locator('#settings-catalogs li')).toHaveCount(3)
         if (topic === 'reading') await expect(page.locator('#settings-reading input[type=range]')).toHaveCount(3)
-        for (const scheme of ['malachite-light', 'malachite-dark']) {
-          await page.evaluate(name => { document.documentElement.dataset.theme = name }, scheme)
-          const overflow = await page.evaluate(() => {
+        // Read both palettes in a single browser call. Each layout read
+        // synchronously flushes styles after the theme change.
+        const layouts = await page.evaluate(() =>
+          ['malachite-light', 'malachite-dark'].map(scheme => {
+            document.documentElement.dataset.theme = scheme
             // A visually hidden name is clipped on purpose.
             const clipped = [...document.querySelectorAll<HTMLElement>('.settings *:not(.visually-hidden)')]
               .filter(element => element.getClientRects().length && element.scrollWidth > element.clientWidth + 1 && element.clientWidth > 0)
@@ -271,8 +282,9 @@ for (const width of [320, 1280]) {
               copy.remove()
               return needed > select.getBoundingClientRect().width + 1
             }).map(select => `select: ${select.selectedOptions[0]?.text}`)
-            return { clipped: [...clipped, ...cut], outside, page: root.scrollWidth - root.clientWidth }
-          })
+            return { scheme, overflow: { clipped: [...clipped, ...cut], outside, page: root.scrollWidth - root.clientWidth } }
+          }))
+        for (const { scheme, overflow } of layouts) {
           expect(overflow, `${lang} ${topic} ${scheme}`).toEqual({ clipped: [], outside: [], page: 0 })
         }
       }

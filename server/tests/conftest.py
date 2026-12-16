@@ -1,4 +1,5 @@
 import base64
+import zlib
 from collections.abc import AsyncIterator, Iterator
 
 import httpx
@@ -22,6 +23,12 @@ _CI_MODES = {
 
 
 def pytest_addoption(parser):
+    parser.addoption(
+        "--full-shard",
+        type=int,
+        choices=(1, 2, 3),
+        help="Run one of three file partitions of the full CI lane.",
+    )
     parser.addoption(
         "--ci-mode",
         choices=tuple(_CI_MODES),
@@ -49,6 +56,10 @@ def pytest_collection_modifyitems(config, items):
             f"--ci-mode={ci_mode} disagrees with QUINIO_SERVER_PROGRESS_ENABLED "
             "or QUINIO_SERVER_AI_ENABLED"
         )
+
+    shard = config.getoption("full_shard")
+    if shard and ci_mode != "full":
+        raise pytest.UsageError("--full-shard requires --ci-mode=full")
 
     skip_progress = pytest.mark.skip(reason="QUINIO_SERVER_PROGRESS_ENABLED=false")
     skip_ai = pytest.mark.skip(reason="QUINIO_SERVER_AI_ENABLED=false")
@@ -80,6 +91,10 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(skip_progress)
         if needs_ai:
             item.add_marker(skip_ai)
+        # Keep module fixtures together and assignment stable across Python processes.
+        if shard and zlib.crc32(item.nodeid.partition("::")[0].encode()) % 3 + 1 != shard:
+            deselected.append(item)
+            continue
         selected.append(item)
     if deselected:
         config.hook.pytest_deselected(items=deselected)
@@ -96,8 +111,13 @@ def pytest_collection_modifyitems(config, items):
 
 
 @pytest.fixture(scope="session")
-def postgres_container() -> Iterator[PostgresContainer]:
-    with PostgresContainer("postgres:16-alpine") as pg:
+def postgres_container(pytestconfig) -> Iterator[PostgresContainer]:
+    container = PostgresContainer("postgres:16-alpine")
+    if pytestconfig.getoption("ci_mode"):
+        # CI discards this database at session end. Keep the real migrations,
+        # commits and per-test TRUNCATEs off the Docker host's filesystem.
+        container.with_tmpfs_mount("/var/lib/postgresql/data", "size=1g")
+    with container as pg:
         yield pg
 
 

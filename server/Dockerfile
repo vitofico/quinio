@@ -10,8 +10,7 @@ COPY core/identity/src/test/resources/identity/ /app/core/identity/src/test/reso
 COPY reader/src/main/assets/ /app/reader/src/main/assets/
 COPY branding/ /app/branding/
 COPY catalogs/ /app/catalogs/
-ARG QUINIO_VERSION=dev
-RUN QUINIO_VERSION="$QUINIO_VERSION" pnpm build \
+RUN pnpm run build:assets \
  && mkdir /app/web-licenses \
  && cp node_modules/react/LICENSE /app/web-licenses/react-LICENSE \
  && cp node_modules/react-dom/LICENSE /app/web-licenses/react-dom-LICENSE \
@@ -19,7 +18,18 @@ RUN QUINIO_VERSION="$QUINIO_VERSION" pnpm build \
  && cp node_modules/fflate/LICENSE /app/web-licenses/fflate-LICENSE \
  && cp node_modules/@noble/hashes/LICENSE /app/web-licenses/noble-hashes-LICENSE
 
+# Only the version file, bundle metrics and service worker depend on the commit.
+ARG QUINIO_VERSION=dev
+RUN QUINIO_VERSION="$QUINIO_VERSION" node scripts/build-offline.mjs
+
 FROM postgres:16-bookworm AS postgres_tools
+
+FROM python:3.12-slim AS dependencies
+WORKDIR /app
+COPY server/pyproject.toml server/uv.lock ./
+RUN --mount=type=cache,target=/root/.cache/uv \
+    pip install --no-cache-dir uv==0.13.13 \
+ && UV_PROJECT_ENVIRONMENT=/opt/venv uv sync --locked --no-dev --no-install-project
 
 FROM python:3.12-slim AS base
 
@@ -34,7 +44,7 @@ WORKDIR /app
 # Pillow's wheels carry Raqm but load FriBiDi at run time; with it the
 # designed covers shape Arabic and other right-to-left scripts.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        build-essential libpq-dev postgresql-client libfribidi0 \
+        postgresql-client libfribidi0 \
  && rm -rf /var/lib/apt/lists/*
 
 # Match the supported PostgreSQL 16 server; newer dump output may not restore
@@ -42,12 +52,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=postgres_tools /usr/lib/postgresql/16/bin/ /usr/local/pg16/bin/
 ENV PATH="/usr/local/pg16/bin:${PATH}"
 
-# uv installs into a project venv (avoids PEP 668 on python:3.12-slim, which
-# marks the system Python as externally-managed).
-RUN pip install --no-cache-dir uv==0.13.13
-
+COPY --from=dependencies /opt/venv /opt/venv
 COPY server/pyproject.toml server/uv.lock ./
-RUN UV_PROJECT_ENVIRONMENT="$VIRTUAL_ENV" uv sync --locked --no-dev --no-install-project
 # The server is a source project. CLI scripts and the ASGI entrypoint use the same tree.
 ENV PYTHONPATH=/app
 COPY server/quinio_server ./quinio_server
