@@ -81,14 +81,15 @@ jobs:
       - name: Check for new Python type errors
         if: matrix.shard == 1
         run: uv run --no-sync ty check --baseline ty-baseline.json --output-format github quinio_server quire_server tests
+      # Run the repository-wide guard on the shortest job.
       - name: Install ripgrep (rename guard)
-        if: matrix.shard == 1
+        if: matrix.mode == 'ai_only'
         run: |
           if ! command -v rg >/dev/null; then
             sudo apt-get update && sudo apt-get install -y ripgrep
           fi
       - name: Rename guard self-test
-        if: matrix.shard == 1
+        if: matrix.mode == 'ai_only'
         working-directory: ${{ github.workspace }}
         run: |
           set -e
@@ -104,7 +105,7 @@ jobs:
           fi
           rm -f "$tmp"
       - name: Rename guard
-        if: matrix.shard == 1
+        if: matrix.mode == 'ai_only'
         working-directory: ${{ github.workspace }}
         run: |
           set -o pipefail
@@ -218,7 +219,8 @@ jobs:
           tags: quinio-server:ci
           build-args: QUINIO_VERSION=${{ github.sha }}
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # Only main can seed a cache shared across PRs. Avoid serial PR layer uploads.
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max' || '' }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: "26"
