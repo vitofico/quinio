@@ -94,8 +94,10 @@ jobs:
           python3 scripts/prepare-handoff-client.py . handoff-client
           cd handoff-client
           ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
-      - name: Build current disposable server and browser
+      - name: Boot emulator while preparing the disposable server and browser
         run: |
+          bash scripts/start-reader-emulator &
+          boot=$!
           docker build -f server/Dockerfile -t quinio-handoff .
           docker run -d --name quinio-handoff --network host \
             -e QUINIO_SERVER_DATABASE_URL=postgresql+asyncpg://handoff:disposable-handoff@127.0.0.1:5432/handoff \
@@ -108,9 +110,9 @@ jobs:
           npm install --global pnpm@9.15.9
           pnpm --dir web install --frozen-lockfile
           pnpm --dir web exec playwright install --with-deps chromium
-      - name: Boot disposable emulator
+          wait "$boot"
+      - name: Install client and instrumentation
         run: |
-          bash scripts/start-reader-emulator
           adb install handoff-client/app/build/outputs/apk/debug/app-debug.apk
           adb install handoff-client/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
       - name: Exchange real offline annotation, note and position
