@@ -1,3 +1,4 @@
+// @vitest-environment node
 import {expect, test} from 'vitest'
 import cases from '../../../contracts/taste.v1.json'
 import {estimateTaste} from './taste'

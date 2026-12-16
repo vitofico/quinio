@@ -24,7 +24,7 @@ type Options = {
   hosting?: boolean
   capabilitiesReady?: Promise<void>
   /** POST /books/v1/books refuses every new book with this detail. */
-  refuse?: string
+  refuse?: { detail: string; whenVisible: () => Promise<void> }
   /** The server's own catalog, holding the book; the account's library already lists it from there. */
   catalog?: boolean
 }
@@ -114,8 +114,8 @@ function account({ hosting = true, refuse, catalog = false, capabilitiesReady }:
         }
         if (refuse) {
           // Answered once the page shows the book, so the message is not cleared by moving there.
-          await new Promise((resolve) => setTimeout(resolve, 500))
-          return route.fulfill({ status: 403, json: { detail: refuse } })
+          await refuse.whenVisible()
+          return route.fulfill({ status: 403, json: { detail: refuse.detail } })
         }
         const record: Hosted = { id: `book-${++serial}`, content_hash: body.content_hash, sha256: body.sha256, bytes: body.bytes, state: 'pending' }
         hosted.set(record.id, record)
@@ -274,7 +274,10 @@ test('a book downloaded from a catalog is never sent to the server on its own', 
 })
 
 test('a refused automatic upload says why and leaves the book to read', async ({ context, page }) => {
-  const server = account({ refuse: 'storage_allowance_exceeded' })
+  const server = account({ refuse: {
+    detail: 'storage_allowance_exceeded',
+    whenVisible: () => expect(page.getByRole('heading', { name: title })).toBeVisible(),
+  } })
   await server.serve(context)
   await keepNewBooks(page)
   await importBook(page, server.epub)

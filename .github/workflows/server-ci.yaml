@@ -152,7 +152,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [performance, 1, 2, 3, 4, 5, 6, 7, 8]
+        suite: [performance, 1, 2, 3]
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
@@ -169,7 +169,7 @@ jobs:
           if [[ "$SUITE" == performance ]]; then
             python3 ../scripts/make-reader-pause-fixture.py "$RUNNER_TEMP/fixture.epub"
             cmp "$RUNNER_TEMP/fixture.epub" ../app/src/test/resources/reader-pause.epub
-            pnpm exec playwright install --with-deps --only-shell chromium firefox webkit &
+            pnpm exec playwright install --only-shell chromium &
             browsers=$!
             pnpm build
             wait "$browsers"
@@ -177,7 +177,7 @@ jobs:
             pnpm test:e2e --workers=1 'performance[.]spec[.]ts' --output=test-results-perf
           else
             # Keep Playwright's own file partitioning. Most shards need only one browser.
-            args=(--grep-invert 'performance[.]spec[.]ts' --shard="$SUITE/8")
+            args=(--grep-invert 'performance[.]spec[.]ts' --workers=3 --shard="$SUITE/3")
             pnpm exec playwright test "${args[@]}" --list --reporter=json > "$RUNNER_TEMP/cases.json"
             mapfile -t engines < <(jq -r '.. | objects | .projectName? // empty' "$RUNNER_TEMP/cases.json" | sort -u)
             test "${#engines[@]}" -gt 0

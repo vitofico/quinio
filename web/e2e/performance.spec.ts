@@ -5,6 +5,9 @@ import { expect, test, type Page } from '@playwright/test'
 import { crc32, deflateSync } from 'node:zlib'
 import { strToU8, zipSync } from 'fflate'
 
+// Decide eligibility before Playwright starts a browser or creates a page.
+test.skip(({ browserName }) => browserName !== 'chromium', 'Chromium provides the reference scale and timing environment.')
+
 test.beforeEach(async ({ context }) => {
   await context.route('**/quire/v1/bootstrap', route => route.fulfill({ json: {
     version: 1, sync: false, ai: false, aiAvailable: false, login: 'none',
@@ -32,17 +35,21 @@ async function seedShelf(seed: Page, bookCount: number, passageCount: number) {
       tx.oncomplete = () => resolve()
       tx.onabort = () => reject(tx.error)
     })
+    const books = tx.objectStore('books')
+    const progress = tx.objectStore('localProgress')
+    const highlights = tx.objectStore('localHighlights')
+    const keys = Array.from({ length: bookCount }, (_, index) => index.toString(16).padStart(64, '0'))
     for (let index = 0; index < bookCount; index++) {
-      const key = index.toString(16).padStart(64, '0')
+      const key = keys[index]
       const title = `Bench volume ${String(index).padStart(4,'0')}`
       const document = { content_hash: key }
-      tx.objectStore('books').put({ book: { key, content_hash: key, title, authors: [`Writer ${index % 105}`] }, localOnly: false }, key)
-      if (index % 2 === 0) tx.objectStore('localProgress').put({ document, percent: .2, locator: '{}', client_updated_at: '2026-01-01T00:00:00Z' }, key)
+      books.put({ book: { key, content_hash: key, title, authors: [`Writer ${index % 105}`] }, localOnly: false }, key)
+      if (index % 2 === 0) progress.put({ document, percent: .2, locator: '{}', client_updated_at: '2026-01-01T00:00:00Z' }, key)
     }
     for (let index = 0; index < passageCount; index++) {
       const id = String(index)
-      const content_hash = (index % bookCount).toString(16).padStart(64, '0')
-      tx.objectStore('localHighlights').put({
+      const content_hash = keys[index % bookCount]
+      highlights.put({
         id, document: { content_hash }, locator: '{}', colour: 'YELLOW',
         text: `A representative passage for full-text search. ${'With a line or two of excerpted prose. '.repeat(4)}`,
         book_title: `Bench volume ${index % bookCount}`, book_author: 'Writer',
@@ -55,8 +62,7 @@ async function seedShelf(seed: Page, bookCount: number, passageCount: number) {
   }, { bookCount, passageCount })
 }
 
-test('a 10,000-book shelf reaches every page and returns keyboard focus to the selected book', async ({page: seed, context, browserName}) => {
-  test.skip(browserName !== 'chromium', 'Chromium provides the reference scale environment.')
+test('a 10,000-book shelf reaches every page and returns keyboard focus to the selected book', async ({page: seed, context}) => {
   await seedShelf(seed, 10000, 0)
   const page = await context.newPage()
   await seed.close()
@@ -99,8 +105,7 @@ test('a 10,000-book shelf reaches every page and returns keyboard focus to the s
   expect(await entries.evaluateAll(nodes => new Set(nodes.map(n => n.getAttribute('data-book-key'))).size)).toBe(10000)
 })
 
-test('cold shelf, long-shelf scrolling and search on a 1,500-book, 5,000-passage replica', async ({ page: seed, context, browserName }) => {
-  test.skip(browserName !== 'chromium', 'Desktop Chromium provides the reference timing environment.')
+test('cold shelf, long-shelf scrolling and search on a 1,500-book, 5,000-passage replica', async ({ page: seed, context }) => {
   await seedShelf(seed, bookCount, passageCount)
   const page = await context.newPage()
   await seed.close()
@@ -191,8 +196,8 @@ function largeEpub() {
   return Buffer.from(zipSync(parts, { level: 0 }))
 }
 
-test('opens the first illustrated chapter of a 32 MiB EPUB within time and heap budgets', async ({ context, page, browserName }, testInfo) => {
-  test.skip(browserName !== 'chromium' || process.platform === 'win32', 'The reference memory check uses Chromium DevTools and POSIX process RSS.')
+test('opens the first illustrated chapter of a 32 MiB EPUB within time and heap budgets', async ({ context, page }, testInfo) => {
+  test.skip(process.platform === 'win32', 'The reference memory check uses Chromium DevTools and POSIX process RSS.')
   const epub = largeEpub()
   expect(epub.byteLength).toBeGreaterThan(32 * 1024 * 1024)
   await page.goto('/quire/#/library')

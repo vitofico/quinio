@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import type { BookDetails, DetailsAnswer, ShelfBook } from './data'
 import { acceptedOf, changesOf, differsFromOriginal, initialChoice, worthPreview } from './TidyDetails'

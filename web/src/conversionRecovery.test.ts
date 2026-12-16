@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from 'vitest'
 import examples from '../../contracts/conversion-recovery.v1.json'
 import { recoveryAction } from './conversionRecovery'

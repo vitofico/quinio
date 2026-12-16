@@ -394,8 +394,26 @@ async def test_refresh_profile_returns_envelope_shape(client_factory, configure_
 # ---------------------------------------------------------------------------
 
 
+def _profile_transport(orch, transport: httpx.MockTransport) -> None:
+    """Keep the real discovery and DB cache paths, replacing only external HTTP."""
+    wired = orch._profile_retriever_factory
+
+    def with_fake_openlibrary(s):
+        retriever = wired(s)
+        retriever._transport = transport
+        return retriever
+
+    if wired is not None:
+        orch._profile_retriever_factory = with_fake_openlibrary
+
+
+def _no_author_matches(request: httpx.Request) -> httpx.Response:
+    assert request.url.path == "/search/authors.json"
+    return httpx.Response(200, json={"docs": []})
+
+
 def _answer_profile_calls(app) -> None:
-    """Swap only the model client of the orchestrator ``create_app`` built.
+    """Give the real profile orchestrator deterministic model and Open Library responses.
 
     ``configure_ai`` would replace the whole orchestrator, and with it the
     daily cap these tests are about, so the one ``create_app`` wired from the
@@ -409,6 +427,7 @@ def _answer_profile_calls(app) -> None:
             json={"choices": [{"index": 0, "message": {"role": "assistant", "content": content}}]},
         )
 
+    _profile_transport(app.state.ai_orchestrator, httpx.MockTransport(_no_author_matches))
     app.state.ai_orchestrator.ai = AIClient(
         base_url="http://fake/v1",
         api_key=None,
@@ -507,15 +526,7 @@ def _answer_profile_with_discovery(app) -> list[httpx.Request]:
         model="test-model",
         transport=httpx.MockTransport(model),
     )
-    wired = orch._profile_retriever_factory
-
-    def with_fake_openlibrary(s):
-        retriever = wired(s)
-        retriever._transport = httpx.MockTransport(openlibrary)
-        return retriever
-
-    if wired is not None:
-        orch._profile_retriever_factory = with_fake_openlibrary
+    _profile_transport(orch, httpx.MockTransport(openlibrary))
     return seen
 
 
@@ -942,6 +953,7 @@ def _record_profile_prompts(app, *, suggest_first=False) -> list[str]:
             json={"choices": [{"index": 0, "message": {"role": "assistant", "content": content}}]},
         )
 
+    _profile_transport(app.state.ai_orchestrator, httpx.MockTransport(_no_author_matches))
     app.state.ai_orchestrator.ai = AIClient(
         base_url="http://fake/v1",
         api_key=None,
@@ -1133,6 +1145,7 @@ async def test_inflight_profile_does_not_restore_stale_ratings(client_factory, a
                 },
             )
 
+        _profile_transport(app.state.ai_orchestrator, httpx.MockTransport(_no_author_matches))
         app.state.ai_orchestrator.ai = AIClient(
             base_url="http://fake/v1",
             api_key=None,
