@@ -183,8 +183,9 @@ There are two kinds of login, and they are separate:
 
 - **A Quinio account** is your login to Quinio Server, with its own email and
   password. Sync keeps working even when your book catalog is offline.
-- **A Calibre-Web login** is your login to a calibre-web library. Older
-  installations used it for sync too. Where the server allows it, the app
+- **A Calibre-Web login** is your login to a calibre-web library. Using it
+  for Quinio sync is deprecated. Catalog access stays supported. If your
+  server allows self-service migration, the app
   offers **Create your Quinio account** once, and your library, progress and
   highlights move to the new account. Quinio Web has the same step under
   **Settings → Account**. The [migration guide](docs/independent-login-migration.md)

@@ -177,3 +177,11 @@ def test_configuration_guide_headings_name_only_variables_that_exist():
     known = set().union(*VARIABLE_SOURCES.values())
     stale = sorted(_guide_headings() - known)
     assert stale == [], f"{GUIDE} has headings for variables nothing reads: {stale}"
+
+
+def test_new_installation_uses_native_login():
+    from dotenv import dotenv_values
+
+    sample = dotenv_values(DOC_FILES["server/.env.example"])
+    assert sample["QUINIO_SERVER_AUTH_BACKEND"] == "native"
+    assert sample["QUINIO_SERVER_SELF_MIGRATION_ENABLED"] == "false"

@@ -2,7 +2,9 @@
 
 Use this guide if you already sign in with your Calibre-Web username to sync reading progress or highlights. A separate Quinio account lets you sign in to sync even when Calibre-Web is offline. You keep using Calibre-Web to browse and download ebooks.
 
-Updating the app or enabling transition mode on the server does not migrate anyone automatically. **The switch happens when your administrator applies the migration for your username.** From that point, each of your devices needs your new Quinio login to sync.
+**Calibre-Web sign-in to Quinio is deprecated.** No removal date has been set. Calibre-Web catalogs remain supported. Keep your existing server configuration until you are ready to migrate. Copying a fresh `server/.env.example` over it would disable legacy sign-in.
+
+Updating the app or enabling transition mode does not move your account automatically. The switch happens when you complete self-service migration or an administrator links your account. From that point, each of your devices needs your new Quinio login to sync.
 
 ## The short way: migrate from the app
 
@@ -46,13 +48,13 @@ An account migration makes a new Quinio login the owner of the reader's existing
 For a server with many readers, start with one volunteer who uses two devices. Schedule the next reader after the first has verified both reading-state sync and a new book download. Everyone else can continue with their existing credentials in transition mode.
 
 1. Record the live image references for the Quinio runtime and database migration container, their configuration, and the ingress. Check readiness and take an access-controlled database backup. Restore it to a disposable database and compare the Alembic heads and aggregate ownership counts. The server includes `scripts/pg_backup.py` for PostgreSQL backup and restore. Keep its output on private storage.
-2. Deploy the new server with `QUIRE_SERVER_AUTH_BACKEND=transition`. Point `QUIRE_SERVER_CWA_BASE_URL` at the existing Calibre-Web instance so legacy readers can still authenticate. Run `python /app/scripts/migrate.py` with the installation's existing feature flags. Confirm readiness after migration. Leave `QUIRE_IDENTITY_PUBLIC_URL` unset on a shared ebook hostname.
+2. Deploy the new server with `QUINIO_SERVER_AUTH_BACKEND=transition`. Point `QUINIO_SERVER_CWA_BASE_URL` at the existing Calibre-Web instance so legacy readers can still authenticate. Run `python /app/scripts/migrate.py` with the installation's existing feature flags. Confirm readiness after migration. Leave `QUINIO_IDENTITY_PUBLIC_URL` unset on a shared ebook hostname.
 3. Expose `POST /auth/v1/login`, `GET /auth/v1/me`, `POST /auth/v1/logout` and `GET /auth/v1/account/export` to Quinio on the mobile service origin. Existing reading, library, AI and agent routes continue to target Quinio. Preserve Calibre-Web routing for `/`, OPDS, covers and downloads. Keep `/internal/v1/` inaccessible from the public ingress. Exact path matches for the four account operations achieve that.
 4. Verify login with a dedicated test reader. Check the library, progress, an authenticated catalog feed and an EPUB acquisition. Verify that a Quinio logout ends the Quinio session and the catalog still works. Avoid generating a paid AI result for a health check.
 
 ## Let readers migrate themselves
 
-A server set up from `server/.env.example` already runs `transition` with `QUIRE_SERVER_SELF_MIGRATION_ENABLED=true`; an older `.env` needs both lines added. Route `POST /auth/v1/migrate`, `POST /auth/v1/migrate/claim`, `POST /auth/v1/pairing` and `POST /auth/v1/pairing/exchange` to Quinio on the address the phones already use (the full-stack `server/caddy/Caddyfile` already does). The server accepts a migration only with a Calibre login that Calibre-Web confirms at that moment, which is stronger evidence than a matching name or email. `QUIRE_SERVER_LEGACY_CLAIM_DAYS` sets how long a reader's other devices may sign in with that same Calibre login (`0` turns it off). The manual procedure below remains for readers who cannot update the app, for conflicting emails, and for installations that prefer to verify each reader. An account you migrate by hand is never claimable.
+For self-service migration, set `QUINIO_SERVER_AUTH_BACKEND=transition` and `QUINIO_SERVER_SELF_MIGRATION_ENABLED=true` in the existing configuration. Route `POST /auth/v1/migrate`, `POST /auth/v1/migrate/claim`, `POST /auth/v1/pairing` and `POST /auth/v1/pairing/exchange` to Quinio on the address the phones already use (the full-stack `server/caddy/Caddyfile` already does). The server accepts a migration only with a Calibre login that Calibre-Web confirms at that moment, which is stronger evidence than a matching name or email. `QUINIO_SERVER_LEGACY_CLAIM_DAYS` sets how long a reader's other devices may sign in with that same Calibre login (`0` turns it off). The manual procedure below remains for readers who cannot update the app, for conflicting emails, and for installations that prefer to verify each reader. An account you migrate by hand is never claimable.
 
 Know what this trusts. Whoever holds a reader's Calibre-Web password can migrate that reader, and nothing in Quinio tells the real owner apart from someone who learned the password. Once that happens, the reader's own Calibre-Web sign-in to Quinio stops and their reading data answers to the new account, and there is no button to undo it: see [If someone else migrated a reader](#if-someone-else-migrated-a-reader). Two things keep the window small:
 
@@ -82,14 +84,14 @@ Arrange this with the reader. Verify control of both the historical Calibre acco
 
    Retain the returned `native:<id>` in your private account inventory. The reservation keeps the library, progress, highlight revisions, tombstones and personal AI records under their existing storage keys. At this point Basic authentication for this reader on Quinio stops. Their credentials still work on Calibre-Web itself. Other unlinked readers can keep using Basic on Quinio during transition.
 
-4. If the reader administered Quinio, the operator must add their verified `native:<id>` to `QUIRE_SERVER_ADMIN_USERS` and verify access under that principal. Explicit admin grants use the Quinio identity. Handle pre-existing grants for remaining administrators separately.
+4. If the reader administered Quinio, the operator must add their verified `native:<id>` to `QUINIO_SERVER_ADMIN_USERS` and verify access under that principal. Explicit admin grants use the Quinio identity. Handle pre-existing grants for remaining administrators separately.
 5. Tell the reader their account is ready and have them complete the [Android sign-in and two-device checks](#if-you-read-on-android). Keep the server in transition mode for the remaining readers.
 
 ## If someone else migrated a reader
 
 Signs: the reader's Calibre-Web sign-in to Quinio stops with `native_login_required` although they never created a Quinio account, or the app offers to sign in to an email they do not know. There is no supported undo command yet. The manual recovery below closes the unknown account and gives the reader their Calibre-Web sign-in back. It cannot undo what the other person changed or downloaded while they held the account; only a backup from before the migration has that.
 
-1. Have the reader change their Calibre-Web password first, then wait a minute: Quinio remembers a good Calibre-Web login for `QUIRE_SERVER_AUTH_CACHE_POSITIVE_TTL_S` (60 seconds by default). Without this, the other person can migrate the reader again straight away. Take a backup with `scripts/pg_backup.py`.
+1. Have the reader change their Calibre-Web password first, then wait a minute: Quinio remembers a good Calibre-Web login for `QUINIO_SERVER_AUTH_CACHE_POSITIVE_TTL_S` (60 seconds by default). Without this, the other person can migrate the reader again straight away. Take a backup with `scripts/pg_backup.py`.
 2. Open the database (`docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'`) and find the account, replacing `alice` with the reader's Calibre-Web username in lower case:
 
    ```sql
@@ -124,4 +126,8 @@ Never run step 3 for a migration the reader made themselves: they would lose the
 | A server-only rollback is needed before the first binding | With no active native readers or writes to preserve, restore the captured image/configuration and route set. The added bindings table can remain. Verify both Calibre and Quinio again. |
 | A regression appears after binding or native adoption | Keep reservations intact. Use a binding-aware server in transition or fix forward. An older server may accept Basic for a reserved username and expose that reader's data. Reverting a live database requires a quiesced system, an explicit recovery decision, and reconciliation of writes and closures since backup. |
 
-After all readers and integrations have moved, switch Quinio to `native`, verify sync and the catalog again, and remove the server's legacy Calibre authentication dependency. The phone still reaches Calibre-Web for books.
+## Finish the migration
+
+1. Confirm every reader can sync with a Quinio account. Check admin grants and move integrations such as MCP to native sessions. Pair any remaining devices. Switching to native ends Calibre-Web device claims immediately.
+2. Set `QUINIO_SERVER_AUTH_BACKEND=native` and `QUINIO_SERVER_SELF_MIGRATION_ENABLED=false`, then recreate the server container. Keep the database and account bindings.
+3. On the dedicated Quinio Web origin, check that `GET /quire/v1/bootstrap` reports `"login": "native"` and `"migration": false`. Verify sync across devices and download a book from the catalog.

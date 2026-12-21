@@ -87,3 +87,23 @@ def test_metadata_fallback_startup_notice(monkeypatch, caplog, raw):
     else:
         assert not notices
         assert not logs
+
+
+@pytest.mark.parametrize("backend", [None, "calibreweb", "transition", "native"])
+def test_calibre_login_deprecation(monkeypatch, caplog, backend):
+    if backend is None:
+        monkeypatch.delenv("QUINIO_SERVER_AUTH_BACKEND", raising=False)
+    else:
+        monkeypatch.setenv("QUINIO_SERVER_AUTH_BACKEND", backend)
+    from quinio_server.main import create_app
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="quinio_server.main"):
+        create_app()
+    notices = [m for m in caplog.messages if "Calibre-Web sign-in to Quinio is deprecated" in m]
+    if backend == "native":
+        assert not notices
+    else:
+        assert len(notices) == 1
+        assert f"AUTH_BACKEND={backend or 'calibreweb'}" in notices[0]
+        assert "docs/independent-login-migration.md" in notices[0]
