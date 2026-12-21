@@ -23,6 +23,9 @@ Do not enable access logs that record OIDC callback query credentials.
 
 ### Moving an existing Calibre reader to native login
 
+**Calibre-Web sign-in to Quinio is deprecated.** Catalog access remains supported.
+Keep existing settings until readers and integrations have migrated.
+
 The self-hosted `transition` backend supports Quinio sessions and keeps legacy
 Basic working for readers who have yet to migrate. A verified binding keeps
 the original reading history under its existing storage key. The new account's
@@ -171,6 +174,23 @@ Both files need Docker Compose v2.24.0 or newer: they load `.env` with the
 long `env_file` syntax (`path` plus `required`), which older Compose
 versions do not understand.
 
+### First account on a new installation
+
+The sample environment selects native login. After starting either stack,
+run the matching command once per new reader. Replace the example email and
+enter the password at the prompt. Save the printed `native:<id>` for admin grants.
+
+```sh
+# Minimal
+docker compose exec quire-server python /app/scripts/create_native_account.py reader@example.org
+# Full stack
+docker compose -f docker-compose.full.yml exec quire-server python /app/scripts/create_native_account.py reader@example.org
+```
+
+For existing readers, [migrate their accounts](../docs/independent-login-migration.md)
+to preserve reading history. For browser sign-in, configure a
+[dedicated origin](#native-browser-authentication-on-an-isolated-origin).
+
 ### Minimal: bring your own proxy
 
 ```sh
@@ -264,8 +284,8 @@ receipts. Library items and reading progress remain in the database.
 Use a dedicated HTTPS origin for Quinio when enabling native browser sign-in.
 Quinio's HTTPS session cookie is scoped to the whole host. Use a different
 hostname for calibre-web, even when both services run behind the same proxy.
-The shared-origin full-stack reference below is for Calibre-Web Basic auth
-and local reading.
+The shared-origin full-stack reference supports local browser reading
+and native device login. Native browser sign-in needs the separate origin.
 
 The following Caddy configuration assumes both upstream services are
 reachable over an internal Docker network. Use domains that resolve to
@@ -332,7 +352,7 @@ Routing inside the Caddy front-end (`caddy/Caddyfile`):
 {$QUINIO_SITE_ADDRESS:localhost} {
     tls internal
 
-    @quinio path /quire /quire/* /sync/* /ai/* /library/* /catalogs/* /agent/* /mcp /mcp/* /quinio-admin /quinio-admin/* /quire-admin /quire-admin/* /health /readyz
+    @quinio path /auth/v1/login /auth/v1/me /auth/v1/logout /auth/v1/pairing /auth/v1/pairing/exchange /auth/v1/migrate /auth/v1/migrate/claim /auth/v1/account/export /quire /quire/* /sync/* /ai/* /library/* /catalogs/* /agent/* /mcp /mcp/* /quinio-admin /quinio-admin/* /quire-admin /quire-admin/* /health /readyz
     handle @quinio {
         reverse_proxy quire-server:8000
     }
@@ -355,16 +375,16 @@ curl -fsSk https://localhost/readyz
 # AI provider health (unauth — see PR5)
 curl -fsSk https://localhost/ai/v1/health | jq
 
-# Authenticated sync surfaces (Basic auth proxied to calibre-web)
-USER=admin
-read -rs PASS && echo
-AUTH=$(printf '%s' "$USER:$PASS" | base64)
-curl -fsSk -H "Authorization: Basic $AUTH" "https://localhost/library/v1/items"
-curl -fsSk -H "Authorization: Basic $AUTH" "https://localhost/library/v1/stats" | jq
-curl -fsSk -H "Authorization: Basic $AUTH" "https://localhost/sync/v1/progress?since=0"
+# Use a native session token from /auth/v1/login
+read -rs TOKEN && echo
+curl -fsSk -H "Authorization: Bearer $TOKEN" "https://localhost/library/v1/items"
+curl -fsSk -H "Authorization: Bearer $TOKEN" "https://localhost/library/v1/stats" | jq
+curl -fsSk -H "Authorization: Bearer $TOKEN" "https://localhost/sync/v1/progress?since=0"
 
-# Server status (needs QUINIO_SERVER_ADMIN_USERS=$USER; see "Server status page")
-curl -fsSk -H "Authorization: Basic $AUTH" "https://localhost/quinio-admin/v1/status" | jq
+# Server status (needs QUINIO_SERVER_ADMIN_USERS=native:<id>; see "Server status page")
+curl -fsSk -H "Authorization: Bearer $TOKEN" "https://localhost/quinio-admin/v1/status" | jq
+
+unset TOKEN
 
 # Calibre-web root (fall-through)
 curl -fsSkI https://localhost/
@@ -432,8 +452,7 @@ stack). The full edit set for `docker-compose.full.yml` + `caddy/Caddyfile`:
 
 Without calibre-web in the stack, logins need
 `QUINIO_SERVER_AUTH_BACKEND=native`. Provision standalone readers with
-`scripts/create_native_account.py` (see "AI auth mode" below). A self-hosted AI-only server keeps calibre-web
-for logins; its `.env` is in
+`scripts/create_native_account.py`. The AI-only example is in
 [`docs/configuration.md`](../docs/configuration.md#minimum-env-per-mode).
 
 ### Migrations

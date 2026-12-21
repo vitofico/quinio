@@ -325,6 +325,14 @@ def create_app() -> FastAPI:
     # accidentally mask the notice.
     _warn_deprecated_ai_metadata_lookup(settings)
 
+    if settings.auth_backend in {"calibreweb", "transition"}:
+        logger.warning(
+            "Calibre-Web sign-in to Quinio is deprecated (QUINIO_SERVER_AUTH_BACKEND=%s). "
+            "Migrate readers and integrations before switching to native. "
+            "OPDS catalog access is unaffected. See docs/independent-login-migration.md",
+            settings.auth_backend,
+        )
+
     # Issue #104: say at boot what cannot work, instead of failing later with
     # a bare 500. Logged here (after logging setup) and stored on app.state
     # below so /health can repeat it.

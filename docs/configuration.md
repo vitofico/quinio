@@ -168,9 +168,9 @@ leave.
   address that only resolves inside a Kubernetes cluster
 - Example: `QUINIO_SERVER_CWA_BASE_URL=https://calibre.example.com`
 
-The address of your calibre-web. Quinio has no accounts of its own: when the
-app sends a username and password, the server asks calibre-web whether they
-are valid by requesting this address followed by
+Native sign-in does not contact Calibre-Web. For legacy Basic sign-in
+and self-service migration, Quinio checks the supplied username and
+password by requesting this address followed by
 [`QUINIO_SERVER_CWA_PROBE_PATH`](#quinio_server_cwa_probe_path) (`/opds`) with
 the same credentials. A 200 from calibre-web means yes and 401 means no.
 Anything else, or no answer within
@@ -258,6 +258,10 @@ When to change it: set `false` if you do not want AI features.
 
 ### Minimum `.env` per mode
 
+Use these examples for new installations. After startup, [create the first
+account](../server/README.md#first-account-on-a-new-installation). Existing
+readers should [migrate](independent-login-migration.md) before switching.
+
 These blocks are for `docker-compose.yml`, the compose file for people who
 already run calibre-web. For `docker-compose.full.yml`, leave out
 `QUINIO_SERVER_CWA_BASE_URL` and look at
@@ -269,6 +273,7 @@ Full stack, with Ollama's hosted models as the AI provider
 
 ```dotenv
 POSTGRES_PASSWORD=replace-with-a-long-random-string
+QUINIO_SERVER_AUTH_BACKEND=native
 QUINIO_SERVER_CWA_BASE_URL=https://calibre.example.com
 QUINIO_SERVER_AI_BASE_URL=https://ollama.com/v1
 QUINIO_SERVER_AI_MODEL=gpt-oss:120b-cloud
@@ -279,6 +284,7 @@ Sync only:
 
 ```dotenv
 POSTGRES_PASSWORD=replace-with-a-long-random-string
+QUINIO_SERVER_AUTH_BACKEND=native
 QUINIO_SERVER_CWA_BASE_URL=https://calibre.example.com
 QUINIO_SERVER_AI_ENABLED=false
 ```
@@ -287,6 +293,7 @@ AI only:
 
 ```dotenv
 POSTGRES_PASSWORD=replace-with-a-long-random-string
+QUINIO_SERVER_AUTH_BACKEND=native
 QUINIO_SERVER_CWA_BASE_URL=https://calibre.example.com
 QUINIO_SERVER_PROGRESS_ENABLED=false
 QUINIO_SERVER_AI_BASE_URL=https://ollama.com/v1
@@ -294,10 +301,8 @@ QUINIO_SERVER_AI_MODEL=gpt-oss:120b-cloud
 QUINIO_SERVER_AI_API_KEY=your-ollama-api-key
 ```
 
-An AI-only server still checks logins against calibre-web, so it still needs
-`QUINIO_SERVER_CWA_BASE_URL`. Running without calibre-web would need
-[`QUINIO_SERVER_AUTH_BACKEND=native`](#quinio_server_auth_backend), which has
-no way to create accounts yet.
+The minimal Compose file requires `QUINIO_SERVER_CWA_BASE_URL` even
+when native sign-in is enabled.
 
 ## Remote MCP access
 
@@ -1328,17 +1333,16 @@ within 30 seconds.
 
 - Type: comma-separated authenticated user IDs, any case
 - Default: empty
-- Example: `QUINIO_SERVER_ADMIN_USERS=alice`
+- Example: `QUINIO_SERVER_ADMIN_USERS=native:1`
 
-Who may open the status page. Log in with the calibre-web account when the
-browser asks; anyone not on the list gets `403`. Empty, the default, keeps
+Who may open the status page. Anyone not on the list gets `403`. Empty, the default, keeps
 the page switched off: every `/quinio-admin` path answers `404`. Under
 `QUINIO_SERVER_AUTH_BACKEND=native` the entries are `native:<id>`. In
 `transition` mode, use the Calibre username for a Basic admin or the
 canonical `native:<id>` for a native admin. A migrated account uses its
 native ID for admin access.
 
-When to change it: set it to your own calibre-web username when you want the
+When to change it: set it to your verified account ID when you want the
 page. The full-stack compose's Caddy already routes `/quinio-admin` to the
 server; behind your own reverse proxy, forward it the same way as `/ai/`.
 
@@ -1603,18 +1607,21 @@ also need `QUINIO_SERVER_MAX_REQUEST_BYTES` raised.
 
 ### Login modes
 
-Readers can sign in with their calibre-web login or, in `transition` and
-`native` mode, with a Quinio account. `server/.env.example` starts new
-installations in `transition` with self-service migration on. A server whose
-`.env` does not name a mode keeps the `calibreweb` default, so an upgrade
-alone changes nothing. `server/README.md` ("AI auth mode") explains the token
-format and key rotation.
+Calibre-Web sign-in to Quinio is deprecated. New installations using
+`server/.env.example` start in native mode. Create your first account with
+`python /app/scripts/create_native_account.py <email>` in the running server
+container. Browser sign-in needs a dedicated Quinio origin.
+
+Upgrades keep the existing login mode. If the setting is absent, the server
+still uses `calibreweb`. Both legacy modes log a startup warning. Follow the
+[migration guide](independent-login-migration.md) before switching an existing
+server to native. Calibre-Web catalog access is independent of this setting.
 
 #### `QUINIO_SERVER_AUTH_BACKEND`
 
 - Type: `calibreweb`, `native` or `transition`, in lower case
-- Default: `calibreweb` (`server/.env.example` sets `transition`)
-- Example: `QUINIO_SERVER_AUTH_BACKEND=transition`
+- Default: `calibreweb` (`server/.env.example` sets `native`)
+- Example: `QUINIO_SERVER_AUTH_BACKEND=native`
 
 `calibreweb` checks logins through Calibre-Web. `native` checks account
 email and password on Quinio and issues bearer sessions. A server operator
@@ -1639,7 +1646,7 @@ account page, lasts at most 12 hours and ends when the browser closes.
 #### `QUINIO_SERVER_SELF_MIGRATION_ENABLED`
 
 - Type: `true` or `false`
-- Default: `false` (`server/.env.example` sets `true`)
+- Default: `false`
 - Example: `QUINIO_SERVER_SELF_MIGRATION_ENABLED=true`
 
 Only read in `transition` mode. When `true`, a reader who still syncs with
