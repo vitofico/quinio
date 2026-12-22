@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Debug-only loopback transport for the disposable emulator handoff lane. -->
+<!-- Debug build: allow cleartext everywhere so local/LAN self-hosted servers
+     are reachable over http://, matching the main config. -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="false">
+    <base-config cleartextTrafficPermitted="true">
         <trust-anchors><certificates src="system" /><certificates src="user" /></trust-anchors>
     </base-config>
     <domain-config cleartextTrafficPermitted="true">
