@@ -15,16 +15,20 @@
   be enumerated at build time, so a global base-config is the only practical
   option.
 
-  cleartextTrafficPermitted is intentionally left unset: with targetSdk 34 the
-  platform default already disables cleartext, so omitting it keeps current
-  behavior without hardcoding.
+  Cleartext is enabled because Quinio connects to arbitrary, user-configured
+  self-hosted servers, and many of them (calibre-web, OPDS feeds, home servers
+  on a LAN) are reachable only over plain http://. The hosts cannot be
+  enumerated at build time, so a global base-config is the only practical
+  option. Credentials still travel over http only when the user chooses an
+  http:// address; https:// URLs continue to be verified normally. This also
+  matches what other ebook reader apps do.
 
   Fixed third-party public endpoints (Open Library metadata + covers) are pinned
   back to system-only — they're served by public CAs and never need a private
   CA, so they shouldn't inherit the user-CA trust expansion.
 -->
 <network-security-config>
-    <base-config>
+    <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />
             <certificates src="user" />
