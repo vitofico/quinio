@@ -172,9 +172,9 @@ async def test_unreachable_returns_502(client_factory, app, session):
     assert r.status_code == 502
     detail = r.json()["detail"]
     assert detail["code"] == "provider_unreachable"
-    assert detail["message"] == "The server could not reach the AI provider."
-    assert "QUINIO_SERVER_AI_BASE_URL" in detail["hint"]
-    assert detail["provider_status"] is None
+    assert "temporarily" in detail["message"]
+    assert "503" in detail["hint"]
+    assert detail["provider_status"] == 503
     assert "overloaded" not in r.text
 
 

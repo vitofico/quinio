@@ -138,7 +138,9 @@ class ProviderError(Exception):
 
 
 class ProviderUnreachable(ProviderError):
-    pass
+    def __init__(self, message: str, *, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
 
 
 class ProviderTimeout(ProviderError):
@@ -241,11 +243,13 @@ class AIClient:
     ) -> T:
         async with self._build_client(timeout_s) as http:
             messages = self._compose_messages(system, user, schema)
+            deadline = asyncio.get_running_loop().time() + timeout_s
             while True:
                 try:
-                    response_text = await self._do_call(http, messages, schema)
+                    response_text = await self._do_call(http, messages, schema, deadline=deadline)
                     break
                 except _ResponseFormatUnsupported:
+                    deadline = None  # Only the initial request gets an availability retry.
                     # The provider cannot enforce the schema itself, so ask for
                     # less and paste the schema in the prompt.
                     self._format = _WEAKER_FORMAT[self._format]
@@ -363,7 +367,14 @@ class AIClient:
             kwargs["transport"] = self._transport
         return httpx.AsyncClient(**kwargs)
 
-    async def _do_call(self, http: httpx.AsyncClient, messages: list[dict], schema: type[T]) -> str:
+    async def _do_call(
+        self,
+        http: httpx.AsyncClient,
+        messages: list[dict],
+        schema: type[T],
+        *,
+        deadline: float | None = None,
+    ) -> str:
         body = {
             "model": self._model,
             "messages": messages,
@@ -375,7 +386,21 @@ class AIClient:
         if self._temperature is not None:
             body["temperature"] = self._temperature
         try:
-            r = await http.post(f"{self._base_url}/chat/completions", json=body)
+            url = f"{self._base_url}/chat/completions"
+            r = await http.post(url, json=body)
+            # Retry one explicit refusal, never an ambiguous transport failure.
+            # Keep the same provider, quota reservation and time budget.
+            if r.status_code == 503 and deadline is not None:
+                wait = r.headers.get("Retry-After", "1")
+                # Leave long waits and HTTP dates to a later manual attempt.
+                if wait in {"0", "1", "2", "3", "4", "5"}:
+                    delay = max(1, int(wait))
+                    if asyncio.get_running_loop().time() + delay < deadline:
+                        async with asyncio.timeout_at(deadline):
+                            await asyncio.sleep(delay)
+                            r = await http.post(url, json=body)
+        except TimeoutError as e:
+            raise ProviderTimeout("provider retry timed out") from e
         except httpx.ConnectTimeout as e:
             # The connect phase is capped at 10 s (see _build_client). Failing
             # there means the host never answered the handshake (firewall,
@@ -388,7 +413,7 @@ class AIClient:
             raise ProviderUnreachable(str(e)) from e
 
         if r.status_code >= 500:
-            raise ProviderUnreachable(f"provider {r.status_code}: {r.text[:200]}")
+            raise ProviderUnreachable(f"provider {r.status_code}", status_code=r.status_code)
         if r.status_code >= 400:
             message = f"provider {r.status_code}: {r.text[:200]}"
             if self._format and _looks_like_mode_rejection(r.status_code, r.text):

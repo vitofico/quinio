@@ -154,13 +154,25 @@ async def test_4xx_raises_provider_rejected_with_status():
 
 
 @pytest.mark.asyncio
-async def test_5xx_raises_provider_unreachable():
+@pytest.mark.parametrize(
+    ("status", "headers", "expected_calls"),
+    [(503, {}, 2), (503, {"Retry-After": "60"}, 1), (500, {}, 1), (504, {}, 1)],
+)
+async def test_only_short_503_failures_get_one_retry(status, headers, expected_calls):
     from quinio_server.core.ai.client import ProviderUnreachable
 
-    handler = httpx.MockTransport(lambda req: httpx.Response(503, text="upstream down"))
+    requests = []
+
+    def respond(req):
+        requests.append(req)
+        return httpx.Response(status, headers=headers, text="upstream down")
+
+    handler = httpx.MockTransport(respond)
     client = AIClient(base_url="http://fake/v1", api_key=None, model="m", transport=handler)
-    with pytest.raises(ProviderUnreachable):
+    with pytest.raises(ProviderUnreachable) as error:
         await client.chat_structured(system="s", user="u", schema=BookInsightPayload, timeout_s=5.0)
+    assert error.value.status_code == status
+    assert len(requests) == expected_calls
 
 
 @pytest.mark.asyncio

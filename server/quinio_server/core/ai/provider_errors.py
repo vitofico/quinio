@@ -67,6 +67,14 @@ def describe(
             provider_status=None,
         )
     if isinstance(exc, ProviderUnreachable):
+        if exc.status_code == 503:
+            return ProviderErrorInfo(
+                code="provider_unreachable",
+                http_status=502,
+                message="The AI provider is temporarily busy or unavailable. Try again later.",
+                hint="The provider returned HTTP 503. Check its availability.",
+                provider_status=503,
+            )
         return ProviderErrorInfo(
             code="provider_unreachable",
             http_status=502,
