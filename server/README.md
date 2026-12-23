@@ -21,6 +21,33 @@ Operator-only `scripts/create_native_account.py` prompts privately for native
 credentials. Login attempts have bounded per-IP/global/concurrent admission.
 Do not enable access logs that record OIDC callback query credentials.
 
+### Sign in with Authentik
+
+Use the [dedicated reader origin](../docs/configuration.md#browser-identity-and-oidc)
+with native web login enabled. In Authentik create a confidential OAuth2/OIDC
+provider for the application slug `quinio`. Register the strict callback
+`https://read.example.com/auth/v1/oidc/callback` on your reader host. Choose
+an RSA signing certificate, the openid, profile and email mappings, and
+restrict access to the intended readers.
+
+Set `QUINIO_IDENTITY_OIDC_ISSUER=https://auth.example.com/application/o/quinio/`
+using the exact issuer from discovery, including the final slash. Supply
+`QUINIO_IDENTITY_OIDC_CLIENT_ID` and `QUINIO_IDENTITY_OIDC_CLIENT_SECRET`
+through the server environment. Keep the secret out of the web bundle.
+
+**Before the first SSO login**, readers with an existing library need an
+explicit link. Verify the reader's current `native:N` via `/auth/v1/me` and
+the exact `sub` claim for that user and provider in Authentik. From the
+server directory with the deployment environment, run
+`python -m scripts.link_oidc_account N` and enter the subject at the prompt.
+This grants access to the account, including its privileges. Never infer the
+subject from email or username. Repeating the same link is safe. An identity
+already assigned to another account cannot be moved by this command.
+
+Choose **Continue with identity provider** in the reader and verify the same
+account ID and library. Unlinked identities get a new account. Existing
+password login and separate Calibre-Web catalog credentials still work.
+
 ### Moving an existing Calibre reader to native login
 
 **Calibre-Web sign-in to Quinio is deprecated.** Catalog access remains supported.

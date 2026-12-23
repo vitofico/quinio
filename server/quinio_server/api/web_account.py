@@ -62,7 +62,9 @@ def install_web_account(app: FastAPI, settings: Settings, identity: IdentitySett
             and request.app.state.catalog_secrets is not None
             and settings.catalog_proxy_enabled,
             "accountManagement": (
-                identity.public_url + "/cloud/account" if native and identity.oidc_issuer else None
+                identity.public_url + "/cloud/account"
+                if native and identity.oidc_issuer and app.state.hosted_policy
+                else None
             ),
         }
         if app.state.web_native_auth_host and not native:
