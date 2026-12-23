@@ -246,6 +246,28 @@ describe('the Notebook selection and the conversation panel', () => {
     expect((screen.getByRole('textbox', { name: 'Your question' }) as HTMLTextAreaElement).value).toBe('Why?')
   })
 
+  it('keeps the conversation and lets the reader resend after an upstream 503', async () => {
+    const request = vi.fn<DiscoveryRequest>()
+      .mockResolvedValueOnce(json({ answer: 'Control.', cited: [1] }))
+      .mockResolvedValueOnce(json({ detail: { code: 'provider_unreachable', provider_status: 503 } }, 502))
+      .mockResolvedValueOnce(json({ answer: 'Fear shapes choices.', cited: [1] }))
+    open(request)
+    fireEvent.click(screen.getByRole('button', { name: 'What connects these?' }))
+    await screen.findByText('Control.')
+    const box = screen.getByRole('textbox', { name: 'Follow-up question' }) as HTMLTextAreaElement
+    fireEvent.change(box, { target: { value: 'Why?' } })
+    const ask = screen.getByRole('button', { name: 'Ask' })
+    fireEvent.click(ask)
+    expect((await screen.findByRole('alert')).textContent).toContain('temporarily busy')
+    expect(box.value).toBe('Why?')
+    expect(screen.getByText('Control.')).toBeTruthy()
+    expect(request).toHaveBeenCalledTimes(2)
+    fireEvent.click(ask)
+    await screen.findByText('Fear shapes choices.')
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(request.mock.calls[2][1]?.body).toEqual(request.mock.calls[1][1]?.body)
+  })
+
   it('gives a body the server could not read a plain message', async () => {
     open(vi.fn<DiscoveryRequest>(async () => json({ detail: [{ loc: ['body'], msg: 'bad' }] }, 422)))
     fireEvent.click(screen.getByRole('button', { name: 'What connects these?' }))

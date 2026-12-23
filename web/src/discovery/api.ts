@@ -175,6 +175,9 @@ export function requestMessage(error: unknown): RequestMessage {
     if (status === 409 && detail === "ai_not_opted_in") return { message: "Turn on AI in Settings to use this." };
     if (status === 503 && detail === "ai_disabled") return { message: "AI is unavailable on this server." };
     if ((status === 409 && detail === "ai_provider_unavailable") || (status === 422 && detail === "ai_provider_unknown")) return { message: "The selected provider was removed. Choose another provider in Settings." };
+    const provider = detail as { code?: string; provider_status?: number } | null;
+    if (status === 502 && provider?.code === "provider_unreachable" && provider.provider_status === 503)
+      return { message: "The AI provider is temporarily busy or unavailable. Try again later." };
     if (status === 502 || status === 503 || status === 504) {
       return { message: "The AI provider is unavailable. Check the provider in Settings and try again later." };
     }

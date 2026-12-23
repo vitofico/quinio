@@ -40,12 +40,16 @@ def body(**kw) -> dict:
     }
 
 
-def install(app, answer: dict | None = None, *, status: int = 200, **orch_kw) -> list[dict]:
+def install(
+    app, answer: dict | None = None, *, status: int = 200, busy_on: int | None = None, **orch_kw
+) -> list[dict]:
     """A real orchestrator whose model answers ``answer``; returns the calls made."""
     calls: list[dict] = []
 
     def reply(request: httpx.Request) -> httpx.Response:
         calls.append(json.loads(request.content))
+        if len(calls) == busy_on:
+            return httpx.Response(503)
         if status != 200:
             return httpx.Response(status, json={"error": "down"})
         content = json.dumps(answer)
@@ -124,6 +128,27 @@ async def test_a_question_is_answered_cited_counted_and_logged_without_text(
     assert "event=ai.discuss highlights=3 turns=1" in logs
     for private in ("Fear is the mind-killer", "my own note", "What connects", "control"):
         assert private not in logs
+
+
+async def test_busy_provider_on_follow_up_retries_without_double_charging(
+    client_factory, app, session
+):
+    async with client_factory(**AI_ENV) as client:
+        calls = install(app, ANSWER, busy_on=2)
+        await opt_in(client)
+        first = await client.post(URL, headers=creds("alice"), json=body())
+        assert first.status_code == 200
+        turns = [
+            *body()["messages"],
+            {"role": "assistant", "content": first.json()["answer"]},
+            {"role": "reader", "content": "Why?"},
+        ]
+        follow_up = await client.post(URL, headers=creds("alice"), json=body(messages=turns))
+    assert follow_up.status_code == 200
+    assert len(calls) == 3
+    assert calls[1] == calls[2]
+    assert json.loads(calls[2]["messages"][1]["content"])["conversation"] == turns
+    assert (await session.execute(select(AIUsageDaily))).scalars().one().count == 2
 
 
 async def test_a_follow_up_resends_the_turns(client_factory, app, session):
