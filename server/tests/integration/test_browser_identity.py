@@ -166,11 +166,19 @@ async def test_pairing_rejects_malformed_json_object(client_factory, body):
         assert result.json() == {"detail": "invalid_pairing"}
 
 
+@pytest.mark.parametrize("prelinked", [False, True])
 async def test_oidc_callback_issuer_subject_mapping_and_replay(
-    client_factory, app, session, monkeypatch
+    prelinked, client_factory, app, session, monkeypatch
 ):
-    issuer = "https://identity.example.test/realms/quire"
-    configure(monkeypatch, oidc_issuer=issuer, oidc_client_id="quire")
+    from scripts.link_oidc_account import link
+
+    issuer = "https://identity.example.test/application/o/quinio/"
+    configure(
+        monkeypatch,
+        oidc_issuer=issuer,
+        oidc_client_id="quinio",
+        **({"oidc_client_secret": "fixture"} if prelinked else {}),
+    )
     private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     public = jwt.algorithms.RSAAlgorithm.to_jwk(private.public_key(), as_dict=True)
     public.update(kid="synthetic", use="sig", alg="RS256")
@@ -192,11 +200,15 @@ async def test_oidc_callback_issuer_subject_mapping_and_replay(
         if request.url.path == "/jwks":
             return httpx.Response(200, json={"keys": [public]})
         if request.url.path == "/token":
+            if prelinked:
+                assert request.headers["authorization"] == "Basic cXVpbmlvOmZpeHR1cmU="
+            else:
+                assert "authorization" not in request.headers
             assert parse_qs(request.content.decode())["code_verifier"]
             token = jwt.encode(
                 {
                     "iss": issuer,
-                    "aud": "quire",
+                    "aud": "quinio",
                     "sub": subject[0],
                     "auth_time": auth_time[0],
                     "nonce": nonce[0],
@@ -219,6 +231,13 @@ async def test_oidc_callback_issuer_subject_mapping_and_replay(
         local_id = await app.state.auth_backend.register(
             email="same-email@example.test", password=PASSWORD
         )
+        bootstrap = (await client.get("/quire/v1/bootstrap")).json()
+        assert bootstrap["oidc"] and bootstrap["password"]
+        assert bootstrap["accountManagement"] is None
+        if prelinked:
+            for _ in range(2):
+                await link(session, local_id, issuer, subject[0])
+            await session.commit()
         async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as provider_client:
             app.state.oidc_client._http = provider_client
             rejected = await client.get("/auth/v1/oidc/start?destination=https://elsewhere.test/")
@@ -232,6 +251,8 @@ async def test_oidc_callback_issuer_subject_mapping_and_replay(
                 start = await client.get("/auth/v1/oidc/start", params=params)
                 assert start.status_code == 303
                 query = parse_qs(urlsplit(start.headers["location"]).query)
+                assert query["redirect_uri"] == [ORIGIN + "/auth/v1/oidc/callback"]
+                assert query["client_id"] == ["quinio"]
                 nonce[0] = query["nonce"][0]
                 callback = "/auth/v1/oidc/callback?code=synthetic&state=" + query["state"][0]
                 result = await client.get(callback)
@@ -244,9 +265,15 @@ async def test_oidc_callback_issuer_subject_mapping_and_replay(
                 # reader did not ask to be.
                 assert "Max-Age" not in cookie
                 me = (await client.get("/auth/v1/me")).json()
-                assert me["user"]["id"] != f"native:{local_id}"
+                assert (me["user"]["id"] == f"native:{local_id}") is prelinked
                 assert (await client.get(callback)).status_code == 401
-            assert (await session.execute(select(NativeUser))).scalars().all().__len__() == 2
+            assert len((await session.execute(select(NativeUser))).scalars().all()) == (
+                1 if prelinked else 2
+            )
+            if not prelinked:
+                with pytest.raises(SystemExit, match="different account"):
+                    await link(session, local_id, issuer, subject[0])
+                await session.rollback()
             # Fresh deletion reauthentication cannot use stale auth_time or a
             # different IdP subject, even if the browser already has a session.
             for scenario in ("stale", "different", "revoked", "expired", "wrong_cookie", "fresh"):
