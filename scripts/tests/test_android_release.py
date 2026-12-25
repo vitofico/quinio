@@ -25,6 +25,13 @@ def signature(name="CN=Quire Release", digest=FINGERPRINT):
 
 
 class AndroidReleaseTest(unittest.TestCase):
+    def test_daily_release_names(self):
+        day = datetime.date(2026, 12, 31)
+        self.assertEqual(RELEASE.next_version_name("2026.12.31.9", day), "2026.12.31.10")
+        self.assertEqual(RELEASE.next_version_name("2026.12.30.482", day), "2026.12.31.1")
+        with self.assertRaises(ValueError):
+            RELEASE.next_version_name("2027.01.01.1", day)
+
     def test_source_identity_and_real_leap_day(self):
         current = RELEASE.read_version(properties())
         self.assertEqual(current["packageName"], "io.theficos.quire")

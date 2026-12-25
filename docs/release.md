@@ -12,7 +12,8 @@ what a merge on `main` will release.
 | `catalogs/**` or `contracts/**` | Yes | Yes |
 | `scripts/ci-version` | Yes | No |
 
-The plan sets `VERSION_NAME` to `YYYY.MM.DD.<run>` and `VERSION_CODE` to the
+The plan sets `VERSION_NAME` to `YYYY.MM.DD.N`. The first release each UTC day
+uses `.1`, then `.2` and so on. The plan sets `VERSION_CODE` to the
 larger of the previous code plus one and `yyMMdd*1000`. It also moves a
 [reviewed pending release note](../fastlane/metadata/android/en-US/changelogs/README.md)
 to its version code when present. Build jobs reproduce the same commit.

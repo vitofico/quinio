@@ -23,6 +23,14 @@ def calendar_version(name):
     return datetime.date(year, month, day), run
 
 
+def next_version_name(previous_name, build_date):
+    # Every CI worker has the same source, even if tags change during the build.
+    previous_date, run = calendar_version(previous_name)
+    if build_date < previous_date:
+        raise ValueError("Build date precedes the committed version.")
+    return f"{build_date:%Y.%m.%d}.{run + 1 if build_date == previous_date else 1}"
+
+
 def next_version_code(previous_code, build_date):
     # Android and F-Droid require increasing codes. Reserve 1000 codes per
     # calendar day and let the previous code win when that block fills.
@@ -152,6 +160,8 @@ def main():
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--tag", help="verify this existing CalVer tag and its checked-out source")
     parser.add_argument("--newest-tag", action="store_true", help="print the numerically newest valid CalVer tag")
+    parser.add_argument("--next-version-name", type=datetime.date.fromisoformat, metavar="YYYY-MM-DD",
+                        help="print the next release name for this UTC build date")
     parser.add_argument("--next-version-code", type=datetime.date.fromisoformat, metavar="YYYY-MM-DD",
                         help="print the next Android version code for this UTC build date")
     parser.add_argument("--is-latest", metavar="TAG", help="print whether this tag is the newest Android release")
@@ -163,6 +173,9 @@ def main():
         parser.error("--apk requires --tag, --build-tools and --certificate-sha256.")
     try:
         current = read_version((args.root / "gradle.properties").read_text())
+        if args.next_version_name:
+            print(next_version_name(current["versionName"], args.next_version_name))
+            return 0
         if args.next_version_code:
             print(next_version_code(current["versionCode"], args.next_version_code))
             return 0
