@@ -226,3 +226,11 @@ F-Droid still depends on its recipe, environment and own verification run.
 The recipe reads the static version from `gradle.properties`. Keep the committed
 `app/src/main/res/raw/aboutlibraries.json` byte-identical during ordinary builds;
 regenerate it only after dependency changes using the documented export task.
+
+## Joint releases
+
+When both builds ship from the same source, the Joint release workflow adds
+the APK version (without `v`) to the Quinio server image. It checks that this
+tag resolves to the same digest as the source SHA. Independent builds need
+no matching release. Deploy by digest. To retry pairing, run Joint release
+on main with the full server source SHA.
