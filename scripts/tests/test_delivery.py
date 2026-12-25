@@ -68,7 +68,7 @@ esac
         shutil.copyfile(SCRIPTS / "ci-version", self.scripts / "ci-version")
         self.script("git", """if [[ "$1" == mv ]]; then mv "$2" "$3"; fi""")
         (self.scripts / "android-release.py").write_text(
-            'import sys\nif "--next-version-code" in sys.argv: print(261212123)\n'
+            'import sys\nif "--next-version-name" in sys.argv: print("2026.12.12.1")\nif "--next-version-code" in sys.argv: print(261212123)\n'
         )
         props = self.root / "gradle.properties"
         props.write_text("VERSION_NAME=old\nVERSION_CODE=123\n")
@@ -89,6 +89,7 @@ esac
             self.assertEqual(
                 (notes / "changelogs/261212123.txt").read_text(), "New note"
             )
+            self.assertIn("VERSION_NAME=2026.12.12.1", props.read_text())
             self.assertFalse((notes / "pending.txt").exists())
 
     def test_failed_phase_keeps_safe_diagnostics(self):

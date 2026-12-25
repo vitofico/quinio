@@ -5,7 +5,7 @@ timestamp=${1:?expected a UTC timestamp}
 python3 scripts/android-release.py
 if [[ "$GITHUB_REF" == refs/heads/main ]]; then
   day=${timestamp%%T*}
-  name="${day//-/.}.$GITHUB_RUN_NUMBER"
+  name=$(python3 scripts/android-release.py --next-version-name "$day")
   code=$(python3 scripts/android-release.py --next-version-code "$day")
   updated=$(mktemp)
   sed "s/^VERSION_NAME=.*/VERSION_NAME=$name/;s/^VERSION_CODE=.*/VERSION_CODE=$code/" gradle.properties > "$updated"
