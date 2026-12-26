@@ -1,6 +1,9 @@
 import { useState } from 'react'
 import type { Epub } from '../books/epub'
 import type { ReadingSession, Replica } from '../data'
+import { spineNavigation } from './spine'
+import { chapterSearchText } from './publication'
+import { units } from './ReadingTools'
 import type { Locator } from './anchors'
 
 export function estimateMinutes(rows: ReadingSession[], units: number) {
@@ -21,23 +24,22 @@ export function ReadingBreak({epub, replica, locator, bookId, t}: {
   const [minutes, setMinutes] = useState(10)
   const [results, setResults] = useState<string[]>()
   async function check() {
-    const start = epub.spine.findIndex(item => item.href === locator?.href.split('#')[0])
+    const spine = spineNavigation(epub)
+    const start = locator ? spine.resource(locator.href) : -1
     if (start < 0) return setResults([t('Chapter unavailable')])
     const [recording, history] = await replica.readingStatistics()
     const rows = recording.enabled ? history.filter(row => row.bookId === bookId) : []
     const suggestions: string[] = []
     let total = 0, measurable = true
-    for (let i = start; i < Math.min(start + 3, epub.spine.length); i++) {
+    for (let i = start; i >= 0 && suggestions.length < 3; i = spine.adjacent(i, 1)) {
       const item = epub.spine[i]
-      const doc = new DOMParser().parseFromString(epub.text(item.href), 'application/xhtml+xml')
-      doc.querySelectorAll('script,style,[hidden]').forEach(node => node.remove())
-      const text = doc.querySelector('body')?.textContent ?? ''
-      const eastAsian = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu
-      const units = (text.match(eastAsian)?.length ?? 0) +
-        (text.replace(eastAsian, ' ').match(/[\p{L}\p{N}]+/gu)?.length ?? 0)
+      let count = 0
+      try {
+        count = units(chapterSearchText(epub, item.href))
+      } catch { measurable = false }
       const fraction = i === start ? locator?.locations?.progression : 0
-      if (fraction == null || fraction < 0 || fraction > 1 || units < 50) measurable = false
-      total += units * (1 - (fraction ?? 0))
+      if (fraction == null || fraction < 0 || fraction > 1 || count < 50) measurable = false
+      total += count * (1 - (fraction ?? 0))
       const range = measurable ? estimateMinutes(rows, total) : undefined
       if (range && range[0] > minutes && suggestions.length) break
       suggestions.push(t('End of chapter') + ' ' + (i + 1) + (range ? ' · ' + range.join('–') + ' min' : ''))

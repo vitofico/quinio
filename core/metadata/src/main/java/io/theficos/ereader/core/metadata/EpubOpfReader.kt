@@ -36,10 +36,9 @@ fun ZipFile.findCoverImageEntry(): ZipEntry? {
 /** The OPF's zip path and bytes, located through `META-INF/container.xml`. */
 private fun ZipFile.readOpf(): Pair<String, ByteArray>? {
     val container = getEntry("META-INF/container.xml") ?: return null
-    val containerXml = getInputStream(container).use { it.readBytes() }.decodeToString()
-    val opfPath = Regex("""full-path="([^"]+)"""")
-        .find(containerXml)?.groupValues?.get(1)
-        ?: return null
+    val doc = parseOpfDocument(getInputStream(container).use { it.readBytes() }) ?: return null
+    val opfPath = doc.getElementsByTagNameNS("*", "rootfile").item(0)
+        ?.attributes?.getNamedItem("full-path")?.nodeValue ?: return null
     val opfEntry = getEntry(opfPath) ?: return null
     return opfPath to getInputStream(opfEntry).use { it.readBytes() }
 }

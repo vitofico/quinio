@@ -8,18 +8,18 @@ interface Props {
   label?: string
   progress: number
   navigationIndex: ReturnType<typeof navigation>
-  count: number
   rtl: boolean
   t: (key: string) => string
   onSeek: (index: number, fraction: number) => void
 }
 
-export function BookPosition({epub, label, progress, navigationIndex, count, rtl, t, onSeek}: Props) {
+export function BookPosition({epub, label, progress, navigationIndex, rtl, t, onSeek}: Props) {
   const pointer = useRef<number | null>(null)
   const [preview, setPreview] = useState<number | null>(null)
   const percent = preview ?? Math.round(progress * 100)
+  const { count, chapterAt } = navigationIndex
   const chapter = (value: number) => Math.min(count - 1, Math.floor(value * count / 100))
-  const index = chapter(percent)
+  const index = chapterAt(chapter(percent))
   const [excerpt, setExcerpt] = useState('')
   const previewIndex = preview == null ? -1 : index
   useEffect(() => {
@@ -36,7 +36,7 @@ export function BookPosition({epub, label, progress, navigationIndex, count, rtl
     pointer.current = null
     setPreview(null)
     const target = chapter(value)
-    onSeek(target, value * count / 100 - target)
+    onSeek(chapterAt(target), value * count / 100 - target)
   }
   function cancel() {
     pointer.current = null

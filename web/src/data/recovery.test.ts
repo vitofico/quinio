@@ -460,3 +460,34 @@ it('reconciles an explicit remote re-add without promoting a local-only edition 
   }
   expect(pushes).toBe(0)
 })
+
+it('retains the local relink history and sends a valid deletion for the mirrored passage', async () => {
+  const sent: Highlight[] = []
+  const store = await open(async (path, init) => {
+    if (init?.method !== 'POST') return empty(path)
+    const items: Highlight[] = JSON.parse(String(init.body)).items
+    sent.push(...items)
+    return Response.json({results:items.map(item => ({item}))})
+  })
+  await store.putHighlight(note)
+  await store.sync()
+  const relinked = {...note,locator:'x'.repeat(262145),comment:'first',updated_at:2}
+  await store.putHighlight(relinked,note.locator)
+  await store.putHighlight({...relinked,comment:'second',updated_at:3})
+  expect((await store.commentHistory(note.id))[0].comment).toBe('first')
+  expect(await store.getBookmark('relinks:edition')).toEqual({passage:note.locator})
+  await store.putHighlight({...relinked,deleted_at:4,updated_at:4})
+  await store.sync()
+  expect(sent).toHaveLength(2)
+  expect(sent[1]).toMatchObject({deleted_at:4,locator:note.locator})
+  expect((await store.snapshot()).pending).toBe(0)
+})
+
+it('commits relink undo only together with the passage change', async () => {
+  const store = await open()
+  await store.putHighlight({...note,locator:'second'},'first')
+  const invalid = {...note,locator:'third',bad:()=>{}}
+  await expect(store.putHighlight(invalid,'second')).rejects.toThrow()
+  expect(await store.getBookmark('relinks:edition')).toEqual({passage:'first'})
+  expect((await store.snapshot()).highlights[0].locator).toBe('second')
+})

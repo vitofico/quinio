@@ -52,7 +52,7 @@ interface Props {
   jumpTo?: ReaderHighlight | null
   onProgress(locator: string, progression: number, reachedEnd: boolean): void | Promise<void>
   onCreateHighlight(input: { locator: string; text: string; colour: ReaderColour; comment: string | null }): void | Promise<void>
-  onEditHighlight?(id: string, patch: { colour?: ReaderColour; comment?: string | null; locator?: string }): void | Promise<void>
+  onEditHighlight?(id: string, patch: { colour?: ReaderColour; comment?: string | null; locator?: string }, previousLocator?: string | null): void | Promise<void>
   onDeleteHighlight?(id: string): void | Promise<void | RestorePassage>
   onBack(): void
   locale?: string
@@ -79,15 +79,6 @@ type HighlightWindow = Window & {
 
 const emptyHighlights: ReaderHighlight[] = []
 const clamp = (value: number) => Math.min(1, Math.max(0, Number.isFinite(value) ? value : 0))
-
-function locatorAt(epub: Epub, index: number, fraction: number): Locator {
-  const chapter = epub.spine[index]
-  return {
-    href: chapter.href,
-    type: chapter.mediaType,
-    locations: { progression: fraction, totalProgression: clamp((index + fraction) / epub.spine.length) },
-  }
-}
 
 function paint(doc: Document, name: string, ranges: Range[]) {
   const frame = doc.defaultView as HighlightWindow | null
@@ -139,6 +130,15 @@ export default function Reader({
   const [guideWidth, setGuideWidth] = useState(2)
   const navigationIndex = useMemo(() => navigation(epub), [epub])
   const {resource, adjacent} = navigationIndex
+  function locatorAt(index: number, fraction: number): Locator {
+    const chapter = epub.spine[index]
+    return {
+      href: chapter.href,
+      type: chapter.mediaType,
+      locations: { progression: fraction, totalProgression: clamp(navigationIndex.progression(index, fraction)) },
+    }
+  }
+
   const passages = useMemo(() => indexPassages(resource, highlights), [resource, highlights])
   const oversized = useMemo(() => new Set(highlights.filter(item => !canSyncHighlight(item)).map(item => item.id)), [highlights])
   const [relinking, setRelinking] = useState<ReaderHighlight | null>(null)
@@ -167,6 +167,7 @@ export default function Reader({
   const [external, setExternal] = useState<string | null>(null)
   // `low`: the selection leaves more room above it than below, so the bars are drawn over the top.
   const [selected, setSelected] = useState<{ range: Range; quote: string; low: boolean } | null>(null)
+  const [editComment, setEditComment] = useState('')
   const [comment, setComment] = useState('')
   const [colour, setColour] = useState<ReaderColour>('YELLOW')
   const [editing, setEditing] = useState<string | null>(null)
@@ -388,7 +389,7 @@ export default function Reader({
 
   function baseLocator(doc: Document) {
     const fraction = clamp(chapterProgress(doc))
-    return locatorAt(epub, index, fraction)
+    return locatorAt(index, fraction)
   }
 
   function remember(doc: Document) {
@@ -454,7 +455,7 @@ export default function Reader({
     if (!active || active.index !== index || mountFailure) return
     const target = destination
     if (!target.keepProgress) {
-      const provisional = target.locator ?? locatorAt(epub, target.index, clamp(target.fraction ?? 0))
+      const provisional = target.locator ?? locatorAt(target.index, clamp(target.fraction ?? 0))
       const location = target.fragment
         ? {...provisional, locations: {...provisional.locations, fragments: [target.fragment]}}
         : provisional
@@ -592,7 +593,7 @@ export default function Reader({
     const current = currentPage(doc)
     const pages = pageCount(doc)
     const record = () => direction > 0
-      ? recordTurn(() => wordsInView(doc, pages), 1 / (epub.spine.length * pages))
+      ? recordTurn(() => wordsInView(doc, pages), navigationIndex.isLinear(index) ? 1 / (navigationIndex.count * pages) : 0)
       : recordTurn()
     if ((direction > 0 && current >= pages - 1) || (direction < 0 && current <= 0)) {
       const next = adjacent(index, direction)
@@ -601,7 +602,8 @@ export default function Reader({
         go({index: next, fraction: direction > 0 ? 0 : 1})
       }
       else if (direction > 0 && index === navigationIndex.last) {
-        const completion = locatorAt(epub, index, 1)
+        if (!finished) record()
+        const completion = locatorAt(index, 1)
         latest.current = completion
         setQuiet(false)
         setFinished(true)
@@ -634,6 +636,7 @@ export default function Reader({
   }
 
   function closePanel() {
+    setEditing(null)
     setPanel(null)
     if (panelTrigger.current?.isConnected) panelTrigger.current.focus()
     else reader.current?.focus({preventScroll: true})
@@ -1044,7 +1047,7 @@ export default function Reader({
         setCommentVersions(previous => { const next = {...previous}; delete next[item.id]; return next })
         setRelinkUndo(previous => { const next = {...previous}; delete next[item.id]; return next })
         if (openedPassage?.id === item.id) setOpenedPassage(null)
-      } else await onEditHighlight?.(item.id, { colour, comment: comment.trim() || null })
+      } else await onEditHighlight?.(item.id, { colour, comment: editComment.trim() || null })
       setEditing(null)
     } catch { setNotice(t('Could not save passage')) }
     finally { setBusy(false) }
@@ -1066,11 +1069,10 @@ export default function Reader({
       const {text, chunks} = searchableText(active.doc.body)
       const match = findMatches(text, query, hit.occurrence + 1)[hit.occurrence]
       const range = match && matchRange(active.doc, chunks, match)
-      const exact = range && await captureRange(active.doc, locatorAt(epub, hit.index, chapterProgress(active.doc)), range, relinking.text)
+      const exact = range && await captureRange(active.doc, locatorAt(hit.index, chapterProgress(active.doc)), range, relinking.text)
       if (!exact) throw new Error('Passage unavailable')
       const undo = {...relinkUndo, [relinking.id]: relinking.locator}
-      await readerStorage.setBookmark('relinks:' + bookId, undo)
-      await onEditHighlight(relinking.id, {locator: JSON.stringify(exact)})
+      await onEditHighlight(relinking.id, {locator: JSON.stringify(exact)}, relinking.locator)
       setRelinkUndo(undo)
       setRelinking(null)
       setNotice(t('Passage relinked'))
@@ -1082,9 +1084,8 @@ export default function Reader({
     if (!old || !onEditHighlight) return
     setBusy(true)
     try {
-      await onEditHighlight(item.id, {locator: old})
+      await onEditHighlight(item.id, {locator: old}, null)
       const undo = {...relinkUndo}; delete undo[item.id]
-      await readerStorage.setBookmark('relinks:' + bookId, undo)
       setRelinkUndo(undo)
     } catch { setNotice(t('Could not relink passage')) }
     finally { setBusy(false) }
@@ -1176,7 +1177,7 @@ export default function Reader({
   ]
   const chapterTitle = navigationIndex.sections.get(index)?.[0]?.title || t('Chapter') + ' ' + (index + 1)
   const time = toolsSettings.footer === 'Time remaining'
-    ? readingTime(lengths, index, finished ? 1 : active ? currentPage(active.doc) / pageCount(active.doc) : 0, toolsSettings.pace) : undefined
+    ? readingTime(lengths, index, finished ? 1 : active ? currentPage(active.doc) / pageCount(active.doc) : 0, toolsSettings.pace, navigationIndex.isLinear) : undefined
   const footerText = toolsSettings.footer === 'Chapter' ? chapterTitle
     : toolsSettings.footer === 'Page in chapter' && active ? (Math.floor(currentPage(active.doc)) + 1) + ' / ' + pageCount(active.doc)
     : toolsSettings.footer === 'None' ? '' : time ? t('Chapter') + ' ≈' + time.chapter + ' min' +
@@ -1262,7 +1263,7 @@ export default function Reader({
           <button type="button" aria-pressed={mapOpen} onClick={() => setMapOpen(open => !open)}>{t('Book map')}</button>
           {!mapOpen && <label className="qr-fields">{t('Search contents')}<input type="search" value={tocSearch} onChange={e => setTocSearch(e.target.value)} /></label>}
           {!mapOpen && searchTerm && epub.toc.length > 0 && !epub.toc.some(matchesToc) && <p role="status">{t('No matches')}</p>}
-          {mapOpen && <BookMap current={index} lengths={lengths} epub={epub} storage={readerStorage} bookId={bookId} t={t}
+          {mapOpen && <BookMap current={index} currentHref={chapterSection?.href} lengths={lengths} epub={epub} storage={readerStorage} bookId={bookId} t={t}
             nav={navigationIndex} highlights={passages.sorted}
             jump={(target, fragment, mark) => {
               if (mark?.highlight) void openHighlight(mark.highlight)
@@ -1354,7 +1355,7 @@ export default function Reader({
             {item.comment && <FormattedNote text={item.comment} />}
             {editing === item.id ? <div className="qr-fields">
               <label>{t('Colour')} {colourSelect}</label>
-              <label>{t('Comment')} <textarea value={comment} onChange={event => setComment(event.target.value)} maxLength={4000} /></label>
+              <label>{t('Comment')} <textarea value={editComment} onChange={event => setEditComment(event.target.value)} maxLength={4000} /></label>
               <div className="qr-actions">
                 <button type="button" disabled={busy} onClick={() => void updatePassage(item)}>{t('Save')}</button>
                 <button type="button" onClick={() => setEditing(null)}>{t('Cancel')}</button>
@@ -1366,7 +1367,7 @@ export default function Reader({
               {onEditHighlight && relinkUndo[item.id] && <button type="button" disabled={busy} aria-label={passages.sorted.length > 1 ? targetName(t('Undo relink'), item.text, i) : undefined} onClick={() => void undoRelink(item)}>{t('Undo relink')}</button>}
               {onEditHighlight && <button type="button" aria-label={passages.sorted.length > 1 ? targetName(t('Edit'), item.text, i) : undefined} onClick={() => {
                 setEditing(item.id)
-                setComment(item.comment ?? '')
+                setEditComment(item.comment ?? '')
                 setColour(colours.find(value => value === item.colour) ?? 'YELLOW')
               }}>{t('Edit')}</button>}
               {onEditHighlight && <button type="button" aria-label={passages.sorted.length > 1 ? targetName(t('Previous comments (30 days)'), item.text, i) : undefined} onClick={async () => {
@@ -1463,7 +1464,7 @@ export default function Reader({
     <footer className="qr-bar qr-footer">
       {history.current.length > 0 && <button type="button" className="qr-return" title={t('Back to previous position')} onClick={backFromLink}>{t('Back to previous position')}</button>}
       {footerButton(-1)}
-      <BookPosition epub={epub} label={footerText} progress={progress} navigationIndex={navigationIndex} count={epub.spine.length} rtl={rtl} t={t}
+      <BookPosition epub={epub} label={footerText} progress={progress} navigationIndex={navigationIndex} rtl={rtl} t={t}
         onSeek={(target, fraction) => explore({index: target, fraction})} />
       {footerButton(1)}
     </footer>

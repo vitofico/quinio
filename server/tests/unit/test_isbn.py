@@ -27,3 +27,8 @@ def test_garbage_returns_none():
     assert to_isbn13("") is None
     assert to_isbn13("hello") is None
     assert to_isbn13("12345") is None
+
+
+def test_retail_and_non_ascii_digits_are_not_isbns():
+    for value in ("1234567890128", "978030640615⁷", "026110357²"):
+        assert to_isbn13(value) is None

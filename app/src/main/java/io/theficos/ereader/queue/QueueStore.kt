@@ -206,7 +206,11 @@ internal class QueueStore(
     }
 
     private fun QueueState.replace(expected: QueueItem, next: QueueItem): QueueState {
-        if (items.any { it.id != expected.id && it.matches(next) }) return copy(items = items - expected)
+        // Losing an acquisition during retry doesn't make two editions the same request.
+        val duplicate = (next.hash != null || next.edition != null) && items.any {
+            it.id != expected.id && (it.hash != null || it.edition != null) && it.matches(next)
+        }
+        if (duplicate) return copy(items = items - expected)
         return copy(items = items.map { if (it.id == expected.id) next else it })
     }
 }

@@ -57,3 +57,13 @@ it('bounds all-time charts even with sparse histories and excludes out-of-range 
   expect(year.total).toBe(0)
   expect(year.books).toHaveLength(0)
 })
+
+it('filters skim pace before combining sessions for the same title', () => {
+  const row = {bookId:'same',title:'Title',utcOffsetMinutes:0,startedAt:Date.now()}
+  const stats = readingStatistics([
+    {...row,id:'1',seconds:300,words:1000},
+    {...row,id:'2',seconds:30,words:5000},
+  ])
+  expect(stats.total).toBe(330)
+  expect(stats.pace).toBe(200)
+})

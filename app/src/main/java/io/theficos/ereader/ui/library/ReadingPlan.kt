@@ -59,9 +59,24 @@ internal data class ReadingPlan(
                 val text = row.getValue("search").string()
                 val sort = row.getValue("sort").string()
                 val filter = row.getValue("filter").string()
-                require(sort in setOf("Title", "Author", "Recently read"))
+                require(sort in setOf("Title", "Author", "Recently read", "Year", "Rating", "Progress", "Imported", "Words"))
                 require(filter in setOf("All books", "Unread", "In progress", "Finished", "Downloaded", "Abandoned"))
-                buildJsonObject { put("search", text); put("sort", sort); put("filter", filter) }
+                buildJsonObject {
+                    put("search", text)
+                    put("sort", sort)
+                    put("filter", filter)
+                    row["facets"]?.jsonObject?.let { facets ->
+                        for ((key, facet) in facets) {
+                            if (key == "downloaded") require(facet == JsonPrimitive(true) || facet == JsonPrimitive(false))
+                            else require(key in setOf("series", "author", "subject", "language") && facet.jsonPrimitive.isString)
+                        }
+                        if (facets.isNotEmpty()) put("facets", facets)
+                    }
+                    row["reverse"]?.let {
+                        require(it == JsonPrimitive(true) || it == JsonPrimitive(false))
+                        if (it == JsonPrimitive(true)) put("reverse", it)
+                    }
+                }
             }
             return ReadingPlan(root.hashes("queue"), lists, searches.distinct())
         }

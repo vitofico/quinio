@@ -118,3 +118,25 @@ def test_zero_affinity_theme_emits_no_reason():
         library=lib,
     )
     assert not any(r.kind == "theme" for r in res.reasons)
+
+
+def test_theme_ties_and_explanations():
+    def themes(groups):
+        library = [
+            _lib("A", [], [name], "finished" if n > 0 else "abandoned")
+            for name, n in groups.items()
+            for _ in range(abs(n))
+        ]
+        return score_affinity(scanned={"subjects": list(groups)}, library=library)
+
+    assert themes({"history": 3, "robots": 3, "sailing": -3, "turtles": -3}).score == 60
+    result = themes({"history": -3, "robots": 2, "sailing": 2})
+    assert "robots" in result.reasons[0].message
+
+
+def test_suffix_and_language_equivalence():
+    assert normalize_author("John Smith, Jr.") == normalize_author("John Smith Jr.")
+    library = [_lib("A", [], [], "finished", language="spa")] * 3
+    assert (
+        score_affinity(scanned={"language": "es-ES", "authors": ["A"]}, library=library).score == 55
+    )

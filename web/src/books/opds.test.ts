@@ -202,3 +202,26 @@ it('reads the Android contract with a root, two groups, localized names and a du
   expect(feed.publications[1]).toMatchObject({group:'Group A', authors:['Anna','Bruno','Carla']})
   expect(parseOpdsFeed(JSON.stringify(mixed), base, undefined, 'it').publications[1].title).toBe('Due')
 })
+
+it('resolves usable acquisitions and localized metadata across both feeds', () => {
+  const rel = 'http://opds-spec.org/acquisition'
+  const links = ['http://other.example/book', 'book.epub'].map(href => ({rel, href, type: 'Application/EPUB+ZIP; profile=x'}))
+  const metadata = {title: {en: ' ', es: 'Hola'}}
+  const json = parseOpdsFeed(JSON.stringify({metadata, publications: [{metadata, links}]}), base)
+  const atom = parseOpdsFeed(`<feed>
+    <link rel="search" href="?q={searchTerms?}" type="application/atom+xml"/>
+    <link rel="http://opds-spec.org/sort/new" href="latest" type="application/atom+xml"/>
+    <entry><summary type="text">1 &lt; 2 and 3 &gt; 2</summary>
+      ${links.map(l => `<link rel="${l.rel}" href="${l.href}" type="${l.type}"/>`).join('')}
+    </entry></feed>`, base)
+  for (const feed of [atom, json]) expect(feed.publications[0].epubHref).toBe(new URL('book.epub',base).href)
+  expect(atom.publications[0].description).toBe('1 < 2 and 3 > 2')
+  expect(atom.search?.href).toBe('?q={searchTerms?}')
+  expect(atom.latest).toBe(new URL('latest', base).href)
+  expect(json.publications[0].title).toBe('Hola')
+})
+
+it('accepts a cover media type with parameters', async () => {
+  const client = makeCatalogClient({url:base, request: async () => new Response('png', {headers:{'Content-Type':'image/png; name=cover.png'}})})
+  expect((await client.cover('/cover.png')).size).toBe(3)
+})

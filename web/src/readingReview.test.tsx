@@ -69,3 +69,63 @@ it('withholds time estimates for sparse samples, image-only pages and weak holdo
   expect(estimateMinutes(rows, 0)).toBeUndefined()
   expect(estimateMinutes(rows.map((row,i)=>i>11 ? {...row,words:1} : row), 300)).toBeUndefined()
 })
+
+import {ReadingBreak} from './reader/ReadingBreak'
+import {BookMap} from './reader/BookMap'
+import {navigation} from './reader/navigation'
+import {readingTime} from './reader/ReadingTools'
+import type {Replica} from './data'
+import {ReadingStatisticsPanel} from './discovery/ReadingStatisticsPanel'
+import {mergeReadingActivity, type ReadingActivitySync} from './discovery/useReadingActivitySync'
+
+it('checks the actual default chapter, equivalent locators, HTML fallback and live fonts', () => {
+  let css = '/*url(old.ttf)*/'
+  const epub = {identity:{content_hash:'a'}, spine:[{href:'aux',linear:false},{href:'Ch%201.xhtml'}],
+    mediaType:()=> 'text/html',bytes:(key:string)=>key==='aux' ? [1] : [],
+    text:(key:string)=>key==='style.css' ? css :
+      '<html><head><link rel="stylesheet" href="style.css"></head><body>Hi<br>there</body></html>'} as unknown as Epub
+  expect(checkChapter(epub)).toBe('Unreadable chapter')
+  epub.bytes = key => ['style.css','Ch%201.xhtml'].includes(key) ? new Uint8Array([0]) : undefined
+  expect(checkChapter(epub, {locator:'{"href":"Ch 1.xhtml"}',document:{content_hash:'a'}} as Progress)).toBeUndefined()
+  css = '@font-face{src:url(missing.woff2?v=1)}'
+  expect(checkChapter(epub)).toBe('Chapter available with missing resources')
+})
+
+it('estimates stopping places from rendered paragraphs and linear chapters only', async () => {
+  const epub = {spine:[{href:'a'},{href:'b',linear:false},{href:'c',linear:false},{href:'d'}],toc:[],
+    text:()=>'<html><body>'+'<p>word</p>'.repeat(100)+'</body></html>'} as unknown as Epub
+  const nav = navigation(epub)
+  expect(nav.progression(3,1)).toBe(1)
+  expect(nav.chapterAt(1)).toBe(3)
+  expect(readingTime([100,3000,3000,100],0,1,100,nav.isLinear)?.total).toBe(1)
+  const history = Array.from({length:15}, (_,startedAt)=>({startedAt,bookId:'b',seconds:60,words:100}))
+  const replica = {readingStatistics:async()=>[{enabled:true},history]} as unknown as Replica
+  render(<ReadingBreak epub={epub} replica={replica} locator={{href:'a',locations:{progression:0}}} bookId="b" t={s=>s}/>)
+  fireEvent.click(screen.getByText('Stopping places'))
+  fireEvent.click(screen.getByText('Estimate locally'))
+  expect((await screen.findAllByRole('listitem')).map(x=>x.textContent)).toEqual(['End of chapter 1 · 1–1 min','End of chapter 4 · 2–2 min'])
+})
+
+it('marks only the active fragment in the book map', async () => {
+  const epub = {spine:[{href:'a'}],toc:['one','two'].map(title=>({href:'a#'+title,title,children:[]}))} as unknown as Epub
+  const storage = {getBookmark:async()=>[]} as unknown as Replica
+  render(<BookMap epub={epub} current={0} currentHref="a#two" storage={storage} nav={navigation(epub)}
+    bookId="b" t={s=>s} highlights={[]} jump={vi.fn()} />)
+  expect((await screen.findByText('two')).getAttribute('aria-current')).toBe('location')
+  expect(screen.getByText('one').getAttribute('aria-current')).toBeNull()
+})
+
+it('compares synced word counts at wire precision and refreshes removals at the same cutoff', async () => {
+  const row = {id:'a',bookId:'b',title:'UniqueBook',startedAt:Date.now()-60000,seconds:60,utcOffsetMinutes:0,words:301/3}
+  const remote = {...row,words:100}
+  expect(mergeReadingActivity([row],[remote],0)).toEqual([remote])
+  let local = [row]
+  const storage = {getPreference:async()=>false,readingStatistics:async()=>[{enabled:true},local]} as unknown as Replica
+  const panel = () => <ReadingStatisticsPanel storage={storage} t={x=>x}
+    sync={{snapshot:{enabled:true,cutoff:0,sessions:[...local]}} as ReadingActivitySync} />
+  const {rerender} = render(panel())
+  await waitFor(()=>expect(document.body.textContent).toContain('UniqueBook'))
+  local = []
+  rerender(panel())
+  await waitFor(()=>expect(document.body.textContent).not.toContain('UniqueBook'))
+})

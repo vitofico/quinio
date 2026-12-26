@@ -59,7 +59,7 @@ export function readingStatistics(sessions: readonly ReadingSession[], now = new
     }
     book.sessions++
     book.seconds += included
-    if (session.words !== undefined) {
+    if (session.words && session.words > 0 && session.seconds >= 30 && session.words * 60 <= 1500 * session.seconds) {
       book.words += Math.round(session.words * included / session.seconds)
       book.measuredSeconds += included
     }
@@ -82,7 +82,6 @@ export function readingStatistics(sessions: readonly ReadingSession[], now = new
   let measuredSeconds = 0
   let words = 0
   for (const book of books.values()) {
-    if (!book.measuredSeconds || book.words * 60 / book.measuredSeconds > 1500) continue
     measuredSeconds += book.measuredSeconds
     words += book.words
   }

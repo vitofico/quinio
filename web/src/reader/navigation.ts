@@ -1,26 +1,14 @@
 import type { Epub, TocItem } from '../books/epub'
 import { parseLocator, readAnchor, type Locator } from './anchors'
 import type { ReaderHighlight } from './Reader'
+import { spineNavigation } from './spine'
 
-function normalizedHref(href: string) {
-  const path = href.split('#', 1)[0].replace(/^\/+|^\.\//g, '')
-  try { return decodeURIComponent(path) } catch { return path }
-}
-
-/** Keep original resource indexes for locators, including for auxiliary content. */
 export function navigation(epub: Epub) {
-  const byHref = new Map<string, number>()
-  const linear = new Set<number>()
-  epub.spine.forEach((chapter, i) => {
-    const key = normalizedHref(chapter.href)
-    if (!byHref.has(key)) byHref.set(key, i)
-    if (chapter.linear !== false) linear.add(i)
-  })
-  const resource = (href: string) => byHref.get(normalizedHref(href)) ?? -1
+  const spine = spineNavigation(epub)
   const sections = new Map<number, TocItem[]>()
   function visit(items: TocItem[]) {
     for (const item of items) {
-      const index = resource(item.href)
+      const index = spine.resource(item.href)
       const list = sections.get(index) ?? []
       list.push(item)
       sections.set(index, list)
@@ -28,15 +16,7 @@ export function navigation(epub: Epub) {
     }
   }
   visit(epub.toc)
-  function adjacent(current: number, step: number) {
-    for (let i = current + step; i >= 0 && i < epub.spine.length; i += step) {
-      if (!linear.size || linear.has(i)) return i
-    }
-    return -1
-  }
-  const first = adjacent(-1, 1)
-  const last = adjacent(epub.spine.length, -1)
-  return { resource, adjacent, first, last, sections }
+  return { ...spine, sections }
 }
 
 export function currentSection(items: TocItem[] = [], doc?: Document, range?: Range): TocItem | undefined {

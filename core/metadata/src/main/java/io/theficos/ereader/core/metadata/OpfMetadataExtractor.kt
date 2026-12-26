@@ -28,9 +28,8 @@ object OpfMetadataExtractor {
         val publishDate = textOf(metadata, "date")
         val description = textOf(metadata, "description")
         val isbn = identifiersOf(metadata)
-            .firstOrNull { it.startsWith("urn:isbn:") || isPlausibleIsbn(it) }
-            ?.removePrefix("urn:isbn:")
-            ?.removePrefix("isbn:")
+            .map { it.replaceFirst(Regex("^(?:urn:)?isbn:", RegexOption.IGNORE_CASE), "").trim() }
+            .firstOrNull(::isPlausibleIsbn)
             ?.replace("-", "")
             ?.replace(" ", "")
         val subjects = collectText(metadata, "subject")
@@ -87,10 +86,14 @@ object OpfMetadataExtractor {
      */
     private fun parseSeries(metadata: Element): Pair<String?, Int?> {
         val metas = metadata.getElementsByTagNameNS("*", "meta")
+        val types = mutableMapOf<String, String>()
         var calibreName: String? = null
         var calibreIndex: Int? = null
         for (i in 0 until metas.length) {
             val m = metas.item(i) as? Element ?: continue
+            if (m.getAttribute("property") == "collection-type") {
+                types[m.getAttribute("refines")] = m.textContent.trim().lowercase()
+            }
             when (m.getAttribute("name")) {
                 "calibre:series" -> calibreName = m.getAttribute("content").takeIf { it.isNotBlank() }
                 "calibre:series_index" ->
@@ -105,9 +108,12 @@ object OpfMetadataExtractor {
         for (i in 0 until metas.length) {
             val m = metas.item(i) as? Element ?: continue
             if (m.getAttribute("property") == "belongs-to-collection") {
-                name = m.textContent?.trim().takeIf { !it.isNullOrEmpty() }
-                collectionId = m.getAttribute("id").takeIf { it.isNotBlank() }
-                break
+                val id = m.getAttribute("id").ifBlank { null }
+                val type = id?.let { types["#$it"] }
+                if (type != "series" && (type != null || name != null)) continue
+                name = m.textContent?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+                collectionId = id
+                if (type == "series") break
             }
         }
         if (collectionId != null) {

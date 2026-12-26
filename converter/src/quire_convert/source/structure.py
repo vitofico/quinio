@@ -311,7 +311,15 @@ def _xmp(reader: PdfReader, root: Any, geometry: list[PageGeometry]) -> dict[str
     if xmp is None:
         return {}
     result = {}
-    for name in ("dc_title", "dc_creator", "dc_language", "dc_publisher", "dc_date"):
+    for name in (
+        "dc_title",
+        "dc_creator",
+        "dc_language",
+        "dc_publisher",
+        "dc_date",
+        "dc_description",
+        "dc_subject",
+    ):
         value = _plain(getattr(xmp, name, None))
         if value:
             result[name] = value

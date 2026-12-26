@@ -135,7 +135,7 @@ export function parseOpdsFeed(source: string, url: string, relayed?: string, loc
   const links = children(root, 'link')
   const searchLink = links.find(link => rel(link) === 'search' &&
     (mediaType(link) === 'application/opensearchdescription+xml' ||
-      link.getAttribute('href')?.includes('{searchTerms}')))
+      link.getAttribute('href')?.match(/\{searchTerms\??\}/)))
   const template = searchLink?.getAttribute('href')
   let search: OpdsSearch | null = null
   if (searchLink && template) {
@@ -160,15 +160,15 @@ export function parseOpdsFeed(source: string, url: string, relayed?: string, loc
     next: hrefOf(links.find(link => rel(link) === 'next'), url, relayed),
     previous: hrefOf(links.find(link => ['previous', 'prev'].includes(rel(link))), url, relayed),
     search,
-    latest: null,
+    latest: hrefOf(links.find(link => rel(link) === 'http://opds-spec.org/sort/new'), url, relayed),
   }
   const byDownload = new Map<string, OpdsPublication>()
   for (const entry of root.localName === 'entry' ? [root] : children(root, 'entry')) {
     const title = field(entry, 'title') ?? 'Untitled'
     const entryLinks = children(entry, 'link')
-    const acquisition = entryLinks.find(link => [EPUB_TYPE, 'application/epub'].includes(mediaType(link)) &&
+    const acquisitions = entryLinks.filter(link => [EPUB_TYPE, 'application/epub'].includes(mediaType(link)) &&
       [ACQUISITION, ACQUISITION + '/open-access'].includes(rel(link)))
-    const epubHref = hrefOf(acquisition, url, relayed)
+    const epubHref = acquisitions.map(link => hrefOf(link, url, relayed)).find(Boolean)
     if (!epubHref) {
       if (entryLinks.some(link => rel(link).startsWith(ACQUISITION))) {
         feed.unsupportedAcquisitions = (feed.unsupportedAcquisitions ?? 0) + 1
@@ -189,13 +189,15 @@ export function parseOpdsFeed(source: string, url: string, relayed?: string, loc
     const cover = covers.map(relation => entryLinks.find(link => rel(link) === relation)).find(Boolean)
     const detail = entryLinks.find(link => ['alternate', 'related'].includes(rel(link)) &&
       ['application/atom+xml', 'text/html'].includes(mediaType(link)))
-    const description = field(entry, 'summary') ?? field(entry, 'content')
+    const summary = children(entry, 'summary')[0] ?? children(entry, 'content')[0]
+    const raw = summary?.textContent ?? ''
+    const description = ['html', 'text/html'].includes(mediaType(summary ?? entry)) ? raw.replace(/<[^>]+>/g, ' ') : raw
     byDownload.delete(epubHref)
     byDownload.set(epubHref, {
       title,
       id: field(entry, 'id') ?? epubHref,
       authors: children(entry, 'author').flatMap(author => field(author, 'name') ?? []),
-      description: description?.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() || null,
+      description: description.replace(/\s+/g, ' ').trim() || null,
       epubHref,
       coverHref: hrefOf(cover, url, relayed),
       detailHref: hrefOf(detail, url, relayed),
@@ -338,7 +340,7 @@ export function makeCatalogClient(options: CatalogOptions) {
     }
     const response = await get(coverUrl.href, 'image/avif, image/webp, image/png, image/jpeg, image/gif', signal)
     const blob = await limitedBody(response, MAX_COVER_SIZE)
-    if (!/^image\/(avif|webp|png|jpeg|gif)$/i.test(blob.type)) throw new Error('Unsupported catalog cover')
+    if (!/^image\/(avif|webp|png|jpeg|gif)$/i.test(blob.type.split(';')[0].trim())) throw new Error('Unsupported catalog cover')
     return blob
   }
 

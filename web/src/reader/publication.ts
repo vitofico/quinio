@@ -1,5 +1,6 @@
 import { resolveEpubHref, type Epub } from '../books/epub'
 import { declarations, fixedPageSize, mountFixedPage, stylesheetRules } from './publicationStyles'
+import { parseChapter } from './parseChapter'
 import { searchableText } from './search'
 import { showElement } from './anchors'
 
@@ -32,24 +33,9 @@ const attributes = new Set([
 function included(element: Element) {
   const ns = element.namespaceURI
   const name = element.localName.toLowerCase()
+  if (ns === HTML && name === 'object') return true
   if (ns === SVG && name === 'image') return true
   return (ns === HTML || ns === SVG || ns === MATH) && !inert.has(name) && !removed.has(name)
-}
-
-function parseChapter(source: string): Document {
-  const cleaned = source.replace(/<!DOCTYPE\s+[^>[\]]*>/gi, '')
-  if (/<!DOCTYPE|<!ENTITY/i.test(cleaned)) throw new Error('Unsupported chapter XML declarations')
-  const document = new DOMParser().parseFromString(cleaned, 'application/xhtml+xml')
-  if (!document.getElementsByTagName('parsererror').length && document.getElementsByTagNameNS(HTML, 'body').length) {
-    return document
-  }
-  // Parse malformed-but-readable HTML in a detached template. Unlike a detached
-  // HTML document, inert template content cannot begin subresource requests.
-  const fallback = window.document.implementation.createHTMLDocument('')
-  const template = fallback.createElement('template')
-  template.innerHTML = cleaned
-  fallback.body.replaceChildren(template.content)
-  return fallback
 }
 
 function safeFragment(raw: string): string | undefined {
@@ -71,17 +57,30 @@ export function mountChapter(doc: Document, epub: Epub, href: string, loadAssets
   const imageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/svg+xml', 'image/bmp'])
 
   function image(raw: string): string | undefined {
-    const path = resolveEpubHref(href, raw)?.split('#')[0]
-    if (!path) return
+    const inline = raw.match(/^data:(image\/(?:png|jpeg|gif|webp|avif|bmp));base64,([a-z0-9+/=\s]+)$/i)
+    if (inline) {
+      const existing = urls.get(raw)
+      if (existing) return existing
+      try {
+        const bytes = Uint8Array.from(atob(inline[2]), char => char.charCodeAt(0))
+        const url = URL.createObjectURL(new Blob([bytes], {type: inline[1]}))
+        urls.set(raw, url)
+        return url
+      } catch { return }
+    }
+    const target = resolveEpubHref(href, raw)
+    if (!target) return
+    const path = target.split('#')[0]
+    const fragment = target.slice(path.length)
     const existing = urls.get(path)
-    if (existing) return existing
+    if (existing) return existing + fragment
     const type = epub.mediaType(path)
     if (!type || !imageTypes.has(type)) return
     const bytes = epub.bytes(path)
     if (!bytes) return
     const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type }))
     urls.set(path, url)
-    return url
+    return url + fragment
   }
 
   function copy(node: Node): Node | undefined {
@@ -92,7 +91,8 @@ export function mountChapter(doc: Document, epub: Epub, href: string, loadAssets
     const tag = element.localName
     if (!included(element)) return
     const svgImage = ns === SVG && tag === 'image'
-    const newElement = doc.createElementNS(ns, tag)
+    // Keep an object's readable fallback without mounting the object itself.
+    const newElement = doc.createElementNS(ns, ns === HTML && tag.toLowerCase() === 'object' ? 'span' : tag)
     for (const attr of Array.from(element.attributes)) {
       if (!attr.namespaceURI && (attributes.has(attr.name) || attr.name.startsWith('aria-'))
           && !/url\s*\(/i.test(attr.value)) newElement.setAttribute(attr.name, attr.value)

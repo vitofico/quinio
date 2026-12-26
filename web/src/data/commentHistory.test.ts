@@ -55,3 +55,15 @@ it('removes all book-owned local position and undo state when removing the book'
   await store.removeBook('edition')
   for(const key of keys) expect(await store.getBookmark(key)).toBeUndefined()
 })
+
+it('does not resurrect a cleared history during expiry cleanup', async () => {
+  vi.useFakeTimers({toFake:['Date']})
+  const store = await replica()
+  await store.putHighlight(base)
+  await store.putHighlight({...base,comment:'recent',updated_at:2})
+  vi.setSystemTime(Date.now()+29*86400000)
+  await store.putHighlight({...base,comment:'current',updated_at:3})
+  vi.setSystemTime(Date.now()+2*86400000)
+  await Promise.all([store.commentHistory(base.id),store.clearCommentHistory(base.id)])
+  expect(await store.commentHistory(base.id)).toEqual([])
+})

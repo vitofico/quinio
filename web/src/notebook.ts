@@ -42,18 +42,18 @@ export function notebook(passages: Highlight[], format: 'json' | 'md' | 'jsonld'
 /** Cached only for an immutable passage object; edits and deletions naturally invalidate it. */
 export function passageSearch() {
   let last = '', tokens: string[] = []
-  const fields = new WeakMap<Highlight, string>()
+  const fields = new WeakMap<Highlight, string[]>()
   return (item: Highlight, query: string) => {
     if (item.deleted_at != null) return false
     let field = fields.get(item)
     if (field === undefined) {
-      field = [item.text, item.comment, item.book_title, item.book_author].join(' ').toLocaleLowerCase()
+      field = [item.text, item.comment, item.book_title, item.book_author].map(value => value?.toLocaleLowerCase() ?? '')
       fields.set(item, field)
     }
     if (query !== last) {
       last = query
       tokens = Array.from(query.toLocaleLowerCase().matchAll(/"([^"]+)"|(\S+)/gu), m => m[1] ?? m[2])
     }
-    return tokens.every(token => field.includes(token))
+    return tokens.every(token => field.some(value => value.includes(token)))
   }
 }

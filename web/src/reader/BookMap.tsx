@@ -10,6 +10,7 @@ import type { navigation } from './navigation'
 type Mark = {name: string; locator: Locator; highlight?: ReaderHighlight}
 interface Props {
   current: number
+  currentHref?: string
   lengths?: number[]
   epub: Epub
   storage: Replica
@@ -20,7 +21,7 @@ interface Props {
   jump: (index: number, fragment?: string, mark?: Mark) => void
 }
 
-export function BookMap({current, lengths, epub, storage, bookId, t, nav, highlights, jump}: Props) {
+export function BookMap({current, currentHref, lengths, epub, storage, bookId, t, nav, highlights, jump}: Props) {
   const [bookmarks, setBookmarks] = useState<NamedBookmark[]>()
   const [failed, setFailed] = useState(false)
   const [preview, setPreview] = useState<{index: number; title: string; text: string; fragment?: string}>()
@@ -60,6 +61,7 @@ export function BookMap({current, lengths, epub, storage, bookId, t, nav, highli
     <ol className="qr-toc">
       {epub.spine.map((chapter, i) => {
         const sections = nav.sections.get(i) ?? [{title: t('Chapter') + ' ' + (i + 1), href: chapter.href}]
+        const selected = Math.max(0, sections.findIndex(entry => entry.href === currentHref))
         const rows = marks.get(i) ?? []
         const named = rows.filter(row => !row.highlight).length
         return <li key={i} className={current === i ? 'qr-map-here' : ''}>
@@ -71,7 +73,7 @@ export function BookMap({current, lengths, epub, storage, bookId, t, nav, highli
           {sections.map((entry, n) => {
             const fragment = entry.href.split('#')[1]
             return <div key={n}>
-              <button type="button" aria-current={current === i && n === 0 ? 'location' : undefined} onClick={() => show(i, entry.title, fragment)}>{entry.title}
+              <button type="button" aria-current={current === i && n === selected ? 'location' : undefined} onClick={() => show(i, entry.title, fragment)}>{entry.title}
                 {n === 0 && named > 0 && <small>{t('Named bookmarks')} · {named}</small>}
                 {n === 0 && rows.length > named && <small>{t('Passages')} · {rows.length - named}</small>}
               </button>

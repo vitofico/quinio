@@ -10,7 +10,7 @@ object Isbn {
     }
 
     private fun isIsbn13(s: String): Boolean {
-        if (s.length != 13 || !s.all { it.isDigit() }) return false
+        if (s.length != 13 || !(s.startsWith("978") || s.startsWith("979")) || !s.all { it in '0'..'9' }) return false
         val sum = s.mapIndexed { i, c -> (if (i % 2 == 0) 1 else 3) * (c - '0') }.sum()
         return sum % 10 == 0
     }
@@ -22,7 +22,7 @@ object Isbn {
             val c = s[i]
             val v = when {
                 c == 'X' && i == 9 -> 10
-                c.isDigit() -> c - '0'
+                c in '0'..'9' -> c - '0'
                 else -> return false
             }
             total += (10 - i) * v
