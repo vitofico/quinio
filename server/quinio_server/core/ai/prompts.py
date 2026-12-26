@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from quinio_server.api.ai_schemas import ISO_639_1_CODES, AiStyle, Citation, MetadataBundle
 from quinio_server.core.ai.themes import CONTROLLED_THEMES
+from quinio_server.core.language import ISO_639_2_TO_1
 
 # v6 (2026-05-30): `auto` language follows the book's own metadata language.
 # v7 (2026-05-30): named the language + scoped fields (the v6 ISO-code clause
@@ -185,65 +186,6 @@ _TONE_HINT = {
 }
 
 
-# ISO 639-2 (three-letter, bibliographic /B and terminological /T) → ISO 639-1
-# (two-letter) for the languages we're likely to see in EPUB OPF `language`
-# tags and OpenLibrary `/languages/<code>` records. The insight prompt speaks
-# ISO 639-1; three-letter or region-tagged codes get folded down here. Codes
-# we don't recognize resolve to None (no language clause) rather than guess.
-_ISO_639_2_TO_1 = {
-    "eng": "en",
-    "ita": "it",
-    "spa": "es",
-    "fra": "fr",
-    "fre": "fr",
-    "deu": "de",
-    "ger": "de",
-    "por": "pt",
-    "nld": "nl",
-    "dut": "nl",
-    "rus": "ru",
-    "jpn": "ja",
-    "zho": "zh",
-    "chi": "zh",
-    "ara": "ar",
-    "pol": "pl",
-    "swe": "sv",
-    "nor": "no",
-    "nob": "nb",
-    "dan": "da",
-    "fin": "fi",
-    "ell": "el",
-    "gre": "el",
-    "ces": "cs",
-    "cze": "cs",
-    "tur": "tr",
-    "ukr": "uk",
-    "heb": "he",
-    "kor": "ko",
-    "hin": "hi",
-    "ron": "ro",
-    "rum": "ro",
-    "cat": "ca",
-    "hun": "hu",
-    "vie": "vi",
-    "tha": "th",
-    "ind": "id",
-    "slk": "sk",
-    "slo": "sk",
-    "hrv": "hr",
-    "srp": "sr",
-    "bul": "bg",
-    "lit": "lt",
-    "lav": "lv",
-    "est": "et",
-    "isl": "is",
-    "ice": "is",
-    "gle": "ga",
-    "fas": "fa",
-    "per": "fa",
-}
-
-
 def _normalize_book_language(raw: str) -> str | None:
     """Fold an EPUB/OpenLibrary language tag down to an ISO 639-1 code.
 
@@ -259,7 +201,7 @@ def _normalize_book_language(raw: str) -> str | None:
         # become a prompt instruction. Same set AiStyle validates against.
         return primary if primary in ISO_639_1_CODES else None
     if len(primary) == 3:
-        return _ISO_639_2_TO_1.get(primary)
+        return ISO_639_2_TO_1.get(primary)
     return None
 
 

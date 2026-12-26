@@ -334,3 +334,36 @@ def test_blurb_keeps_real_compounds_and_closes_broken_words():
     vocab = Counter({"long": 2, "awaited": 1})
     lines = [line("the long-"), line("awaited sequel, a mag-"), line("nificent book")]
     assert _paragraph(lines, vocab) == "the long-awaited sequel, a magnificent book"
+
+
+def test_catalog_literals_and_validation(tmp_path):
+    catalog = {
+        "title": "Cartography",
+        "subtitle": "Art",
+        "date": "2021-02-29",
+        "isbn": "urn:isbn:9780306406158",
+        "identifiers": ["doi:10.1234/abc(12)"],
+    }
+    fields = {c.field: c.value for c in metadata._from_catalog(catalog, {"cartography"})}
+    assert fields == {
+        "title": "Cartography",
+        "subtitle": "Art",
+        "identifiers": "doi:10.1234/abc(12)",
+    }
+    assert metadata._date("2020-02-29") == "2020-02-29"
+    assert metadata._date("2020-13") is None
+    ctx = context(tmp_path, novel_pdf(tmp_path / "Cartography.pdf", False), catalog)
+    metadata.apply(ctx)
+    assert ctx.book.metadata.subtitle == "Art"
+
+
+def test_xmp_description_and_subject():
+    from types import SimpleNamespace
+
+    from quire_convert.source.structure import _xmp
+
+    info = SimpleNamespace(dc_subject=["Theatre"], dc_description={"x-default": "A play"})
+    assert _xmp(SimpleNamespace(xmp_metadata=info), None, []) == {
+        "dc_subject": ["Theatre"],
+        "dc_description": "A play",
+    }

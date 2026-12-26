@@ -16,6 +16,7 @@ import statistics
 import unicodedata
 from collections import Counter
 from dataclasses import dataclass
+from datetime import date
 from typing import Any
 
 from PIL import Image
@@ -173,11 +174,16 @@ def _identifier(raw: str, *, keep_other: bool) -> tuple[str, str] | None:
     raw = raw.strip()
     doi = re.fullmatch(r"(?:doi:\s*|https?://(?:dx\.)?doi\.org/)?(10\.\d{4,9}/\S+)", raw, re.I)
     if doi:
-        return f"doi:{doi.group(1).rstrip('.,;)')}", "doi=pattern_ok"
+        suffix = doi.group(1).rstrip(".,;")
+        while suffix.endswith(")") and suffix.count(")") > suffix.count("("):
+            suffix = suffix[:-1].rstrip(".,;")
+        return f"doi:{suffix}", "doi=pattern_ok"
     isbn = normalize_isbn(raw)
     if isbn:
         kind = "isbn13" if len(re.sub(r"\D", "", raw)) >= 13 else "isbn10"
         return f"urn:isbn:{isbn}", f"{kind}=check_ok"
+    if re.match(r"^(?:urn:)?isbn:", raw, re.I):
+        return None
     if keep_other and re.fullmatch(r"[a-z][a-z0-9+.-]*:\S+", raw, re.I):
         return raw, "scheme=as_given"
     return None
@@ -346,7 +352,7 @@ def _from_catalog(catalog: dict[str, Any], stems: set[str]) -> list[Candidate]:
         value = " ".join(str(value).split())
         if field == "date":
             value = _date(value)
-        if field in ("title", "subtitle") and junk_title(value, stems):
+        if field in ("title", "subtitle") and junk_title(value, set()):
             continue
         if value:
             found.append(Candidate(field, value, "catalog", f"catalog:{field}"))
@@ -371,6 +377,10 @@ def _from_catalog(catalog: dict[str, Any], stems: set[str]) -> list[Candidate]:
 def _date(text: str) -> str | None:
     match = re.match(r"\s*(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?", text or "")
     if not match or not _YEAR.fullmatch(match.group(1)):
+        return None
+    try:
+        date(*(int(g or 1) for g in match.groups()))
+    except ValueError:
         return None
     return "-".join(g for g in match.groups() if g)
 
@@ -696,7 +706,7 @@ def apply(ctx: ConvertContext) -> None:
             _drop(ctx, "title", None)
         elif field == "language" and md.language:
             _drop(ctx, "language", None)  # Calibre's default, not evidence
-    if md.subtitle and md.title and _norm(md.subtitle) in _norm(md.title):
+    if md.subtitle and md.title and f" {_norm(md.subtitle)} " in f" {_norm(md.title)} ":
         _drop(ctx, "subtitle", None, "meta:subtitle_in_title")
 
     authors = _resolve(ctx, "authors", cands)

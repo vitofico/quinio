@@ -56,9 +56,9 @@ export function useChapterLengths(epub: Epub, enabled: boolean) {
   return book?.epub === epub ? book.lengths : undefined
 }
 
-export function readingTime(lengths: number[] | undefined, index: number, fraction: number, pace: number) {
+export function readingTime(lengths: number[] | undefined, index: number, fraction: number, pace: number, isLinear?: (i: number) => boolean) {
   if (!lengths || !(lengths[index] > 0)) return undefined
-  const rest = lengths.slice(index + 1)
+  const rest = lengths.filter((_, i) => i > index && (!isLinear || isLinear(i)))
   const chapter = lengths[index] * (1 - Math.min(1, Math.max(0, fraction)))
   const total = rest.some(n => n < 0) ? undefined : Math.ceil((chapter + rest.reduce((sum, n) => sum + n, 0)) / pace)
   return {chapter: Math.ceil(chapter / pace), total}

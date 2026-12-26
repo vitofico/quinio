@@ -900,7 +900,7 @@ async def affinity(
             "authors": list(row.authors or []),
             "subjects": list(row.subjects or []),
             "series_name": row.series_name,
-            "language": (row.language or "").lower()[:2] or None,
+            "language": row.language,
             "status": row.reading_status,
             "isbn13": to_isbn13(row.isbn),
         }

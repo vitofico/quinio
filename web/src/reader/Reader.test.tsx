@@ -2,6 +2,10 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Epub } from '../books/epub'
 import type { Replica } from '../data'
+const recordTurn = vi.hoisted(() => vi.fn())
+vi.mock('./useReadingSession', async original => ({
+  ...await original<typeof import('./useReadingSession')>(), useReadingSession: () => recordTurn,
+}))
 let page = 0
 vi.mock('./fonts', () => ({loadReaderFonts: vi.fn(() => Promise.reject(new Error('offline')))}))
 vi.mock('./anchors', async original => ({
@@ -14,6 +18,7 @@ vi.mock('./anchors', async original => ({
     const range = doc.createRange(); range.selectNodeContents(doc.body); return range
   },
   captureRange: async (_doc: Document, locator: object) => locator,
+  displayRange: vi.fn(),
   resolveRange: async () => undefined,
 }))
 const epub = {
@@ -176,4 +181,54 @@ it('reschedules idle hiding on activity, keeps an open panel visible and restore
     act(() => vi.advanceTimersByTime(9000))
     expect(reader.classList.contains('qr-quiet')).toBe(false)
   } finally { vi.useRealTimers() }
+})
+
+it('credits the last page and finishes at 100% before a non-linear appendix', async () => {
+  const spine = [...epub.spine, {...epub.spine[0],href:'appendix.xhtml',linear:false as const}]
+  const {onProgress} = await open({...epub,spine})
+  const next = screen.getByRole('button', {name:'Next'})
+  fireEvent.click(next)
+  fireEvent.click(next)
+  recordTurn.mockClear()
+  fireEvent.click(next)
+  expect(recordTurn).toHaveBeenCalledTimes(1)
+  expect(onProgress).toHaveBeenLastCalledWith(expect.any(String), 1, true)
+})
+
+it('keeps a passage comment independent of the current selection and releases editing on close', async () => {
+  const {default: Reader} = await import('./Reader')
+  const highlights = [{id:'a',text:'Quote',colour:'YELLOW',comment:'draft',locator:'{}'}]
+  render(<Reader epub={epub} readerStorage={storage()} bookId="edition" title="Test" onProgress={vi.fn()}
+    highlights={highlights} onEditHighlight={vi.fn()} onCreateHighlight={vi.fn()} onBack={vi.fn()} />)
+  fireEvent.load(screen.getByTitle('Test'))
+  const doc = (screen.getByTitle('Test') as HTMLIFrameElement).contentDocument!
+  await waitFor(() => expect(doc.body.textContent).toBe('Bonjour'))
+  fireEvent.click(screen.getByRole('button',{name:'Passages'}))
+  fireEvent.click(screen.getByRole('button',{name:'Edit'}))
+  const draft = screen.getByLabelText('Comment') as HTMLTextAreaElement
+  fireEvent.change(draft,{target:{value:'my draft'}})
+  const range = doc.createRange()
+  range.selectNodeContents(doc.body)
+  vi.spyOn(range,'cloneRange').mockReturnValue(range)
+  range.getBoundingClientRect = () => new DOMRect()
+  vi.spyOn(doc,'getSelection').mockReturnValue({rangeCount:1,removeAllRanges:vi.fn(),isCollapsed:false,getRangeAt:()=>range,toString:()=>'Bonjour'} as unknown as Selection)
+  fireEvent(doc, new doc.defaultView!.Event('selectionchange'))
+  expect(draft.value).toBe('my draft')
+  fireEvent.click(screen.getByRole('button',{name:'Close panel'}))
+  expect(screen.getByRole('group',{name:'Selected text'})).toBeTruthy()
+})
+
+it('marks a second section after jumping within the same resource', async () => {
+  const toc = ['one','two'].map(title=>({href:'one.xhtml#'+title,title,children:[]}))
+  const text = () => '<html xmlns="http://www.w3.org/1999/xhtml"><body><p id="one">Bon</p><p id="two">jour</p></body></html>'
+  await open({...epub,toc,text})
+  const contents = () => fireEvent.click(screen.getByRole('button',{name:'Contents'}))
+  contents()
+  fireEvent.click(screen.getByRole('button',{name:'Book map'}))
+  fireEvent.click(screen.getByText('two'))
+  fireEvent.click(screen.getByText('Jump · two'))
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 70)) })
+  contents()
+  expect(screen.getByText('two').getAttribute('aria-current')).toBe('location')
+  expect(screen.getByText('one').getAttribute('aria-current')).toBeNull()
 })

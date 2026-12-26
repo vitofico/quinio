@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { parseChapter } from './reader/parseChapter'
+import { spineNavigation } from './reader/spine'
 import { openEpub, resolveEpubHref, type Epub } from './books/epub'
 import type { Replica, ReplicaSnapshot, ShelfBook, Progress } from './data'
 import { OfflineSize, isDeferred } from './QueuePlanning'
@@ -107,7 +109,8 @@ export async function verifyFile(
 
 /** A dry run of the saved resource. Never instantiate a live reader or change its position. */
 export function checkChapter(epub: Epub, position?: Progress) {
-  let href = epub.spine[0]?.href
+  const spine = spineNavigation(epub)
+  let href = epub.spine[spine.first]?.href
   if (position?.locator) {
     let saved
     try {
@@ -116,7 +119,7 @@ export function checkChapter(epub: Epub, position?: Progress) {
       return 'Check saved position'
     }
     if (typeof saved?.href !== 'string') return 'Check saved position'
-    const item = epub.spine.find((entry) => entry.href === saved.href.split('#')[0])
+    const item = epub.spine[spine.resource(saved.href)]
     if (
       !item ||
       (position.document.content_hash && position.document.content_hash !== epub.identity.content_hash)
@@ -126,8 +129,10 @@ export function checkChapter(epub: Epub, position?: Progress) {
   }
   if (!href || !epub.bytes(href)?.length) return 'Unreadable chapter'
   if (epub.mediaType(href)?.startsWith('image/')) return
-  const chapter = new DOMParser().parseFromString(epub.text(href), 'application/xhtml+xml')
-  if (chapter.querySelector('parsererror') || !chapter.querySelector('body')) return 'Unreadable chapter'
+  let chapter: Document
+  try { chapter = parseChapter(epub.text(href)) } catch { return 'Unreadable chapter' }
+  const body = chapter.querySelector('body')
+  if (!body || (!body.children.length && !body.textContent?.trim())) return 'Unreadable chapter'
   for (const asset of chapter.querySelectorAll('img[src], image, link[rel="stylesheet"]')) {
     const src = asset.getAttribute('src') ?? asset.getAttribute('href') ?? asset.getAttribute('xlink:href')
     if (!src || src.startsWith('data:')) continue
@@ -136,7 +141,8 @@ export function checkChapter(epub: Epub, position?: Progress) {
     if (asset.localName === 'link') {
       for (const [, ref] of epub
         .text(target)
-        .matchAll(/url\(\s*['"]?([^'")]+?\.(?:ttf|otf|woff2?))['"]?\s*\)/gi)) {
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .matchAll(/url\(\s*['"]?([^'")]+?\.(?:ttf|otf|woff2?))(?:[?#][^'")]*)?['"]?\s*\)/gi)) {
         const font = resolveEpubHref(target, ref)
         if (!font || !epub.bytes(font)?.length) return 'Chapter available with missing resources'
       }
@@ -185,12 +191,16 @@ export function parseLists(raw: string): Lists {
   return { queue: hashes(value.queue), collections, searches }
 }
 
+function searchKey({ search, filter, sort, facets, reverse }: Search) {
+  return JSON.stringify([search, filter, sort, !!reverse, Object.entries(facets ?? {}).sort(([a], [b]) => a.localeCompare(b))])
+}
+
 export function mergeLists(before: Lists, after: Lists): Lists {
   const collections = after.collections.reduce(
     (all, list) => membership(all, list.name, list.keys, true),
     before.collections,
   )
-  const queries = new Map([...before.searches, ...after.searches].map((item) => [JSON.stringify(item), item]))
+  const queries = new Map([...before.searches, ...after.searches].map((item) => [searchKey(item), item]))
   return {
     ...before,
     queue: Array.from(new Set([...before.queue, ...after.queue])),
@@ -466,12 +476,8 @@ export function ReadingLists(
     ...(facets ? { facets } : {}),
     ...(props.reverse ? { reverse: true } : {}),
   }
-  const same = (s: Search) =>
-    s.search === search &&
-    s.filter === filter &&
-    s.sort === sort &&
-    !!s.reverse === !!props.reverse &&
-    JSON.stringify(s.facets) === JSON.stringify(facets)
+  const pendingKey = searchKey(pending)
+  const same = (s: Search) => searchKey(s) === pendingKey
   const listName = name.trim()
   const now = new Date()
   const quarter = Math.floor(now.getMonth() / 3) * 3

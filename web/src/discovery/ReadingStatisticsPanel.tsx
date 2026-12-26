@@ -71,7 +71,7 @@ export function ReadingStatisticsPanel({storage, sync, t, ids, open}: {ids?: Set
       }
     }, () => { if (alive) setFailed(true) })
     return () => { alive = false }
-  }, [storage, cutoff])
+  }, [storage, cutoff, shared?.sessions])
 
   async function update(changes: {enabled?: boolean; clear?: boolean}) {
     const previous = recording

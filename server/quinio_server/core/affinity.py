@@ -10,6 +10,8 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 
+from quinio_server.core.language import ISO_639_2_TO_1
+
 AFFINITY_VERSION = 1
 
 _GENERIC_SUBJECTS = {
@@ -58,7 +60,7 @@ def normalize_author(raw: str | None) -> str | None:
     s = _base_normalize(raw)
     if "," in raw:
         last, _, first = (p.strip() for p in raw.partition(","))  # raw, not _base_normalize(raw)
-        if first:
+        if first and not re.fullmatch(r"(?:jr|sr|ii|iii|iv)\.?", first, re.I):
             s = f"{_base_normalize(first)} {_base_normalize(last)}".strip()
     return s or None
 
@@ -131,13 +133,13 @@ def _theme_signal(scanned_subjects, library):
         best.append((affinity, theme, fin, len(terminal)))
     if not best:
         return None
-    best.sort(key=lambda t: abs(t[0]), reverse=True)
+    best.sort(key=lambda t: (-abs(t[0]), t[1]))
     top = best[:3]
     avg = sum(t[0] for t in top) / len(top)
     pts = round(avg * 30) if avg >= 0 else round(avg * 25)
     if pts == 0:
         return None  # a net-neutral theme is not a reason worth surfacing
-    theme, fin, tot = top[0][1], top[0][2], top[0][3]
+    _, theme, fin, tot = next(t for t in top if t[0] * pts > 0)
     if avg >= 0:
         return Reason(
             "theme",
@@ -163,13 +165,21 @@ def _series_signal(scanned_series, library):
     return Reason("series", "positive", "Matches a series in your library.", 12)
 
 
+def _language(raw: str | None) -> str | None:
+    primary = (raw or "").strip().lower().replace("_", "-").split("-")[0]
+    return ISO_639_2_TO_1.get(primary, primary) or None
+
+
 def _language_signal(scanned_lang, library):
     finished = [b for b in library if b["status"] == "finished" and b["language"]]
     if not finished or not scanned_lang:
         return None
     counts: dict[str, int] = {}
     for b in finished:
-        counts[b["language"]] = counts.get(b["language"], 0) + 1
+        if code := _language(b["language"]):
+            counts[code] = counts.get(code, 0) + 1
+    if not counts:
+        return None
     top = sorted(counts.items(), key=lambda kv: kv[1], reverse=True)
     if len(top) >= 2 and top[0][1] == top[1][1]:
         return None
@@ -199,7 +209,7 @@ def score_affinity(*, scanned: dict, library: list[dict]) -> AffinityResult:
         normalize_subject(s) for s in scanned.get("subjects", []) if normalize_subject(s)
     }
     scanned_series = normalize_series(scanned.get("series_name"))
-    scanned_lang = (scanned.get("language") or "").lower()[:2] or None
+    scanned_lang = _language(scanned.get("language"))
 
     finished, abandoned = _status_counts(library)
     no_meta = not (scanned_authors or scanned_subjects or scanned_series)

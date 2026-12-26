@@ -102,6 +102,7 @@ internal suspend fun searchCatalogs(
             while (next != null && seen.size <= MAX_PAGES) {
                 next = page(next)?.nextHref
             }
+            if (next != null && next !in seen) incomplete = true
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {

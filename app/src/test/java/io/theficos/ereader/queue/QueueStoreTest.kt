@@ -18,6 +18,19 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = android.app.Application::class)
 class QueueStoreTest {
+    @Test fun unavailableEditionKeepsItsOwnRetry() {
+        val store = QueueStore(context, "")
+        val one = request.copy(edition = edition)
+        store.add(one)
+        store.add(request.copy(id = "two", edition = edition.copy(url = "https://example.org/other")))
+        val retry = one.copy(status = QueueStatus.UNAVAILABLE, edition = null, nextAttemptAt = 123)
+        store.update(one, retry)
+        val other = store.state.value.items.single { it.id == "two" }
+        store.update(other, other.copy(status = QueueStatus.DOWNLOADING))
+        assertThat(store.state.value.items).hasSize(2)
+        assertThat(store.state.value.items).contains(retry)
+    }
+
     private val context get() = ApplicationProvider.getApplicationContext<Context>()
     private val a = "a".repeat(32)
     private val b = "b".repeat(32)

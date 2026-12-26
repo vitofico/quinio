@@ -15,6 +15,7 @@ export function ReadingGoals({storage, seconds: today, weekSeconds = 0, recordin
     return () => { live = false }
   }, [storage])
   const [goal, setGoal] = useState<{storage: Replica; minutes: number}>()
+  const [revision, setRevision] = useState(0)
   const [failed, setFailed] = useState(false)
   const [busy, setBusy] = useState(false)
   const minutes = goal?.storage === storage ? goal.minutes : 0
@@ -30,7 +31,7 @@ export function ReadingGoals({storage, seconds: today, weekSeconds = 0, recordin
     if (!Number.isInteger(minutes) || minutes < 0 || minutes > 1440) return
     setBusy(true); setFailed(false)
     try { await storage.setPreference(key, minutes); setGoal({storage, minutes}) }
-    catch { setFailed(true) }
+    catch { setFailed(true); setRevision(value => value + 1) }
     finally { setBusy(false) }
   }
   return <details>
@@ -44,7 +45,7 @@ export function ReadingGoals({storage, seconds: today, weekSeconds = 0, recordin
     <label><input type="checkbox" checked={minutes > 0} disabled={busy || goal?.storage !== storage}
       onChange={event => void save(event.target.checked ? 15 : 0)} />{t('Use a local minutes target')}</label>
     {minutes > 0 && <>
-      <label>{t(weekly ? 'Minutes per week' : 'Minutes per day')}<input type="number" min="1" max="1440" key={minutes} defaultValue={minutes}
+      <label>{t(weekly ? 'Minutes per week' : 'Minutes per day')}<input type="number" min="1" max="1440" key={key + minutes + ":" + revision} defaultValue={minutes}
         disabled={busy} onBlur={event => {
           const value = Number(event.target.value)
           if (Number.isInteger(value) && value >= 1 && value <= 1440) void save(value)

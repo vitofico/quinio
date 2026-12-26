@@ -2,6 +2,7 @@
 import 'fake-indexeddb/auto'
 import { expect, it } from 'vitest'
 import { openReplica, type BookDetails, type DetailsFields } from './index'
+import { changedDetails, rollbackDetailsFields } from './detailsHistory'
 
 const fields: DetailsFields = {title: 'Original', authors: ['Writer'], series_name: null, series_index: null,
   description: 'Original description', subjects: [], language: 'en', isbn: null, year: null, publisher: null}
@@ -38,4 +39,21 @@ it('preserves a cover selected after the change being undone', async () => {
     expect((await storage.snapshot()).books[0].details!.cover_url).toBe('manual.jpg')
     expect(await (await storage.getFoundCover('book'))!.text()).toBe('manual')
   } finally { storage.close() }
+})
+
+
+const basis = {title:'Own',authors:['Writer'],series_name:null,series_index:null,language:null,
+  description:null,subjects:[],isbn:null,year:null,publisher:null}
+function proposed(position: number): BookDetails {
+  return {attempted_at:1, accepted:['title','authors','series'],basis,answer:{
+    book:{...basis,series_name:'Series',series_index:position}, origins:{}, key:'A',
+    tidy:'done',cached:false,cover:{source:null,generated:false},
+  }}
+}
+
+it('only lists fields changed from the file and keeps a later series position visible', () => {
+  expect(changedDetails(undefined, proposed(1))).toEqual(['series_name','series_index'])
+  const restored = rollbackDetailsFields(proposed(2),undefined,proposed(1))
+  expect(restored.accepted).toContain('series')
+  expect(restored.answer?.book).toMatchObject({series_name:'Series',series_index:2})
 })

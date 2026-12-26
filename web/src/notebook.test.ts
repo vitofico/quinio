@@ -59,3 +59,9 @@ it('matches cross-field terms and preserves order inside a quoted phrase', () =>
   expect(test(item, '"seconda riga" libro')).toBe(true)
   expect(test(item, '"riga seconda"')).toBe(false)
 })
+
+it('requires a quoted phrase to occur within one field', () => {
+  const match = passageSearch(), note = row('a',{text:'end',comment:'start'})
+  expect(match(note,'"end start"')).toBe(false)
+  expect(match(note,'end start')).toBe(true)
+})

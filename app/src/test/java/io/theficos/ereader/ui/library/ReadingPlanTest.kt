@@ -15,6 +15,19 @@ import org.junit.Test
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
 @org.robolectric.annotation.Config(sdk = [33], application = android.app.Application::class)
 class ReadingPlanTest {
+    @Test fun portableSearchesPreserveFacetsAndOrdering() {
+        for (sort in listOf("Year", "Rating", "Progress", "Imported", "Words")) {
+            val raw = """{"format":"quinio-reading-lists","version":1,"queue":[],"collections":[],"searches":[
+                {"sort":"$sort","filter":"Unread","search":"x","facets":{"language":"es","downloaded":true}},
+                {"sort":"$sort","filter":"Unread","search":"x","reverse":true}]}"""
+            val plan = ReadingPlan.decode(raw)
+            assertThat(plan.searches).hasSize(2)
+            assertThat(plan.encode(true)).contains("downloaded")
+            assertThat(plan.encode(true)).contains("reverse")
+            assertThat(ReadingPlan.decode(plan.encode(true))).isEqualTo(plan)
+        }
+    }
+
     @Test fun listTransfersPreserveUnmatchedBooksAndDoNotDuplicateRows() {
         val hashes = listOf("1", "f", "b").map { it.repeat(32) }
         val plan = ReadingPlan(hashes, mapOf("Estiu" to hashes.reversed()))

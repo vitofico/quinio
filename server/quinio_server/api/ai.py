@@ -58,7 +58,6 @@ from quinio_server.config import get_settings
 from quinio_server.core.ai.client import ProviderError, ProviderTimeout
 from quinio_server.core.ai.discuss import DiscussInvalid, check_limits, discuss
 from quinio_server.core.ai.health_state import AiHealthState
-from quinio_server.core.ai.prompts import _ISO_639_2_TO_1
 from quinio_server.core.ai.provider_errors import describe
 from quinio_server.core.ai.service import (
     IdentityUnresolvable,
@@ -68,6 +67,7 @@ from quinio_server.core.ai.service import (
     PromoteOwnershipError,
     QuotaExceeded,
 )
+from quinio_server.core.language import ISO_639_2_TO_1
 from quinio_server.core.runtime_settings import runtime_settings
 from quinio_server.db.models import BookInsight, LibraryItem, ReaderProfile, UserAIPreference
 from quinio_server.db.session import get_session
@@ -229,7 +229,7 @@ def _effective_style(pref: UserAIPreference | None, request: Request) -> AiStyle
 def _book_language_is(column, code: str):
     """SQL for "this language tag folds to ``code``", the same folding as
     ``_normalize_book_language`` (``it``, ``it-IT``, ``it_IT``, ``ita``)."""
-    primaries = [code, *(three for three, two in _ISO_639_2_TO_1.items() if two == code)]
+    primaries = [code, *(three for three, two in ISO_639_2_TO_1.items() if two == code)]
     primary = func.split_part(func.replace(func.trim(column), "_", "-"), "-", 1)
     return func.lower(primary).in_(primaries)
 

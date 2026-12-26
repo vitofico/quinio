@@ -36,7 +36,7 @@ function toActivity(row: ReadingSession): Activity {
 
 function newer(local: ReadingSession, remote?: ReadingSession) {
   return !remote || local.seconds > remote.seconds
-    || (local.seconds === remote.seconds && (local.words ?? -1) > (remote.words ?? -1))
+    || (local.seconds === remote.seconds && Math.round(local.words ?? -1) > Math.round(remote.words ?? -1))
 }
 
 export function mergeReadingActivity(local: ReadingSession[], remote: ReadingSession[], cutoff: number): ReadingSession[] {

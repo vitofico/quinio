@@ -9,7 +9,7 @@ export function detailsSignature(details?: BookDetails) {
     details?.accepted, details?.cover_choice])
 }
 export function changedDetails(before?: BookDetails, after?: BookDetails) {
-  return detailFields.filter(field => !same(before?.answer?.book[field], after?.answer?.book[field]))
+  return detailFields.filter(field => !same(before?.answer ? before.answer.book[field] : after?.basis?.[field], after?.answer?.book[field]))
 }
 
 /** Undo each unchanged field, preserving every field edited after this history entry. */
@@ -18,8 +18,12 @@ export function rollbackDetailsFields(current: BookDetails, before: BookDetails 
   if (!current.answer || current.original !== after.original) return current
   const answer = {...current.answer, book: {...current.answer.book}, origins: {...current.answer.origins}}
   const accepted = new Set(current.accepted ?? ['title', 'authors', 'series', 'description'])
+  // Name and position have one acceptance flag. Undo them together or keep the later edit.
+  const seriesChanged = !same(current.answer.book.series_name, after.answer?.book.series_name)
+    || !same(current.answer.book.series_index, after.answer?.book.series_index)
   for (const field of detailFields) {
     const task = group(field)
+    if (task === 'series' && seriesChanged) continue
     if (!same(current.answer.book[field], after.answer?.book[field]) ||
       (task && (current.accepted?.includes(task) ?? true) !== (after.accepted?.includes(task) ?? true))) continue
     const value = before?.answer ? before.answer.book[field] : current.basis?.[field]

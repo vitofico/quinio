@@ -784,9 +784,9 @@ function Workspace({
     if (!hosting || !b.hosted_book_id) return
     await imported(await downloadHosted(hosting, b.hosted_book_id), {match: b.key, catalogId: b.catalog_id ?? null})
   }
-  const storeHighlight = async (h: Highlight) => {
+  const storeHighlight = async (h: Highlight, previousLocator?: string | null) => {
     if (!replica) throw new Error('Storage is unavailable.')
-    await replica.putHighlight(h)
+    await replica.putHighlight(h, previousLocator)
   }
   const connected = active.mode === 'connected'
   const offline = !!active.offline || !account.online
@@ -930,14 +930,14 @@ function Workspace({
             updated_at: now,
           })
         }}
-        onEditHighlight={async (id, patch) => {
+        onEditHighlight={async (id, patch, previousLocator) => {
           const h = hs.find((h) => h.id === id)
-          if (h)
-            await storeHighlight({
-              ...h,
-              ...patch,
-              updated_at: Math.max(Date.now(), h.updated_at + 1),
-            })
+          if (!h) throw new Error('Passage unavailable')
+          await storeHighlight({
+            ...h,
+            ...patch,
+            updated_at: Math.max(Date.now(), h.updated_at + 1),
+          }, previousLocator)
         }}
         onDeleteHighlight={async (id) => {
           const h = hs.find((h) => h.id === id)

@@ -536,15 +536,29 @@ export class Replica {
     }, ['queue', 'localProgress'])
   }
 
-  putHighlight(highlight: Highlight): Promise<void> {
+  putHighlight(highlight: Highlight, previousLocator?: string | null): Promise<void> {
     return this.write(['books', 'localHighlights', 'highlights', 'queue', 'settings'], async (store) => {
       const local: LocalRecord | undefined = await result(store('books').get(highlight.document.content_hash))
       const queued: Queued | undefined = await result(store('queue').get(`highlight:${highlight.id}`))
       const destination = !this.syncEnabled || local?.localOnly ? 'localHighlights' : 'highlights'
-      const current: Highlight | undefined = queued?.kind === 'highlight' ? queued.value : await result(store(destination).get(highlight.id))
-      const value = current ? {
-        ...current, ...highlight, updated_at: Math.max(highlight.updated_at, current.updated_at + 1),
-      } : highlight
+      const override = await result<LocalHighlight | undefined>(store('localHighlights').get(highlight.id))
+      if (override) delete override.syncRefused
+      const mirrored = destination === 'highlights'
+        ? await result<Highlight | undefined>(store('highlights').get(highlight.id)) : undefined
+      const current = queued?.kind === 'highlight' ? queued.value : override ?? mirrored
+      const updated_at = Math.max(highlight.updated_at, (current?.updated_at ?? -1) + 1, (mirrored?.updated_at ?? -1) + 1)
+      let value = {...current, ...highlight, updated_at}
+      // A refused local relink can still have a server copy. Delete with its last accepted payload.
+      if (value.deleted_at != null && mirrored && !canSyncHighlight(value)) {
+        value = {...mirrored, deleted_at: value.deleted_at, updated_at}
+      }
+      if (previousLocator !== undefined && value.deleted_at == null) {
+        const key = 'bookmark:relinks:' + value.document.content_hash
+        const undo: Record<string, string> = await result(store('settings').get(key)) ?? {}
+        if (previousLocator === null) delete undo[value.id]
+        else undo[value.id] = previousLocator
+        await result(store('settings').put(undo, key))
+      }
       await rememberComment(store, current, value)
       if (destination === 'localHighlights') await result(store(destination).put(value, highlight.id))
       else if (!canSyncHighlight(value)) {
@@ -562,10 +576,14 @@ export class Replica {
   }
 
   async commentHistory(id: string): Promise<CommentVersion[]> {
-    const history: CommentVersion[] = await this.read(['settings'], store => result(store('settings').get(historyKey(id)))) ?? []
-    const live = history.filter(row => row.retained_at > Date.now() - historyLifetime)
-    if (live.length !== history.length) await this.write(['settings'], async store => { await result(store('settings').put(live, historyKey(id))) })
-    return live
+    this.assertActive()
+    return transaction(this.db, ['settings'], 'readwrite', async store => {
+      const settings = store('settings'), key = historyKey(id)
+      const history: CommentVersion[] = await result(settings.get(key)) ?? []
+      const live = history.filter(row => row.retained_at > Date.now() - historyLifetime)
+      if (live.length !== history.length) await result(settings.put(live, key))
+      return live
+    })
   }
   clearCommentHistory(id: string): Promise<void> {
     return this.write(['settings'], async store => { await result(store('settings').delete(historyKey(id))) })

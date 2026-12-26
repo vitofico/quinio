@@ -56,7 +56,7 @@ describe('reader navigation', () => {
       expect(currentSection(sections, doc, range)).toBe(section)
     }
   })
-  it('never counts removed object fallback or includes future context in past mentions', () => {
+  it('indexes readable object fallback while keeping future context out of past mentions', () => {
     const epub = book()
     epub.text = vi.fn(() => '<html xmlns="http://www.w3.org/1999/xhtml"><body><object>Anna</object>' + body + '</body></html>')
     const doc = document.implementation.createHTMLDocument('')
@@ -69,7 +69,7 @@ describe('reader navigation', () => {
     expect(search.chapter(1,'Anna',20,boundary)).toEqual([])
     expect(search.chapter(0,'Anna',20,pastBoundary(0, doc))).toEqual([])
     expect(epub.text).not.toHaveBeenCalled()
-    expect(search.chapter(0,'Anna',20)).toHaveLength(2)
+    expect(search.chapter(0,'Anna',20)).toHaveLength(3)
     expect(search.chapter(0,'Private',20)).toEqual([])
   })
   it('numbers leaf blocks only and rejects another edition or auxiliary section', () => {

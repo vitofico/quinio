@@ -12,7 +12,7 @@ fun checkOfflineChapter(file: File, href: String?): OfflineChapter {
     return try {
         ZipFile(file).use { zip ->
             val epub = LocalSpine(zip)
-            val index = if (href == null) 0 else epub.index(href) ?: return OfflineChapter.POSITION
+            val index = if (href == null) epub.first else epub.index(href) ?: return OfflineChapter.POSITION
             val target = epub.key(index)
             require((zip.getEntry(target)?.size ?: 0L) > 0L)
             if (epub.isImage(index)) return OfflineChapter.READY
@@ -34,7 +34,7 @@ fun checkOfflineChapter(file: File, href: String?): OfflineChapter {
                 if (node.localName == "link") {
                     if (entry.size > 2_097_152) return OfflineChapter.PARTIAL
                     val css = zip.getInputStream(entry).bufferedReader().use { it.readText() }
-                    if (fontRef.findAll(css).any { asset(entry.name, it.groupValues[1]) == null }) return OfflineChapter.PARTIAL
+                    if (fontRef.findAll(css.replace(cssComment, "")).any { asset(entry.name, it.groupValues[1]) == null }) return OfflineChapter.PARTIAL
                 }
             }
             OfflineChapter.READY
@@ -42,7 +42,8 @@ fun checkOfflineChapter(file: File, href: String?): OfflineChapter {
     } catch (_: Exception) { OfflineChapter.DAMAGED }
 }
 
-private val fontRef = Regex("""url\(\s*['"]?([^'")]+?\.(?:ttf|otf|woff2?))['"]?\s*\)""", RegexOption.IGNORE_CASE)
+private val cssComment = Regex("""/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL)
+private val fontRef = Regex("""url\(\s*['"]?([^'")]+?\.(?:ttf|otf|woff2?))(?:[?#][^'")]*)?['"]?\s*\)""", RegexOption.IGNORE_CASE)
 
 
 /** Use a single local spine for all comparisons, including a possible second reference to a file. */
@@ -58,7 +59,9 @@ class LocalSpine(private val zip: ZipFile) {
         List(nodes.length) { nodes.item(it) as Element }
     }
     private val byId = entries("item").associateBy { it.getAttribute("id") }
-    private val spine = entries("itemref").mapNotNull { byId[it.getAttribute("idref")] }
+    private val refs = entries("itemref")
+    internal val first = refs.indexOfFirst { it.getAttribute("linear") != "no" }.coerceAtLeast(0)
+    private val spine = refs.map { requireNotNull(byId[it.getAttribute("idref")]) }
     init { require(spine.isNotEmpty()) }
     private fun location(item: Element) = OpfCoverLocator.resolve(path, item.getAttribute("href"))
 

@@ -11,7 +11,7 @@ function localizedText(value: unknown, locale: string): string {
     const match = entries.find(([key]) => key.toLowerCase() === tag)
     if (match) return match[1]
   }
-  return typeof localized.en === 'string' ? localized.en : Object.values(localized).find((v): v is string => typeof v === 'string') ?? ''
+  return entries.find(([key]) => key.toLowerCase() === 'en')?.[1] ?? entries[0]?.[1] ?? ''
 }
 const relations = (link: ObjectValue) => Array.isArray(link.rel) ? link.rel : [link.rel]
 
@@ -40,9 +40,9 @@ export function parseOpds2Feed(source: string, url: string, resolve: (href: stri
   const publications: OpdsPublication[] = []
   for (const {entry, group} of entries) {
     const metadata = object(entry.metadata), entryLinks = objects(entry.links)
-    const acquisition = entryLinks.find(link => ['application/epub+zip', 'application/epub'].includes(String(link.type).split(';')[0]) &&
+    const acquisitions = entryLinks.filter(link => ['application/epub+zip', 'application/epub'].includes(String(link.type).split(';')[0].trim().toLowerCase()) &&
       relations(link).some(rel => rel === 'http://opds-spec.org/acquisition' || rel === 'http://opds-spec.org/acquisition/open-access'))
-    const epubHref = href(acquisition)
+    const epubHref = acquisitions.map(href).find(Boolean)
     if (!epubHref) { unsupportedAcquisitions++; continue }
     if (seen.has(epubHref)) continue
     seen.add(epubHref)

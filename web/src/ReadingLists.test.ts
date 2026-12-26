@@ -117,3 +117,12 @@ it('matches indexed and direct progress results for 5000 rows', () => {
     return lookup(b) === findProgress(b, rows)
   })).toBe(true)
 })
+
+it('merges reordered facets as the same search', () => {
+  const lists = (facets: {author:string; language:string}) => parseLists(JSON.stringify({
+    format:'quinio-reading-lists',version:1,queue:[],collections:[],
+    searches:[{sort:'Title',filter:'Unread',search:'x',facets}],
+  }))
+  const merged = mergeLists(lists({author:'A',language:'en'}),lists({language:'en',author:'A'}))
+  expect(merged.searches).toHaveLength(1)
+})

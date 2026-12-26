@@ -16,6 +16,14 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Test
 
 class QueueSearchTest {
+    @Test fun boundedSearchWithAnotherPageIsIncomplete() = runTest {
+        var count = 0
+        val http = client { feed(link = """{"rel":"next","href":"/page-${++count}"}""") }
+        val result = searchCatalogs(request, listOf(first), Locale.ITALIAN) { http }
+        assertThat(result.incomplete).isTrue()
+        assertThat(count).isEqualTo(4)
+    }
+
     private val request = QueueItem("I promessi sposi", "Alessandro Manzoni")
     private val first = catalog("one")
     private val second = catalog("two")

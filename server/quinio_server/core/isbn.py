@@ -27,7 +27,7 @@ def _isbn10_valid(s: str) -> bool:
 
 
 def _isbn13_valid(s: str) -> bool:
-    if len(s) != 13 or not s.isdigit():
+    if len(s) != 13 or not s.startswith(("978", "979")) or not s.isdigit():
         return False
     total = sum((1 if i % 2 == 0 else 3) * int(c) for i, c in enumerate(s))
     return total % 10 == 0
@@ -44,6 +44,8 @@ def to_isbn13(raw: str | None) -> str | None:
     if not raw:
         return None
     s = _clean(raw)
+    if not s.isascii():
+        return None
     if _isbn13_valid(s):
         return s
     if _isbn10_valid(s):

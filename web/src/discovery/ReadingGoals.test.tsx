@@ -19,3 +19,15 @@ it('defaults off, records only an explicit local target and pauses feedback with
   expect(screen.queryByRole('progressbar')).toBeNull()
   expect(screen.getByText('Recording is paused. Your goal waits without marking a missed day.')).toBeTruthy()
 })
+
+it('reverts a rejected target change', async () => {
+  const storage = {getPreference: async (key: string) => key === 'reading-goal-minutes' ? 15 : false,
+    setPreference: vi.fn().mockRejectedValue(Error())} as unknown as Replica
+  render(<ReadingGoals storage={storage} seconds={100} recording t={x => x} />)
+  fireEvent.click(screen.getByText('Reading goal'))
+  const input = await screen.findByRole('spinbutton')
+  fireEvent.change(input, {target:{value:'60'}})
+  fireEvent.blur(input)
+  await screen.findByRole('alert')
+  expect((screen.getByRole('spinbutton') as HTMLInputElement).value).toBe('15')
+})
