@@ -65,7 +65,8 @@ test('short landscape, focus controls, native disclosures and external link conf
 
 test('narrow search dismisses on success, updates to the latest query and clips past mentions', async ({page}) => {
   await page.setViewportSize({width:360,height:640})
-  const frame = await open(page,[chapter('<object>Alpha</object><p>Alpha</p>'),chapter('<p>Beta</p>'),chapter('<p>Beta spoiler</p>')])
+  const frame = await open(page,[chapter('<script>Alpha</script><object>Alpha</object><p>Intro</p>'),chapter('<p>Beta</p>'),chapter('<p>Beta spoiler</p>')])
+  await expect(frame.locator('body')).toHaveText('AlphaIntro')
   await button(page,'Find').click()
   const query = page.getByRole('searchbox')
   await query.fill('Alpha')
