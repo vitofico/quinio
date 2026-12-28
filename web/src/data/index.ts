@@ -49,6 +49,14 @@ type GetStore = (name: Store) => IDBObjectStore
 const libraryRevision = 'library-revision'
 const previousPosition = 'previous-position:'
 const localPosition = 'local-position:'
+/** What a shelf entry is made of, besides queued library and cover edits. */
+const shelfStores: Store[] = ['books', 'epubs', 'library', 'settings']
+type CatalogCovers = Map<string, {revision: string; image: StoredBlob}>
+type ShelfRecords = {
+  revisions: Map<string, string>; queue: Queued[]; downloads: IDBValidKey[]; library: LibraryRow[]; local: LocalRecord[]
+  selectedCovers: CoverSelection[]; covers: CatalogCovers; details: Map<string, BookDetails>
+  edits: {key: string; fields: ShelfBook['displayEdits']}[]
+}
 type PreviousPosition = {position: Progress; expires: number}
 type PendingPause = {key: string; id: string; bookmark: PauseBookmark | null; revision: number; conflict?: boolean}
 
@@ -65,6 +73,8 @@ const libraryPageSize = 200
 const highlightCursor = 'cursor:highlights'
 const progressCursor = 'cursor:progress'
 const sharedCoverPrefix = 'sharedCover:'
+const coverPrefix = 'cover:'
+const coverRevision = 'cover-revision:'
 const sharedCoverRange = () => IDBKeyRange.bound(sharedCoverPrefix, sharedCoverPrefix + '\uffff')
 const readingRecordingKey = 'preference:reading-recording'
 const readingActivityCutoff = 'preference:reading-activity-cutoff'
@@ -133,6 +143,7 @@ export class Replica {
   private coversSupported = true
   private readonly pauseRequests = new Map<string, AbortController>()
   private readonly snapshotCache = new Map<string, {revision: string; value: unknown}>()
+  private shelfCache?: {revision: string; books: ShelfBook[]}
 
   constructor(
     namespace: string,
@@ -197,7 +208,7 @@ export class Replica {
 
   close(): void {
     this.controller.abort()
-    this.snapshotCache.clear()
+    this.forgetSnapshot()
     this.listeners.clear()
     this.readingListeners.clear()
     this.channel?.close()
@@ -208,10 +219,32 @@ export class Replica {
     this.assertActive()
     await this.exclusive(async () => {
       await clearStorage(this.db, options.discardPending ?? true)
-      this.snapshotCache.clear()
+      this.forgetSnapshot()
       this.notify()
       this.channel?.postMessage(null)
     })
+  }
+
+  private forgetSnapshot() {
+    this.snapshotCache.clear()
+    this.shelfCache = undefined
+  }
+
+  /** Catalog covers by book. Only the images saved since the previous read leave storage. */
+  private async catalogCovers(settings: IDBObjectStore): Promise<CatalogCovers> {
+    const range = prefixRange(coverPrefix), revisionRange = prefixRange(coverRevision)
+    const [keys, revisionKeys, revisions] = await Promise.all([
+      result(settings.getAllKeys(range)), result(settings.getAllKeys(revisionRange)), result<string[]>(settings.getAll(revisionRange)),
+    ])
+    const saved = new Map(revisionKeys.map((key, index) => [String(key).slice(coverRevision.length), revisions[index]]))
+    const known = this.snapshotCache.get('settings:covers')?.value as CatalogCovers | undefined
+    const all = known ? undefined : await result<StoredBlob[]>(settings.getAll(range))
+    return new Map(await Promise.all(keys.map(async (id, index) => {
+      const key = String(id).slice(coverPrefix.length), revision = saved.get(key) ?? ''
+      const old = known?.get(key)
+      return [key, old?.revision === revision ? old
+        : {revision, image: all?.[index] ?? await result<StoredBlob>(settings.get(id))}] as const
+    })))
   }
 
   private async exclusive(task: () => Promise<void>): Promise<void> {
@@ -241,11 +274,9 @@ export class Replica {
           this.snapshotCache.set(key, {revision, value})
           return value
         }
-        const catalogCovers = IDBKeyRange.bound('cover:', 'cover:\uffff')
         const bookDetails = IDBKeyRange.bound('details:', 'details:\uffff')
-        const [coverKeys, coverBlobs, detailKeys, detailRecords, selectedCovers, local, downloads, library, progress, highlights, localProgress, localHighlights, queue] = await Promise.all([
-          cached('settings', 'coverKeys', () => result(store('settings').getAllKeys(catalogCovers))),
-          cached('settings', 'covers', () => result<StoredBlob[]>(store('settings').getAll(catalogCovers))),
+        const [covers, detailKeys, detailRecords, selectedCovers, local, downloads, library, progress, highlights, localProgress, localHighlights, queue] = await Promise.all([
+          cached('settings', 'covers', () => this.catalogCovers(store('settings'))),
           cached('settings', 'detailKeys', () => result(store('settings').getAllKeys(bookDetails))),
           cached('settings', 'details', () => result<BookDetails[]>(store('settings').getAll(bookDetails))),
           cached('settings', 'selectedCovers', () => result<CoverSelection[]>(store('settings').getAll(sharedCoverRange()))),
@@ -263,12 +294,49 @@ export class Replica {
           result<PendingPause[]>(store('settings').getAll(prefixRange(pausePending))),
           result<PreviousPosition[]>(store('settings').getAll(prefixRange(previousPosition))),
         ])
-        const covers = new Map(coverKeys.map((key, index) => [String(key).slice('cover:'.length), coverBlobs[index]]))
         const details = new Map(detailKeys.map((key, index) => [String(key).slice('details:'.length), detailRecords[index]]))
-        return { pauses, previous, edits, covers, details, selectedCovers, local, downloads, library, progress, highlights, localProgress, localHighlights, queue }
+        return { revisions, pauses, previous, edits, covers, details, selectedCovers, local, downloads, library, progress, highlights, localProgress, localHighlights, queue }
       },
     )
     this.assertActive()
+    const books = this.shelf(data)
+    const blockedKeys = new Set(data.queue.filter(blockedEdition).map(entry => entry.key))
+    const progress = new Map([...data.progress, ...data.localProgress].map((row) => [row.document.content_hash, row]))
+    const highlights = new Map(data.highlights.map(row => [row.id, row]))
+    for (const {syncRefused, ...row} of data.localHighlights) highlights.set(row.id, row)
+    for (const entry of data.queue) {
+      if (entry.kind === 'progress') {
+        const { value } = entry
+        const key = value.document.content_hash
+        const current = progress.get(key)
+        if (!current || compareTimestamps(value.client_updated_at, current.client_updated_at) >= 0) progress.set(key, value)
+      }
+      if (entry.kind === 'highlight') highlights.set(entry.value.id, entry.value)
+    }
+    const unsyncedPassages = data.localHighlights.filter(h => h.deleted_at == null && h.syncRefused)
+    return {
+      books,
+      progress: [...progress.values()],
+      isolatedEditions: new Set([...data.localProgress.map(row => row.document.content_hash),
+        ...data.local.filter(row => row.localOnly).map(row => row.book.key),
+        ...data.queue.filter(blockedEdition).map(row => row.key.slice('library:'.length))]),
+      highlights: [...highlights.values()].filter((row) => row.deleted_at == null),
+      unsyncedPassages,
+      previousPositions: Object.fromEntries(data.previous.filter(row => row.expires > Date.now())
+        .map(row => [row.position.document.content_hash, row.position])),
+      pending: data.queue.length + data.pauses.length + unsyncedPassages.length,
+      readyToSync: data.pauses.some(row => !row.conflict) || data.queue.some(entry => entry.kind === 'cover' ? this.coversSupported && !blockedKeys.has('library:' + entry.value.content_hash) : !blockedKeys.has(
+        entry.kind === 'library' ? entry.key : `library:${entry.value.document.content_hash}`,
+      )),
+    }
+  }
+
+  /** The same array while no book changed, so a page turn does not rebuild or re-render the shelf. */
+  private shelf(data: ShelfRecords): ShelfBook[] {
+    const queue = data.queue.filter(entry => entry.kind === 'library' || entry.kind === 'cover')
+    const revision = JSON.stringify([shelfStores.map(name => data.revisions.get(name)), this.coversSupported,
+      queue.map(entry => [entry.id, blockedEdition(entry)])])
+    if (this.shelfCache?.revision === revision) return this.shelfCache.books
     const downloads = new Set(data.downloads)
     const library = new Map(data.library.map((row) => [row.content_hash, row]))
     const books = new Map<string, ShelfBook>()
@@ -277,7 +345,7 @@ export class Replica {
         ...row, key: row.content_hash, hasDownload: downloads.has(row.content_hash), synced: true, localOnly: false,
       })
     }
-    const pending = new Map(data.queue.filter((entry) => entry.kind === 'library').map((entry) => [entry.value.key, entry.value]))
+    const pending = new Map(queue.filter((entry) => entry.kind === 'library').map((entry) => [entry.value.key, entry.value]))
     for (const { book: stored, localOnly, importedAt, wordCount } of data.local) {
       const book = decodeBook(stored)
       const remote = books.get(book.key)
@@ -294,31 +362,20 @@ export class Replica {
         editionConflict: !localOnly && mutation?.deleted === false && mutation.editionConflict === true,
       })
     }
-    const blockedKeys = new Set(data.queue.filter(blockedEdition).map(entry => entry.key))
-    const progress = new Map([...data.progress, ...data.localProgress].map((row) => [row.document.content_hash, row]))
-    const highlights = new Map(data.highlights.map(row => [row.id, row]))
-    for (const {syncRefused, ...row} of data.localHighlights) highlights.set(row.id, row)
     for (const cover of data.selectedCovers) {
       const book = books.get(cover.content_hash)
       if (book && !book.localOnly) book.sharedCover = cover.cover_url
     }
-    for (const entry of data.queue) {
+    for (const entry of queue) {
       if (entry.kind === 'library' && entry.value.deleted) books.delete(entry.value.key)
-      if (entry.kind === 'progress') {
-        const { value } = entry
-        const key = value.document.content_hash
-        const current = progress.get(key)
-        if (!current || compareTimestamps(value.client_updated_at, current.client_updated_at) >= 0) progress.set(key, value)
-      }
-      if (entry.kind === 'highlight') highlights.set(entry.value.id, entry.value)
       if (this.coversSupported && entry.kind === 'cover') {
         const book = books.get(entry.value.content_hash)
         if (book && !book.localOnly) book.sharedCover = entry.value.cover_url
       }
     }
-    for (const [key, cover] of data.covers) {
+    for (const [key, {image}] of data.covers) {
       const book = books.get(key)
-      if (book && !(book.cover instanceof Blob)) book.cover = decodeBlob(cover)
+      if (book && !(book.cover instanceof Blob)) book.cover = decodeBlob(image)
     }
     for (const {key, fields} of data.edits) {
       const book = books.get(key)
@@ -328,22 +385,9 @@ export class Replica {
       const book = books.get(key)
       if (book) book.details = details
     }
-    const unsyncedPassages = data.localHighlights.filter(h => h.deleted_at == null && h.syncRefused)
-    return {
-      books: [...books.values()],
-      progress: [...progress.values()],
-      isolatedEditions: new Set([...data.localProgress.map(row => row.document.content_hash),
-        ...data.local.filter(row => row.localOnly).map(row => row.book.key),
-        ...data.queue.filter(blockedEdition).map(row => row.key.slice('library:'.length))]),
-      highlights: [...highlights.values()].filter((row) => row.deleted_at == null),
-      unsyncedPassages,
-      previousPositions: Object.fromEntries(data.previous.filter(row => row.expires > Date.now())
-        .map(row => [row.position.document.content_hash, row.position])),
-      pending: data.queue.length + data.pauses.length + unsyncedPassages.length,
-      readyToSync: data.pauses.some(row => !row.conflict) || data.queue.some(entry => entry.kind === 'cover' ? this.coversSupported && !blockedKeys.has('library:' + entry.value.content_hash) : !blockedKeys.has(
-        entry.kind === 'library' ? entry.key : `library:${entry.value.document.content_hash}`,
-      )),
-    }
+    const shelf = [...books.values()]
+    this.shelfCache = {revision, books: shelf}
+    return shelf
   }
 
   /** The shelf fields an importer needs, without reading unrelated books or their covers. */
@@ -692,7 +736,11 @@ export class Replica {
 
   /** A catalog's cover for a book whose EPUB is not in this browser. Local only, like every cover. */
   async setCatalogCover(key: string, cover: Blob): Promise<void> {
-    return this.setSetting(`cover:${key}`, await encodeBlob(cover))
+    const image = await encodeBlob(cover)
+    await this.write(['settings'], async store => {
+      await result(store('settings').put(image, coverPrefix + key))
+      await result(store('settings').put(crypto.randomUUID(), coverRevision + key))
+    })
   }
 
   /**
@@ -884,7 +932,7 @@ export class Replica {
     return this.write(['settings'], async (store) => {
       if (value == null) await result(store('settings').delete(key))
       else await result(store('settings').put(value, key))
-    }, key.startsWith('cover:') ? ['settings'] : [])
+    }, [])
   }
 
   sync(): Promise<void> {

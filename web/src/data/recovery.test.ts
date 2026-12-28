@@ -76,7 +76,7 @@ it('keeps shelf covers warm across offline turns, annotation and bookmark writes
   for (let i=0; i<20; i++) {
     await tab.putProgress({...point, locator: 'page ' + i})
     const after = await store.snapshot()
-    expect(after.books[0].cover).toBe(first.books[0].cover)
+    expect(after.books).toBe(first.books)
   }
   await tab.putHighlight(note)
   await tab.setBookmark('positions:edition', [])
@@ -90,6 +90,29 @@ it('keeps shelf covers warm across offline turns, annotation and bookmark writes
   const reopened = await open(undefined, namespace, false)
   expect((await reopened.snapshot()).progress[0].locator).toBe('page 19')
 }, 20000)
+
+it('reads only the new image when a catalog cover is saved, here or in another tab', async () => {
+  const namespace = crypto.randomUUID()
+  const store = await open(undefined, namespace, false)
+  const tab = await open(undefined, namespace, false)
+  const keys = ['a', 'b', 'c']
+  for (const key of keys) await store.putBook({...book, key, content_hash: key})
+  for (const key of ['a', 'b']) await store.setCatalogCover(key, new Blob([key]))
+  const cover = (shot: Awaited<ReturnType<typeof store.snapshot>>, key: string) => shot.books.find(b => b.key === key)!.cover as Blob
+  const first = await store.snapshot()
+  const getAll = vi.spyOn(IDBObjectStore.prototype, 'getAll')
+  await tab.setCatalogCover('c', new Blob(['c']))
+  await tab.setCatalogCover('b', new Blob(['replaced']))
+  const after = await store.snapshot()
+  expect(getAll.mock.calls.some(args => (args[0] as IDBKeyRange)?.lower === 'cover:')).toBe(false)
+  expect(cover(after, 'a')).toBe(cover(first, 'a'))
+  expect(await cover(after, 'b').text()).toBe('replaced')
+  expect(await cover(after, 'c').text()).toBe('c')
+  await tab.clear({discardPending: true})
+  await tab.putBook({...book, key: 'a', content_hash: 'a'})
+  await tab.setCatalogCover('a', new Blob(['after clearing']))
+  expect(await cover(await store.snapshot(), 'a').text()).toBe('after clearing')
+})
 
 it('leaves the entire old notebook visible if the second reset page fails', async () => {
   const namespace = crypto.randomUUID()

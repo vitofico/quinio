@@ -321,7 +321,7 @@ function Workspace({
     return () => { live = false }
   }, [replica])
   const readingSync = useReadingActivitySync(replica, transport)
-  const taste = useTaste(replica, snapshot, transport, readingSync.snapshot?.sessions)
+  const taste = useTaste(replica, snapshot, transport, readingSync.snapshot?.sessions, route.view === 'read')
   const prompt = useRatingPrompt(replica, report)
   const completed = taste.ready && prompt.pending && !taste.ratings.has(prompt.pending)
     ? snapshot.books.find(b => b.key === prompt.pending) : undefined

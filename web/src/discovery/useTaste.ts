@@ -86,7 +86,7 @@ type Stored = Awaited<ReturnType<typeof readRatings>>
 const noSessions: ReadingSession[] = []
 
 export function useTaste(store: Replica|null, snapshot: ReplicaSnapshot, request?: DiscoveryRequest,
-  shared: ReadingSession[] = noSessions): TasteState {
+  shared: ReadingSession[] = noSessions, reading = false): TasteState {
   const current = useRef(store)
   const admitted = useMemo(() => JSON.stringify(admittedKeys(snapshot)), [snapshot.books])
   const [ignored, setIgnored] = useState<{store: Replica; keys: Set<string>}>()
@@ -160,7 +160,13 @@ export function useTaste(store: Replica|null, snapshot: ReplicaSnapshot, request
   const value = local?.store === store ? local?.value : undefined
   const ratings = useMemo(() => new Map(value?.rows.flatMap(row =>
     row.stars === null ? [] : [[row.book_key, row.stars] as const])), [value])
+  // No estimate shows while a book is open, and every page turn is a new snapshot.
+  // Hold the last inputs until the reader closes.
+  const settled = useRef({snapshot, history, shared})
+  if (!reading) settled.current = {snapshot, history, shared}
+  const inputs = settled.current
   const profile = useMemo(() => {
+    const {snapshot, history, shared} = inputs
     const rows = history?.store === store ? history?.rows ?? noSessions : noSessions
     if (!excluded || (!rows.length && !shared.length && !ratings.size)) {
       return {estimates: new Map<string, TasteEstimate>(), suggestions: []}
@@ -172,7 +178,7 @@ export function useTaste(store: Replica|null, snapshot: ReplicaSnapshot, request
       const session = recorded.get(row.id)
       return session ? {...row, progressionRead: session.progressionRead, difficulty: session.difficulty} : row
     }), ratings, excluded)
-  }, [snapshot, store, history, shared, ratings, excluded])
+  }, [inputs.snapshot, store, inputs.history, inputs.shared, ratings, excluded])
 
   async function edit(action: (store: Replica) => Promise<Stored>) {
     if (!store) throw new Error('Storage unavailable')
