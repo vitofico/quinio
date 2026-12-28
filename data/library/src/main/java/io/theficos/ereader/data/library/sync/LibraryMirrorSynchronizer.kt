@@ -1,5 +1,6 @@
 package io.theficos.ereader.data.library.sync
 
+import android.content.SharedPreferences
 import io.theficos.ereader.data.library.LibraryClient
 import io.theficos.ereader.data.library.LibraryHttpException
 import io.theficos.ereader.data.library.LibrarySyncEntry
@@ -32,6 +33,8 @@ class LibraryMirrorSession(
 class LibraryMirrorSynchronizer(
     private val documents: DocumentDao,
     private val states: LibrarySyncStateDao,
+    /** Per account: the server revision and the local entries that last agreed. Never backed up. */
+    private val settled: SharedPreferences,
     private val sessionProvider: () -> LibraryMirrorSession?,
 ) {
     private class Flight(val session: LibraryMirrorSession) {
@@ -90,11 +93,23 @@ class LibraryMirrorSynchronizer(
             if (!session.isCurrent()) throw CancellationException("Library account changed")
         }
         checkOwner()
+        val agreed = settled.getString(session.scope, null)?.split(' ')?.takeIf { it.size == 2 }
+        val before = plan(session)
+        // Any local difference, or a deliberate re-add, needs the complete pass below.
+        val known = agreed?.first()?.takeIf { !before.readds && agreed.last() == before.digest }
         // Scan before publishing. Retain tombstones by hash even when the device file is deleted.
         var complete = false
+        var revision: String? = null
         for (page in 0 until 1000) {
-            val response = session.client.listItems("1970-01-01T00:00:00Z", 200, page * 200)
+            val response = session.client.listItems("1970-01-01T00:00:00Z", 200, page * 200,
+                knownRevision = known.takeIf { page == 0 } ?: "start")
             checkOwner()
+            if (response.unchanged) {
+                if (page != 0 || known == null || response.revision != known) throw IOException("Invalid library revision")
+                return before.local to UploadResult(0, 0, false)
+            }
+            // A shelf that changed while paging cannot vouch for a later short answer.
+            revision = response.revision.takeIf { page == 0 || it == revision }
             val active = response.items.filter { it.deletedAt == null }.map { it.contentHash }
             if (active.isNotEmpty()) states.markActive(session.scope, active)
             for (row in response.items.filter { it.deletedAt != null }) {
@@ -106,18 +121,8 @@ class LibraryMirrorSynchronizer(
             }
         }
         if (!complete) throw IOException("Library snapshot exceeds page limit")
-        val local = documents.observeAll().first().sortedBy { it.contentHash }
-        val now = Instant.now().toString()
-        val known = states.forOwner(session.scope).associateBy { it.contentHash }
-        val submittedStates = mutableMapOf<String, LibrarySyncState?>()
-        val queued = local.mapNotNull { doc ->
-            val state = known[doc.contentHash]
-            if (state?.removed == true && !state.readdPending) return@mapNotNull null
-            submittedStates[doc.contentHash] = state
-            val entry = doc.toEntry(now, session.sendCatalogIds, state?.readdPending == true)
-            val fingerprint = fingerprint(entry)
-            if (state?.conflictFingerprint == fingerprint) null else entry
-        }
+        val plan = plan(session)
+        val (local, queued, submittedStates) = plan
         var succeeded = 0
         var guardSupported = true
         suspend fun sendBatch(batch: List<LibrarySyncEntry>) {
@@ -159,13 +164,48 @@ class LibraryMirrorSynchronizer(
             }
         }
         for (chunk in queued.chunked(500)) sendBatch(chunk)
+        checkOwner()
+        settled.edit().apply {
+            if (revision == null) remove(session.scope) else putString(session.scope, "$revision ${plan.digest}")
+        }.apply()
         return local to UploadResult(queued.size, succeeded, false)
+    }
+
+    private data class Plan(
+        val local: List<DocumentEntity>,
+        val queued: List<LibrarySyncEntry>,
+        val submittedStates: Map<String, LibrarySyncState?>,
+        val digest: String,
+        val readds: Boolean,
+    )
+
+    /** What this device would publish now, and a digest that changes with any of it. */
+    private suspend fun plan(session: LibraryMirrorSession): Plan {
+        val local = documents.observeAll().first().sortedBy { it.contentHash }
+        val now = Instant.now().toString()
+        val known = states.forOwner(session.scope).associateBy { it.contentHash }
+        val submittedStates = mutableMapOf<String, LibrarySyncState?>()
+        val fingerprints = StringBuilder()
+        val queued = local.mapNotNull { doc ->
+            val state = known[doc.contentHash]
+            if (state?.removed == true && !state.readdPending) return@mapNotNull null
+            submittedStates[doc.contentHash] = state
+            val entry = doc.toEntry(now, session.sendCatalogIds, state?.readdPending == true)
+            val fingerprint = fingerprint(entry)
+            if (state?.conflictFingerprint == fingerprint) return@mapNotNull null
+            fingerprints.append(fingerprint)
+            entry
+        }
+        return Plan(local, queued, submittedStates, sha256(fingerprints.toString()), known.values.any { it.readdPending })
     }
 
     private fun fingerprint(entry: LibrarySyncEntry): String {
         val payload = json.encodeToString(LibrarySyncEntry.serializer(), entry.copy(lastSeenAt = null, allowReactivate = null))
-        return MessageDigest.getInstance("SHA-256").digest(payload.toByteArray()).joinToString("") { "%02x".format(it) }
+        return sha256(payload)
     }
+
+    private fun sha256(text: String) =
+        MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 
     private fun DocumentEntity.toEntry(now: String, catalogIds: Boolean, readd: Boolean) = LibrarySyncEntry(
         identityHash = contentHash, identityHashVersion = identityHashVersion, lastSeenAt = now,

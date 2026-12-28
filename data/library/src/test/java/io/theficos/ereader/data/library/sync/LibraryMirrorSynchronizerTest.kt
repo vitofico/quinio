@@ -36,6 +36,8 @@ class LibraryMirrorSynchronizerTest {
     private lateinit var server: MockWebServer
     private lateinit var client: LibraryClient
     private var current = "A"
+    private val settled = ApplicationProvider.getApplicationContext<android.app.Application>()
+        .getSharedPreferences("library_mirror_test", android.content.Context.MODE_PRIVATE)
     private val posted = mutableListOf<String>()
     private val emptyShelf = """{"items":[],"server_time":"2026-01-01T00:00:00Z"}"""
     private fun summary(count: Int) = """{"received":$count,"processed":$count,"created":$count,"updated":0,"reactivated":0,"deleted":0,"skipped":0,"missing_deleted":0,"server_time":"2026-01-01T00:00:00Z"}"""
@@ -47,8 +49,8 @@ class LibraryMirrorSynchronizerTest {
         server = MockWebServer().also { it.start() }
         client = LibraryClient({ server.url("/").toString() }, OkHttpClient.Builder().callTimeout(5, TimeUnit.SECONDS).build())
     }
-    @After fun cleanup() { db.close(); server.shutdown() }
-    private fun synchronizer() = LibraryMirrorSynchronizer(db.documentDao(), db.librarySyncStateDao()) {
+    @After fun cleanup() { settled.edit().clear().commit(); db.close(); server.shutdown() }
+    private fun synchronizer() = LibraryMirrorSynchronizer(db.documentDao(), db.librarySyncStateDao(), settled) {
         val owner = current
         LibraryMirrorSession(owner, client, { current == owner }, sendCatalogIds = true)
     }
@@ -202,5 +204,85 @@ class LibraryMirrorSynchronizerTest {
         startup.await()
         calls.forEach { it.await() }
         assertThat(posted.map { items(it).size }).containsExactly(1, 11).inOrder()
+    }
+
+    /** A shelf whose revision is [revision]; null is a server that predates revisions. */
+    private fun shelf(gets: MutableList<String?>, revision: () -> String?) = object : Dispatcher() {
+        override fun dispatch(request: RecordedRequest): MockResponse {
+            if (request.method != "GET") {
+                val body = request.body.readUtf8()
+                posted += body
+                return MockResponse().setBody(summary(items(body).size))
+            }
+            val known = request.requestUrl!!.queryParameter("known_revision")
+            gets += known
+            val now = revision() ?: return MockResponse().setBody(emptyShelf)
+            return MockResponse().setBody(
+                """{"items":[],"server_time":"2026-01-01T00:00:00Z","revision":"$now","unchanged":${known == now}}""")
+        }
+    }
+
+    @Test fun `an unchanged shelf costs one short request until either side changes`() = runTest {
+        repeat(3) { seed("h$it") }
+        val gets = mutableListOf<String?>()
+        var revision = "a".repeat(64)
+        server.dispatcher = shelf(gets) { revision }
+        synchronizer().runOnce()
+        assertThat(posted).hasSize(1)
+
+        // A new process: only the stored agreement carries over.
+        assertThat(synchronizer().runOnce().succeeded).isEqualTo(0)
+        assertThat(gets).containsExactly("start", revision).inOrder()
+        assertThat(posted).hasSize(1)
+
+        seed("new")
+        synchronizer().runOnce()
+        assertThat(gets.last()).isEqualTo("start")
+        assertThat(items(posted.last())).hasSize(4)
+
+        revision = "b".repeat(64)
+        synchronizer().runOnce()
+        assertThat(posted).hasSize(3)
+
+        db.librarySyncStateDao().requestReadd("A", "h1")
+        synchronizer().runOnce()
+        assertThat(gets.last()).isEqualTo("start")
+        assertThat(posted).hasSize(4)
+        assertThat(db.librarySyncStateDao().find("A", "h1")?.readdPending).isFalse()
+    }
+
+    @Test fun `a server without revisions still gets the complete pass every time`() = runTest {
+        seed("hash")
+        val gets = mutableListOf<String?>()
+        server.dispatcher = shelf(gets) { null }
+        repeat(2) { synchronizer().runOnce() }
+        assertThat(gets).containsExactly("start", "start")
+        assertThat(posted).hasSize(2)
+    }
+
+    @Test fun `one account's agreement never shortens another's pass`() = runTest {
+        seed("hash")
+        val gets = mutableListOf<String?>()
+        server.dispatcher = shelf(gets) { "a".repeat(64) }
+        synchronizer().runOnce()
+        current = "B"
+        synchronizer().runOnce()
+        assertThat(gets).containsExactly("start", "start")
+        assertThat(posted).hasSize(2)
+    }
+
+    @Test fun `acknowledging a known book writes nothing`() = runTest {
+        val dao = db.librarySyncStateDao()
+        fun changes() = db.openHelper.writableDatabase.query("SELECT total_changes()").use { it.moveToFirst(); it.getLong(0) }
+        dao.acknowledge("A", "hash", null)
+        val state = dao.find("A", "hash")
+        val before = changes()
+        dao.acknowledge("A", "hash", state)
+        assertThat(changes()).isEqualTo(before)
+        dao.markRemoved("A", "hash")
+        assertThat(changes()).isGreaterThan(before)
+        val removed = changes()
+        dao.markRemoved("A", "hash")
+        assertThat(changes()).isEqualTo(removed)
     }
 }

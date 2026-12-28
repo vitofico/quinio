@@ -102,6 +102,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -149,6 +150,15 @@ private fun defaultNetwork(context: Context): Flow<NetworkCapabilities?> = callb
     connectivity.registerDefaultNetworkCallback(callback)
     awaitClose { connectivity.unregisterNetworkCallback(callback) }
 }
+
+/**
+ * Once when a network arrives and once when it proves to reach the internet. Signal strength and
+ * bandwidth estimates change the capabilities all the time and are no reason to sync again.
+ * A home network without internet still counts: the server may be on it.
+ */
+internal fun Flow<NetworkCapabilities?>.connections(): Flow<Unit> =
+    map { it?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) }
+        .distinctUntilChanged().filterNotNull().map { }
 
 /** Key of the reading-pause notes kept on a device with no account. */
 internal const val DEVICE_MEMORY_KEY = "device-local"
@@ -384,7 +394,8 @@ class AppContainer internal constructor(context: Context, private val db: EReade
         db.librarySyncStateDao().observe(owner).map { rows -> rows.associateBy { it.contentHash } }
     }
 
-    private val libraryMirror = LibraryMirrorSynchronizer(db.documentDao(), db.librarySyncStateDao()) {
+    private val libraryMirror = LibraryMirrorSynchronizer(db.documentDao(), db.librarySyncStateDao(),
+        appContext.getSharedPreferences("library_mirror", Context.MODE_PRIVATE)) {
         credentialStore.getAccount()?.takeIf { it.quireServerUrlOrNull() != null }?.let { account ->
             LibraryMirrorSession(account.highlightScope(),
                 LibraryClient({ account.quireServerUrlOrNull() }, opdsHttp.quireHttpFor(account)),
@@ -827,12 +838,10 @@ class AppContainer internal constructor(context: Context, private val db: EReade
 
     init {
         appScope.launch {
-            network.collect {
-                if (it != null) {
-                    ratings.refresh()
-                    readingActivitySync.refresh()
-                    bookCoverSync.refresh()
-                }
+            network.connections().collect {
+                ratings.refresh()
+                readingActivitySync.refresh()
+                bookCoverSync.refresh()
             }
         }
         SyncDependencies.holder = SyncDependencies.Holder(syncOrchestrator)
