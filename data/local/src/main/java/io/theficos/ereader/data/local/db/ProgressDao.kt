@@ -94,9 +94,6 @@ interface ProgressDao {
     }
 
     @Transaction
-    suspend fun setAbandoned(documentId: Long, now: Long, scope: String = "") = markAbandoned(documentId, now, scope)
-
-    @Transaction
     suspend fun unmarkAbandoned(documentId: Long, now: Long, scope: String = "") {
         val existing = findVisible(documentId, scope) ?: return
         saveLocal(existing.copy(id = 0L, ownerScope = scope, updatedAt = now, abandonedAt = null))

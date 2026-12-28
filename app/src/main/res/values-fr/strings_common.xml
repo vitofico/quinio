@@ -3,7 +3,6 @@
     <string name="common_imported">"Importé : %1$s"</string>
     <string name="common_not_a_valid_epub">"Ce fichier EPUB n’est pas valide."</string>
     <string name="common_back">"Retour"</string>
-    <string name="common_book">"Livre"</string>
     <string name="common_more">"Plus"</string>
     <string name="common_inspect_insight">"Inspecter l’analyse"</string>
     <string name="common_open_in_reader">"Ouvrir dans le lecteur"</string>
@@ -55,7 +54,6 @@
     <string name="common_based_on">"Basé sur : "</string>
     <string name="common_scan_a_book">"Scanner un livre"</string>
     <string name="common_catalog">"Catalogue"</string>
-    <string name="common_download_error">"Erreur de téléchargement : %1$s"</string>
     <string name="common_sections">"Sections"</string>
     <string name="common_downloaded">"Téléchargé"</string>
     <string name="common_download">"Télécharger"</string>
@@ -110,7 +108,6 @@
     <string name="common_couldn_t_read_the_file">"Impossible de lire le fichier."</string>
     <string name="common_search">"Rechercher"</string>
     <string name="common_import_epub">"Importer un EPUB"</string>
-    <string name="common_abandoned_books_visible">"Livres abandonnés visibles"</string>
     <string name="common_abandoned_books_hidden">"Livres abandonnés masqués"</string>
     <string name="common_show_abandoned">"Afficher les abandonnés"</string>
     <string name="common_search_library">"Rechercher dans la bibliothèque"</string>
@@ -160,18 +157,15 @@
     <string name="common_network_error">"Erreur réseau."</string>
     <string name="common_welcome_to_quire">"Bienvenue dans Quinio"</string>
     <string name="common_connect_to_my_server">"Me connecter à mon serveur"</string>
-    <string name="common_sign_in_to_quinio_cloud">"Se connecter à Quinio Cloud"</string>
     <string name="common_skip_use_offline_only">Lire sur cet appareil</string>
     <string name="common_font_size">"Taille du texte : %1$s"</string>
     <string name="common_line_spacing">"Interligne : %1$s"</string>
     <string name="common_page_margins">"Marges de page : %1$s"</string>
     <string name="common_paragraph_indent">"Retrait de paragraphe : %1$s"</string>
     <string name="common_paragraph_spacing">"Espacement des paragraphes : %1$s"</string>
-    <string name="common_theme">"Thème"</string>
     <string name="common_font_family">"Police de caractères"</string>
     <string name="common_tap_to_turn_pages">"Toucher pour tourner les pages"</string>
     <string name="common_full_screen_reading">"Lecture en plein écran"</string>
-    <string name="common_menu">"Menu"</string>
     <string name="common_location">"Position %1$s / %2$s"</string>
     <string name="common_document_not_found">"Document introuvable"</string>
     <string name="common_failed_to_open_book">"Impossible d’ouvrir le livre"</string>
@@ -187,7 +181,6 @@
     <string name="common_open_source_licenses">"Licences open source"</string>
     <string name="common_auto">"Automatique"</string>
     <string name="common_reader_profile_deleted">"Profil de lecture supprimé."</string>
-    <string name="common_app_theme">"Thème de l’application"</string>
     <string name="common_calibre_web_url">"URL de calibre-web"</string>
     <string name="common_same_as_calibre_web_url">"Identique à l’URL de calibre-web"</string>
     <string name="common_saved">"Enregistré"</string>
@@ -196,12 +189,10 @@
     <string name="common_reader_defaults">"Réglages de lecture par défaut"</string>
     <string name="common_sync">"Synchronisation"</string>
     <string name="common_not_synced_yet">"Pas encore synchronisé"</string>
-    <string name="common_last_synced">"Dernière synchronisation : %1$s"</string>
     <string name="common_sync_now">"Synchroniser maintenant"</string>
     <string name="common_reset_sync">"Réinitialiser la synchronisation"</string>
     <string name="common_reset_sync_2">"Réinitialiser la synchronisation ?"</string>
     <string name="common_reset">"Réinitialiser"</string>
-    <string name="common_remove_all">"Tout supprimer"</string>
     <string name="common_ai_features">"Fonctions d’IA"</string>
     <string name="common_ai_not_configured">"IA non configurée"</string>
     <string name="common_insight_tone">"Ton des analyses"</string>
@@ -222,10 +213,8 @@
     <string name="common_not_yet_checked">"%1$s : pas encore vérifié"</string>
     <string name="common_reachable">"%1$s : accessible%2$s"</string>
     <string name="common_unreachable">"%1$s : inaccessible%2$s"</string>
-    <string name="common_system_default">"Par défaut du système"</string>
     <string name="common_light">"Clair"</string>
     <string name="common_dark">"Sombre"</string>
-    <string name="common_midnight">"Minuit"</string>
     <string name="tone_neutral">"Neutre"</string>
     <string name="tone_enthusiastic">"Enthousiaste"</string>
     <string name="tone_scholarly">"Érudit"</string>

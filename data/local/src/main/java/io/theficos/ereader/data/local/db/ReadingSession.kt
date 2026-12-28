@@ -74,9 +74,6 @@ interface ReadingSessionDao {
     @Query("UPDATE reading_sessions SET owner = :owner WHERE owner IS NULL AND id IN (:ids)")
     suspend fun importHistory(ids: List<Long>, owner: String)
 
-    @Query("UPDATE reading_sessions SET owner = :owner WHERE owner IS NULL")
-    suspend fun assignUnowned(owner: String)
-
     @Query("DELETE FROM reading_sessions WHERE owner = :owner AND id IN (:ids)")
     suspend fun deleteOwnedSessions(owner: String, ids: List<Long>)
 

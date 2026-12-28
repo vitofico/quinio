@@ -26,13 +26,8 @@
     <string name="stats_hour_description">Reading time by hour of day. Most between %1$s and %2$s, with %3$s.</string>
     <string name="stats_weekday_description">Reading time by day of week. Most on %1$s, with %2$s.</string>
     <string name="stats_speed">Speed</string>
-    <plurals name="stats_words_per_minute">
-        <item quantity="one">%d word per minute</item>
-        <item quantity="other">%d words per minute</item>
-    </plurals>
     <string name="stats_average_speed">Average: %1$s</string>
     <string name="stats_speed_unknown">Not enough reading yet to tell your speed.</string>
-    <string name="stats_speed_note">Each book’s words are counted once, on this device. In Chinese and Japanese each character counts as a word.</string>
     <string name="stats_speed_trend">Average speed per week</string>
     <string name="stats_speed_week">Week of %1$s: %2$s</string>
     <string name="stats_speed_week_unknown">Week of %1$s: not enough reading</string>

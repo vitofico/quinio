@@ -33,8 +33,6 @@
     <string name="goal_met">Goal reached</string>
     <string name="goal_paused">Goal paused while recording is off</string>
     <string name="goal_progress">%1$d of %2$d minutes</string>
-    <string name="plan_hint">Choose what to read next and check which books are available offline.</string>
-    <string name="plan_title">Reading queue and collections</string>
     <string name="plan_recap">Show my reading recap</string>
     <string name="plan_empty_recap">No earlier passages or pause notes available.</string>
     <string name="plan_import">Import reading lists</string>
@@ -52,7 +50,6 @@
     <string name="plan_partial">Chapter available with missing resources</string>
     <string name="plan_remove">Remove from queue</string>
     <string name="plan_first">Read next</string>
-    <string name="plan_append">Add %1$s</string>
     <string name="plan_failed">Couldn’t open or save this reading list. Choose another file.</string>
     <string name="plan_import_searches">Browser searches to import · %1$d</string>
 </resources>

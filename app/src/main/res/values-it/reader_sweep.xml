@@ -8,7 +8,6 @@
     <string name="reader_section_number">Sezione %1$d</string>
     <string name="reader_search_failed">Impossibile completare la ricerca. Riprova.</string>
     <string name="reader_search_empty">Nessun passaggio corrispondente.</string>
-    <string name="reader_search_limited">Mostrate le prime %1$d corrispondenze. Restringi la ricerca.</string>
     <string name="reader_preview_notice">Anteprima di un passaggio. La posizione di lettura è conservata.</string>
     <string name="reader_navigation_failed">Impossibile confermare il passaggio. Torna alla posizione di lettura.</string>
     <string name="reader_return_position">Torna</string>
@@ -27,7 +26,6 @@
     <string name="reader_stopping_minutes">Circa %1$d–%2$d minuti</string>
     <string name="reader_read_aloud">Leggi questo capitolo ad alta voce</string>
     <string name="reader_read_aloud_detail">Anteprima con una voce offline installata. La frase attuale appare sotto. Riprendendo si ripete la frase. Chiudendo o uscendo la lettura si ferma.</string>
-    <string name="reader_voice_unavailable">Nessuna voce offline o capitolo leggibile disponibile per questa lingua. Installa una voce offline nelle impostazioni vocali Android.</string>
     <string name="reader_speech_play">Riproduci / riprendi frase</string>
     <string name="reader_speech_pause">Pausa</string>
     <string name="reader_speech_speed">Velocità di lettura: %1$.2f×</string>

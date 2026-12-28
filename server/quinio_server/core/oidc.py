@@ -107,7 +107,6 @@ class OIDCIdentity:
     subject: str
     email: str | None = None
     email_verified: bool = False
-    display_name: str | None = None
     auth_time: float | None = None
     purpose: str | None = None
     user_id: str | None = None

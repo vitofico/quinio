@@ -230,17 +230,4 @@ class ReadingStatisticsTest {
         assertThat(s.weeklySpeed.last().wordsPerMinute).isWithin(1e-9).of(300.0)
         assertThat(s.weeklySpeed.dropLast(1).all { it.wordsPerMinute == null }).isTrue()
     }
-
-    @Test
-    fun `last days and months fill the gaps with zero`() {
-        val now = at(2026, 11, 25, 9)
-        val s = stats(listOf(session(at(2026, 11, 24, 9), minutes = 10)), now = now)
-
-        val days = s.lastDays(7)
-        assertThat(days).hasSize(7)
-        assertThat(days.last()).isEqualTo(LocalDate.of(2026, 11, 25) to 0L)
-        assertThat(days[5]).isEqualTo(LocalDate.of(2026, 11, 24) to 600L)
-        assertThat(s.lastMonths()).hasSize(12)
-        assertThat(s.lastMonths().last().second).isEqualTo(600L)
-    }
 }

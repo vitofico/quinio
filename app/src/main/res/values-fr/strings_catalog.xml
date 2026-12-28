@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="catalog_configure_a_server_in_settings_first">"Configurez d’abord un serveur dans les paramètres."</string>
     <string name="catalog_filters">Filtres</string>
     <string name="catalog_all_languages">Toutes les langues</string>
     <string name="catalog_previous_page">Page précédente</string>

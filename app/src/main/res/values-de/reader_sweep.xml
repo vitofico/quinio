@@ -8,7 +8,6 @@
     <string name="reader_section_number">Abschnitt %1$d</string>
     <string name="reader_search_failed">Suche nicht abgeschlossen. Erneut versuchen.</string>
     <string name="reader_search_empty">Keine passenden Textstellen.</string>
-    <string name="reader_search_limited">Die ersten %1$d Treffer werden angezeigt. Suche eingrenzen.</string>
     <string name="reader_preview_notice">Textstelle erkunden. Die Leseposition bleibt erhalten.</string>
     <string name="reader_navigation_failed">Textstelle nicht bestätigt. Zur Leseposition zurückkehren.</string>
     <string name="reader_return_position">Zurückkehren</string>
@@ -27,7 +26,6 @@
     <string name="reader_stopping_minutes">Etwa %1$d–%2$d Minuten</string>
     <string name="reader_read_aloud">Dieses Kapitel vorlesen</string>
     <string name="reader_read_aloud_detail">Kapitelvorschau mit installierter Offline-Stimme. Der aktuelle Satz steht unten. Fortsetzen wiederholt den Satz. Schließen oder Verlassen der App stoppt die Wiedergabe.</string>
-    <string name="reader_voice_unavailable">Keine Offline-Stimme oder lesbares Kapitel für diese Sprache verfügbar. Offline-Stimme in den Android-Spracheinstellungen installieren.</string>
     <string name="reader_speech_play">Satz abspielen / fortsetzen</string>
     <string name="reader_speech_pause">Pause</string>
     <string name="reader_speech_speed">Sprechtempo: %1$.2f×</string>

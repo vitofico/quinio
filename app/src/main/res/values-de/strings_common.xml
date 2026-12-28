@@ -3,7 +3,6 @@
     <string name="common_imported">"Importiert: %1$s"</string>
     <string name="common_not_a_valid_epub">"Keine gültige EPUB-Datei."</string>
     <string name="common_back">"Zurück"</string>
-    <string name="common_book">"Buch"</string>
     <string name="common_more">"Mehr"</string>
     <string name="common_inspect_insight">"Einblick prüfen"</string>
     <string name="common_open_in_reader">"Im Reader öffnen"</string>
@@ -54,7 +53,6 @@
     <string name="common_based_on">"Grundlage: "</string>
     <string name="common_scan_a_book">"Buch scannen"</string>
     <string name="common_catalog">"Katalog"</string>
-    <string name="common_download_error">"Downloadfehler: %1$s"</string>
     <string name="common_sections">"Bereiche"</string>
     <string name="common_downloaded">"Heruntergeladen"</string>
     <string name="common_download">"Herunterladen"</string>
@@ -108,7 +106,6 @@
     <string name="common_couldn_t_read_the_file">"Die Datei konnte nicht gelesen werden."</string>
     <string name="common_search">"Suchen"</string>
     <string name="common_import_epub">"EPUB importieren"</string>
-    <string name="common_abandoned_books_visible">"Abgebrochene Bücher sichtbar"</string>
     <string name="common_abandoned_books_hidden">"Abgebrochene Bücher ausgeblendet"</string>
     <string name="common_show_abandoned">"Abgebrochene anzeigen"</string>
     <string name="common_search_library">"Bibliothek durchsuchen"</string>
@@ -158,18 +155,15 @@
     <string name="common_network_error">"Netzwerkfehler."</string>
     <string name="common_welcome_to_quire">"Willkommen bei Quinio"</string>
     <string name="common_connect_to_my_server">"Mit meinem Server verbinden"</string>
-    <string name="common_sign_in_to_quinio_cloud">"Bei Quinio Cloud anmelden"</string>
     <string name="common_skip_use_offline_only">Auf diesem Gerät lesen</string>
     <string name="common_font_size">"Schriftgröße: %1$s"</string>
     <string name="common_line_spacing">"Zeilenabstand: %1$s"</string>
     <string name="common_page_margins">"Seitenränder: %1$s"</string>
     <string name="common_paragraph_indent">"Absatzeinzug: %1$s"</string>
     <string name="common_paragraph_spacing">"Absatzabstand: %1$s"</string>
-    <string name="common_theme">"Design"</string>
     <string name="common_font_family">"Schriftart"</string>
     <string name="common_tap_to_turn_pages">"Tippen zum Umblättern"</string>
     <string name="common_full_screen_reading">"Lesen im Vollbild"</string>
-    <string name="common_menu">"Menü"</string>
     <string name="common_location">"Position %1$s / %2$s"</string>
     <string name="common_document_not_found">"Dokument nicht gefunden"</string>
     <string name="common_failed_to_open_book">"Buch konnte nicht geöffnet werden"</string>
@@ -185,7 +179,6 @@
     <string name="common_open_source_licenses">"Open-Source-Lizenzen"</string>
     <string name="common_auto">"Automatisch"</string>
     <string name="common_reader_profile_deleted">"Leseprofil gelöscht."</string>
-    <string name="common_app_theme">"App-Design"</string>
     <string name="common_calibre_web_url">"calibre-web-URL"</string>
     <string name="common_same_as_calibre_web_url">"Wie die calibre-web-URL"</string>
     <string name="common_saved">"Gespeichert"</string>
@@ -194,12 +187,10 @@
     <string name="common_reader_defaults">"Reader-Voreinstellungen"</string>
     <string name="common_sync">"Synchronisierung"</string>
     <string name="common_not_synced_yet">"Noch nicht synchronisiert"</string>
-    <string name="common_last_synced">"Zuletzt synchronisiert: %1$s"</string>
     <string name="common_sync_now">"Jetzt synchronisieren"</string>
     <string name="common_reset_sync">"Synchronisierung zurücksetzen"</string>
     <string name="common_reset_sync_2">"Synchronisierung zurücksetzen?"</string>
     <string name="common_reset">"Zurücksetzen"</string>
-    <string name="common_remove_all">"Alle entfernen"</string>
     <string name="common_ai_features">"KI-Funktionen"</string>
     <string name="common_ai_not_configured">"KI nicht eingerichtet"</string>
     <string name="common_insight_tone">"Ton der Einblicke"</string>
@@ -220,10 +211,8 @@
     <string name="common_not_yet_checked">"%1$s: noch nicht geprüft"</string>
     <string name="common_reachable">"%1$s: erreichbar%2$s"</string>
     <string name="common_unreachable">"%1$s: nicht erreichbar%2$s"</string>
-    <string name="common_system_default">"Systemstandard"</string>
     <string name="common_light">"Hell"</string>
     <string name="common_dark">"Dunkel"</string>
-    <string name="common_midnight">"Mitternacht"</string>
     <string name="tone_neutral">"Neutral"</string>
     <string name="tone_enthusiastic">"Begeistert"</string>
     <string name="tone_scholarly">"Wissenschaftlich"</string>

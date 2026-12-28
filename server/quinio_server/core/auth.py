@@ -130,10 +130,6 @@ class CalibreAuthValidator:
         return decoded.split(":", 1)[0].lower()
 
 
-async def get_validator(request: Request) -> CalibreAuthValidator:
-    return request.app.state.auth_validator
-
-
 # Phase 0, task S-1: primary-auth dependency now resolves through the
 # configured :class:`AuthBackend` instead of going straight to the CalibreWeb
 # validator. The public signature stays ``-> str`` so every existing route

@@ -108,8 +108,6 @@ class ReadingStatsRepository(
     suspend fun unownedHistory(): List<ReadingSessionEntity> = dao.unownedHistory()
     suspend fun importHistory(ids: List<Long>, owner: String) = dao.importHistory(ids, owner)
 
-    suspend fun assignHistory(account: String) = dao.assignUnowned(account)
-
     suspend fun syncableHistory(account: String): List<ReadingSessionEntity> = dao.forOwner(account)
 
     suspend fun clearSyncedHistory(account: String, cutoff: Long) = dao.clearSyncedHistory(account, cutoff)
