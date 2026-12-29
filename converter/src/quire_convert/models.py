@@ -109,7 +109,7 @@ class ImageRegion:
     id: str  # "s{page}-i{n}"
     page: int
     box: Box
-    kind: str  # "raster" (embedded image), "vector" (drawn ink), "unexplained_ink"
+    kind: str  # "raster" (embedded image) or "vector" (drawn ink)
     width_px: int | None = None
     height_px: int | None = None
 

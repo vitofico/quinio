@@ -19,7 +19,7 @@ _JAVA_DIRS = (
     Path("/opt/homebrew/opt/openjdk@21/bin"),
     Path("/opt/homebrew/opt/openjdk@17/bin"),
 )
-_POPPLER = ("pdftotext", "pdftohtml", "pdftoppm", "pdftocairo", "pdfimages", "pdfinfo")
+_POPPLER = ("pdftotext", "pdftohtml", "pdftoppm", "pdfimages", "pdfinfo")
 
 
 @dataclass
@@ -28,7 +28,6 @@ class Toolchain:
     pdftotext: Path | None = None
     pdftohtml: Path | None = None
     pdftoppm: Path | None = None
-    pdftocairo: Path | None = None
     pdfimages: Path | None = None
     pdfinfo: Path | None = None
     java: Path | None = None

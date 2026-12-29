@@ -33,7 +33,6 @@ class CalibreCredentialStore(context: Context) {
     private val mutationLock = Any()
 
     private val _accountFlow: MutableStateFlow<AccountCredentials?>
-    private val _flow: MutableStateFlow<CalibreCredentials?>
     private val _needsReauth: MutableStateFlow<Boolean>
     private val _catalogs = MutableStateFlow<List<SavedCatalog>>(emptyList())
     private val _activeCatalog = MutableStateFlow<SavedCatalog?>(null)
@@ -47,7 +46,6 @@ class CalibreCredentialStore(context: Context) {
         migrateLegacyCatalog()
         val initial = loadAccount()
         _accountFlow = MutableStateFlow(initial)
-        _flow = MutableStateFlow(initial.asLegacyBasicOrNull())
         publishCatalogs(initial, loadCatalogState(initial))
         // A stored Bearer session whose expiry has already passed on cold
         // launch starts in the re-auth state, so the UI can route the user
@@ -74,38 +72,11 @@ class CalibreCredentialStore(context: Context) {
      */
     val needsReauth: StateFlow<Boolean> = _needsReauth.asStateFlow()
 
-    /**
-     * Scheme-aware account observable. New callers (sync, library, AI,
-     * catalog) should prefer this over [flow] so BEARER accounts surface a
-     * baseUrl. Emits null when no account is configured.
-     */
+    /** The configured account, whatever its scheme. Emits null when there is none. */
     val accountFlow: StateFlow<AccountCredentials?> = _accountFlow.asStateFlow()
-
-    /**
-     * Legacy basic-credentials observable. Emits the BASIC record when one
-     * is configured; emits null otherwise (including when a BEARER account
-     * is configured). Retained so the existing Settings screen and any
-     * unconverted callers compile without churn — new code should use
-     * [accountFlow] instead.
-     */
-    val flow: StateFlow<CalibreCredentials?> = _flow.asStateFlow()
 
     /** Returns the configured account, regardless of scheme. */
     fun getAccount(): AccountCredentials? = _accountFlow.value
-
-    /**
-     * Returns the configured account as the legacy basic shape, or null when
-     * either nothing is configured or the configured account is BEARER.
-     */
-    fun get(): CalibreCredentials? = _flow.value
-
-    /**
-     * Save a calibre-web style account. Convenience wrapper preserved for
-     * existing callers; equivalent to [saveBasicAccount].
-     */
-    fun put(creds: CalibreCredentials) {
-        saveBasicAccount(creds.baseUrl, creds.username, creds.password)
-    }
 
     /**
      * Save a calibre-web style account (HTTP Basic). Replaces any
@@ -316,7 +287,6 @@ class CalibreCredentialStore(context: Context) {
                 return
             }
             _accountFlow.value = null
-            _flow.value = null
             _needsReauth.value = false
             publishCatalogs(null, state)
         }
@@ -382,7 +352,6 @@ class CalibreCredentialStore(context: Context) {
                 Log.w(TAG, "EncryptedSharedPreferences.clear() commit returned false")
             }
             _accountFlow.value = null
-            _flow.value = null
             _needsReauth.value = false
             publishCatalogs(null, CatalogState(emptyList(), null, null))
         }
@@ -448,7 +417,6 @@ class CalibreCredentialStore(context: Context) {
                 return@synchronized
             }
             _accountFlow.value = account
-            _flow.value = account.asLegacyBasicOrNull()
             if (!preserveReauth) _needsReauth.value = false
             publishCatalogs(account, catalogs)
         }
@@ -636,11 +604,6 @@ class CalibreCredentialStore(context: Context) {
         return entries to (skipped > 0)
     }
 
-    private fun AccountCredentials?.asLegacyBasicOrNull(): CalibreCredentials? =
-        (this as? AccountCredentials.Basic)?.let {
-            CalibreCredentials(it.baseUrl, it.username, it.password)
-        }
-
     private companion object {
         const val TAG = "CalibreCredentialStore"
         const val PREFS_FILE = "calibre_creds"
@@ -686,14 +649,35 @@ class CalibreCredentialStore(context: Context) {
                 EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
                 EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
             )
-            return try {
-                open()
-            } catch (e: Exception) {
-                if (e !is GeneralSecurityException && e !is IOException) throw e
-                Log.w(TAG, "Stored credentials can't be decrypted; starting over signed out", e)
+            return openOrStartOver(::open, startOver = { failure ->
+                Log.w(TAG, "Stored credentials can't be decrypted; starting over signed out", failure)
                 context.deleteSharedPreferences(PREFS_FILE)
-                open()
-            }
+            })
+        }
+    }
+}
+
+/**
+ * What [open] gives. A failure to decrypt can pass, as when the Keystore is not ready right after
+ * boot, so it is tried once more after a [pause] before [startOver] deletes what is stored.
+ */
+internal fun <T> openOrStartOver(
+    open: () -> T,
+    startOver: (Exception) -> Unit,
+    pause: () -> Unit = { Thread.sleep(100) },
+): T {
+    fun attempt(failed: (Exception) -> T): T = try {
+        open()
+    } catch (e: GeneralSecurityException) {
+        failed(e)
+    } catch (e: IOException) {
+        failed(e)
+    }
+    return attempt {
+        pause()
+        attempt { failure ->
+            startOver(failure)
+            open()
         }
     }
 }

@@ -191,6 +191,12 @@ class SideloadImporterTest {
         assertThat(documentRepository.observeLibrary().first()).hasSize(1)
     }
 
+    @Test fun `a novella keeps its fractional series number`() = runTest {
+        val series = """<meta name="calibre:series" content="Foundation"/><meta name="calibre:series_index" content="1.5"/>"""
+        importer.import(Uri.fromFile(writeTestEpub(tmp.newFile("novella.epub"), "novella", "Between", metadata = series)))
+        assertThat(documentRepository.observeLibrary().first().single().seriesIndex).isEqualTo(1.5)
+    }
+
     @Test fun `protected EPUB is rejected before identity matching or saving a copy`() = runTest {
         val original = makeValidEpub("original", "same-id", "Original")
         assertThat(importer.import(Uri.fromFile(original))).isInstanceOf(SideloadResult.Imported::class.java)

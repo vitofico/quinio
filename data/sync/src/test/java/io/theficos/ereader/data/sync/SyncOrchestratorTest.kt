@@ -43,10 +43,7 @@ class SyncOrchestratorTest {
         docs = DocumentRepository(db.documentDao())
         progress = ProgressRepository(db.progressDao())
         orchestrator = SyncOrchestrator(
-            client = SyncClient(
-                baseUrlProvider = { server.url("/").toString().trimEnd('/') },
-                okHttp = OkHttpClient(),
-            ),
+            client = SyncClient(OkHttpClient()),
             progressDao = db.progressDao(),
             documentRepo = docs,
             syncState = db.syncStateDao(),
@@ -244,7 +241,7 @@ class SyncOrchestratorTest {
             percent = 0.1, updatedAt = 50, localUpdatedAt = 50, syncedAt = 0))
         db.progressDao().upsert(ProgressEntity(documentId = id, ownerScope = "B", locator = "B-position",
             percent = 0.2, updatedAt = 60, localUpdatedAt = 60, syncedAt = 0))
-        val scoped = SyncOrchestrator(SyncClient({ server.url("/").toString() }, OkHttpClient()),
+        val scoped = SyncOrchestrator(SyncClient(OkHttpClient()),
             db.progressDao(), docs, db.syncStateDao(), sessionProvider = {
                 HighlightSyncSession("B", server.url("/").toString(), "Bearer B")
             })
@@ -265,7 +262,7 @@ class SyncOrchestratorTest {
         db.progressDao().upsert(ProgressEntity(documentId = id, ownerScope = "A", locator = "A-private",
             percent = 0.1, updatedAt = 50, localUpdatedAt = 50, syncedAt = 0))
         var owner = "A"
-        val scoped = SyncOrchestrator(SyncClient({ server.url("/").toString() }, OkHttpClient()),
+        val scoped = SyncOrchestrator(SyncClient(OkHttpClient()),
             db.progressDao(), docs, db.syncStateDao(), sessionProvider = {
                 HighlightSyncSession(owner, server.url("/").toString(), "Bearer $owner")
             })
@@ -366,7 +363,7 @@ class SyncOrchestratorTest {
         }
         val url = server.url("/").toString()
         val account = { HighlightSyncSession("A", url, "Bearer A") }
-        val client = SyncClient({ url }, OkHttpClient())
+        val client = SyncClient(OkHttpClient())
         val sync = SyncOrchestrator(client, db.progressDao(), docs, db.syncStateDao(),
             HighlightSyncer(client, db.highlightSyncDao(), db.syncStateDao(), account), account)
         assertThat((sync.runOnce() as SyncResult.HttpFailure).code).isEqualTo(503)

@@ -40,6 +40,8 @@ class FakeCalibreWeb:
         self.users = {"alice": User("secret-pw")}
         self.books: dict[int, Book] = {}
         self.sessions: dict[str, dict] = {}
+        self.downloads: list[int] = []  # book ids, one per file sent
+        self.cut_downloads = False  # close the connection in the middle of each file
         self.uploads = 0  # POST /upload requests that reached the handler
         self.delay: float | None = None  # process format uploads this many seconds later
         self.drop_uploads = False  # accept uploads but never apply them
@@ -187,6 +189,14 @@ def _handler(app: FakeCalibreWeb):
                 data = book.formats.get(match.group(2).upper()) if book else None
                 if data is None:
                     return self._send(404, "missing", sid)
+                app.downloads.append(int(match.group(1)))
+                if app.cut_downloads:
+                    self.send_response(200)
+                    self.send_header("Transfer-Encoding", "chunked")
+                    self.end_headers()
+                    self.wfile.write(b"ffff\r\n" + data[:10])
+                    self.close_connection = True
+                    return None
                 return self._send(200, data, sid, "application/epub+zip")
             if url.path == "/ajax/listbooks":
                 query = urllib.parse.parse_qs(url.query).get("search", [""])[0].lower()

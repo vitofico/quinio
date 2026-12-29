@@ -172,7 +172,7 @@ def write_epub(book: Book, path: Path, *, modified: str) -> list[str]:
         (book.nav_href, _nav(book)),
         (book.ncx_href, _ncx(book)),
     ]
-    members += [(doc.href, _content(doc)) for doc in book.docs]
+    members += [(doc.href, _content(doc, book.metadata.language)) for doc in book.docs]
     members += [(href, book.assets[href].data) for href in sorted(book.assets)]
     names = [name for name, _ in members]
     if len(set(names)) != len(names):
@@ -213,9 +213,13 @@ def _container(opf_href: str) -> bytes:
     return _xml(root)
 
 
-def _content(doc) -> bytes:
+def _content(doc, language: str | None) -> bytes:
     if doc.media_type == XHTML_TYPE and doc.tree.tag != f"{{{XHTML_NS}}}html":
         raise StageError("package", f"{doc.href} is not namespaced XHTML", retryable=False)
+    # Without it a screen reader or hyphenation uses the device's language, not the book's.
+    if language and doc.media_type == XHTML_TYPE and not {"lang", XML_LANG} & set(doc.tree.attrib):
+        doc.tree.set("lang", language)
+        doc.tree.set(XML_LANG, language)
     etree.cleanup_namespaces(doc.tree, top_nsmap={"epub": EPUB_NS, "xlink": XLINK_NS})
     return etree.tostring(doc.tree, xml_declaration=True, encoding="utf-8")
 

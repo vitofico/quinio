@@ -108,6 +108,22 @@ class ProgressDaoTest {
         assertThat(dao.findByDocument(docId)).isEqualTo(incoming(11).copy(id = stored.id))
     }
 
+    @Test fun `a pulled page is one change, and the same page again is none`() = runTest {
+        val page = (1..200).map { n ->
+            val id = docs.insert(DocumentEntity(metadataId = null, contentHash = "h$n", title = "t", author = null, downloadUrl = "u", localPath = "p", coverPath = null, downloadedAt = 0))
+            ProgressEntity(documentId = id, ownerScope = "A", locator = "l", percent = 0.1, updatedAt = 1, localUpdatedAt = 1, syncedAt = 1)
+        }
+        val removed = page.first().copy(documentId = 9_999)
+        dao.observeVisible("A").test {
+            assertThat(awaitItem()).isEmpty()
+            dao.applyPulled(page + removed)
+            assertThat(awaitItem()).hasSize(200)
+            dao.applyPulled(page)
+            dao.applyPulled(listOf(page.first().copy(percent = 0.2, updatedAt = 2, localUpdatedAt = 2, syncedAt = 2)))
+            assertThat(awaitItem().map { it.percent }.toSet()).containsExactly(0.1, 0.2)
+        }
+    }
+
     @Test fun `upsert round-trips finishedAt`() = runTest {
         val docId = newDoc()
         dao.upsert(ProgressEntity(

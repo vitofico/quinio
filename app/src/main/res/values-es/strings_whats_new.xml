@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="whats_new_fixes_title">Muchas pequeñas mejoras</string>
-    <string name="whats_new_fixes_description">Inicia sesión con tu gestor de contraseñas o muestra la contraseña que escribes. Las descargas que esperan la wifi se reanudan cuando vuelve. Los lectores de pantalla nombran cada portada una vez y leen los errores. Los ajustes explican por qué no funciona la sincronización, la IA o una notificación, y se leen mejor en pantallas grandes.</string>
+    <string name="whats_new_fixes_description">Inicia sesión con tu gestor de contraseñas o muestra la contraseña que escribes. Las descargas que esperan la wifi se reanudan cuando vuelve. Los lectores de pantalla nombran cada portada una vez y leen los errores. Los ajustes explican por qué no funciona la sincronización, la IA o una notificación, y se leen mejor en pantallas grandes. Las posiciones de lectura y los análisis de IA de tus otros dispositivos llegan ahora también a versiones anteriores de Android, y se conservan los números de serie como 1,5.</string>
     <string name="whats_new_notebook_title">Compara pasajes de varios libros</string>
     <string name="whats_new_notebook_description">El Cuaderno recuerda los libros abiertos. Con la IA activada, pulsa Profundizar y selecciona pasajes. Activa Incluir mis notas para compartirlas con la IA.</string>
     <string name="whats_new_explore_title">Explora el libro sin perder la página</string>

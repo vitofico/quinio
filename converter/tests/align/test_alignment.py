@@ -6,7 +6,7 @@ from html import escape
 
 from synthetic import block, context, epub, inventory, novel
 
-from quire_convert.align.align import align_book, reading_order
+from quire_convert.align.align import align_book, reading_order, refresh
 from quire_convert.align.coverage import account, note_blocks, running_furniture
 from quire_convert.epub.book import Book
 from quire_convert.models import Box, ImageRegion, Severity
@@ -42,6 +42,18 @@ def test_clean_book_aligns_and_accounts_everything(tmp_path):
     assert set(summary["pages"].values()) == {1.0}
     assert ctx.alignment.coverage is summary
     assert all(b.alignment == "exact" and b.spans for b in ctx.blocks)
+
+
+def test_a_rebuild_keeps_the_source_words_and_a_new_inventory_replaces_them(tmp_path):
+    pages, texts = novel(300)
+    ctx = build(tmp_path, pages, [paras(texts)])
+    align_book(ctx)
+    first = ctx.alignment
+    refresh(ctx)
+    assert ctx.alignment is not first and ctx.alignment.source is first.source
+    ctx.source = inventory(pages[:1])
+    refresh(ctx)
+    assert {tok.page for tok in ctx.alignment.source} == {0}
 
 
 def test_lookups_map_both_ways(tmp_path):

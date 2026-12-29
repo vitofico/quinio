@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sync_channel">"Sync"</string>
+    <string name="sync_notification">"Syncing reading progress"</string>
+</resources>

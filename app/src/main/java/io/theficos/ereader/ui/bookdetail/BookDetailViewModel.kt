@@ -393,7 +393,7 @@ private fun shownFields(own: Document, metadata: MetadataBundle?, stored: BookDe
     return mapOf(
         FIELD_TITLE to shown.title,
         FIELD_AUTHORS to (shown.author?.takeIf { it.isNotBlank() } ?: metadata?.author).orEmpty(),
-        FIELD_SERIES to seriesText(shown.seriesName ?: metadata?.seriesName, shown.seriesIndex ?: metadata?.seriesPosition?.toDouble()),
+        FIELD_SERIES to seriesText(shown.seriesName ?: metadata?.seriesName, shown.seriesIndex ?: metadata?.seriesIndex),
         FIELD_DESCRIPTION to (found?.let { foundMetadata(metadata, own, it).description } ?: metadata?.description).orEmpty(),
     )
 }

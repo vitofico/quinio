@@ -32,13 +32,13 @@ tag and EPUBCheck notices from the distribution archive.
 cd converter && uv sync --locked
 ./scripts/fetch-epubcheck.sh
 uv run quire-convert inspect book.pdf
-uv run quire-convert convert book.pdf --out book.epub --report report.json --html-report report.html
+uv run quire-convert convert book.pdf --out book.epub --report report.json --html-report review/
 ```
 
 `inspect` describes a PDF without converting it. `convert` writes the report
 and, when the book is ready, the EPUB; add `--allow-review` to also write the
-EPUB when the verdict is "needs review". `--html-report` writes a local page
-for reviewing the flagged pages.
+EPUB when the verdict is "needs review". `--html-report` takes a folder and
+writes a local page there, `index.html`, for reviewing the flagged pages.
 
 The exit code is the verdict:
 

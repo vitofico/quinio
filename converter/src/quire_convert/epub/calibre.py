@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import shutil
@@ -127,7 +128,7 @@ def _isolated_env(sandbox: Path) -> dict[str, str]:
 
 
 def _run(argv: list[str], env: dict[str, str], cwd: Path, log_file, timeout: float) -> int:
-    # Own process group, so a timeout also kills Calibre's worker and pdftohtml children.
+    # Own process group, so stopping also kills Calibre's worker and pdftohtml children.
     proc = subprocess.Popen(
         argv,
         env=env,
@@ -139,7 +140,12 @@ def _run(argv: list[str], env: dict[str, str], cwd: Path, log_file, timeout: flo
     )
     try:
         return proc.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)
+    except BaseException as exc:
+        # The group may have ended on its own in the meantime.
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, signal.SIGKILL)
         proc.wait()
-        raise StageError("calibre", f"timed out after {timeout:.0f}s", retryable=True) from None
+        if isinstance(exc, subprocess.TimeoutExpired):
+            reason = f"timed out after {timeout:.0f}s"
+            raise StageError("calibre", reason, retryable=True) from None
+        raise

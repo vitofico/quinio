@@ -1,6 +1,7 @@
 package io.theficos.ereader.data.ai
 
 import android.util.Log
+import io.theficos.ereader.core.model.parseServerTime
 import io.theficos.ereader.data.local.db.InsightDao
 import io.theficos.ereader.data.local.db.InsightEntity
 import io.theficos.ereader.data.local.db.SyncStateDao
@@ -15,6 +16,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 
 /**
  * PR-η: orchestrates `GET /ai/v1/insights/sync` against the local cache.
@@ -28,11 +30,12 @@ import java.time.Instant
  * Single-flight: [syncNow] is guarded by a [Mutex]. Concurrent callers
  * block on the in-flight call rather than running a parallel burst.
  *
- * Cursor: derived from the local cache tip (`latestGeneratedAt`,
- * `latestServerId`). The server's tuple cursor (Lock #23) is strict
- * `>`, so re-syncing from the local tip never re-fetches what we already
- * have. We do NOT persist the cursor in SharedPreferences — deriving from
- * `dao` is simpler and self-healing (clearing the cache resyncs everything).
+ * Cursor: the last row a sync of this account delivered, kept in [syncState].
+ * It is never derived from the local cache, which also holds insights opened
+ * on this device and rows of other accounts: a newer one of those would hide
+ * insights made elsewhere that were never pulled. The server's tuple cursor
+ * (Lock #23) is strict `>`, so nothing delivered is fetched again. "Reset
+ * sync" clears it and the next run starts from the beginning.
  */
 class InsightSyncRepository(
     private val client: AiClient,
@@ -42,7 +45,7 @@ class InsightSyncRepository(
     private val json: Json = Json { ignoreUnknownKeys = true; encodeDefaults = true },
     private val clock: () -> Long = System::currentTimeMillis,
     private val debounceMs: Long = DEBOUNCE_MS,
-    /** Where the time of the last completed sync goes, and the key of the signed-in account. */
+    /** Where the cursor and the time of the last completed sync go, and the key of the signed-in account. */
     private val syncState: SyncStateDao? = null,
     private val syncStateKey: () -> String = { insightSyncKey("") },
 ) {
@@ -84,10 +87,8 @@ class InsightSyncRepository(
         }
 
         val stateKey = syncStateKey()
-        var cursor: InsightSyncCursor? = run {
-            val gen = dao.latestGeneratedAt() ?: return@run null
-            val id = dao.latestServerId() ?: return@run null
-            InsightSyncCursor(generatedAt = Instant.ofEpochMilli(gen).toString(), id = id)
+        var cursor = syncState?.insightCursor(stateKey)?.let { (micros, id) ->
+            InsightSyncCursor(Instant.EPOCH.plus(micros, ChronoUnit.MICROS).toString(), id)
         }
 
         var pages = 0
@@ -101,6 +102,10 @@ class InsightSyncRepository(
             if (resp.items.isNotEmpty()) {
                 val now = clock()
                 dao.upsertAll(resp.items.map { it.toEntity(now, json) })
+                val last = resp.items.last()
+                runCatching { parseServerTime(last.generatedAt) }.getOrNull()?.let { made ->
+                    syncState?.recordInsightCursor(stateKey, ChronoUnit.MICROS.between(Instant.EPOCH, made), last.id)
+                }
             }
             pages += 1
             items += resp.items.size

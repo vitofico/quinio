@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalConfiguration
 import io.theficos.ereader.core.model.Document
 import io.theficos.ereader.core.model.DocumentIdentity
+import io.theficos.ereader.core.model.parseServerTime
 import io.theficos.ereader.data.ai.BookRecDto
 import io.theficos.ereader.data.ai.ReaderProfileResponseDto
 import io.theficos.ereader.queue.QueueSource
@@ -590,7 +591,7 @@ internal fun extractHost(url: String): String {
 
 private fun relativeTime(iso: String): String =
     try {
-        relativeFromNow(Instant.parse(iso))
+        relativeFromNow(parseServerTime(iso))
     } catch (_: DateTimeParseException) {
         iso
     }

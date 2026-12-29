@@ -1,5 +1,6 @@
 package io.theficos.ereader.ui.settings
 
+import io.theficos.ereader.core.model.parseServerTime
 import io.theficos.ereader.ui.showRestoreResult
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -111,7 +112,6 @@ import io.theficos.ereader.ui.theme.Palette
 import io.theficos.ereader.ui.theme.ThemeFamily
 import io.theficos.ereader.ui.theme.ThemeMode
 import io.theficos.quire.R
-import java.time.Instant
 import java.time.format.DateTimeParseException
 
 @Composable
@@ -727,7 +727,7 @@ internal fun formatRelative(epochMs: Long): String {
 private fun parseIsoOrNull(iso: String?): Long? {
     if (iso == null) return null
     return try {
-        Instant.parse(iso).toEpochMilli()
+        parseServerTime(iso).toEpochMilli()
     } catch (_: DateTimeParseException) {
         null
     }

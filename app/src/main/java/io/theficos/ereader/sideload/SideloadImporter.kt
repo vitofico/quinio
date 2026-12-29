@@ -195,7 +195,7 @@ class SideloadImporter(
                     coverPath = coverFile?.absolutePath,
                     downloadedAt = nowMillis(),
                     seriesName = bundle.seriesName,
-                    seriesIndex = bundle.seriesPosition?.toDouble(),
+                    seriesIndex = bundle.seriesIndex,
                     identityHashVersion = CURRENT_IDENTITY_HASH_VERSION,
                 )
             } catch (e: SQLiteConstraintException) {

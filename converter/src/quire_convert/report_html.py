@@ -246,8 +246,6 @@ def _coverage(ctx: ConvertContext) -> str:
             f"{ill.get('accounted', 0)} of {ill.get('regions', 0)} regions",
         )
     )
-    ink = cov.get("unexplained_ink") or {}
-    rows.append(("unexplained ink", "", f"{ink.get('accounted', 0)} of {ink.get('regions', 0)}"))
     furn = cov.get("furniture") or {}
     rows.append(("page furniture", "", f"{furn.get('kept', 0)} of {furn.get('blocks', 0)} kept"))
     out = cov.get("output") or {}

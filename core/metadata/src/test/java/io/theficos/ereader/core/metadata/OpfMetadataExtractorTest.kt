@@ -1,6 +1,9 @@
 package io.theficos.ereader.core.metadata
 
 import com.google.common.truth.Truth.assertThat
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import org.junit.Test
 
 class OpfMetadataExtractorTest {
@@ -62,6 +65,21 @@ class OpfMetadataExtractorTest {
         val bundle = OpfMetadataExtractor.extract(opf, fallbackTitle = "fb")
         assertThat(bundle.seriesName).isEqualTo("Foundation")
         assertThat(bundle.seriesPosition).isEqualTo(2)
+    }
+
+    @Test
+    fun `keeps a fractional series number on the device and sends the whole one`() {
+        for (series in listOf(
+            """<meta name="calibre:series" content="Foundation"/><meta name="calibre:series_index" content="1.5"/>""",
+            """<meta property="belongs-to-collection" id="c01">Foundation</meta><meta refines="#c01" property="group-position">1.5</meta>""",
+        )) {
+            val opf = """<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata>$series</metadata></package>"""
+            val bundle = OpfMetadataExtractor.extract(opf.toByteArray(), fallbackTitle = "fb")
+            assertThat(bundle.seriesIndex).isEqualTo(1.5)
+            val sent = Json.encodeToJsonElement(MetadataBundle.serializer(), bundle).jsonObject
+            assertThat(sent.keys).containsExactly("title", "series_name", "series_position")
+            assertThat(sent["series_position"]).isEqualTo(JsonPrimitive(1))
+        }
     }
 
     @Test

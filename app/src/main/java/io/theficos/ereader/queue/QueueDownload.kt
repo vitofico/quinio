@@ -123,7 +123,7 @@ internal class QueueDownload(
                                 identity = identity, title = edition.title, author = edition.author,
                                 downloadUrl = edition.url, localPath = target.path, coverPath = cover?.path,
                                 downloadedAt = System.currentTimeMillis(), seriesName = opf.seriesName,
-                                seriesIndex = opf.seriesPosition?.toDouble(), catalogId = edition.catalogId,
+                                seriesIndex = opf.seriesIndex, catalogId = edition.catalogId,
                             )
                         }
                         stored = true

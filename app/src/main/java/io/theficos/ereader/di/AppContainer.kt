@@ -265,10 +265,7 @@ class AppContainer internal constructor(context: Context, private val db: EReade
     val welcomePreferencesStore = WelcomePreferencesStore(appContext)
     internal val whatsNewPreferencesStore = WhatsNewPreferencesStore(appContext)
 
-    val syncClient: SyncClient = SyncClient(
-        baseUrlProvider = { credentialStore.getAccount()?.quireServerUrlOrNull() },
-        okHttp = opdsHttp.quireHttp,
-    )
+    val syncClient: SyncClient = SyncClient(opdsHttp.quireHttp)
     private val highlightSyncer = HighlightSyncer(
         syncClient, db.highlightSyncDao(), syncStateDao,
         sessionProvider = { credentialStore.getAccount().highlightSession() },
@@ -295,7 +292,7 @@ class AppContainer internal constructor(context: Context, private val db: EReade
     /**
      * PR-ζ / Lock #16: process-local stash for the catalog → download
      * insight promote handoff. Cleared on AI opt-out toggle (PR-δ owns
-     * that hook) and on base-URL change (we observe credentialStore.flow
+     * that hook) and on base-URL change (we observe credentialStore.accountFlow
      * below to invoke clearAll on any baseUrl transition).
      */
     val catalogInsightStash: CatalogInsightStash = CatalogInsightStash()
@@ -774,7 +771,7 @@ class AppContainer internal constructor(context: Context, private val db: EReade
                             coverPath = coverFile?.absolutePath,
                             downloadedAt = System.currentTimeMillis(),
                             seriesName = opf.seriesName,
-                            seriesIndex = opf.seriesPosition?.toDouble(),
+                            seriesIndex = opf.seriesIndex,
                         )
                     }
                 } catch (t: Throwable) {

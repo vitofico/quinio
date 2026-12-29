@@ -36,7 +36,6 @@ class Report:
     dependencies: dict[str, str] = field(default_factory=dict)
     pin_mismatches: list[str] = field(default_factory=list)
     language: str | None = None
-    language_packs: list[str] = field(default_factory=list)
     model: dict[str, Any] = field(
         default_factory=lambda: {"mode": "off", "revision": None, "prompt_version": None}
     )

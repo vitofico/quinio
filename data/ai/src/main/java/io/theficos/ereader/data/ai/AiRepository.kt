@@ -3,6 +3,7 @@ package io.theficos.ereader.data.ai
 import io.theficos.ereader.core.metadata.MetadataBundle
 import io.theficos.ereader.core.model.Document
 import io.theficos.ereader.core.model.DocumentIdentity
+import io.theficos.ereader.core.model.parseServerTime
 import io.theficos.ereader.data.local.db.InsightDao
 import io.theficos.ereader.data.local.db.InsightEntity
 import kotlinx.coroutines.delay
@@ -338,7 +339,7 @@ class AiRepository(
      * 200 responses. `BookInsightResponse` doesn't carry a server PK; we use
      * `0L` as a placeholder for `serverId` here — the row is still reachable
      * by its identity-style PK, and the next `/sync` will overwrite it with
-     * the real `serverId` if needed for cursor reconstruction.
+     * the real `serverId`.
      *
      * Silently no-ops when prefs aren't bootstrapped (no style to key on).
      */
@@ -426,7 +427,7 @@ fun Document.aiIdentity(): DocumentIdentity =
 internal fun parseIsoMillis(iso: String?): Long? {
     if (iso.isNullOrBlank()) return null
     return try {
-        Instant.parse(iso).toEpochMilli()
+        parseServerTime(iso).toEpochMilli()
     } catch (_: DateTimeParseException) {
         null
     }

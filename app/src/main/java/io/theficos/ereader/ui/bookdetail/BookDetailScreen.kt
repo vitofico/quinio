@@ -212,7 +212,7 @@ internal fun BookDetailContent(
             author = document.author?.takeIf { it.isNotBlank() } ?: metadata?.author,
             series = seriesLine(
                 document.seriesName?.takeIf { it.isNotBlank() } ?: metadata?.seriesName,
-                document.seriesIndex ?: metadata?.seriesPosition?.toDouble(),
+                document.seriesIndex ?: metadata?.seriesIndex,
             )?.asString(),
             notes = found?.let { headerNotes(own, it) }.orEmpty().map { stringResource(it) },
         )

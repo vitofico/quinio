@@ -41,6 +41,7 @@ class ConvertResult:
     epub_path: Path | None  # the published EPUB, only for Ready and Review
     job: Job
     attempt: Attempt
+    html_report: Path | None = None  # its index.html, when one was asked for and written
 
 
 def deterministic_modified(input_sha256: str, settings: dict[str, Any]) -> str:
@@ -165,9 +166,12 @@ def convert(
     }
     job.publish(attempt, outcome, artifacts, summary)
     log.info("job %s attempt %d published %s", job.id, attempt.number, outcome.value)
-    if html_report_dir is not None and run.ctx is not None:
-        _write_html_report(run.ctx, Path(html_report_dir))
-    return ConvertResult(outcome, outcome.exit_code, report, published_epub, job, attempt)
+    html_report = None
+    if html_report_dir is not None:
+        html_report = _write_html_report(run.ctx, Path(html_report_dir))
+    return ConvertResult(
+        outcome, outcome.exit_code, report, published_epub, job, attempt, html_report
+    )
 
 
 def _stages(
@@ -309,15 +313,18 @@ def _block_pages(ctx: ConvertContext | None) -> dict[str, list[int]]:
     return pages
 
 
-def _write_html_report(ctx: ConvertContext, out_dir: Path) -> None:
+def _write_html_report(ctx: ConvertContext | None, out_dir: Path) -> Path | None:
     """Local review aid only: a failure here never changes the conversion outcome."""
+    if ctx is None:
+        log.warning("no review report: the conversion stopped before the book was built")
+        return None
     try:
         from .report_html import write_html_report
 
-        path = write_html_report(ctx, out_dir)
-        log.info("html report written to %s", path)
+        return write_html_report(ctx, out_dir)
     except Exception as exc:
-        log.warning("html report failed: %s", type(exc).__name__)
+        log.warning("no review report: writing it failed with %s", type(exc).__name__)
+        return None
 
 
 def _json(data: Any) -> bytes:

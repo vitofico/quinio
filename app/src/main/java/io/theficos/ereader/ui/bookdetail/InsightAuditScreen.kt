@@ -45,12 +45,12 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import io.theficos.ereader.core.model.parseServerTime
 import io.theficos.ereader.data.ai.AiStyle
 import io.theficos.ereader.data.ai.BookInsightResponse
 import io.theficos.ereader.data.ai.Citation
 import io.theficos.ereader.ui.components.QuireCard
 import io.theficos.quire.R
-import java.time.Instant
 import java.time.format.DateTimeParseException
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -372,7 +372,7 @@ internal fun formatRelative(iso: String, nowMs: Long = System.currentTimeMillis(
 }
 
 private fun parseIsoOrNull(iso: String): Long? = try {
-    Instant.parse(iso).toEpochMilli()
+    parseServerTime(iso).toEpochMilli()
 } catch (_: DateTimeParseException) {
     null
 }

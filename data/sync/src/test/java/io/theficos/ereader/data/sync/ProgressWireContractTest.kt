@@ -28,14 +28,12 @@ class ProgressWireContractTest {
 
         MockWebServer().use { server ->
             server.start()
-            val client = SyncClient(
-                { server.url("/").toString() },
-                OkHttpClient.Builder().callTimeout(5, TimeUnit.SECONDS).build(),
-            )
+            val client = SyncClient(OkHttpClient.Builder().callTimeout(5, TimeUnit.SECONDS).build())
+            val session = HighlightSyncSession("", server.url("/").toString(), "Bearer test")
             server.enqueue(MockResponse().setBody(fixture.getValue("push_response").toString()))
             server.enqueue(MockResponse().setBody(fixture.getValue("pull").toString()))
 
-            val push = client.pushProgress(ProgressPushBody(listOf(finished, abandoned)))
+            val push = client.pushProgress(session, ProgressPushBody(listOf(finished, abandoned)))
             assertThat(push).isInstanceOf(SyncResult.Success::class.java)
             val result = (push as SyncResult.Success<ProgressPushResponse>).value.results
             assertThat(result.map { it.document }).containsExactly(finished.document, abandoned.document)
@@ -45,7 +43,7 @@ class ProgressWireContractTest {
             assertThat(request.requestUrl?.encodedPath).isEqualTo("/sync/v1/progress")
             assertThat(Json.parseToJsonElement(request.body.readUtf8())).isEqualTo(fixture.getValue("push"))
 
-            val pull = client.pullProgress(Instant.EPOCH.toString())
+            val pull = client.pullProgress(session, Instant.EPOCH.toString())
             assertThat(pull).isInstanceOf(SyncResult.Success::class.java)
             val response = (pull as SyncResult.Success<ProgressPullResponse>).value
             assertThat(response.items.map { item ->

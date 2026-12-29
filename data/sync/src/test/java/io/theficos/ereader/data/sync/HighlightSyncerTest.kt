@@ -42,7 +42,7 @@ class HighlightSyncerTest {
             .allowMainThreadQueries().build()
         db.openHelper.writableDatabase
         server = MockWebServer().also { it.start() }
-        client = SyncClient({ server.url("/").toString() }, OkHttpClient())
+        client = SyncClient(OkHttpClient())
     }
 
     @After fun tearDown() { db.close(); server.shutdown() }
@@ -231,6 +231,23 @@ class HighlightSyncerTest {
         assertThat(result.code).isEqualTo(413)
         assertThat(server.requestCount).isEqualTo(2)
         assertThat(db.highlightSyncDao().dirty(scope).single().id).isEqualTo(id)
+    }
+
+    @Test fun `a highlight the server refuses is left out and the others still sync`() = runTest {
+        val rows = (10..29).map { row().copy(id = "14300000-0000-4000-8000-0000000000$it") }
+        rows.forEach { db.highlightDao().insert(it) }
+        val bad = rows[6].id
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.method == "GET") return page()
+                val items = json.decodeFromString(HighlightPushBody.serializer(), request.body.readUtf8()).items
+                return if (items.any { it.id == bad }) MockResponse().setResponseCode(422) else ack(items)
+            }
+        }
+
+        assertThat((syncer().runOnce() as SyncResult.HttpFailure).code).isEqualTo(422)
+
+        assertThat(db.highlightSyncDao().dirty(scope).map { it.id }).containsExactly(bad)
     }
 
     @Test fun `incomplete acknowledgement is rejected and dirty snapshot retained`() = runTest {

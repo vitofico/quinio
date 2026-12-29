@@ -40,13 +40,13 @@ class SyncWorker(
         val manager = context.getSystemService(NotificationManager::class.java)
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "Sync",
+            context.getString(R.string.sync_channel),
             NotificationManager.IMPORTANCE_LOW,
         ).apply { setShowBadge(false) }
         manager.createNotificationChannel(channel)
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setContentTitle("Syncing reading progress")
+            .setContentTitle(context.getString(R.string.sync_notification))
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -66,7 +66,7 @@ class SyncWorker(
             is SyncResult.Success -> Result.success()
             is SyncResult.NetworkFailure -> Result.retry()
             is SyncResult.HttpFailure ->
-                if (outcome.code == 413 || outcome.code == 409) Result.failure() else Result.retry()
+                if (outcome.code in listOf(409, 413, 422)) Result.failure() else Result.retry()
             is SyncResult.Unauthorized -> Result.failure()
         }
     }

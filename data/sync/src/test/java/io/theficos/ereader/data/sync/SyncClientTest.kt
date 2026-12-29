@@ -12,13 +12,12 @@ import org.junit.Test
 class SyncClientTest {
     private lateinit var server: MockWebServer
     private lateinit var client: SyncClient
+    private lateinit var session: HighlightSyncSession
 
     @Before fun setUp() {
         server = MockWebServer().also { it.start() }
-        client = SyncClient(
-            baseUrlProvider = { server.url("/").toString().trimEnd('/') },
-            okHttp = OkHttpClient(),
-        )
+        client = SyncClient(OkHttpClient())
+        session = HighlightSyncSession("", server.url("/").toString().trimEnd('/'), "Bearer test")
     }
 
     @After fun tearDown() { server.shutdown() }
@@ -27,7 +26,7 @@ class SyncClientTest {
         server.enqueue(MockResponse().setBody(
             """{"results":[{"document":{"metadata_id":"m","content_hash":"h"},"status":"accepted","server_client_updated_at":"2026-05-05T12:00:00+00:00"}]}"""
         ))
-        val r = client.pushProgress(ProgressPushBody(listOf(
+        val r = client.pushProgress(session, ProgressPushBody(listOf(
             ProgressItemDto(DocumentIdDto("m", "h"), "loc", 0.1, "2026-05-05T12:00:00+00:00")
         )))
         check(r is SyncResult.Success)
@@ -36,25 +35,18 @@ class SyncClientTest {
 
     @Test fun `pull returns Unauthorized on 401`() = runTest {
         server.enqueue(MockResponse().setResponseCode(401))
-        val r = client.pullProgress("2026-01-01T00:00:00Z")
+        val r = client.pullProgress(session, "2026-01-01T00:00:00Z")
         assertThat(r).isInstanceOf(SyncResult.Unauthorized::class.java)
-    }
-
-    @Test fun `null base url short-circuits to Unauthorized`() = runTest {
-        val nullClient = SyncClient(baseUrlProvider = { null }, okHttp = OkHttpClient())
-        val r = nullClient.pullProgress("2026-01-01T00:00:00Z")
-        assertThat(r).isInstanceOf(SyncResult.Unauthorized::class.java)
-        assertThat(server.requestCount).isEqualTo(0)
     }
 
     @Test fun `malformed successful responses return a bounded failure for push and pull`() = runTest {
         for (body in listOf("{", "<html><body>private proxy login page</body></html>", "{}")) {
             server.enqueue(MockResponse().setResponseCode(200).setBody(body))
-            val push = client.pushProgress(ProgressPushBody(emptyList()))
+            val push = client.pushProgress(session, ProgressPushBody(emptyList()))
             assertThat(push).isEqualTo(SyncResult.HttpFailure(200, "Invalid sync response"))
 
             server.enqueue(MockResponse().setResponseCode(200).setBody(body))
-            val pull = client.pullProgress("2026-01-01T00:00:00Z")
+            val pull = client.pullProgress(session, "2026-01-01T00:00:00Z")
             assertThat(pull).isEqualTo(SyncResult.HttpFailure(200, "Invalid sync response"))
         }
     }
@@ -63,8 +55,7 @@ class SyncClientTest {
         val caller = Thread.currentThread()
         var requests = 0
         val mainSafeClient = SyncClient(
-            baseUrlProvider = { server.url("/").toString().trimEnd('/') },
-            okHttp = OkHttpClient.Builder().addInterceptor { chain ->
+            OkHttpClient.Builder().addInterceptor { chain ->
                 assertThat(Thread.currentThread()).isNotSameInstanceAs(caller)
                 requests++
                 chain.proceed(chain.request())
@@ -75,9 +66,9 @@ class SyncClientTest {
             """{"items":[],"server_time":"2026-01-01T00:00:00Z"}"""
         ))
 
-        assertThat(mainSafeClient.pushProgress(ProgressPushBody(emptyList())))
+        assertThat(mainSafeClient.pushProgress(session, ProgressPushBody(emptyList())))
             .isInstanceOf(SyncResult.Success::class.java)
-        assertThat(mainSafeClient.pullProgress("2026-01-01T00:00:00Z"))
+        assertThat(mainSafeClient.pullProgress(session, "2026-01-01T00:00:00Z"))
             .isInstanceOf(SyncResult.Success::class.java)
         assertThat(requests).isEqualTo(2)
     }

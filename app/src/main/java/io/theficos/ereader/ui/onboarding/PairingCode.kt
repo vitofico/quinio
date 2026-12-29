@@ -44,6 +44,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import io.theficos.ereader.auth.AccountCredentials
+import io.theficos.ereader.core.model.parseServerTime
 import io.theficos.ereader.data.opds.ServerProbe
 import io.theficos.ereader.ui.components.StatusText
 import io.theficos.ereader.ui.scan.BarcodeCameraPreview
@@ -53,7 +54,6 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 import java.time.Duration
 import java.time.Instant
-import java.time.OffsetDateTime
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -102,7 +102,7 @@ fun requestPairingCode(client: OkHttpClient, account: AccountCredentials.Bearer)
         val body = Json.parseToJsonElement(response.body?.string().orEmpty()) as? JsonObject
         val ticket = (body?.get("ticket") as? JsonPrimitive)?.contentOrNull ?: return null
         val expiresAt = (body["expires_at"] as? JsonPrimitive)?.contentOrNull
-            ?.let { runCatching { OffsetDateTime.parse(it).toInstant() }.getOrNull() }
+            ?.let { runCatching { parseServerTime(it) }.getOrNull() }
         // Measured on the server's clock: this device's may be minutes off.
         val answeredAt = response.headers.getInstant("Date") ?: Instant.now()
         val validFor = expiresAt?.let { Duration.between(answeredAt, it).toMillis() } ?: PairingCode.DEFAULT_VALIDITY_MS

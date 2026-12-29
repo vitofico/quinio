@@ -246,23 +246,6 @@ class _Accounting:
         if region.id in self.panels:
             c["text_panels"] += 1
             return
-        if region.kind == "unexplained_ink":
-            c["ink_regions"] += 1
-            if region.id in self.al.images:
-                c["ink_accounted"] += 1
-                return
-            self._issue(
-                "coverage.unaccounted_ink",
-                Severity.MAJOR,
-                "Ink on the source page is not explained by text or a figure in the EPUB",
-                region.page,
-                region.box,
-                self._page_anchor(region.page),
-                f"{region.id} area={region.box.area:.4f} page={region.page}",
-                "The ink may be decoration, marginalia or a figure the inventory missed.",
-                material=False,
-            )
-            return
         c["illustrations"] += 1
         if region.id in self.al.images:
             c["illustrations_accounted"] += 1
@@ -406,7 +389,6 @@ class _Accounting:
                 "figure_text_blocks": c["figure_text_blocks"],
                 "text_panels": c["text_panels"],
             },
-            "unexplained_ink": {"regions": c["ink_regions"], "accounted": c["ink_accounted"]},
             "furniture": {"blocks": c["furniture_blocks"], "kept": c["furniture_kept"]},
             "output": {
                 "tokens": c["output_tokens"],

@@ -17,6 +17,9 @@ class StringParityTest {
         val res = translationResourceDirectory()
         assertThat(catalog(File(res, "values")).resources).isNotEmpty()
         assertWithMessage("Missing or unexpected translated resources").that(gaps(res)).isEmpty()
+        val sync = File(res, "../../../../data/sync/src/main/res")
+        assertThat(catalog(File(sync, "values")).resources).isNotEmpty()
+        assertWithMessage("Missing or unexpected sync translations").that(gaps(sync)).isEmpty()
     }
 
     @Test

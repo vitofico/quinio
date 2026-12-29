@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="whats_new_fixes_title">De nombreuses petites améliorations</string>
-    <string name="whats_new_fixes_description">Connectez-vous avec votre gestionnaire de mots de passe ou affichez le mot de passe saisi. Les téléchargements en attente du Wi-Fi reprennent à son retour. Les lecteurs d’écran nomment chaque couverture une fois et lisent les erreurs. Les réglages indiquent pourquoi la synchronisation, l’IA ou une notification ne fonctionne pas, et s’affichent mieux sur grand écran.</string>
+    <string name="whats_new_fixes_description">Connectez-vous avec votre gestionnaire de mots de passe ou affichez le mot de passe saisi. Les téléchargements en attente du Wi-Fi reprennent à son retour. Les lecteurs d’écran nomment chaque couverture une fois et lisent les erreurs. Les réglages indiquent pourquoi la synchronisation, l’IA ou une notification ne fonctionne pas, et s’affichent mieux sur grand écran. Les positions de lecture et les analyses de l’IA de vos autres appareils arrivent désormais aussi sur les anciennes versions d’Android, et les numéros de série comme 1,5 sont conservés.</string>
     <string name="whats_new_notebook_title">Comparez des passages de plusieurs livres</string>
     <string name="whats_new_notebook_description">Le Carnet mémorise les livres ouverts. Si l’IA est activée, touchez Approfondir et sélectionnez des passages. Activez Inclure mes notes pour les partager avec l’IA.</string>
     <string name="whats_new_explore_title">Explorez le livre sans perdre votre page</string>

@@ -188,9 +188,10 @@ def test_semantic_problems_send_to_review(stages, pdf, tmp_path):
     assert result.report.issue_counts["major"] == 1
 
 
-def test_unsupported_stops_before_calibre(stages, pdf, tmp_path):
+def test_unsupported_stops_before_calibre(stages, pdf, tmp_path, caplog):
     stages.unsupported = ["scanned book"]
-    result = _convert(pdf, tmp_path)
+    result = _convert(pdf, tmp_path, html_report_dir=tmp_path / "review")
+    assert result.html_report is None and "no review report" in caplog.text
     assert (result.outcome, result.exit_code) == (Outcome.UNSUPPORTED, 3)
     assert "calibre" not in stages.calls
     assert result.epub_path is None

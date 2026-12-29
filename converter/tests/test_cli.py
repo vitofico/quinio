@@ -26,6 +26,7 @@ def fake_convert(monkeypatch, tmp_path):
         attempt_dir = tmp_path / "attempt"
         attempt_dir.mkdir(exist_ok=True)
         (attempt_dir / "report.json").write_text(json.dumps({"outcome": state.outcome.value}))
+        html = kwargs["html_report_dir"]
         epub = None
         if state.outcome in (Outcome.READY, Outcome.REVIEW):
             epub = attempt_dir / "book.epub"
@@ -37,6 +38,7 @@ def fake_convert(monkeypatch, tmp_path):
             epub_path=epub,
             job=SimpleNamespace(dir=tmp_path / "job"),
             attempt=SimpleNamespace(number=1, path=lambda name: attempt_dir / name),
+            html_report=html and html / "index.html",
         )
 
     monkeypatch.setattr(pipeline, "convert", convert)
@@ -68,7 +70,7 @@ def test_convert_exit_codes_and_outputs(fake_convert, pdf, tmp_path, outcome, ex
     assert out.exists() is written
 
 
-def test_convert_passes_options(fake_convert, pdf, tmp_path):
+def test_convert_passes_options(fake_convert, pdf, tmp_path, capsys):
     meta = tmp_path / "catalog.json"
     meta.write_text(json.dumps({"title": "T"}))
     extra = ["--variant", "baseline", "--metadata", str(meta), "--diagnostics"]
@@ -78,6 +80,31 @@ def test_convert_passes_options(fake_convert, pdf, tmp_path):
     assert kw["catalog_metadata"] == {"title": "T"}
     assert kw["html_report_dir"] == tmp_path / "html"
     assert kw["job_root"] == tmp_path / "jobs"
+    assert f"review report: {tmp_path / 'html' / 'index.html'}" in capsys.readouterr().err
+
+
+def test_convert_refuses_unusable_destinations_before_it_starts(fake_convert, pdf, tmp_path):
+    folder, file = tmp_path / "folder", tmp_path / "file"
+    folder.mkdir()
+    file.touch()
+    out, report = tmp_path / "o.epub", tmp_path / "r.json"
+    for args in (
+        ["--out", folder, "--report", report],
+        ["--out", out, "--report", folder],
+        ["--out", file / "o.epub", "--report", report],
+        ["--out", out, "--report", report, "--html-report", file],
+    ):
+        assert _usage(["convert", str(pdf), *map(str, args)]) == USAGE_EXIT_CODE
+    assert fake_convert.kwargs is None
+
+
+def test_ctrl_c_ends_without_a_traceback(monkeypatch, pdf, tmp_path, capsys):
+    def interrupted(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(pipeline, "convert", interrupted)
+    code, *_ = _run_convert(pdf, tmp_path)
+    assert (code, capsys.readouterr().err) == (130, "quire-convert: interrupted\n")
 
 
 def _usage(argv):

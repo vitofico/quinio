@@ -22,8 +22,6 @@ class ProgressRepository(
 
     fun currentScope(): String = scopeProvider()
 
-    suspend fun importGuestProgress() = dao.importGuest(scopeProvider())
-
     @OptIn(ExperimentalCoroutinesApi::class)
     fun observeAll(): Flow<Map<Long, Progress>> = scopeFlow.flatMapLatest { scope ->
         dao.observeVisible(scope).map { rows -> rows.associate { it.documentId to it.toDomain() } }

@@ -454,6 +454,7 @@ fun AppNavGraph(
                                             fetchLibrary = container.libraryClient::getStats,
                                             libraryCache = container.libraryStatsCache,
                                             activitySync = container.readingActivitySync,
+                                            legacySignIn = { container.credentialStore.getAccount() is AccountCredentials.Basic },
                                         )
                                     }
                                 },

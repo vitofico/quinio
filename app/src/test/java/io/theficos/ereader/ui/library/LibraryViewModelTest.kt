@@ -83,10 +83,7 @@ class LibraryViewModelTest {
         docs = DocumentRepository(db.documentDao())
         progress = ProgressRepository(db.progressDao())
         orchestrator = SyncOrchestrator(
-            client = SyncClient(
-                baseUrlProvider = { server.url("/").toString().trimEnd('/') },
-                okHttp = OkHttpClient(),
-            ),
+            client = SyncClient(OkHttpClient()),
             progressDao = db.progressDao(),
             documentRepo = docs,
             syncState = db.syncStateDao(),
