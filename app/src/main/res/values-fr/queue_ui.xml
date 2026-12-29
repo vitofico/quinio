@@ -25,4 +25,5 @@
     <string name="queue_ui_check_again">Rechercher à nouveau</string>
     <string name="queue_ui_mismatch">Le fichier a été importé, mais il ne correspond pas à l’édition de la liste.</string>
     <string name="queue_ui_from_book">Recommandé à partir de « %1$s »</string>
+    <string name="queue_removed">Retiré de la file de lecture</string>
 </resources>

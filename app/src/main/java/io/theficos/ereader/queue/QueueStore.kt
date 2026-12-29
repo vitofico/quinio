@@ -31,6 +31,12 @@ private fun QueueItem.matches(other: QueueItem): Boolean {
     return matchesRecommendation(other.title, other.author, other.hash)
 }
 
+/** Work that was under way when it was put aside starts again: nothing is running for it any more. */
+private fun QueueItem.interrupted() = when (status) {
+    QueueStatus.DOWNLOADING, QueueStatus.SEARCHING -> copy(status = QueueStatus.PENDING)
+    else -> this
+}
+
 private fun QueueItem.restart(target: QueueEdition?) = copy(
     status = QueueStatus.PENDING, protectedEpub = false, importIsbns = emptyList(), edition = target, candidates = emptyList(),
     progress = null, attempts = 0, nextAttemptAt = 0,
@@ -66,12 +72,7 @@ internal class QueueStore(
     private fun load(): QueueState {
         val saved = work.getString(owner, null)?.let { runCatching { json.decodeFromString<QueueState>(it) }.getOrNull() }
             ?: return QueueState(currentPlan.value.queue.map { imported(it, null) })
-        return saved.copy(items = saved.items.map {
-            when (it.status) {
-                QueueStatus.DOWNLOADING, QueueStatus.SEARCHING -> it.copy(status = QueueStatus.PENDING)
-                else -> it
-            }
-        })
+        return saved.copy(items = saved.items.map(QueueItem::interrupted))
     }
 
     private fun imported(hash: String, book: Document?) = QueueItem(
@@ -143,6 +144,14 @@ internal class QueueStore(
 
     fun remove(id: String) {
         change { old -> old.copy(items = old.items.filterNot { it.id == id }) }
+    }
+
+    /** Undoes [remove], unless the same book was added again since. */
+    fun restore(item: QueueItem, index: Int) {
+        change { old ->
+            if (old.items.any { it.matches(item) }) old
+            else old.copy(items = old.items.toMutableList().apply { add(index.coerceIn(0, size), item.interrupted()) })
+        }
     }
 
     fun first(id: String) {

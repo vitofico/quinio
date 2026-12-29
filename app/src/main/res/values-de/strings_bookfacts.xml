@@ -33,4 +33,5 @@
         <item quantity="one">"Der Filter blendet %1$d Buch aus."</item>
         <item quantity="other">"Der Filter blendet alle deine %1$d Bücher aus."</item>
     </plurals>
+    <string name="library_show_hidden">Einblenden</string>
 </resources>

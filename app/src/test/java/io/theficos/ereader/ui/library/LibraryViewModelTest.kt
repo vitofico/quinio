@@ -343,6 +343,28 @@ class LibraryViewModelTest {
         assertThat(final.map { it.document.title }).containsExactly("Bravo")
     }
 
+    @Test fun `a search ignores accents and word order`() = runTest {
+        seed("h1", "Germinal", "Émile Zola", seriesName = "Les Rougon-Macquart")
+        seed("h2", "Nana", "Émile Zola")
+        for (words in listOf("emile germinal", "ZOLA  rougon", "macquart")) {
+            vm.setQuery(words)
+            assertThat(vm.books().first { it.size == 1 }.single().document.title).isEqualTo("Germinal")
+        }
+    }
+
+    @Test fun `the alphabet puts accented letters beside plain ones and ignores opening quotes`() = runTest {
+        seed("h1", "Zorro", "Zola")
+        seed("h2", "“Fable”", null)
+        seed("h3", "Élan", "Élodie")
+        seed("h4", "Eden", "Emma")
+        vm.setSort(LibrarySort.TITLE)
+        assertThat(vm.books().first { it.size == 4 }.map { it.document.title })
+            .containsExactly("Eden", "Élan", "“Fable”", "Zorro").inOrder()
+        vm.setSort(LibrarySort.AUTHOR)
+        assertThat(vm.books().first { it.last().document.author == null }.map { it.document.title })
+            .containsExactly("Élan", "Eden", "Zorro", "“Fable”").inOrder()
+    }
+
     @Test fun tenShelfQueriesDoNotResortFiveThousandRows() = runTest {
         val books = List(5_000) { index ->
             val book = Document(index.toLong(), DocumentIdentity(contentHash = "$index"), "Title $index", null, "", "", null, 0)
@@ -360,7 +382,7 @@ class LibraryViewModelTest {
             val titles = books.sortedBy { it.document.title }
             repeat(10) { i ->
                 query.value = "Title $i"
-                assertThat(awaitItem()?.books).isEqualTo(titles.filter { it.document.title.contains("Title $i") })
+                assertThat(awaitItem()?.books).isEqualTo(titles.filter { it.document.title.contains("$i") })
             }
             assertThat(sorts).isEqualTo(1)
             query.value = ""

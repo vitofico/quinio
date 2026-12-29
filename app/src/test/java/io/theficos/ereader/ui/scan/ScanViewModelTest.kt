@@ -11,6 +11,7 @@ import io.theficos.quire.R
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -297,5 +298,19 @@ class ScanViewModelTest {
         }
         assertThat(sentBody!!.identity.isbn).isEqualTo(isbn13)
         assertThat(sentBody!!.identity.metadataId).isEqualTo("isbn:$isbn13")
+    }
+
+    @Test fun `an opened result leaves a scanner that is ready again`() = runTest {
+        val vm = ScanViewModel(
+            lookup = { bundle },
+            runAffinity = { affinity },
+            onReauth = { error("onReauth should not be called") },
+        )
+        repeat(2) {
+            vm.onIsbnSubmitted(isbn13)
+            vm.state.first { it is ScanUiState.Result }
+            vm.onResultShown()
+            assertThat(vm.state.value).isEqualTo(ScanUiState.Idle)
+        }
     }
 }

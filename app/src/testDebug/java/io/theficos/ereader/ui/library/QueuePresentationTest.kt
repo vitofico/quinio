@@ -16,6 +16,7 @@ import io.theficos.ereader.core.model.DocumentIdentity
 import io.theficos.ereader.data.library.LibraryUploader
 import io.theficos.ereader.data.local.DocumentRepository
 import io.theficos.ereader.data.local.db.EReaderDatabase
+import io.theficos.ereader.queue.QueueItem
 import io.theficos.ereader.queue.QueueStore
 import io.theficos.ereader.sideload.SideloadImporter
 import io.theficos.ereader.ui.components.CoverImage
@@ -86,6 +87,42 @@ class QueuePresentationTest {
             compose.onNodeWithText("Next up").assertExists()
             compose.onNodeWithText("Villette").performClick()
             compose.runOnIdle { assertThat(opened).isEqualTo(book.id) }
+
+            store.add(QueueItem("Villette", "Charlotte Brontë", hash = hash))
+            val queued = store.state.value.items
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription("Actions for Villette").performClick()
+            compose.onNodeWithText("Remove from queue").performClick()
+            compose.runOnIdle { assertThat(store.state.value.items).isEmpty() }
+            compose.onNodeWithText("Removed from the reading queue").assertExists()
+            compose.onNodeWithText("Undo").performClick()
+            compose.waitUntil(10_000) { store.state.value.items == queued }
+        } finally {
+            scope.cancel()
+            db.close()
+        }
+    }
+
+    @Test fun importResultsFollowTheChosenOrderAndTheNewestFile() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val scope = CoroutineScope(Dispatchers.IO)
+        val db = Room.inMemoryDatabaseBuilder(ctx, EReaderDatabase::class.java).build()
+        try {
+            val importer = SideloadImporter(
+                DocumentRepository(db.documentDao()), LibraryUploader(scope) { error("No upload expected") },
+                tmp.newFolder("imports"), ctx.contentResolver, scope,
+            )
+            // None of these can be read, so each leaves a row that names it.
+            val files = List(40) { android.net.Uri.parse("content://files.example/file-$it.epub") }
+            compose.setContent { ImportBatch(files, importer, QueueStore(ctx, "imports"), onPdf = null, close = {}) }
+            compose.waitUntil(20_000) { compose.onAllNodesWithText("Retry").fetchSemanticsNodes().isNotEmpty() }
+            compose.waitForIdle()
+            compose.onNodeWithText("file-39.epub", substring = true).assertIsDisplayed()
+            compose.onNodeWithText("file-0.epub", substring = true).assertDoesNotExist()
+            val rows = compose.onAllNodesWithText("file-", substring = true).fetchSemanticsNodes()
+                .sortedBy { it.boundsInRoot.top }
+                .map { it.config[androidx.compose.ui.semantics.SemanticsProperties.Text].single().text.substringAfter('-').substringBefore('.').toInt() }
+            assertThat(rows).isInStrictOrder()
         } finally {
             scope.cancel()
             db.close()

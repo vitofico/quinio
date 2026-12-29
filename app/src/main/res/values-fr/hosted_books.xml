@@ -12,4 +12,6 @@
     <string name="hosted_downloading">Téléchargement…</string>
     <string name="hosted_more">Plus de livres</string>
     <string name="hosted_empty">Aucun EPUB hébergé n’est encore prêt.</string>
+    <string name="hosted_on_device">Sur cet appareil</string>
+    <string name="hosted_open">Ouvrir</string>
 </resources>

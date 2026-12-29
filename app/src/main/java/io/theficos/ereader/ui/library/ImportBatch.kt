@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -61,6 +62,9 @@ internal fun ImportBatch(
     var attempt by remember(files) { mutableIntStateOf(0) }
     var stop by remember(files) { mutableStateOf(false) }
     var running by remember(files) { mutableStateOf(true) }
+    var newest by remember(files) { mutableStateOf<Uri?>(null) }
+    val list = rememberLazyListState()
+    val shown = files.mapNotNull(rows::get)
     val remaining = remainingImports(files, rows)
     LaunchedEffect(files, attempt) {
         running = true
@@ -72,12 +76,19 @@ internal fun ImportBatch(
                 ImportOutcome(uri, name ?: uri.lastPathSegment.orEmpty(), if (pdf) null else
                     importer.import(uri, name).also { importer.matchQueue(it, queue) })
             }
-        }) { rows[it.uri] = it }
+        }) {
+            rows[it.uri] = it
+            newest = it.uri
+        }
         running = false
         if (files.size == 1 && rows.values.singleOrNull()?.result == null && !stop) {
             onPdf?.invoke(files.single())
             close()
         }
+    }
+    LaunchedEffect(newest) {
+        val row = shown.indexOfFirst { it.uri == newest }
+        if (row >= 0) list.animateScrollToItem(row)
     }
     AlertDialog(
         onDismissRequest = { if (running) stop = true else close() },
@@ -86,8 +97,8 @@ internal fun ImportBatch(
             Column {
                 Text(stringResource(R.string.batch_progress, rows.size, files.size))
                 if (rows.values.any { it.result == null }) Text(stringResource(R.string.batch_pdf))
-                LazyColumn(Modifier.heightIn(max = 360.dp)) {
-                    items(rows.values.toList(), key = { it.uri.toString() }) { row ->
+                LazyColumn(Modifier.heightIn(max = 360.dp), state = list) {
+                    items(shown, key = { it.uri.toString() }) { row ->
                         when (val result = row.result) {
                             null -> TextButton(enabled = !running, onClick = { onPdf?.invoke(row.uri) }) { Text(row.name) }
                             is SideloadResult.Imported -> Text(stringResource(R.string.common_imported, result.title))

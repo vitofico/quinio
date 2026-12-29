@@ -115,9 +115,12 @@ fun ScanScreen(
 
     // Surface a successful scan to the caller for navigation. Done in an
     // effect so navigation is a side effect of state, not of composition.
+    // Until this page leaves, the barcode is still in view: a second scan would open its result over the way back.
+    var resultShown by remember { mutableStateOf(false) }
     LaunchedEffect(state) {
         val s = state
         if (s is ScanUiState.Result) {
+            resultShown = true
             onResult(
                 ScanResultData(
                     isbn13 = s.bundle.isbn ?: "",
@@ -126,6 +129,7 @@ fun ScanScreen(
                     affinityUnavailable = s.affinityUnavailable,
                 ),
             )
+            viewModel.onResultShown()
         }
     }
 
@@ -157,7 +161,7 @@ fun ScanScreen(
                 BarcodeCameraPreview(
                     onDecoded = { viewModel.onIsbnSubmitted(it) },
                     rearmKey = state,
-                    rearm = state != ScanUiState.Working && state !is ScanUiState.Result,
+                    rearm = !resultShown && state != ScanUiState.Working && state !is ScanUiState.Result,
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(3f / 4f),

@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollToIndex
@@ -79,6 +80,19 @@ class CatalogPageComposeTest {
         grid.performScrollToIndex(43)
         val bottom = compose.onRoot().getUnclippedBoundsInRoot().bottom
         assertThat(compose.onNodeWithText("Next page").getUnclippedBoundsInRoot().bottom).isLessThan(bottom - 72.dp)
+    }
+
+    @Test fun `a phone fits two books in a row`() = assertThat(booksInFirstRow()).isEqualTo(2)
+
+    @Test @Config(qualifiers = "w1000dp-h800dp")
+    fun `a wide window fits more books in a row`() = assertThat(booksInFirstRow()).isEqualTo(6)
+
+    private fun booksInFirstRow(): Int {
+        show(page("list", 8))
+        val tops = (1..8).mapNotNull {
+            compose.onAllNodesWithText("list $it").fetchSemanticsNodes().firstOrNull()?.boundsInRoot?.top
+        }
+        return tops.count { it == tops.min() }
     }
 
     @Test fun `an empty page says so and names the words searched for`() {

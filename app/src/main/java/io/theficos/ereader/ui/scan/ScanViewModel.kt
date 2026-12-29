@@ -64,6 +64,9 @@ class ScanViewModel(
 
     @Volatile private var generation: Long = 0L
 
+    /** The result page is open: going back from it finds a scanner that is ready again. */
+    fun onResultShown() { _state.value = ScanUiState.Idle }
+
     fun onIsbnSubmitted(raw: String) {
         val isbn13 = Isbn.toIsbn13(raw)
         if (isbn13 == null) {

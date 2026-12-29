@@ -9,13 +9,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import io.theficos.ereader.core.metadata.OfflineChapter
 import io.theficos.ereader.core.model.Document
 import io.theficos.ereader.queue.*
 import io.theficos.ereader.ui.components.CoverImage
 import io.theficos.quire.R
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun queueStatusText(item: QueueItem, state: QueueState? = null): String {
@@ -48,23 +50,14 @@ private fun QueueBook(
     item: QueueItem,
     book: Document?,
     state: QueueState,
-    missing: Boolean = false,
+    needsFile: Boolean,
 ) {
     val title = queueTitle(item, book)
-    val localPath = book?.localPath
-    var noFile by remember(localPath) { mutableStateOf(false) }
-    LaunchedEffect(localPath) {
-        if (localPath != null) {
-            noFile = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                !java.io.File(localPath).isFile
-            }
-        }
-    }
     val author = book?.author ?: item.author
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         CoverImage(
             source = book?.coverPath, title = title, author = author,
-            modifier = Modifier.width(60.dp).aspectRatio(2f / 3f).clearAndSetSemantics { },
+            modifier = Modifier.width(60.dp).aspectRatio(2f / 3f), contentDescription = null,
         )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
@@ -74,9 +67,9 @@ private fun QueueBook(
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Text(
-                if (missing || noFile) stringResource(R.string.plan_need_file) else queueStatusText(item, state),
+                if (needsFile) stringResource(R.string.plan_need_file) else queueStatusText(item, state),
                 style = MaterialTheme.typography.labelMedium,
-                color = if (missing || item.status == QueueStatus.FAILED) MaterialTheme.colorScheme.error
+                color = if (needsFile || item.status == QueueStatus.FAILED) MaterialTheme.colorScheme.error
                     else MaterialTheme.colorScheme.primary,
             )
             if (!state.paused && (item.status == QueueStatus.DOWNLOADING || item.status == QueueStatus.SEARCHING)) {
@@ -99,11 +92,19 @@ internal fun ReadingQueueRow(
     onImport: () -> Unit,
     onInsights: () -> Unit,
     onFirst: () -> Unit,
+    onRemove: () -> Unit,
     sourceBook: Document? = null,
     onSourceBook: (Long) -> Unit = {},
 ) {
-    val missing = item.status == QueueStatus.READY && book == null
-    val needsHelp = missing || item.status == QueueStatus.UNAVAILABLE || item.status == QueueStatus.FAILED
+    // Asked again whenever the library row changes, as it does when an import brings the file back.
+    var noFile by remember(book) { mutableStateOf(false) }
+    LaunchedEffect(book) {
+        if (book != null) noFile = withContext(Dispatchers.IO) { !File(book.localPath).isFile }
+    }
+    val needsFile = item.status == QueueStatus.READY && (book == null || noFile)
+    // Opening such a book offers to download it again.
+    val restorable = needsFile && book?.downloadUrl?.startsWith("http") == true
+    val needsHelp = needsFile || item.status == QueueStatus.UNAVAILABLE || item.status == QueueStatus.FAILED
     Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val choosing = item.status == QueueStatus.CHOOSE
         val awaiting = item.status == QueueStatus.AWAITING_IMPORT
@@ -112,7 +113,7 @@ internal fun ReadingQueueRow(
         var expanded by rememberSaveable(item.id) { mutableStateOf(false) }
         var storesOpen by rememberSaveable(item.id) { mutableStateOf(false) }
         Row(Modifier.fillMaxWidth()) {
-            Box(Modifier.weight(1f)) { QueueBook(item, book, state, missing = missing) }
+            Box(Modifier.weight(1f)) { QueueBook(item, book, state, needsFile) }
             Box {
                 IconButton(onClick = { menu = true }) {
                     Icon(Icons.Filled.MoreVert, stringResource(R.string.library_more_book, queueTitle(item, book)))
@@ -134,7 +135,7 @@ internal fun ReadingQueueRow(
                     if (needsHelp || choosing) {
                         val query = book?.title ?: item.title
                         if (query.isNotBlank()) Action(R.string.queue_ui_search) { onSearchCatalog(query) }
-                        if (!missing) Action(R.string.common_import_epub, action = onImport)
+                        if (!needsFile || restorable) Action(R.string.common_import_epub, action = onImport)
                     }
                     if (!isProtected && item.status != QueueStatus.READY && item.title.isNotBlank()) {
                         Action(R.string.book_stores_action) { storesOpen = true }
@@ -145,7 +146,7 @@ internal fun ReadingQueueRow(
                         }
                     }
                     if (item.id != state.items.firstOrNull()?.id) Action(R.string.plan_first, action = onFirst)
-                    Action(R.string.plan_remove) { store.remove(item.id) }
+                    Action(R.string.plan_remove, action = onRemove)
                 }
             }
         }
@@ -153,7 +154,7 @@ internal fun ReadingQueueRow(
             store.awaitImport(item.id, isbns)
             storesOpen = false
         }
-        if (!missing && result != null) {
+        if (!needsFile && result != null) {
             Text(stringResource(when (result) {
                 OfflineChapter.READY -> R.string.plan_ready
                 OfflineChapter.MISSING -> R.string.plan_need_file
@@ -180,9 +181,11 @@ internal fun ReadingQueueRow(
             Text(stringResource(R.string.queue_import_hint), style = MaterialTheme.typography.bodySmall)
         }
         when {
-            book != null && item.status == QueueStatus.READY ->
-                FilledTonalButton(onClick = { onOpen(book.id) }) { Text(stringResource(R.string.common_open_in_reader)) }
-            awaiting || missing ->
+            book != null && item.status == QueueStatus.READY && (!needsFile || restorable) ->
+                FilledTonalButton(onClick = { onOpen(book.id) }) {
+                    Text(stringResource(if (restorable) R.string.storage_restore_title else R.string.common_open_in_reader))
+                }
+            awaiting || needsFile ->
                 FilledTonalButton(onClick = onImport) { Text(stringResource(R.string.common_import_epub)) }
             isProtected ->
                 TextButton(onClick = { storesOpen = true }) { Text(stringResource(R.string.book_stores_action)) }

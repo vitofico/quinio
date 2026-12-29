@@ -18,6 +18,8 @@ import java.io.IOException
 import java.io.InterruptedIOException
 import java.security.MessageDigest
 import java.time.Instant
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,7 +33,7 @@ import kotlinx.coroutines.launch
  * Sealed-state shape per coordinator §3.5 and corrections.md PR-γ Required #5.
  * Disabled is a sealed family (locked copy on each variant); Loading has
  * exactly two substates; Error has distinct kinds; 409 ai_not_opted_in maps to
- * Disabled.OptedOut (NOT Error) and 503 progress-unsupported maps to
+ * Disabled.OptedOut (NOT Error) and a 503 that says so maps to
  * Disabled.ProgressUnsupported.
  */
 sealed interface LibraryInsightsUiState {
@@ -79,6 +81,8 @@ sealed interface LibraryInsightsUiState {
         val configHostLabel: String,
         val refreshing: Boolean = false,
         val languageNote: LanguageNote? = null,
+        /** Why the last refresh left this profile as it was. */
+        val notice: Error? = null,
     ) : LibraryInsightsUiState
 
     /** The profile is written in [written], not in the reader's insight language [wanted]. */
@@ -156,14 +160,26 @@ class LibraryInsightsViewModel(
         MutableStateFlow<LibraryInsightsUiState>(LibraryInsightsUiState.Loading.Generating)
     val state: StateFlow<LibraryInsightsUiState> = _state.asStateFlow()
 
+    private var reloadJob: Job? = null
+    private var refreshJob: Job? = null
+
     /** Pull config + profile + stats. Decides Disabled vs Empty vs Loaded. */
     fun reload() {
-        viewModelScope.launch { reloadInternal() }
+        // The screen reloads at every visit; a refresh under way answers for this one too.
+        if (refreshJob?.isActive == true) return
+        reloadJob?.cancel()
+        reloadJob = viewModelScope.launch { reloadInternal() }
     }
 
     /** Triggered by Empty.Generate or Loaded.Refresh button. */
     fun refresh() {
-        viewModelScope.launch { refreshInternal() }
+        if (refreshJob?.isActive == true) return
+        reloadJob?.cancel()
+        refreshJob = viewModelScope.launch { refreshInternal() }
+    }
+
+    fun dismissNotice() {
+        (_state.value as? LibraryInsightsUiState.Loaded)?.let { _state.value = it.copy(notice = null) }
     }
 
     private suspend fun reloadInternal() {
@@ -190,7 +206,7 @@ class LibraryInsightsViewModel(
         val stats = statsResult.getOrNull()
 
         profileResult.exceptionOrNull()?.let {
-            mapErrorToState(it)
+            _state.value = errorState(it)
             return
         }
         val profile = profileResult.getOrNull()
@@ -215,7 +231,7 @@ class LibraryInsightsViewModel(
     }
 
     private suspend fun refreshInternal() {
-        val before = (_state.value as? LibraryInsightsUiState.Loaded)?.profile
+        val before = _state.value as? LibraryInsightsUiState.Loaded
         val config = aiConfigFlow.value
         if (config == null || !config.configured) {
             _state.value = LibraryInsightsUiState.Disabled.AiOff
@@ -224,12 +240,8 @@ class LibraryInsightsViewModel(
 
         // Architect Finding #1: skeleton ONLY on initial load. During refresh,
         // keep current Loaded visible but disable Refresh (refreshing=true).
-        if (before == null) {
-            _state.value = LibraryInsightsUiState.Loading.PreflightSyncing
-        } else {
-            _state.value = (_state.value as LibraryInsightsUiState.Loaded)
-                .copy(refreshing = true)
-        }
+        _state.value = before?.copy(refreshing = true, notice = null)
+            ?: LibraryInsightsUiState.Loading.PreflightSyncing
 
         var preflightFailed = false
         try {
@@ -256,8 +268,12 @@ class LibraryInsightsViewModel(
                 configHostLabel = config.baseUrlHost.orEmpty(),
                 languageNote = languageNote(fresh),
             )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (t: Throwable) {
-            mapErrorToState(t)
+            val failure = errorState(t)
+            // The profile the reader already had stays, unless the server no longer offers one.
+            _state.value = if (before != null && failure is LibraryInsightsUiState.Error) before.copy(notice = failure) else failure
         }
     }
 
@@ -268,25 +284,26 @@ class LibraryInsightsViewModel(
         return if (written == wanted) null else LibraryInsightsUiState.LanguageNote(written, wanted)
     }
 
-    internal fun mapErrorToState(t: Throwable) {
-        _state.value = when {
-            t is AiHttpException && t.code == 409 ->
-                LibraryInsightsUiState.Disabled.OptedOut
-            t is AiHttpException && t.code == 503 ->
-                LibraryInsightsUiState.Disabled.ProgressUnsupported
-            t is AiQuotaException ->
-                LibraryInsightsUiState.Error.RateLimit(resetHint = t.info.resetsAt)
-            t is AiHttpException && t.code in 500..599 ->
-                LibraryInsightsUiState.Error.ModelFailure
-            // SocketTimeoutException (read timeout) extends InterruptedIOException
-            // (OkHttp call timeout); both mean the server may still be working.
-            t is InterruptedIOException ->
-                LibraryInsightsUiState.Error.Timeout
-            t is IOException ->
-                LibraryInsightsUiState.Error.Network(failureMessage(t))
-            else ->
-                LibraryInsightsUiState.Error.Unknown
-        }
+    internal fun errorState(t: Throwable): LibraryInsightsUiState = when {
+        t is AiHttpException && t.code == 409 ->
+            LibraryInsightsUiState.Disabled.OptedOut
+        t is AiHttpException && t.code == 404 && t.detail == "ai_disabled" ->
+            LibraryInsightsUiState.Disabled.AiOff
+        // Any other 503 passes: a proxy sends one too while the server restarts.
+        t is AiHttpException && t.code == 503 && t.detail == "profile_requires_progress_data" ->
+            LibraryInsightsUiState.Disabled.ProgressUnsupported
+        t is AiQuotaException ->
+            LibraryInsightsUiState.Error.RateLimit(resetHint = t.info.resetsAt)
+        t is AiHttpException && t.code in 500..599 ->
+            LibraryInsightsUiState.Error.ModelFailure
+        // SocketTimeoutException (read timeout) extends InterruptedIOException
+        // (OkHttp call timeout); both mean the server may still be working.
+        t is InterruptedIOException ->
+            LibraryInsightsUiState.Error.Timeout
+        t is IOException ->
+            LibraryInsightsUiState.Error.Network(failureMessage(t))
+        else ->
+            LibraryInsightsUiState.Error.Unknown
     }
 
     /**

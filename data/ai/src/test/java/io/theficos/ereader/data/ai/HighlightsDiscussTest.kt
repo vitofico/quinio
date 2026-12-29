@@ -126,6 +126,8 @@ class HighlightsDiscussTest {
     @Test fun `the error detail is read from a string or from a limit object`() {
         assertThat(AiHttpException(409, """{"detail":"ai_not_opted_in"}""").detail).isEqualTo("ai_not_opted_in")
         assertThat(AiHttpException(422, """{"detail":{"code":"too_large","field":"request","limit":60000}}""").detail).isEqualTo("too_large")
+        assertThat(AiHttpException(503, """{"detail":{"error":"profile_requires_progress_data","message":"m"}}""").detail)
+            .isEqualTo("profile_requires_progress_data")
         assertThat(AiHttpException(422, """{"detail":[{"type":"missing"}]}""").detail).isNull()
         assertThat(AiHttpException(502, "<html>").detail).isNull()
     }

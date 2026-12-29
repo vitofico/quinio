@@ -50,7 +50,7 @@ fun ContinueReadingCard(row: LibraryRow, onClick: () -> Unit) {
                     title = row.shown.title,
                     author = row.shown.author,
                     modifier = Modifier.size(width = 64.dp, height = 96.dp),
-                    contentDescription = withNote(row.shown.title, row.found?.let { shownCoverNote(row.document, it) }),
+                    contentDescription = row.found?.let { shownCoverNote(row.document, it) }?.let { stringResource(it) },
                 )
                 Column(modifier = Modifier.fillMaxWidth()) {
                     val spokenTitle = withNote(row.shown.title, row.found?.let { titleNote(row.document, it) })

@@ -44,4 +44,17 @@ class CoverImageTest {
         source = null
         compose.waitUntil(10_000) { drawnInitials() == 1 }
     }
+
+    @Test fun `a cover beside its title says nothing of its own`() {
+        compose.setContent { CoverImage(source, "Dune", "Frank Herbert", Modifier.size(60.dp, 90.dp), contentDescription = null) }
+        fun assertSilent() {
+            compose.onNodeWithContentDescription("Dune").assertDoesNotExist()
+            compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Image)).assertDoesNotExist()
+            compose.onNodeWithText("FH").assertDoesNotExist()
+        }
+        assertSilent()
+        source = Bitmap.createBitmap(6, 9, Bitmap.Config.ARGB_8888)
+        compose.waitUntil(10_000) { drawnInitials() == 0 }
+        assertSilent()
+    }
 }

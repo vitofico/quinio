@@ -194,4 +194,21 @@ class QueueStoreTest {
         assertThat(queue.state.value.items.single().status).isEqualTo(QueueStatus.READY)
         assertThat(queue.plan.value.queue).containsExactly(b)
     }
+
+    @Test fun aRemovedBookReturnsToItsPlaceUnlessItWasAddedAgain() {
+        val store = QueueStore(context, "")
+        val first = request.copy(id = "one", title = "One")
+        val running = request.copy(id = "two", status = QueueStatus.DOWNLOADING)
+        val last = request.copy(id = "three", title = "Three")
+        listOf(first, running, last).forEach(store::add)
+        val items = store.state.value.items
+        val index = items.indexOfFirst { it.id == "two" }
+
+        store.remove("two")
+        store.restore(items[index], index)
+        assertThat(store.state.value.items).isEqualTo(items.map { if (it.id == "two") it.copy(status = QueueStatus.PENDING) else it })
+
+        store.restore(items[index], index)
+        assertThat(store.state.value.items).hasSize(3)
+    }
 }

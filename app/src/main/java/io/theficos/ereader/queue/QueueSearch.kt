@@ -57,7 +57,7 @@ internal suspend fun searchCatalogs(
     current: (SavedCatalog) -> Boolean = { true },
     clientFor: (SavedCatalog) -> OpdsClient,
 ): SearchResult {
-    val title = words(item.title)
+    val title = searchWords(item.title)
     if (title.isEmpty()) return SearchResult(emptyList())
     val author = authorKey(item.author)
     val hits = mutableListOf<QueueEdition>()
@@ -77,7 +77,7 @@ internal suspend fun searchCatalogs(
             val feed = client.fetch(url)
             if (!current(catalog)) return null
             for (book in feed.publications) {
-                val bookTitle = words(book.title)
+                val bookTitle = searchWords(book.title)
                 val bookAuthor = authorKey(book.author)
                 if (author.isNotEmpty() && bookAuthor.isNotEmpty() && author != bookAuthor) continue
                 // Subtitle variations can be offered for review, never selected automatically.
@@ -114,7 +114,7 @@ internal suspend fun searchCatalogs(
         .distinctBy { it.catalogId to it.url }
         .sortedByDescending { primaryLanguage(it.language) == locale.language }
     val exact = choices.filter {
-        words(it.title) == title && author.isNotEmpty() && authorKey(it.author) == author
+        searchWords(it.title) == title && author.isNotEmpty() && authorKey(it.author) == author
     }
     val preferred = exact.filter { primaryLanguage(it.language) == locale.language }
     val automatic = preferred.singleOrNull() ?: exact.singleOrNull()?.takeIf { it.language.isNullOrBlank() }
@@ -126,14 +126,15 @@ private val marks = Regex("""\p{M}+""")
 private val separators = Regex("""[^\p{L}\p{N}]+""")
 private val lifeDates = Regex(""",\s*\d{4}\s*[-–]\s*\d{0,4}$""")
 
-private fun words(raw: String): String =
+/** Lowercase words without accents or punctuation, so names match however they were typed. */
+internal fun searchWords(raw: String): String =
     Normalizer.normalize(raw.lowercase(Locale.ROOT), Normalizer.Form.NFKD)
         .replace(marks, "").replace(separators, " ").trim()
 
 private fun authorKey(author: String?): String {
     val name = author.orEmpty().trim().replace(lifeDates, "")
     val parts = name.split(',')
-    return words(if (parts.size == 2) parts[1] + " " + parts[0] else name)
+    return searchWords(if (parts.size == 2) parts[1] + " " + parts[0] else name)
 }
 
 private fun primaryLanguage(tag: String?): String? =

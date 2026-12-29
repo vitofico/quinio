@@ -4,6 +4,7 @@ import android.net.Uri
 import io.theficos.ereader.queue.QueueStore
 import io.theficos.ereader.queue.QueueItem
 import io.theficos.ereader.core.model.Document
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import io.theficos.ereader.ui.showRestoreResult
@@ -30,6 +31,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -75,11 +77,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
@@ -96,6 +106,7 @@ import io.theficos.ereader.ui.components.PrintedCurves
 import io.theficos.ereader.ui.components.MarbledInk
 import io.theficos.ereader.ui.components.QuireLoading
 import io.theficos.ereader.ui.components.CoverInfoButton
+import io.theficos.ereader.ui.components.LabeledCheckbox
 import io.theficos.ereader.ui.components.SectionLabel
 import io.theficos.ereader.ui.components.rememberSaveEpubAs
 import io.theficos.ereader.ui.convert.PDF_TYPE
@@ -159,7 +170,16 @@ internal fun LibraryScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var searchActive by rememberSaveable { mutableStateOf(false) }
+    // Set by the search button only, so a field that scrolls back into view does not reopen the keyboard.
+    var focusSearch by remember { mutableStateOf(false) }
+    val searchFocus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
     val query by viewModel.query.collectAsState()
+    fun closeSearch() {
+        viewModel.setQuery("")
+        searchActive = false
+    }
+    BackHandler(enabled = searchActive, onBack = ::closeSearch)
     val canRestore by viewModel.canRestore.collectAsState()
     val restoreRunning by viewModel.restoreRunning.collectAsState()
     val restoreProgress by viewModel.restoreProgress.collectAsState()
@@ -263,9 +283,17 @@ internal fun LibraryScreen(
     }
 
     val gridState = rememberLazyGridState()
+    LaunchedEffect(focusSearch) {
+        if (focusSearch) {
+            // After the header and, where there is one, the import button.
+            gridState.scrollToItem(if (launchPicker == null) 1 else 2)
+            searchFocus.requestFocus()
+            focusSearch = false
+        }
+    }
     Box(modifier = Modifier.fillMaxSize()) {
         LazyVerticalGrid(
-            columns = GridCells.Fixed(3),
+            columns = GridCells.Adaptive(96.dp),
             state = gridState,
             modifier = Modifier.fillMaxSize().padding(contentPadding),
             contentPadding = PaddingValues(16.dp),
@@ -274,7 +302,10 @@ internal fun LibraryScreen(
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 LibraryHeader(actionCount = 4) {
-                    IconButton(onClick = { searchActive = true }) {
+                    IconButton(onClick = {
+                        searchActive = true
+                        focusSearch = true
+                    }) {
                         Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.common_search))
                     }
                     var sortMenuOpen by rememberSaveable { mutableStateOf(false) }
@@ -297,6 +328,7 @@ internal fun LibraryScreen(
                                         viewModel.setSort(key)
                                         sortMenuOpen = false
                                     },
+                                    modifier = Modifier.semantics { selected = currentSort == key },
                                 )
                             }
                         }
@@ -360,6 +392,10 @@ internal fun LibraryScreen(
                                     viewModel.toggleShowAbandoned()
                                     filterMenuOpen = false
                                 },
+                                modifier = Modifier.semantics {
+                                    role = Role.Checkbox
+                                    toggleableState = ToggleableState(showAbandoned)
+                                },
                             )
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.library_show_finished)) },
@@ -369,6 +405,10 @@ internal fun LibraryScreen(
                                 onClick = {
                                     viewModel.toggleShowFinished()
                                     filterMenuOpen = false
+                                },
+                                modifier = Modifier.semantics {
+                                    role = Role.Checkbox
+                                    toggleableState = ToggleableState(showFinished)
                                 },
                             )
                         }
@@ -386,7 +426,8 @@ internal fun LibraryScreen(
                     }
                 }
             }
-            recent.forEach { row ->
+            // A search shows its matches first; what the reader was in the middle of returns with the shelf.
+            if (!searchActive) recent.forEach { row ->
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column {
                         ContinueReadingCard(row = row, onClick = { onOpenBook(row.document.id) })
@@ -396,7 +437,7 @@ internal fun LibraryScreen(
                     }
                 }
             }
-            if (seriesCandidates.isNotEmpty()) {
+            if (!searchActive && seriesCandidates.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     SeriesContinuationShelf(
                         books = seriesCandidates,
@@ -411,18 +452,17 @@ internal fun LibraryScreen(
                     OutlinedTextField(
                         value = query,
                         onValueChange = { viewModel.setQuery(it) },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().focusRequester(searchFocus),
                         placeholder = { Text(stringResource(R.string.common_search_library)) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(
                             capitalization = KeyboardCapitalization.None,
                             imeAction = ImeAction.Search,
                         ),
+                        // The matches are already there: the key only puts the keyboard away.
+                        keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
                         trailingIcon = {
-                            IconButton(onClick = {
-                                viewModel.setQuery("")
-                                searchActive = false
-                            }) {
+                            IconButton(onClick = ::closeSearch) {
                                 Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.common_close_search))
                             }
                         },
@@ -459,7 +499,7 @@ internal fun LibraryScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .aspectRatio(2f / 3f),
-                            contentDescription = withNote(row.shown.title, row.found?.let { shownCoverNote(row.document, it) }),
+                            contentDescription = row.found?.let { shownCoverNote(row.document, it) }?.let { stringResource(it) },
                         )
                         // Top-left, like the catalog's: the book's details, whether or not
                         // there is a server behind them to add AI insights.
@@ -533,12 +573,17 @@ internal fun LibraryScreen(
             }
             if (items.isEmpty() && shelf.hiddenCount > 0) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    Text(
-                        text = pluralStringResource(R.plurals.library_filter_hiding_books, shelf.hiddenCount, shelf.hiddenCount),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(16.dp),
-                    )
+                    Column {
+                        Text(
+                            text = pluralStringResource(R.plurals.library_filter_hiding_books, shelf.hiddenCount, shelf.hiddenCount),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp),
+                        )
+                        TextButton(onClick = viewModel::showHidden, modifier = Modifier.padding(horizontal = 4.dp)) {
+                            Text(stringResource(R.string.library_show_hidden))
+                        }
+                    }
                 }
             }
             if (searchActive && query.isNotBlank() && items.isEmpty()) {
@@ -677,9 +722,8 @@ internal fun LibraryScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(stringResource(R.string.library_will_be_marked_as_unread_and_synced, row.shown.title))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = alsoDelete, onCheckedChange = { alsoDelete = it })
-                        Text(stringResource(R.string.library_also_delete_the_downloaded_copy), modifier = Modifier.padding(start = 8.dp))
+                    LabeledCheckbox(stringResource(R.string.library_also_delete_the_downloaded_copy), alsoDelete) {
+                        alsoDelete = it
                     }
                 }
             },

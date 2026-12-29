@@ -52,8 +52,11 @@ fun CoverImage(
     title: String,
     author: String?,
     modifier: Modifier = Modifier,
-    /** What a screen reader says for the cover: the title, plus any note on where it came from. */
-    contentDescription: String = title,
+    /**
+     * What a screen reader says for the cover: the title, plus any note on where it came from. Beside
+     * the title in one tile, only that note, or null for none, so the title is not said twice.
+     */
+    contentDescription: String? = title,
 ) {
     val initials = remember(title, author) { computeInitials(title, author) }
     val palette = remember(title) {
@@ -73,7 +76,7 @@ fun CoverImage(
                 palette,
                 // The initials are a drawing. With a source, the image below carries the description.
                 Modifier.clearAndSetSemantics {
-                    if (source == null) {
+                    if (source == null && contentDescription != null) {
                         this.contentDescription = contentDescription
                         role = Role.Image
                     }

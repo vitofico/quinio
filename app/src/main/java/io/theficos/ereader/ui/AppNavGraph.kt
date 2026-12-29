@@ -19,6 +19,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -430,8 +431,15 @@ fun AppNavGraph(
                             hostedContent = if (hosted == null || storageUnavailable) null else ({
                                 androidx.compose.runtime.key(hostedAccount) {
                                     val books by remember { container.documentRepository.observeLibrary() }.collectAsState(emptyList())
+                                    val onDevice by produceState(emptyMap<String, Long>(), books) {
+                                        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                            books.filter { java.io.File(it.localPath).isFile }
+                                                .mapNotNull { book -> book.identity.contentHash?.let { it to book.id } }.toMap()
+                                        }
+                                    }
                                     io.theficos.ereader.ui.hosted.HostedBooksScreen(
                                         repository = hosted,
+                                        onDevice = onDevice,
                                         titleFor = { hash -> books.firstOrNull { it.identity.contentHash == hash }?.title },
                                         onOpen = openLibraryBook,
                                     )

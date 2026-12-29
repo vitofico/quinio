@@ -4,6 +4,7 @@ import androidx.lifecycle.viewModelScope
 import com.google.common.truth.Truth.assertThat
 import io.theficos.ereader.data.ai.AiClient
 import io.theficos.ereader.data.ai.AiConfig
+import io.theficos.ereader.data.ai.AiHttpException
 import io.theficos.ereader.data.ai.AiRepository
 import io.theficos.ereader.data.ai.FakeInsightDao
 import io.theficos.ereader.data.library.LibraryClient
@@ -239,11 +240,67 @@ class LibraryInsightsViewModelTest {
             java.net.SocketTimeoutException("timeout") to LibraryInsightsUiState.Error.Timeout::class.java,
             java.net.ConnectException("refused") to LibraryInsightsUiState.Error.Network::class.java,
         )
-        for ((failure, expected) in cases) {
-            val vm = newVm()
-            vm.mapErrorToState(failure)
-            assertThat(vm.state.value).isInstanceOf(expected)
+        for ((failure, expected) in cases) assertThat(newVm().errorState(failure)).isInstanceOf(expected)
+    }
+
+    @Test fun `only the server's own answer blames reading progress or AI settings`() {
+        val vm = newVm()
+        assertThat(vm.errorState(AiHttpException(503, """{"detail":{"error":"profile_requires_progress_data"}}""")))
+            .isEqualTo(LibraryInsightsUiState.Disabled.ProgressUnsupported)
+        assertThat(vm.errorState(AiHttpException(503, "<html>restarting</html>")))
+            .isEqualTo(LibraryInsightsUiState.Error.ModelFailure)
+        assertThat(vm.errorState(AiHttpException(404, """{"detail":"ai_disabled"}""")))
+            .isEqualTo(LibraryInsightsUiState.Disabled.AiOff)
+    }
+
+    @Test fun `a failed refresh keeps the profile and says why`() = runBlocking {
+        server.dispatcher = pathDispatcher(
+            "/ai/v1/profile" to { MockResponse().setResponseCode(200).setBody(PROFILE_JSON) },
+            "/library/v1/stats" to { MockResponse().setResponseCode(200).setBody(STATS_JSON) },
+            "/ai/v1/profile/refresh" to { MockResponse().setResponseCode(502).setBody("{}") },
+        )
+        val vm = newVm()
+        vm.reload()
+        val before = awaitState<LibraryInsightsUiState.Loaded>(vm)
+        vm.refresh()
+        val after = withTimeout(WAIT_MS) {
+            vm.state.first { (it as? LibraryInsightsUiState.Loaded)?.notice != null || it is LibraryInsightsUiState.Error }
         }
+        assertThat(after).isEqualTo(before.copy(notice = LibraryInsightsUiState.Error.ModelFailure))
+        vm.dismissNotice()
+        assertThat(vm.state.value).isEqualTo(before)
+    }
+
+    @Test fun `coming back during a refresh neither stops it nor starts another`() = runBlocking {
+        val refreshes = java.util.concurrent.atomic.AtomicInteger()
+        val profiles = java.util.concurrent.atomic.AtomicInteger()
+        val answer = java.util.concurrent.CountDownLatch(1)
+        server.dispatcher = pathDispatcher(
+            "/ai/v1/profile" to {
+                profiles.incrementAndGet()
+                MockResponse().setResponseCode(200).setBody(PROFILE_JSON)
+            },
+            "/library/v1/stats" to { MockResponse().setResponseCode(200).setBody(STATS_JSON) },
+            "/ai/v1/profile/refresh" to {
+                refreshes.incrementAndGet()
+                answer.await(WAIT_MS, TimeUnit.MILLISECONDS)
+                MockResponse().setResponseCode(200).setBody(PROFILE_JSON.replace("A vivid reader", "Rewritten"))
+            },
+        )
+        val vm = newVm()
+        vm.reload()
+        awaitState<LibraryInsightsUiState.Loaded>(vm)
+        vm.refresh()
+        vm.reload()
+        vm.refresh()
+        assertThat((vm.state.value as LibraryInsightsUiState.Loaded).refreshing).isTrue()
+        answer.countDown()
+        val done = withTimeout(WAIT_MS) {
+            vm.state.first { (it as? LibraryInsightsUiState.Loaded)?.refreshing == false }
+        } as LibraryInsightsUiState.Loaded
+        assertThat(done.profile.payload.narrative).isEqualTo("Rewritten")
+        assertThat(refreshes.get()).isEqualTo(1)
+        assertThat(profiles.get()).isEqualTo(1)
     }
 
     @Test fun `409 on refresh maps to Disabled OptedOut`() = runBlocking {

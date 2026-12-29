@@ -25,4 +25,5 @@
     <string name="queue_ui_check_again">Cerca di nuovo</string>
     <string name="queue_ui_mismatch">Il file è stato importato, ma non corrisponde all’edizione in lista.</string>
     <string name="queue_ui_from_book">Consigliato a partire da «%1$s»</string>
+    <string name="queue_removed">Rimosso dalla coda di lettura</string>
 </resources>

@@ -2,13 +2,19 @@ package io.theficos.ereader.ui.library
 
 import android.content.Context
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
+import io.theficos.ereader.core.model.Document
+import io.theficos.ereader.core.model.DocumentIdentity
 import io.theficos.ereader.queue.QueueEdition
 import io.theficos.ereader.queue.QueueItem
 import io.theficos.ereader.queue.QueueState
@@ -34,7 +40,7 @@ class ReadingQueueUiTest {
             val state = store.state.collectAsState().value
             ReadingQueueRow(
                 item = state.items.single(), state = state, store = store, book = null, result = null,
-                onOpen = {}, onSearchCatalog = {}, onImport = {}, onInsights = {}, onFirst = {},
+                onOpen = {}, onSearchCatalog = {}, onImport = {}, onInsights = {}, onFirst = {}, onRemove = {},
             )
         }
         compose.onNodeWithText("Choose an edition").assertIsDisplayed()
@@ -72,7 +78,7 @@ class ReadingQueueUiTest {
             ReadingQueueRow(
                 item = state.items.single(), state = state, store = store, book = null, result = null,
                 onOpen = {}, onSearchCatalog = { search = it }, onImport = { importing = true },
-                onInsights = {}, onFirst = {},
+                onInsights = {}, onFirst = {}, onRemove = {},
             )
         }
         compose.onNodeWithContentDescription("Actions for The Book").performClick()
@@ -85,5 +91,33 @@ class ReadingQueueUiTest {
             assertThat(importing).isTrue()
             assertThat(store.state.value.items.single().status).isEqualTo(QueueStatus.PENDING)
         }
+    }
+
+    @Test fun aReadyBookWithoutItsFileOffersTheWayBackToIt() {
+        val hash = "a".repeat(32)
+        val item = QueueItem("The Book", hash = hash, status = QueueStatus.READY)
+        val store = QueueStore(ApplicationProvider.getApplicationContext<Context>(), "missing-file")
+        var book by mutableStateOf(Document(5L, DocumentIdentity(contentHash = hash), "The Book", null, "", "missing.epub", null, 0))
+        var importing = false
+        var opened: Long? = null
+        compose.setContent {
+            ReadingQueueRow(
+                item = item, state = QueueState(listOf(item)), store = store, book = book, result = null,
+                onOpen = { opened = it }, onSearchCatalog = {}, onImport = { importing = true },
+                onInsights = {}, onFirst = {}, onRemove = {},
+            )
+        }
+        fun await(text: String) = compose.waitUntil(10_000) {
+            compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        }
+        await("Needs file")
+        compose.onNodeWithText("Open in Reader", ignoreCase = true).assertDoesNotExist()
+        compose.onNodeWithText("Import EPUB").performClick()
+        compose.runOnIdle { assertThat(importing).isTrue() }
+
+        book = book.copy(downloadUrl = "https://books.example/the-book.epub")
+        await("Restore download")
+        compose.onNodeWithText("Restore download").performClick()
+        compose.runOnIdle { assertThat(opened).isEqualTo(5L) }
     }
 }
