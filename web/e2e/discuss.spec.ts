@@ -282,7 +282,8 @@ test('organise a passage on a phone, download a quotation and preview a private 
   await dialog.getByRole('button',{name:'Midnight'}).click()
   const download = page.waitForEvent('download')
   await dialog.getByRole('button',{name:'Download PNG'}).click()
-  expect((await download).suggestedFilename()).toBe('Dune - Quotation card.png')
+  // WebKit on Linux replaces the spaces.
+  expect((await download).suggestedFilename().replaceAll('_', ' ')).toBe('Dune - Quotation card.png')
   expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
   await dialog.getByRole('button',{name:'Close',exact:true}).click()
   await page.getByText('#Reflection').click()

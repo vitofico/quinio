@@ -75,9 +75,11 @@ class CalibreAuthValidator:
                 )
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "calibre_web_guest_login")
         key = hmac.digest(self._cache_secret, b64.encode("ascii"), "sha256")
-        entry = self._cache.get(key)
-        if entry and entry.expires_at > self._clock():
+        now = self._clock()
+        cached = self._cache.get(key)
+        if cached and cached.expires_at > now:
             self._cache.move_to_end(key)
+            entry = cached
         else:
             entry = await self._shared_probe(key, user_id, auth_header)
         if entry is None:

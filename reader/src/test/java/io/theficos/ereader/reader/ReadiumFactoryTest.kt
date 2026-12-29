@@ -3,7 +3,9 @@ package io.theficos.ereader.reader
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import java.io.File
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -42,6 +44,13 @@ class ReadiumFactoryTest {
         val page = book.get(book.readingOrder.first())!!
         assertThat(runBlocking { book.get(book.readingOrder.first())!!.read() }.isSuccess).isTrue()
         book.close()
-        assertThat(runBlocking { page.read() }.failureOrNull()).isInstanceOf(ReadError.Access::class.java)
+        // Readium closes the file in the background, so a read just after may still succeed.
+        val failure = runBlocking {
+            withTimeout(10_000) {
+                while (page.read().isSuccess) delay(5)
+                page.read().failureOrNull()
+            }
+        }
+        assertThat(failure).isInstanceOf(ReadError.Access::class.java)
     }
 }
