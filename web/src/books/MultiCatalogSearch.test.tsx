@@ -27,3 +27,25 @@ it('sends terms only to chosen catalogs, preserves partial results and retries o
   expect(b.client.search).toHaveBeenCalledTimes(2)
   await waitFor(() => expect(screen.queryByText('Offline')).toBeNull())
 })
+
+it('shows how far a download is and cancels it from the list', async () => {
+  const found = {id: 'x', title: 'Edition', authors: ['Writer'], epubHref: '/x'}
+  const acquire = vi.fn((_href: string, signal: AbortSignal, progress: (received: number) => void) => {
+    progress(2_500_000)
+    return new Promise<Blob>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
+  })
+  const source = {id: 'a', name: 'a', client: {feed: async () => ({search: {href: '/search{?query}'}}),
+    search: async () => ({publications: [found]}), acquire} as unknown as SearchCatalog['client']}
+  const onAcquire = vi.fn(async () => 'key')
+  render(<MultiCatalogSearch sources={[source]} t={s => s} onAcquire={onAcquire} onRead={() => {}} />)
+  fireEvent.click(screen.getByText('Search selected catalogs', {selector: 'summary'}))
+  fireEvent.click(screen.getByRole('checkbox', {name: 'a'}))
+  fireEvent.change(screen.getByRole('searchbox'), {target: {value: 'Edition'}})
+  fireEvent.click(screen.getByRole('button', {name: 'Search selected catalogs'}))
+  fireEvent.click(await screen.findByRole('button', {name: 'Download EPUB'}))
+  await screen.findByRole('button', {name: 'Downloading… 2.5 MB'})
+  fireEvent.click(screen.getByRole('button', {name: 'Cancel · Edition'}))
+  await screen.findByRole('button', {name: 'Download EPUB'})
+  expect(screen.queryByRole('button', {name: 'Cancel · Edition'})).toBeNull()
+  expect(onAcquire).not.toHaveBeenCalled()
+})

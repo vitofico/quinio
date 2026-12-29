@@ -18,7 +18,8 @@ characters and fenced as reference material.
 Each record key gets one attempt, recorded in ``book_cover_art``: 'pending'
 while a server paints it, 'painted' with the image, 'failed' with the
 reason. A failure waits 24 hours before a later lookup may try again.
-A restart during painting leaves a 'pending' row that counts as abandoned
+A shutdown during painting marks the attempt abandoned, so the book can be
+painted again at once; after a crash its 'pending' row counts as abandoned
 after an hour. Attempts are capped server-wide
 per UTC day by ``QUINIO_SERVER_COVER_ART_DAILY_BUDGET``, counted from the rows
 attempted today, and logged in ``ai_generation_log`` as kind 'cover_art';
@@ -41,7 +42,7 @@ from typing import Literal
 
 import httpx
 from PIL import Image, ImageOps
-from sqlalchemy import and_, func, or_, select, text, update
+from sqlalchemy import and_, func, or_, select, text, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -325,6 +326,8 @@ class CoverArtist:
         self._queued: set[str] = set()
         self._tasks: set[asyncio.Task] = set()
         self._spent_on: object = None
+        # When each attempt still to be settled was claimed.
+        self._claimed: dict[str, datetime] = {}
 
     def schedule(self, key: str, record: dict, *, subject: str, tenant_id: str) -> bool:
         """Queue a painting of the shared record ``key``; whether one is on
@@ -385,6 +388,8 @@ class CoverArtist:
         *,
         claimed_at: datetime | None = None,
     ) -> None:
+        if claimed_at is not None:
+            self._claimed[key] = claimed_at
         task = asyncio.create_task(self._run(key, prompt, subject, tenant_id, claimed_at))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
@@ -399,7 +404,29 @@ class CoverArtist:
         for task in list(self._tasks):
             task.cancel()
         await asyncio.gather(*list(self._tasks), return_exceptions=True)
+        await self._abandon_claimed()
         await self.provider.aclose()
+
+    async def _abandon_claimed(self) -> None:
+        """Date the attempts this shutdown cut short back, so ``due`` allows a
+        new one at once. If that fails, they count as abandoned in an hour."""
+        if not self._claimed:
+            return
+        try:
+            async with asyncio.timeout(5), self._sf() as session:
+                await session.execute(
+                    update(BookCoverArt)
+                    .where(
+                        BookCoverArt.status == "pending",
+                        tuple_(BookCoverArt.key, BookCoverArt.attempted_at).in_(
+                            list(self._claimed.items())
+                        ),
+                    )
+                    .values(attempted_at=datetime.now(UTC) - _ABANDONED)
+                )
+                await session.commit()
+        except Exception as e:
+            logger.warning("cover_art.abandon_failed err=%s", type(e).__name__)
 
     async def _run(
         self, key: str, prompt: str, subject: str, tenant_id: str, claimed_at: datetime | None
@@ -461,8 +488,11 @@ class CoverArtist:
     ) -> None:
         now = claimed_at or datetime.now(UTC)
         if claimed_at is None:
+            # Noted before the claim: a cancellation may land just after it commits.
+            self._claimed[key] = now
             async with self._sf() as session:
                 if not await self._claim(session, key, now):
+                    self._claimed.pop(key, None)
                     return
         started = time.monotonic()
         image = digest = error = None
@@ -509,5 +539,6 @@ class CoverArtist:
                 )
             )
             await session.commit()
+        self._claimed.pop(key, None)
         if error:
             logger.info("cover_art.not_painted reason=%s", error)

@@ -1,3 +1,4 @@
+import asyncio
 import base64
 
 import httpx
@@ -158,3 +159,37 @@ async def test_anonymous_browsing_still_checks_real_readers():
     with pytest.raises(HTTPException) as exc:
         await v.validate(_basic("alice", "wrong"))
     assert exc.value.detail == "invalid credentials"
+
+
+@pytest.mark.parametrize("upstream", [200, 401, 502])
+async def test_simultaneous_requests_share_one_login_check(upstream):
+    release = asyncio.Event()
+    calls = []
+
+    async def slow(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        await release.wait()
+        return httpx.Response(upstream)
+
+    v = _validator(httpx.MockTransport(slow), clock=_Clock())
+    login = _basic("alice", "alicepass")
+    waiting = [asyncio.create_task(v.validate(login)) for _ in range(10)]
+    await asyncio.sleep(0)
+    # The request that started the check goes away; the others still get its answer.
+    waiting[0].cancel()
+    await asyncio.sleep(0)
+    release.set()
+    results = await asyncio.gather(*waiting, return_exceptions=True)
+
+    assert len(calls) == 1
+    assert isinstance(results[0], asyncio.CancelledError)
+    if upstream == 200:
+        assert results[1:] == ["alice"] * 9
+        return
+    refused = [r.status_code for r in results if isinstance(r, HTTPException)]
+    assert refused == [401 if upstream == 401 else 503] * 9
+    if upstream == 502:
+        # No answer is not remembered: the next request asks again.
+        with pytest.raises(HTTPException):
+            await v.validate(login)
+        assert len(calls) == 2

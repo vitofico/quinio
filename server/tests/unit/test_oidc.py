@@ -281,3 +281,50 @@ async def test_fresh_reauthentication_retains_only_server_owned_account_binding(
             "fixture-session-hash",
         )
         assert identity.auth_time == state["claims"]["auth_time"]
+
+
+@pytest.mark.asyncio
+async def test_a_sign_in_reads_the_discovery_document_once(provider):
+    state, transport = provider
+    now = [1_000.0]
+    store = MemoryTransactionStore(clock=lambda: 1_000.0)
+
+    def seen(suffix):
+        return sum(r.url.path.endswith(suffix) for r in state["requests"])
+
+    async with httpx.AsyncClient(transport=transport) as http:
+        client = OIDCClient(settings(), http_client=http, clock=lambda: now[0])
+        for _ in range(2):
+            authorization, _ = await begin(client, state)
+            await client.complete("code", authorization.state, BROWSER)
+        # Each start asks again, and the keys are read at each sign-in, so a
+        # provider that went down and a key rotation are both noticed at once.
+        assert (seen("openid-configuration"), seen("/jwks")) == (2, 2)
+
+        # A sign-in started on another server, long after this one last asked.
+        slow = replace(settings(), transaction_ttl_seconds=600)
+        other = OIDCClient(slow, transaction_store=store, http_client=http, clock=lambda: 1_605.0)
+        late = OIDCClient(slow, transaction_store=store, http_client=http, clock=lambda: now[0])
+        await begin(late, state)
+        now[0] += 601
+        authorization, _ = await begin(other, state)
+        before = seen("openid-configuration")
+        await late.complete("code", authorization.state, BROWSER)
+        assert seen("openid-configuration") == before + 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("ahead", "lasts", "accepted"), [(3, 300, True), (0, -60, False)])
+async def test_a_provider_clock_may_differ_by_a_few_seconds(provider, ahead, lasts, accepted):
+    state, transport = provider
+    async with httpx.AsyncClient(transport=transport) as http:
+        client = OIDCClient(settings(), http_client=http)
+        authorization, _ = await begin(client, state)
+        issued = int(time.time()) + ahead
+        state["claims"] = {"iat": issued, "exp": issued + lasts}
+        if accepted:
+            identity = await client.complete("code", authorization.state, BROWSER)
+            assert identity.subject == "stable-subject"
+        else:
+            with pytest.raises(OIDCError, match="ID token is invalid"):
+                await client.complete("code", authorization.state, BROWSER)

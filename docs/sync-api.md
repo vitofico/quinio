@@ -2143,7 +2143,8 @@ Body:
   then the client's own: `"find"`, `"draw"` or `"paint"` on a `/lookup`
   that has no record to serve and did not tidy (`tidy` `"not_needed"`,
   `"quota_exceeded"` or `"failed"`) answer with the client's own cover, or
-  `source: null` without one. The
+  `source: null` without one. So does a book whose title uses a script the
+  server's cover fonts lack, such as Hebrew or Thai. The
   cover choice is not part of the record key: every choice of the same
   book is served from the same record, so trying choices one after another
   with `/lookup` after a `/tidy` costs no generation.

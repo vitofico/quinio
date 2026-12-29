@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import csv
 import logging
 import os
@@ -42,6 +43,19 @@ _DOWNLOAD = re.compile(r"/quinio-gutenberg/epub/([1-9][0-9]{0,8})")
 _BAD_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 _WORD_GAP = re.compile(r"[\W_]+")
 _LANG = re.compile(r"l\.([a-z]{2,3}(?:-[a-z0-9]{2,8})*)")
+_ROLES = re.compile(r"(?:\s*\[[^\[\]]*\])+$")
+_FULL_NAME = re.compile(r"\s*\([^()]*\)")
+_LETTERS = re.compile(r"[^\W\d_]+")
+# The words a heading's life dates may use, as in "active 17th century".
+_DATE_WORDS = frozenset(
+    "active approximately ca circa fl born died b d before after or century cent "
+    "bc bce ad ce c e st nd rd th".split()
+)
+# What follows a comma without being a given name.
+_TITLES = frozenset(
+    "saint sir dame lord lady mr mrs miss dr rev jr sr pope king queen emperor empress prince "
+    "princess duke duchess earl count countess baron baroness inc ltd".split()
+)
 _LOG = logging.getLogger(__name__)
 
 
@@ -51,6 +65,40 @@ def _search_text(text: str) -> str:
     )
 
 
+def _words(text: str) -> str:
+    return _WORD_GAP.sub(" ", _search_text(text)).strip()
+
+
+def _is_dates(part: str) -> bool:
+    return any(c.isdigit() for c in part) and _DATE_WORDS.issuperset(_LETTERS.findall(part.lower()))
+
+
+def _display_name(heading: str) -> str:
+    """A library heading ("Austen, Jane, 1775-1817") as a reader writes the name
+    ("Jane Austen"). Only a plain "Last, First" is turned round; a heading with
+    a title or more parts keeps its order."""
+    parts = [part.strip() for part in heading.split(",")]
+    if len(parts) > 1 and _is_dates(parts[-1]):
+        parts.pop()
+    if len(parts) == 2:
+        family, given = parts[0], _FULL_NAME.sub("", parts[1])
+        if (
+            family
+            and given[:1].isupper()
+            and given.rstrip(".").lower() not in _TITLES
+            and not any(joint in f" {given} " for joint in (" of ", " and ", " & "))
+        ):
+            return f"{given} {family}"
+    return ", ".join(parts)
+
+
+def _display_authors(headings: list[str]) -> tuple[str, ...]:
+    """The authors among the headings, without translators and other named
+    roles, unless there is nobody else."""
+    authors = [heading for heading in headings if not _ROLES.search(heading)]
+    return tuple(_display_name(_ROLES.sub("", heading)) for heading in authors or headings)
+
+
 @dataclass(frozen=True, slots=True)
 class Book:
     id: int
@@ -58,7 +106,8 @@ class Book:
     authors: tuple[str, ...]
     languages: frozenset[str]
     issued: str
-    searchable: str
+    searchable: str  # " title authors ", folded
+    title_end: int  # where the title ends in it
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,9 +193,10 @@ def read_snapshot(path: Path) -> list[Book]:
                 or not title
             ):
                 continue
-            authors = tuple(
+            headings = [
                 author.strip() for author in (row["Authors"] or "").split(";") if author.strip()
-            )
+            ]
+            words = " " + _words(title)
             languages = frozenset(
                 lang.strip().lower() for lang in (row["Language"] or "").split(";") if lang.strip()
             )
@@ -157,10 +207,11 @@ def read_snapshot(path: Path) -> list[Book]:
             book = Book(
                 int(number),
                 title,
-                authors,
+                _display_authors(headings),
                 languages,
                 issued,
-                " " + _WORD_GAP.sub(" ", _search_text(" ".join((title, *authors)))) + " ",
+                f"{words} {_words(' '.join(headings))} ",
+                len(words),
             )
             books.append(book)
         if not books:
@@ -208,30 +259,49 @@ class Catalog:
         self._lock = asyncio.Lock()
         self._books: list[Book] | None = None
         self._check_at = 0.0
+        self._renewal: asyncio.Task[None] | None = None
 
     async def books(self) -> list[Book]:
-        async with self._lock:
-            now = time.time()
-            if now >= self._check_at:
-                if self._books is None:
-                    try:
+        """The stored list at once, however old, while a newer one downloads
+        behind it. Only a server with no list at all waits for the download."""
+        if self._books is None:
+            async with self._lock:
+                if self._books is None and time.time() >= self._check_at:
+                    with contextlib.suppress(OSError, ValueError, csv.Error):
                         self._books = await asyncio.to_thread(read_snapshot, self.path)
                         self._check_at = self.path.stat().st_mtime + _REFRESH
-                    except (OSError, ValueError, csv.Error):
-                        pass
-                if now >= self._check_at:
-                    try:
-                        self._books = await _refresh(self.path)
-                        self._check_at = now + _REFRESH
-                    except OSError:
-                        self._check_at = now + _RETRY
+                    if self._books is None:
+                        await self._renew(time.time())
             if self._books is None:
                 raise OSError("No Gutenberg catalog snapshot available")
-            return self._books
+        now = time.time()
+        if now >= self._check_at:
+            # Moved on here, so searches meanwhile do not start another one.
+            self._check_at = now + _RETRY
+            self._renewal = asyncio.create_task(self._renew(now))
+        return self._books
+
+    async def _renew(self, now: float) -> None:
+        try:
+            self._books = await _refresh(self.path)
+            self._check_at = now + _REFRESH
+        except OSError:
+            self._check_at = now + _RETRY
 
     async def feed(self, search: Search) -> bytes:
         books = await self.books()
         return await asyncio.to_thread(atom_feed, books, search)
+
+
+def _rank(book: Book, search: Search) -> int:
+    """How well the title answers the words searched for, best first."""
+    query = " ".join(search.terms)
+    title = book.searchable[1 : book.title_end]
+    if title == query:
+        return 0
+    if title.startswith(query + " "):
+        return 1
+    return 2 if all(f" {term} " in f" {title} " for term in search.terms) else 3
 
 
 def atom_feed(books: list[Book], search: Search) -> bytes:
@@ -251,6 +321,9 @@ def atom_feed(books: list[Book], search: Search) -> bytes:
         and (not search.languages or bool(search.languages & book.languages))
         and all(f" {term} " in book.searchable for term in search.terms)
     ]
+    if search.terms and search.sort != "release_date":
+        # Stable, so the newest stay first among equals.
+        matches.sort(key=lambda book: _rank(book, search))
     if start:
         ET.SubElement(
             feed, "link", rel="previous", href=search.page_url(max(1, search.start - _PAGE_SIZE))

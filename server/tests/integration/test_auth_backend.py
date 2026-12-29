@@ -23,10 +23,11 @@ test wants to exercise.
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from quinio_server.core.auth_backend import NativeAuth
@@ -131,6 +132,23 @@ async def test_unknown_email_and_wrong_password_return_identical_401(client_fact
     assert r_unknown.status_code == 401
     assert r_wrong.status_code == 401
     assert r_unknown.json() == r_wrong.json() == {"detail": "invalid credentials"}
+
+
+async def test_a_closed_account_is_logged_as_closed_but_answers_the_same(
+    client_factory, app, session, caplog
+):
+    caplog.set_level(logging.INFO)
+    login = {"email": "dora@example.com", "password": "dora-pw"}  # pragma: allowlist secret
+    async with client_factory(**_NATIVE_KW) as client:
+        await _register(app, **login)
+        await session.execute(update(NativeUser).values(closed_at=datetime.now(UTC)))
+        await session.commit()
+        right = await client.post("/auth/v1/login", json=login)
+        wrong = await client.post("/auth/v1/login", json={**login, "password": "WRONG"})
+    assert right.status_code == wrong.status_code == 401
+    assert right.json() == wrong.json() == {"detail": "invalid credentials"}
+    logged = [r.getMessage() for r in caplog.records if "auth.login_failed" in r.getMessage()]
+    assert ["reason=account_closed" in line for line in logged] == [True, False]
 
 
 async def test_unknown_email_triggers_dummy_hash_verify(monkeypatch, client_factory):

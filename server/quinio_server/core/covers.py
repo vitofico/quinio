@@ -160,6 +160,17 @@ def has_glyph(name: str, char: str) -> bool:
     return _glyph_image(name, char) != _glyph_image(name, "￿")
 
 
+def can_write(text: str) -> bool:
+    """Whether the bundled fonts have every letter a cover would draw of
+    ``text``, and something of it to draw. They lack Hebrew, Thai, Georgian
+    and other scripts, whose titles would be rows of boxes."""
+    drawn = [c for c in _capped(text, _TITLE_CAP) if not c.isspace()]
+    known = [any(has_glyph(f, c) for f in _FALLBACKS) for c in drawn]
+    return not drawn or (
+        any(known) and all(k or not c.isalnum() for c, k in zip(drawn, known, strict=True))
+    )
+
+
 def _is_rtl(char: str) -> bool:
     return unicodedata.bidirectional(char) in ("R", "AL")
 
@@ -188,13 +199,18 @@ class _Face:
 
     def runs(self, text: str) -> list[tuple[str, str]]:
         """``text`` cut into (font, text) runs, each character in the first
-        font that has it. Spaces and joining marks stay in the current run."""
+        font that has it. Spaces and joining marks stay in the current run, and
+        a symbol no font has is left out rather than drawn as a box."""
         runs: list[tuple[str, str]] = []
         for char in text:
             if runs and (char.isspace() or unicodedata.combining(char)):
                 runs[-1] = (runs[-1][0], runs[-1][1] + char)
                 continue
-            name = next((f for f in self.chain if has_glyph(f, char)), self.chain[0])
+            name = next((f for f in self.chain if has_glyph(f, char)), None)
+            if name is None:
+                if not char.isalnum():
+                    continue  # a symbol no font has, such as an emoji
+                name = self.chain[0]
             if runs and runs[-1][0] == name:
                 runs[-1] = (name, runs[-1][1] + char)
             else:
@@ -360,7 +376,7 @@ def _set(
 
 
 def _author_line(authors: list[str]) -> str:
-    names = [a for a in authors if a.strip()]
+    names = [a for a in authors if a.strip() and can_write(a)]
     if len(names) <= 2:
         return " & ".join(names)
     return ", ".join(names[:-1]) + " & " + names[-1]

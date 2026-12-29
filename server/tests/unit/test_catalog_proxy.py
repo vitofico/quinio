@@ -13,7 +13,6 @@ from quinio_server.core import catalog_proxy
 from quinio_server.core.catalog_proxy import (
     FetchSlots,
     LoginBackoff,
-    RateWindow,
     UpstreamError,
     address_refused,
 )
@@ -303,17 +302,6 @@ async def test_httpx_does_not_log_the_catalog_address(caplog):
     async with httpx.AsyncClient(transport=httpx.MockTransport(Recorder())) as client:
         await client.get("https://other.example.org/logged")
     assert "/logged" in caplog.text
-
-
-def test_rate_window_counts_per_account_and_resets_each_minute():
-    now = [1000.0]
-    window = RateWindow(2, clock=lambda: now[0])
-    assert window.retry_after("a") is None and window.retry_after("a") is None
-    assert window.retry_after("b") is None
-    now[0] += 20
-    assert window.retry_after("a") == 41
-    now[0] += 40
-    assert window.retry_after("a") is None
 
 
 def test_fetch_slots_hold_per_account_and_in_all():

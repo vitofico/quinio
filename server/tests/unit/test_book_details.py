@@ -22,6 +22,7 @@ from quinio_server.core.ai.details import (
     needs_tidy,
 )
 from quinio_server.core.ai.retrieval import OpenLibraryBook
+from quinio_server.db.models import BookDetails
 
 DESIGN = CoverDesign(
     background="#F3EBDD",
@@ -359,3 +360,15 @@ def test_recent_failures_expire_and_stay_bounded():
     failures.discard("b")
     assert not failures.recent("b")
     assert time.monotonic()  # the default clock
+
+
+@pytest.mark.parametrize(("title", "source"), [("Dune", "generated"), ("חולית", None)])
+def test_a_title_the_server_cannot_write_gets_no_drawn_cover(title, source):
+    book = BookFields(title=title, authors=["Frank Herbert"])
+    row = BookDetails(record=guard(book, None, _out(title=title)), design=DESIGN.model_dump())
+    body = DetailsLookupBody(
+        identity={"content_hash": "x"}, book=book, source="file", cover_choice="draw"
+    )
+    out = assemble(body, "k" * 64, row, Found(None, None), tidy="done", cached=True)
+    assert out.cover.source == source
+    assert (out.cover.url is None) == (source is None)

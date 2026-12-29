@@ -317,7 +317,8 @@ class NativeAuth:
         ok = await verify_password(user_row.password_hash, password or "")
         if not ok or user_row.closed_at is not None:
             logger.info(
-                "event=auth.login_failed reason=wrong_password user_id=%s",
+                "event=auth.login_failed reason=%s user_id=%s",
+                "account_closed" if ok else "wrong_password",
                 user_row.id,
             )
             raise HTTPException(

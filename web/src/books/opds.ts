@@ -9,7 +9,11 @@ const ACQUISITION = 'http://opds-spec.org/acquisition'
 const MAX_FEED_SIZE = 8 * 1024 * 1024
 const MAX_BOOK_SIZE = 128 * 1024 * 1024
 const MAX_COVER_SIZE = 8 * 1024 * 1024
+const MAX_KEPT_COVERS = 200
+const MAX_KEPT_COVER_BYTES = 32 * 1024 * 1024
 const EPUB_TYPE = 'application/epub+zip'
+/** How long a page of a catalog may take before the reader is offered another try. */
+export const CATALOG_TIMEOUT_MS = 12_000
 
 export interface OpdsPublication {
   group?: string
@@ -214,8 +218,12 @@ export function parseOpdsFeed(source: string, url: string, relayed?: string, loc
   return feed
 }
 
-async function limitedBody(response: Response, limit: number): Promise<Blob> {
-  if (Number(response.headers.get('content-length')) > limit) {
+/** Bytes so far and, when the catalog says, of how many. */
+export type DownloadProgress = (received: number, total?: number) => void
+
+async function limitedBody(response: Response, limit: number, onProgress?: DownloadProgress): Promise<Blob> {
+  const total = Number(response.headers.get('content-length')) || undefined
+  if (total && total > limit) {
     await response.body?.cancel()
     throw new Error('Catalog response is too large')
   }
@@ -236,6 +244,7 @@ async function limitedBody(response: Response, limit: number): Promise<Blob> {
         throw new Error('Catalog response is too large')
       }
       pieces.push(value.slice())
+      onProgress?.(size, total)
     }
   } finally {
     reader.releaseLock()
@@ -333,14 +342,30 @@ export function makeCatalogClient(options: CatalogOptions) {
     return feed(searchHref(template, query), signal)
   }
 
+  // Covers seen on this visit: going back to a list does not fetch its covers again.
+  const covers = new Map<string, Blob>()
+  let coverBytes = 0
+  function keepCover(href: string, blob: Blob) {
+    coverBytes += blob.size - (covers.get(href)?.size ?? 0)
+    covers.set(href, blob)
+    for (const [oldest, { size }] of covers) {
+      if (covers.size <= MAX_KEPT_COVERS && coverBytes <= MAX_KEPT_COVER_BYTES) break
+      covers.delete(oldest)
+      coverBytes -= size
+    }
+  }
+
   async function cover(href: string, signal?: AbortSignal): Promise<Blob> {
     const coverUrl = safe(href)
     if (!coverUrl || ((options.request || options.authorization) && coverUrl.origin !== origin)) {
       throw new Error('This catalog cover is unavailable')
     }
+    const kept = covers.get(coverUrl.href)
+    if (kept) return kept
     const response = await get(coverUrl.href, 'image/avif, image/webp, image/png, image/jpeg, image/gif', signal)
     const blob = await limitedBody(response, MAX_COVER_SIZE)
     if (!/^image\/(avif|webp|png|jpeg|gif)$/i.test(blob.type.split(';')[0].trim())) throw new Error('Unsupported catalog cover')
+    keepCover(coverUrl.href, blob)
     return blob
   }
 
@@ -356,9 +381,9 @@ export function makeCatalogClient(options: CatalogOptions) {
       const match = (await search(link, title, signal)).publications.find(book => book.epubHref === wanted)
       return match?.coverHref ? cover(match.coverHref, signal) : undefined
     },
-    async acquire(href: string, signal?: AbortSignal): Promise<Blob> {
+    async acquire(href: string, signal?: AbortSignal, onProgress?: DownloadProgress): Promise<Blob> {
       const response = await get(href, EPUB_TYPE, signal)
-      const blob = await limitedBody(response, MAX_BOOK_SIZE)
+      const blob = await limitedBody(response, MAX_BOOK_SIZE, onProgress)
       const zip = new Uint8Array(await blob.slice(0, 4).arrayBuffer())
       if (zip[0] !== 80 || zip[1] !== 75 || zip[2] !== 3 || zip[3] !== 4) throw new Error('The catalog did not return an EPUB')
       return blob.slice(0, blob.size, EPUB_TYPE)

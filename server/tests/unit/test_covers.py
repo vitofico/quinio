@@ -11,11 +11,13 @@ from quinio_server.api.details_schemas import MOTIFS
 from quinio_server.core.covers import (
     HEIGHT,
     WIDTH,
+    _author_line,
     _capped,
     _colours,
     _contrast,
     _Face,
     _fit,
+    can_write,
     cover_png,
     draw_cover,
     has_glyph,
@@ -176,3 +178,19 @@ def test_only_what_fits_on_a_cover_is_drawn():
     cut = _capped(long, 200)
     assert len(cut) <= 200 and cut.endswith("word…")
     assert _capped("W" * 512, 200) == "W" * 199 + "…"
+
+
+@pytest.mark.parametrize("title", ["Dune", "沙丘", "Dune 🙂", "", *(t for t, _ in TITLES.values())])
+def test_a_title_the_fonts_have_can_be_written(title: str):
+    assert can_write(title)
+
+
+@pytest.mark.parametrize("title", ["חולית", "เนินทราย", "დიუნა", "Dune (חולית)", "🙂"])
+def test_a_title_the_fonts_lack_cannot(title: str):
+    assert not can_write(title)
+
+
+def test_what_no_font_has_is_left_out_rather_than_boxed():
+    assert _Face("Literata.ttf", 40, 400).runs("Dune🙂") == [("Literata.ttf", "Dune")]
+    # An author in a script the fonts lack leaves no row of boxes either.
+    assert _author_line(["Frank Herbert", "פרנק"]) == "Frank Herbert"

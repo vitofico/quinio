@@ -104,6 +104,10 @@ UNPACKED_RATIO = 5
 MAX_EPUB_ENTRIES = 10_000
 EPUB_MEDIA_TYPE = b"application/epub+zip"
 SWEEP_S = 5.0
+# A pass runs every few seconds, so its log lines are INFO only when it did
+# something or took longer than these.
+SLOW_LOCK_S = 0.1
+SLOW_CLEANUP_S = 1.0
 
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
@@ -141,7 +145,12 @@ async def lock(session: AsyncSession) -> None:
     """Hold the conversion lock until this transaction ends."""
     started = time.monotonic()
     await session.execute(text(f"SELECT pg_advisory_xact_lock({_KEY})"))
-    logger.info("event=convert.lock_acquired wait_s=%.4f", time.monotonic() - started)
+    waited = time.monotonic() - started
+    logger.log(
+        logging.INFO if waited > SLOW_LOCK_S else logging.DEBUG,
+        "event=convert.lock_acquired wait_s=%.4f",
+        waited,
+    )
 
 
 async def try_lock(session: AsyncSession) -> bool:
@@ -375,9 +384,10 @@ class Folder:
             _discard(copy)
             raise
 
-    def clear_orphans(self, live: set[str], kept: set[str]) -> None:
-        """Remove what no row is waiting for. ``live`` holds the ``<id>-<attempt>``
-        names of queued and running rows, ``kept`` the store files rows still own."""
+    def clear_orphans(self, live: set[str], kept: set[str]) -> int:
+        """Remove what no row is waiting for and return how much that was. ``live``
+        holds the ``<id>-<attempt>`` names of queued and running rows, ``kept`` the
+        store files rows still own."""
 
         def unwanted(entry: Path) -> bool:
             if entry.name.startswith("."):
@@ -393,10 +403,13 @@ class Folder:
             (self.incoming, lambda e: _age_s(e) > UPLOAD_STALE_S),
             (self.workers, lambda e: _age_s(e) > 24 * 3600),
         )
+        removed = 0
         for folder, gone in rules:
             for entry in _entries(folder):
                 if gone(entry):
                     _discard(entry)
+                    removed += 1
+        return removed
 
 
 def _entries(folder: Path) -> list[Path]:
@@ -565,7 +578,8 @@ async def sweep(
             job = await session.get(ConvertJob, key)
             if job is not None and job.state in HOLDING:
                 await asyncio.to_thread(_reconcile_safely, folder, settings, job, now())
-    logger.info(
+    logger.log(
+        logging.INFO if identifiers else logging.DEBUG,
         "event=convert.reconciled jobs=%d seconds=%.4f",
         len(identifiers),
         time.monotonic() - started,
@@ -573,16 +587,19 @@ async def sweep(
     # Publication and source survive until the transaction above has committed.
     async with factory() as session, session.begin():
         await lock(session)
-        await session.execute(
-            delete(ConvertJob).where(ConvertJob.created_at < now() - ROW_RETENTION)
+        expired = await session.scalars(
+            delete(ConvertJob)
+            .where(ConvertJob.created_at < now() - ROW_RETENTION)
+            .returning(ConvertJob.id)
         )
+        rows = len(expired.all())
         jobs = (await session.scalars(select(ConvertJob).where(reservation_filter()))).all()
         live = {f"{j.id.hex}-{j.attempt}" for j in jobs if j.state in ("queued", "running")}
         kept = {f"{j.id.hex}.pdf" for j in jobs if j.state in ("queued", "running")} | {
             f"{j.id.hex}.epub" for j in jobs if j.state in ("ready", "review")
         }
         cleanup_started = time.monotonic()
-        await asyncio.to_thread(folder.clear_orphans, live, kept)
+        files = await asyncio.to_thread(folder.clear_orphans, live, kept)
         for job in jobs:
             if job.state not in HOLDING and (job.summary or {}).get("cleanup_pending"):
                 job.summary = {
@@ -590,7 +607,14 @@ async def sweep(
                     for key, value in (job.summary or {}).items()
                     if key != "cleanup_pending"
                 }
-        logger.info("event=convert.cleanup seconds=%.4f", time.monotonic() - cleanup_started)
+        seconds = time.monotonic() - cleanup_started
+        logger.log(
+            logging.INFO if rows or files or seconds > SLOW_CLEANUP_S else logging.DEBUG,
+            "event=convert.cleanup rows=%d files=%d seconds=%.4f",
+            rows,
+            files,
+            seconds,
+        )
     return True
 
 

@@ -162,6 +162,22 @@ describe('OPDS catalogs', () => {
     const client = makeCatalogClient({ url: base })
     await expect(client.acquire(base)).rejects.toThrow('stopped sending before the end')
   })
+
+  it('reports a book as it arrives', async () => {
+    const body = () => new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array([80, 75, 3, 4]))
+        controller.enqueue(new Uint8Array(6))
+        controller.close()
+      },
+    })
+    for (const total of [10, undefined]) {
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(body(), { headers: total ? { 'content-length': '10' } : {} })))
+      const seen = vi.fn()
+      await makeCatalogClient({ url: base }).acquire(base, undefined, seen)
+      expect(seen.mock.calls).toEqual([[4, total], [10, total]])
+    }
+  })
 })
 
 describe('OPDS 2 JSON interoperability', () => {

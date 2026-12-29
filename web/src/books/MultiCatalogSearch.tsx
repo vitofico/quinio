@@ -10,10 +10,10 @@ import { discoveryLabels } from './discoveryLabels'
 import { FilterBar, useDiscoveryFilters } from './DiscoveryFilters'
 import './discoverySearch.css'
 import { catalogPick, enqueuePublication } from './catalogQueue'
-import { useTransfers } from './transfers'
+import { progressText, useTransfers } from './transfers'
 import { usePlanStorage } from '../ReadingLists'
 import { queueLabels } from '../queueLabels'
-import { makeCatalogClient, type OpdsPublication } from './opds'
+import { CATALOG_TIMEOUT_MS, makeCatalogClient, type OpdsPublication } from './opds'
 
 export type SearchCatalog = {id: string; name: string; url?: string; client: ReturnType<typeof makeCatalogClient>}
 type Result = {source: SearchCatalog; books?: OpdsPublication[]; next?: string | null; seen?: string[]; error?: string; busy?: boolean}
@@ -60,7 +60,7 @@ export function MultiCatalogSearch({sources, onAcquire, onRead, t, locale = 'en'
   }, [initialQuery])
   const [submitted, setSubmitted] = useState('')
   const [results, setResults] = useState<Result[]>([])
-  const {items: imports, run, dismiss} = useTransfers(replica)
+  const {items: imports, run, dismiss, cancel} = useTransfers(replica)
   const {stored, save, failed} = usePlanStorage(replica)
   const plan = stored && stored.owner === replica ? stored.value : undefined
   const operations = useRef(new Map<string, AbortController>()).current
@@ -70,7 +70,7 @@ export function MultiCatalogSearch({sources, onAcquire, onRead, t, locale = 'en'
     const controller = new AbortController()
     operations.set(source.id, controller)
     setResults(current => previous ? current.map(r => r.source.id === source.id ? {...previous, busy: true, error: undefined} : r) : [...current.filter(result => result.source.id !== source.id), {source, busy: true}])
-    const timeout = window.setTimeout(() => controller.abort(), 12_000)
+    const timeout = window.setTimeout(() => controller.abort(), CATALOG_TIMEOUT_MS)
     try {
       const page = previous?.next ? await source.client.feed(previous.next, controller.signal) :
         await searchCatalog(source, terms, controller.signal)
@@ -94,10 +94,13 @@ export function MultiCatalogSearch({sources, onAcquire, onRead, t, locale = 'en'
     for (const source of sources.filter(source => selected.has(sourceKey(source)))) void search(source, query.trim())
   }
   function acquire({id, title, remote, owned}: Edition) {
-    return run(id, title, async () => {
+    return run(id, title, async ({signal, progress}) => {
       if (remote) {
         const {book, source} = remote
-        const key = await onAcquire(await source.client.acquire(book.epubHref), book, source)
+        progress(0)
+        const blob = await source.client.acquire(book.epubHref, signal, progress)
+        progress()
+        const key = await onAcquire(blob, book, source)
         if (replica && source.url) {
           const pick = catalogPick(source.id, source.url, book)
           await save(old => old.catalog?.some(item => item.id === pick.id) ? enqueuePublication(old, pick, key) : old)
@@ -200,7 +203,7 @@ export function MultiCatalogSearch({sources, onAcquire, onRead, t, locale = 'en'
         {!remote && !open && !canDownload && owned && onChoose &&
           <button onClick={() => onChoose(owned.key)}>{t('Open your copy')}</button>}
         {canDownload && <button disabled={transfer?.busy || adding} onClick={() => void acquire(edition)}>
-          {t(transfer?.busy ? 'Downloading…' : remote ? 'Download EPUB' : fromServer ? 'Download from your library' : 'Download from catalog')}
+          {transfer?.busy ? t('Downloading…') + progressText(transfer, locale) : t(remote ? 'Download EPUB' : fromServer ? 'Download from your library' : 'Download from catalog')}
         </button>}
       </div>
     </article>
@@ -273,6 +276,10 @@ export function MultiCatalogSearch({sources, onAcquire, onRead, t, locale = 'en'
       <h2 className="eyebrow">{label('transfers')}</h2>
       <ul aria-live="polite">{Object.entries(imports).map(([id, item]) => <li key={id}>
         <span>{item.title} · {t(item.busy ? 'Downloading…' : item.error || 'Download complete')}</span>
+        {item.progress && <>
+          <span aria-live="off">{progressText(item, locale)}</span>
+          <button className="link" aria-label={t('Cancel') + ' · ' + item.title} onClick={() => cancel(id)}>{t('Cancel')}</button>
+        </>}
         {item.key && data?.books.some(b => b.key === item.key && b.hasDownload) &&
           <button aria-label={t('Read now') + ' · ' + item.title} onClick={() => onRead(item.key!)}>{t('Read now')}</button>}
         {!item.busy && <button className="link" onClick={() => dismiss(id)}>{t('Dismiss')}</button>}

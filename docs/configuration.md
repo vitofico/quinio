@@ -2400,8 +2400,9 @@ power-loss drill remains necessary for each supported storage setup.
 The admin status page and JSON include aggregate file-feature health: worker
 presence, pending count/age, latest successful local sweep and free disk bytes.
 Failures degrade feature status without blocking reading readiness. Sweep history
-is per process and resets on restart. Conversion logs include lock wait,
-reconciliation and cleanup durations without titles or accounts.
+is per process and resets on restart. Conversion logs include reconciliation and
+cleanup durations, for passes that had work to do or were slow, and lock waits over
+0.1 s, without titles or accounts. Set the log level to DEBUG to see every pass.
 
 Hosted `GET /books/v1/books?limit=100` optionally returns `next_cursor`. Repeat with
 that cursor and limit; a null cursor finishes the list. Requests without limit

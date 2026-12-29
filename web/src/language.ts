@@ -485,6 +485,12 @@ const labels: Record<string, [string, string, string, string]> = {
     'Le catalogue n’a pas renvoyé d’EPUB.',
     'Der Katalog hat kein EPUB zurückgegeben.',
   ],
+  'The catalog took too long to answer.': [
+    'El catálogo tardó demasiado en responder.',
+    'Il catalogo ha impiegato troppo tempo a rispondere.',
+    'Le catalogue a mis trop de temps à répondre.',
+    'Der Katalog hat zu lange für eine Antwort gebraucht.',
+  ],
   'The catalog stopped sending before the end. Try again.': [
     'El catálogo dejó de enviar antes del final. Inténtalo de nuevo.',
     'Il catalogo ha smesso di inviare prima della fine. Riprova.',

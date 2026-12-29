@@ -704,3 +704,25 @@ async def test_reconciles_only_due_jobs(service, app, folder, session, monkeypat
         monkeypatch.setattr(convert, "_reconcile_safely", track)
         await sweep(app)
         assert visited == [UUID(waiting)]
+
+
+async def test_a_pass_with_nothing_to_do_logs_nothing(service, app, folder, session, caplog):
+    def logged() -> set[str]:
+        return {
+            r.getMessage().split()[0]
+            for r in caplog.records
+            if r.name == convert.logger.name and r.levelno >= logging.INFO
+        }
+
+    async with service() as client:
+        caplog.set_level(logging.INFO)
+        await sweep(app)
+        assert logged() == set()
+        heartbeat(folder)
+        await queued(client, await bearer(app))
+        await sweep(app)
+        assert "event=convert.reconciled" in logged()
+        assert "event=convert.cleanup" not in logged()
+        (folder.store / f"{'a' * 32}.epub").write_bytes(b"left behind")
+        await sweep(app)
+        assert "event=convert.cleanup" in logged()
