@@ -4,7 +4,7 @@ import { expect, it } from 'vitest'
 import { type Progress, type ShelfBook, openReplica } from './data'
 import { membership, move, verifyFile } from './ReadingLists'
 import { findProgress, indexProgress } from './Shelf'
-import { pullActivity } from './discovery/useReadingActivitySync'
+import { pullActivity, pushActivity } from './discovery/useReadingActivitySync'
 
 const book: ShelfBook = {
   key: 'local', title: 'Libraries', metadata_id: 'id', localOnly: false, synced: false, hasDownload: false,
@@ -59,6 +59,22 @@ it('reuses unchanged activity only for the same revision and rejects torn snapsh
   expect(idle).toBe(first)
   await expect(pullActivity(async url => Response.json(url.includes('after=') ?
     { ...page, revision: 5 } : { ...page, next: 'more' }), signal)).rejects.toThrow('changed')
+})
+
+it('keeps its own uploads without a new download only when no other device wrote in between', async () => {
+  const signal = new AbortController().signal
+  const row = { id: 'a', bookId: 'b', title: 'Book', startedAt: 1234, utcOffsetMinutes: 60, seconds: 100 }
+  const answer = (revision?: string) => async () =>
+    new Response(null, { status: 204, headers: revision ? { 'X-Reading-Activity-Revision': revision } : {} })
+  const history = await pullActivity(async () =>
+    Response.json({ sessions: [], cleared_before: 0, revision: 0, removed: [], next: null }), signal)
+  await pushActivity(answer('1'), signal, history, [row])
+  await pushActivity(answer('2'), signal, history, [{ ...row, id: 'b', words: 20 }])
+  expect(history.revision).toBe(2)
+  expect([...history.remote.values()]).toEqual([row, { ...row, id: 'b', words: 20 }])
+  for (const revision of ['4', '5', undefined]) await pushActivity(answer(revision), signal, history, [{ ...row, id: 'c' }])
+  expect(history.revision).toBe(2)
+  expect(history.remote.has('c')).toBe(false)
 })
 
 it('a deleted activity cannot be restored by a late write from another tab', async () => {

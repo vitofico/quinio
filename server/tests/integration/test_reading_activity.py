@@ -6,6 +6,7 @@ from quinio_server.api import reading_activity
 pytestmark = [pytest.mark.requires_progress, pytest.mark.usefixtures("session")]
 
 PATH = "/library/v1/reading-activity"
+REVISION = "X-Reading-Activity-Revision"
 SESSION = {
     "id": "phone-session",
     "book_key": "hash",
@@ -93,15 +94,20 @@ async def test_changes_skip_idle_pages_and_selective_removal_survives_old_client
         transport=ASGITransport(app=app_under_test), base_url="http://test", auth=("alice", "pw")
     ) as c:
         both = {"cleared_before": 0, "sessions": [SESSION, {**SESSION, "id": "second"}]}
-        assert (await c.put(PATH, json=both)).status_code == 204
+        stored = await c.put(PATH, json=both)
         first = (await c.get(PATH + "?changes=true")).json()
+        assert stored.headers[REVISION] == str(first["revision"])
         assert len(first["sessions"]) == 2
         check = PATH + f"?changes=true&known_revision={first['revision']}"
-        assert (await c.put(PATH, json=both)).status_code == 204
+        assert REVISION not in (await c.put(PATH, json=both)).headers
         idle = (await c.get(check)).json()
         assert idle["unchanged"] and idle["sessions"] == []
         assert (await c.post(PATH + "/remove", json={"ids": [SESSION["id"]]})).status_code == 204
-        assert (await c.put(PATH, json=both)).status_code == 204
+        # The removal moved the revision, not this upload. Naming it here would
+        # let the uploading device miss the removal.
+        replay = await c.put(PATH, json=both)
+        assert replay.status_code == 204
+        assert REVISION not in replay.headers
         edited = (await c.get(check)).json()
         assert edited["revision"] > first["revision"]
         assert edited["removed"] == [SESSION["id"]]

@@ -67,14 +67,15 @@ async def activity_cutoff(session: AsyncSession, user_id: str) -> int:
     )
 
 
-async def bump_revision(session: AsyncSession, user_id: str) -> None:
-    await session.execute(
+async def bump_revision(session: AsyncSession, user_id: str) -> int | None:
+    return await session.scalar(
         insert(ReadingActivityReset)
         .values(user_id=user_id, cleared_before=0, revision=1)
         .on_conflict_do_update(
             index_elements=[ReadingActivityReset.user_id],
             set_={"revision": ReadingActivityReset.revision + 1},
         )
+        .returning(ReadingActivityReset.revision)
     )
 
 
@@ -148,6 +149,7 @@ async def upload_activity(body: ActivityUpload, user_id: UserId, session: Sessio
     cutoff = await activity_cutoff(session, user_id)
     if body.cleared_before != cutoff:
         raise HTTPException(409, "reading_activity_reset")
+    headers = {}
     rows = {}
     for activity in body.sessions:
         if activity.started_at <= cutoff:
@@ -185,9 +187,11 @@ async def upload_activity(body: ActivityUpload, user_id: UserId, session: Sessio
             ).returning(ReadingActivity.id)
         )
         if changed.first() is not None:
-            await bump_revision(session, user_id)
+            # Sent only when this upload moved the revision. One step past the
+            # revision a client knows then proves nobody else wrote in between.
+            headers["X-Reading-Activity-Revision"] = str(await bump_revision(session, user_id))
     await session.commit()
-    return Response(status_code=204)
+    return Response(status_code=204, headers=headers)
 
 
 @router.delete("/reading-activity")

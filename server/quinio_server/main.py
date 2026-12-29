@@ -27,7 +27,11 @@ import httpx
 from fastapi import Depends, FastAPI
 
 from quinio_server.api import health
-from quinio_server.api.middleware import RequestIDMiddleware, RequestSizeMiddleware
+from quinio_server.api.middleware import (
+    CompressionMiddleware,
+    RequestIDMiddleware,
+    RequestSizeMiddleware,
+)
 from quinio_server.config import (
     Settings,
     admin_user_ids,
@@ -813,8 +817,9 @@ def create_app() -> FastAPI:
 
     # Middleware: registered LAST is OUTERMOST in ASGI execution order.
     # We want RequestID outermost so it can attach X-Request-ID to ANY
-    # response (including 413s from RequestSize). So add RequestSize first,
-    # then RequestID.
+    # response (including 413s from RequestSize). So add RequestSize before
+    # RequestID. Compression comes first: it has to see whole bodies.
+    app.add_middleware(CompressionMiddleware)
     app.add_middleware(
         RequestSizeMiddleware,
         max_bytes=settings.max_request_bytes,

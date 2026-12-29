@@ -128,17 +128,26 @@ export class DiscoveryHttpError extends Error {
   }
 }
 
-export async function discoveryJson<T>(
+export async function discoveryFetch(
   request: DiscoveryRequest,
   path: string,
   init?: RequestInit,
-): Promise<T> {
+): Promise<Response> {
   const response = await request(path, init);
   if (!response.ok) {
     const data = await response.json().catch(() => null) as { detail?: unknown } | null;
     const wait = Number(response.headers.get("Retry-After"));
     throw new DiscoveryHttpError(response.status, data?.detail, wait > 0 ? wait : undefined);
   }
+  return response;
+}
+
+export async function discoveryJson<T>(
+  request: DiscoveryRequest,
+  path: string,
+  init?: RequestInit,
+): Promise<T> {
+  const response = await discoveryFetch(request, path, init);
   return (response.status === 204 ? undefined : await response.json()) as T;
 }
 
