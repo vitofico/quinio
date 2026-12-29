@@ -3,4 +3,7 @@
     <string name="error_cleartext_blocked">"Android blocca le connessioni http:// non cifrate, quindi Quinio non può raggiungere questo server. Usa il suo indirizzo https://. Un certificato privato funziona se la relativa autorità di certificazione è installata su questo dispositivo."</string>
     <string name="error_tls">Impossibile verificare il certificato del server.</string>
     <string name="error_server_answer">Il server ha dato una risposta inattesa (%1$s).</string>
+    <string name="error_catalog_login">Il catalogo ha rifiutato nome utente e password (%1$s). Controllali nelle Impostazioni.</string>
+    <string name="error_catalog_not_found">Il catalogo non ha più questa pagina.</string>
+    <string name="error_open_link">Impossibile aprire questo link. Controlla che sia installato un browser.</string>
 </resources>

@@ -24,6 +24,9 @@ import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.util.concurrent.TimeUnit
 
 /**
@@ -37,6 +40,8 @@ import java.util.concurrent.TimeUnit
  * a poor fit here.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], application = android.app.Application::class)
 class LibraryInsightsViewModelTest {
 
     private lateinit var server: MockWebServer

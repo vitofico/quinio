@@ -6,7 +6,7 @@
     <string name="hosted_load_failed">Impossible de charger les livres du serveur. Vérifiez la connexion et réessayez.</string>
     <string name="hosted_download_failed">Impossible de garder ce livre. Vérifiez la connexion et l’espace disponible, puis réessayez.</string>
     <string name="hosted_refresh">Actualiser</string>
-    <string name="hosted_quota">Stockage du serveur : %1$d sur %2$d Mio utilisés</string>
+    <string name="hosted_quota">Stockage du serveur : %1$s sur %2$s utilisés</string>
     <string name="hosted_unnamed_book">EPUB hébergé</string>
     <string name="hosted_keep">Garder sur cet appareil</string>
     <string name="hosted_downloading">Téléchargement…</string>

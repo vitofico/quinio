@@ -132,16 +132,26 @@ private fun computeInitials(title: String, author: String?): String {
     }
 }
 
-/** Remote catalog URLs can return different covers for different credentials. */
+/**
+ * Whose covers may be shown again from memory: one address can return different images for
+ * different logins. Null without an account or a catalog login to tell them apart by.
+ */
+internal fun catalogCoverScope(owner: String, catalogKey: String?): String? =
+    catalogKey?.takeIf { owner.isNotEmpty() }?.let { "$owner\u0000$it" }
+
 @Composable
-internal fun catalogCoverRequest(url: String?): ImageRequest? {
+internal fun catalogCoverRequest(url: String?, scope: String?): ImageRequest? {
     val context = LocalContext.current
-    return remember(context, url) { url?.let { uncachedCatalogCover(context, it) } }
+    return remember(context, url, scope) { url?.let { catalogCover(context, it, scope) } }
 }
 
-internal fun uncachedCatalogCover(context: Context, url: String): ImageRequest =
+/** Never on disk, which outlives a login, and in memory only under its [scope]. */
+internal fun catalogCover(context: Context, url: String, scope: String?): ImageRequest =
     ImageRequest.Builder(context)
         .data(url)
-        .memoryCachePolicy(CachePolicy.DISABLED)
         .diskCachePolicy(CachePolicy.DISABLED)
+        .apply {
+            if (scope == null) memoryCachePolicy(CachePolicy.DISABLED)
+            else memoryCacheKey("$scope\u0000$url")
+        }
         .build()

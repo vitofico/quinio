@@ -43,17 +43,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalConfiguration
 import io.theficos.ereader.core.model.Document
 import io.theficos.ereader.core.model.DocumentIdentity
-import io.theficos.ereader.core.model.parseServerTime
 import io.theficos.ereader.data.ai.BookRecDto
 import io.theficos.ereader.data.ai.ReaderProfileResponseDto
 import io.theficos.ereader.queue.QueueSource
 import io.theficos.ereader.queue.QueueStore
 import io.theficos.ereader.taste.TastePick
+import io.theficos.ereader.ui.localServerTime
+import io.theficos.ereader.ui.relativeFromNow
+import io.theficos.ereader.ui.relativeServerTime
 import io.theficos.ereader.ui.themeLabel
 import io.theficos.quire.R
-import java.time.Duration
-import java.time.Instant
-import java.time.format.DateTimeParseException
 import java.util.Locale
 
 @Composable
@@ -342,7 +341,7 @@ private fun HeaderRow(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                stringResource(R.string.library_last_generated, relativeTime(loaded.profile.generatedAt), loaded.profile.modelId),
+                stringResource(R.string.library_last_generated, relativeServerTime(loaded.profile.generatedAt) ?: loaded.profile.generatedAt, loaded.profile.modelId),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),
@@ -532,7 +531,7 @@ private fun BookRecCard(
 @Composable
 private fun FooterAttribution(profile: ReaderProfileResponseDto) {
     Text(
-        stringResource(R.string.common_generated_by, profile.generatedAt, profile.modelId),
+        stringResource(R.string.common_generated_by, localServerTime(profile.generatedAt), profile.modelId),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -549,7 +548,7 @@ private fun ErrorScreen(
 ) {
     val (title, body) = when (error) {
         is LibraryInsightsUiState.Error.Network ->
-            stringResource(R.string.library_couldn_t_reach_the_server) to error.detail
+            stringResource(R.string.library_couldn_t_reach_the_server) to error.detail.asString()
         LibraryInsightsUiState.Error.Timeout ->
             stringResource(R.string.library_the_server_took_too_long_to_answer) to stringResource(R.string.library_it_may_still_be_generating_try_again)
         is LibraryInsightsUiState.Error.RateLimit ->
@@ -588,18 +587,3 @@ internal fun extractHost(url: String): String {
     val afterScheme = url.substringAfter("://", missingDelimiterValue = url)
     return afterScheme.substringBefore('/')
 }
-
-private fun relativeTime(iso: String): String =
-    try {
-        relativeFromNow(parseServerTime(iso))
-    } catch (_: DateTimeParseException) {
-        iso
-    }
-
-// These are moments that already happened. The server stamps some of them, and
-// its clock can run slightly ahead of this device's: unclamped, that reads as
-// "In 0 minutes".
-internal fun relativeFromNow(at: Instant, now: Instant = Instant.now()): String =
-    android.text.format.DateUtils.getRelativeTimeSpanString(
-        minOf(at, now).toEpochMilli(), now.toEpochMilli(), android.text.format.DateUtils.MINUTE_IN_MILLIS,
-    ).toString()

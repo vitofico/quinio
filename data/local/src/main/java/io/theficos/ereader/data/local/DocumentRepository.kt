@@ -93,6 +93,10 @@ class DocumentRepository(
     suspend fun setCoverPathIfMissing(id: Long, coverPath: String): Boolean =
         dao.setCoverPathIfMissing(id, coverPath) > 0
 
+    /** Points a book at a new copy of its file. False when something else moved it first. */
+    suspend fun attachDownload(document: Document, path: String): Boolean =
+        dao.attachDownload(document.id, document.localPath, path) == 1
+
     suspend fun insert(
         identity: DocumentIdentity,
         title: String,

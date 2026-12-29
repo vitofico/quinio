@@ -27,7 +27,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -35,6 +34,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import io.theficos.ereader.data.opds.CatalogSyncStatus
+import io.theficos.ereader.ui.rememberWebLinkOpener
 import io.theficos.ereader.ui.settings.CatalogsViewModel
 import io.theficos.ereader.ui.components.StatusText
 import io.theficos.quire.R
@@ -49,7 +49,7 @@ fun OpenCatalogsSection(viewModel: CatalogsViewModel, modifier: Modifier = Modif
     val saved by viewModel.catalogs.collectAsState()
     val adding by viewModel.openAdding.collectAsState()
     val status by viewModel.status.collectAsState()
-    val uriHandler = LocalUriHandler.current
+    val openLink = rememberWebLinkOpener()
     val locale = LocalConfiguration.current.locales[0]
     val ordered = remember(viewModel.openCatalogs, locale) { viewModel.openCatalogs.orderedFor(locale.language) }
     if (ordered.isEmpty()) return
@@ -89,7 +89,7 @@ fun OpenCatalogsSection(viewModel: CatalogsViewModel, modifier: Modifier = Modif
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary,
                         textDecoration = TextDecoration.Underline,
-                        modifier = Modifier.clickable(role = Role.Button) { uriHandler.openUri(open.home) },
+                        modifier = Modifier.clickable(role = Role.Button) { openLink(open.home) },
                     )
                     state?.error?.let {
                         StatusText(it.asString(), style = MaterialTheme.typography.bodySmall)

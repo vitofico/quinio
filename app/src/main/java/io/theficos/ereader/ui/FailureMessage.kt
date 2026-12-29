@@ -3,6 +3,7 @@ package io.theficos.ereader.ui
 import android.util.Log
 import io.theficos.ereader.data.ai.AiHttpException
 import io.theficos.ereader.data.library.LibraryHttpException
+import io.theficos.ereader.data.opds.OpdsHttpException
 import io.theficos.ereader.data.opds.cleartextBlockedMessage
 import io.theficos.quire.R
 import java.io.IOException
@@ -12,12 +13,17 @@ import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 
 /**
- * What the reader is told when a request to the Quinio server failed. The exception's own text
+ * What the reader is told when a request to the Quinio server or a catalog failed. The exception's own text
  * goes to the log only: it is English and may hold an address or a page body.
  */
 fun failureMessage(error: Throwable): UiText {
     Log.w("QuinioFailure", "request failed", error)
+    if (error is OpdsHttpException) when (error.code) {
+        401, 403 -> return uiText(R.string.error_catalog_login, error.code)
+        404 -> return uiText(R.string.error_catalog_not_found)
+    }
     val code = when (error) {
+        is OpdsHttpException -> error.code
         is AiHttpException -> error.code
         is LibraryHttpException -> error.code
         else -> null

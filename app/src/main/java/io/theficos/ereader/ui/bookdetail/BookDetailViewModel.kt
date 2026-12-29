@@ -43,7 +43,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -119,6 +121,7 @@ class BookDetailViewModel(
     private val _state = MutableStateFlow(BookDetailState())
     val state: StateFlow<BookDetailState> = _state.asStateFlow()
     private var coverJob: Job? = null
+    private val insightAttempts = MutableStateFlow(0)
 
     init {
         viewModelScope.launch {
@@ -160,13 +163,15 @@ class BookDetailViewModel(
         }
         _state.update { it.copy(metadata = bundle, fileSizeBytes = fileSizeBytes) }
 
-        val cfg = ai.config.value
-        val pref = ai.preferences.value
-        if (cfg?.configured != true || pref?.aiEnabled != true) {
-            _state.update { it.copy(insight = InsightUiState.Hidden) }
-            return
+        // Both are fetched in the background at start, so they may arrive after the page opened.
+        combine(ai.config, ai.preferences, insightAttempts) { config, preferences, attempt ->
+            (config?.configured == true && preferences?.aiEnabled == true) to attempt
+        }.distinctUntilChanged().collectLatest { (enabled, _) ->
+            if (enabled) loadInsight(doc, bundle) else _state.update { it.copy(insight = InsightUiState.Hidden) }
         }
+    }
 
+    private suspend fun loadInsight(doc: Document, bundle: MetadataBundle) {
         val ident = doc.aiIdentity()
         val cached = runCatching { ai.getCachedInsight(ident) }.getOrNull()
         if (cached != null) {
@@ -184,13 +189,18 @@ class BookDetailViewModel(
                 }
             }
             .onFailure { e ->
+                if (e is CancellationException) throw e
                 val msg = insightErrorMessage(e)
                 _state.update { it.copy(insight = InsightUiState.Error(msg)) }
             }
     }
 
+    /** Ask for the insight again, after a failure or once its stored copy is gone. */
     fun retry() {
-        viewModelScope.launch { load() }
+        val insight = _state.value.insight
+        if (insight == InsightUiState.Loading || insight == InsightUiState.Hidden) return
+        _state.update { it.copy(insight = InsightUiState.Loading) }
+        insightAttempts.update { it + 1 }
     }
 
     fun improveDetails() {

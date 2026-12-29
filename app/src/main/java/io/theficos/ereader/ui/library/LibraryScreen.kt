@@ -188,7 +188,7 @@ internal fun LibraryScreen(
                     )
                     return@collect
                 }
-                is LibraryEvent.RestoreFailed -> context.getString(R.string.common_restore_failed, event.message)
+                is LibraryEvent.RestoreFailed -> context.getString(R.string.common_restore_failed, event.message.asString(context))
             }
             snackbarHostState.showSnackbar(msg)
         }

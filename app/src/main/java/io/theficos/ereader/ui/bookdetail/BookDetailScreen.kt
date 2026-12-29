@@ -45,7 +45,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,6 +54,7 @@ import io.theficos.ereader.ui.components.BookDescription
 import io.theficos.ereader.ui.components.BookHeader
 import io.theficos.ereader.ui.components.QuireCard
 import io.theficos.ereader.ui.components.SectionLabel
+import io.theficos.ereader.ui.rememberWebLinkOpener
 import io.theficos.ereader.ui.stats.formatDuration
 import io.theficos.ereader.ui.stats.statsKey
 import io.theficos.ereader.ui.taste.BookTaste
@@ -313,9 +313,9 @@ internal fun BookDetailContent(
         }
 
         found?.let(::openLibraryLink)?.let { link ->
-            val uriHandler = LocalUriHandler.current
+            val openLink = rememberWebLinkOpener()
             Spacer(Modifier.height(8.dp))
-            TextButton(onClick = { uriHandler.openUri(link) }) {
+            TextButton(onClick = { openLink(link) }) {
                 Text(stringResource(R.string.details_view_on_open_library))
             }
         }

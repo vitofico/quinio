@@ -9,8 +9,7 @@ import io.theficos.ereader.data.library.AffinityRequestBody
 import io.theficos.ereader.data.library.AffinityResponse
 import io.theficos.ereader.data.library.LibraryHttpException
 import io.theficos.ereader.ui.UiText
-import io.theficos.ereader.ui.uiText
-import io.theficos.quire.R
+import io.theficos.ereader.ui.failureMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -112,7 +111,7 @@ class ScanViewModel(
                             // they have an actionable screen to re-scan from.
                             ScanUiState.ReauthRequired
                         }
-                        else -> ScanUiState.Failed(e.localizedMessage?.let(UiText::Dynamic) ?: uiText(R.string.common_affinity_request_failed))
+                        else -> ScanUiState.Failed(failureMessage(e))
                     }
                 }
                 if (mine != generation) return@launch
@@ -121,7 +120,7 @@ class ScanViewModel(
                 throw e
             } catch (e: Throwable) {
                 if (mine != generation) return@launch
-                _state.value = ScanUiState.Failed(e.localizedMessage?.let(UiText::Dynamic) ?: uiText(R.string.common_something_went_wrong_2))
+                _state.value = ScanUiState.Failed(failureMessage(e))
             }
         }
     }

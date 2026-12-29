@@ -503,6 +503,7 @@ class AppContainer internal constructor(context: Context, private val db: EReade
             temporaryDirectory = File(appContext.cacheDir, "hosted-books"),
             isCurrentAccount = ::current,
             findByContentHash = { hash -> db.documentDao().findByContentHash(hash)?.id },
+            hasFile = { id -> db.documentDao().findById(id)?.let { File(it.localPath).isFile } == true },
             contentHash = { file -> io.theficos.ereader.core.identity.contentHash(file) },
             importEpub = { file ->
                 check(current()) { "Account changed" }

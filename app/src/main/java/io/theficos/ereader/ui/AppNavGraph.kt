@@ -1,6 +1,5 @@
 package io.theficos.ereader.ui
 
-import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,7 +23,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -44,6 +42,7 @@ import io.theficos.ereader.data.sync.SyncEnqueuer
 import io.theficos.ereader.di.AppContainer
 import io.theficos.ereader.di.detailsOwner
 import io.theficos.ereader.notify.OpenRequest
+import io.theficos.ereader.queue.queueCatalogKey
 import io.theficos.ereader.ui.bookdetail.BookDetailScreen
 import io.theficos.ereader.ui.bookdetail.BookDetailSheet
 import io.theficos.ereader.ui.bookdetail.BookDetailViewModel
@@ -57,6 +56,7 @@ import io.theficos.ereader.ui.catalog.CatalogScreen
 import io.theficos.ereader.ui.catalog.CatalogViewModel
 import io.theficos.ereader.ui.catalogdetail.CatalogDetailScreen
 import io.theficos.ereader.ui.catalogdetail.CatalogDetailViewModel
+import io.theficos.ereader.ui.components.catalogCoverScope
 import io.theficos.ereader.ui.convert.inReadingQueue
 import io.theficos.ereader.ui.convert.ConversionsScreen
 import io.theficos.ereader.ui.convert.ConversionsViewModel
@@ -466,7 +466,6 @@ fun AppNavGraph(
                                 key = "insights:$queueOwner",
                                 factory = viewModelFactory { initializer { container.libraryInsightsViewModelFactory.create() } },
                             )
-                            val context = LocalContext.current
                             val scope = rememberCoroutineScope()
                             val books by remember { container.documentRepository.observeLibrary() }.collectAsState(emptyList())
                             val picks by container.taste.picks.collectAsState()
@@ -479,12 +478,7 @@ fun AppNavGraph(
                                         container.documentRepository.findByIdentity(identity)?.let { openLibraryBook(it.id) }
                                     }
                                 },
-                                onOpenWeb = { url ->
-                                    runCatching {
-                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                                    }
-                                },
+                                onOpenWeb = rememberWebLinkOpener(),
                                 onOpenSettings = {
                                     settingsPage = SettingsPage.AI
                                     showHome(Tab.SETTINGS)
@@ -624,7 +618,7 @@ fun AppNavGraph(
         ) { backStack ->
             val id = backStack.arguments!!.getLong("id")
             val vm = bookDetailViewModel(container, id)
-            // Re-run load() after the audit screen invalidates the cached row,
+            // Load the insight again after the audit screen invalidates the cached row,
             // so the book detail naturally regenerates (or shows nothing) on
             // return.
             val savedStateHandle = backStack.savedStateHandle
@@ -686,8 +680,10 @@ fun AppNavGraph(
                         },
                     )
                     ArtworkRefresh(container)
+                    val catalog by container.credentialStore.activeCatalog.collectAsState()
                     CatalogDetailScreen(
                         queueStore = queueStore,
+                        coverScope = catalogCoverScope(queueStore.owner, catalog?.let(::queueCatalogKey)),
                         onOpenQueue = { openQueue() },
                         viewModel = vm,
                         onBack = { nav.popBackStack() },

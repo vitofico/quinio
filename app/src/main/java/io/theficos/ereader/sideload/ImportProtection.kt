@@ -38,5 +38,10 @@ internal val SideloadFailure.messageRes: Int
         SideloadFailure.KindleFormat -> R.string.import_kindle_format
         SideloadFailure.InvalidEpub -> R.string.common_not_a_valid_epub
         SideloadFailure.UriUnreadable -> R.string.common_couldn_t_read_the_file
+        SideloadFailure.NoSpace -> R.string.import_no_space
         SideloadFailure.IoError -> R.string.sideload_import_failed_try_again
     }
+
+@get:StringRes
+internal val SideloadResult.AlreadyImported.messageRes: Int
+    get() = if (restored) R.string.sideload_file_restored else R.string.sideload_already_in_your_library

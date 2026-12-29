@@ -28,7 +28,7 @@ class HostedBooksTest {
         var imports = 0
         var restores = 0
         val parts = temporary.newFolder()
-        val repository = HostedBooksRepository(client(), parts, { true }, { saved }, { "fixture-hash" },
+        val repository = HostedBooksRepository(client(), parts, { true }, { saved }, { true }, { "fixture-hash" },
             { imports++; saved = 17L; 17L }, { restores++ })
         assertThat(repository.keep(book)).isEqualTo(17L)
         assertThat(repository.keep(book)).isEqualTo(17L)
@@ -38,12 +38,23 @@ class HostedBooksTest {
         assertThat(parts.listFiles()).isEmpty()
     }
 
+    @Test fun aBookWhoseFileIsGoneIsDownloadedAgain() = runTest {
+        server.enqueue(MockResponse().setBody(String(bytes)))
+        var present = false
+        val repository = HostedBooksRepository(client(), temporary.newFolder(), { true }, { 17L }, { present },
+            { "fixture-hash" }, { present = true; 17L }, {})
+        assertThat(repository.keep(book)).isEqualTo(17L)
+        assertThat(present).isTrue()
+        assertThat(repository.keep(book)).isEqualTo(17L)
+        assertThat(server.requestCount).isEqualTo(1)
+    }
+
     @Test fun refusesChecksumOrEditionMismatchAndRemovesTemporaryFile() = runTest {
         for (invalidChecksum in listOf(true, false)) {
             server.enqueue(MockResponse().setBody(if (invalidChecksum) "bad" else String(bytes)))
             val parts = temporary.newFolder()
             var imports = 0
-            val repository = HostedBooksRepository(client(), parts, { true }, { null }, { "different-edition" },
+            val repository = HostedBooksRepository(client(), parts, { true }, { null }, { true }, { "different-edition" },
                 { imports++; 1L }, {})
             assertThat(runCatching { repository.keep(book) }.isFailure).isTrue()
             assertThat(imports).isEqualTo(0)
@@ -52,7 +63,7 @@ class HostedBooksTest {
     }
 
     @Test fun staleAccountCannotStartDownload() = runTest {
-        val repository = HostedBooksRepository(client(), temporary.newFolder(), { false }, { null },
+        val repository = HostedBooksRepository(client(), temporary.newFolder(), { false }, { null }, { true },
             { "fixture-hash" }, { 1L }, {})
         assertThat(runCatching { repository.keep(book) }.isFailure).isTrue()
         assertThat(server.requestCount).isEqualTo(0)

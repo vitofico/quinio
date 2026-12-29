@@ -64,8 +64,6 @@
     <string name="common_sort">"Sortieren"</string>
     <string name="common_search_this_catalog">"In diesem Katalog suchen"</string>
     <string name="common_clear">"Leeren"</string>
-    <string name="common_fetch_failed">"Abruf fehlgeschlagen"</string>
-    <string name="common_search_failed">"Suche fehlgeschlagen"</string>
     <string name="common_open_in_calibre_web">"In calibre-web öffnen"</string>
     <string name="common_continue_reading">"Weiterlesen"</string>
     <string name="common_reading_percent">"%1$s%%"</string>
@@ -174,7 +172,6 @@
     <string name="common_affinity">"Übereinstimmung"</string>
     <string name="common_enter_isbn">"ISBN eingeben"</string>
     <string name="common_look_up">"Nachschlagen"</string>
-    <string name="common_affinity_request_failed">"Anfrage zur Übereinstimmung fehlgeschlagen."</string>
     <string name="common_something_went_wrong_2">"Etwas ist schiefgelaufen."</string>
     <string name="common_open_source_licenses">"Open-Source-Lizenzen"</string>
     <string name="common_auto">"Automatisch"</string>

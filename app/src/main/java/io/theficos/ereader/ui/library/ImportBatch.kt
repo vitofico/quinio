@@ -48,7 +48,7 @@ internal suspend fun runBatch(
 internal fun remainingImports(files: List<Uri>, rows: Map<Uri, ImportOutcome>) =
     files.filter { uri ->
         val failure = (rows[uri]?.result as? SideloadResult.Failed)?.reason
-        uri !in rows || failure == SideloadFailure.UriUnreadable || failure == SideloadFailure.IoError
+        uri !in rows || failure in setOf(SideloadFailure.UriUnreadable, SideloadFailure.NoSpace, SideloadFailure.IoError)
     }
 
 @Composable
@@ -91,7 +91,7 @@ internal fun ImportBatch(
                         when (val result = row.result) {
                             null -> TextButton(enabled = !running, onClick = { onPdf?.invoke(row.uri) }) { Text(row.name) }
                             is SideloadResult.Imported -> Text(stringResource(R.string.common_imported, result.title))
-                            is SideloadResult.AlreadyImported -> Text(stringResource(R.string.sideload_already_in_your_library, result.title))
+                            is SideloadResult.AlreadyImported -> Text(stringResource(result.messageRes, result.title))
                             is SideloadResult.Failed -> Text(row.name + " · " + stringResource(result.reason.messageRes))
                         }
                     }

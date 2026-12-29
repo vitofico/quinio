@@ -1,6 +1,7 @@
 package io.theficos.ereader.ui.reader
 
 import com.google.common.truth.Truth.assertThat
+import io.theficos.ereader.ui.localServerTime
 import io.theficos.ereader.core.model.DocumentIdentity
 import io.theficos.ereader.core.model.Highlight
 import io.theficos.ereader.core.model.HighlightColour
@@ -210,7 +211,7 @@ class HighlightsDiscussionViewModelTest {
     @Test fun `server errors map to the reader's words`() {
         fun http(code: Int, body: String) = discussErrorMessage(AiHttpException(code, body))
         assertThat(discussErrorMessage(AiQuotaException(QuotaInfo(200, 200, "2026-11-27T00:00:00Z"))))
-            .isEqualTo(uiText(R.string.details_allowance_used_until, "2026-11-27"))
+            .isEqualTo(uiText(R.string.details_allowance_used_until, localServerTime("2026-11-27T00:00:00Z")))
         assertThat(http(429, """{"detail":"monthly_ai_quota_exhausted"}""")).isEqualTo(uiText(R.string.details_allowance_used))
         assertThat(http(429, """{"detail":"discuss_rate_limited"}""")).isEqualTo(uiText(R.string.details_busy))
         assertThat(http(409, """{"detail":"ai_not_opted_in"}""")).isEqualTo(uiText(R.string.details_ai_not_available))

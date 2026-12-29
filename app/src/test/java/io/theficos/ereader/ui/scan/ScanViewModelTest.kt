@@ -6,6 +6,8 @@ import io.theficos.ereader.core.metadata.MetadataBundle
 import io.theficos.ereader.data.library.AffinityRequestBody
 import io.theficos.ereader.data.library.AffinityResponse
 import io.theficos.ereader.data.library.LibraryHttpException
+import io.theficos.ereader.ui.uiText
+import io.theficos.quire.R
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -16,8 +18,13 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], application = android.app.Application::class)
 class ScanViewModelTest {
 
     // A valid ISBN-13 (978-0-306-40615-7).
@@ -166,7 +173,8 @@ class ScanViewModelTest {
             vm.onIsbnSubmitted(isbn13)
             var s = awaitItem()
             while (s is ScanUiState.Working) s = awaitItem()
-            assertThat(s).isInstanceOf(ScanUiState.Failed::class.java)
+            // In the app's words, never the exception's.
+            assertThat(s).isEqualTo(ScanUiState.Failed(uiText(R.string.onboarding_server_error_try_again_later, 500)))
             cancelAndIgnoreRemainingEvents()
         }
     }

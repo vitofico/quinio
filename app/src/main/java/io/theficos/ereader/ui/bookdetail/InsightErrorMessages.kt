@@ -6,6 +6,7 @@ import io.theficos.ereader.data.ai.AiQuotaException
 import io.theficos.ereader.data.ai.CAP_REGENERATE
 import io.theficos.ereader.data.ai.QuotaInfo
 import io.theficos.ereader.ui.UiText
+import io.theficos.ereader.ui.localServerTime
 import io.theficos.ereader.ui.uiText
 import io.theficos.quire.R
 import java.io.IOException
@@ -40,7 +41,7 @@ fun insightErrorMessage(e: Throwable): UiText = when {
 /** Which daily limit ran out, and when it renews: the regeneration one or the whole allowance. */
 fun quotaMessage(info: QuotaInfo): UiText =
     if (info.cap == CAP_REGENERATE) {
-        uiText(R.string.ai_regenerate_limit_until, info.limit, info.resetsAt.take(10))
+        uiText(R.string.ai_regenerate_limit_until, info.limit, localServerTime(info.resetsAt))
     } else {
-        uiText(R.string.details_allowance_used_until, info.resetsAt.take(10))
+        uiText(R.string.details_allowance_used_until, localServerTime(info.resetsAt))
     }

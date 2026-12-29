@@ -6,6 +6,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.google.common.truth.Truth.assertThat
+import io.theficos.ereader.ui.UiText
 import io.theficos.ereader.core.model.Document
 import io.theficos.ereader.core.model.DocumentIdentity
 import io.theficos.ereader.queue.QueueSource
@@ -67,7 +68,7 @@ class LibraryScreensComposeTest {
             LibraryInsightsScreenContent(
                 queue = RecommendationQueue(listOf(book, basedOn), emptyList(), { queued = it }, {}),
                 picks = listOf(TastePick(book, basedOn, sameAuthor = true)),
-                state = LibraryInsightsUiState.Error.Network("Offline"),
+                state = LibraryInsightsUiState.Error.Network(UiText.Dynamic("Offline")),
                 onShowDetails = { opened = it },
                 onOpenBook = {},
                 onOpenWeb = {},

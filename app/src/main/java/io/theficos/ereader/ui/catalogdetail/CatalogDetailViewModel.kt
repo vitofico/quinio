@@ -13,11 +13,16 @@ import io.theficos.ereader.data.ai.CatalogInsightStashEntry
 import io.theficos.ereader.data.opds.OpdsPublication
 import io.theficos.ereader.ui.bookdetail.InsightUiState
 import io.theficos.ereader.ui.bookdetail.insightErrorMessage
+import io.theficos.ereader.ui.library.sha256Hex
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.security.MessageDigest
 
 /**
  * Narrow adapter over [AiRepository] used by [CatalogDetailViewModel]. Lets
@@ -73,22 +78,28 @@ class CatalogDetailViewModel(
     private val _state = MutableStateFlow(CatalogDetailState(publication = publication))
     val state: StateFlow<CatalogDetailState> = _state.asStateFlow()
 
+    private val insightAttempts = MutableStateFlow(0)
+
     init {
-        viewModelScope.launch { load() }
+        // Both are fetched in the background at start, so they may arrive after the page opened.
+        viewModelScope.launch {
+            combine(ai.configFlow, ai.prefsFlow, insightAttempts) { config, preferences, attempt ->
+                (config?.configured == true && preferences?.aiEnabled == true) to attempt
+            }.distinctUntilChanged().collectLatest { (enabled, _) ->
+                if (enabled) load() else _state.value = _state.value.copy(insight = InsightUiState.Hidden)
+            }
+        }
     }
 
     fun retry() {
-        viewModelScope.launch { load() }
+        if (_state.value.insight !is InsightUiState.Error || initialScope != subjectProvider()) return
+        _state.value = _state.value.copy(insight = InsightUiState.Loading)
+        insightAttempts.update { it + 1 }
     }
 
     private suspend fun load() {
         if (initialScope != subjectProvider()) return
-        val cfg = ai.configFlow.value
         val prefs = ai.prefsFlow.value
-        if (cfg?.configured != true || prefs?.aiEnabled != true) {
-            _state.value = _state.value.copy(insight = InsightUiState.Hidden)
-            return
-        }
 
         // Already-owned books: re-use the library identity so the catalog
         // view hits the same `book_insights` row the reader/library detail
@@ -119,6 +130,7 @@ class CatalogDetailViewModel(
                 recordStashIfPossible(identity, prefs)
             }
             .onFailure { e ->
+                if (e is CancellationException) throw e
                 if (initialScope != subjectProvider()) return
                 val msg = insightErrorMessage(e)
                 _state.value = _state.value.copy(insight = InsightUiState.Error(msg))
@@ -190,18 +202,5 @@ class CatalogDetailViewModel(
                 calibreBookId = publication.calibreBookId,
             )
         }
-
-        private fun sha256Hex(input: String): String {
-            val bytes = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
-            val sb = StringBuilder(bytes.size * 2)
-            for (b in bytes) {
-                val v = b.toInt() and 0xff
-                sb.append(HEX[v ushr 4])
-                sb.append(HEX[v and 0x0f])
-            }
-            return sb.toString()
-        }
-
-        private val HEX = "0123456789abcdef".toCharArray()
     }
 }

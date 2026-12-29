@@ -3,6 +3,7 @@ package io.theficos.ereader.sideload
 import android.content.ContentResolver
 import android.content.SharedPreferences
 import android.database.sqlite.SQLiteConstraintException
+import android.database.sqlite.SQLiteException
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
@@ -19,6 +20,7 @@ import io.theficos.ereader.data.library.LibraryUploader
 import io.theficos.ereader.data.local.DocumentRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -72,6 +74,7 @@ class SideloadImporter(
      * leave it as the default no-op.
      */
     private val onSuccessfulImport: suspend () -> Unit = {},
+    private val usableSpace: () -> Long = { booksDir.usableSpace },
 ) {
     /**
      * Serializes concurrent imports against each other. The schema-level
@@ -124,106 +127,131 @@ class SideloadImporter(
             val baseName = UUID.randomUUID().toString()
             val partFile = File(booksDir, "$baseName.epub.part")
             val finalFile = File(booksDir, "$baseName.epub")
+            val coverFile = File(booksDir, "$baseName.cover")
+            // Whatever goes wrong, no file stays behind that no book points to.
+            var stored = false
+            val imported = try {
+                copyInto(partFile, uri)?.let { return@withContext SideloadResult.Failed(it) }
 
-            val copyOk = runCatching {
-                contentResolver.openInputStream(uri)?.use { input ->
-                    partFile.outputStream().use { out -> input.copyTo(out) }
-                    true
-                } ?: false
-            }.getOrElse { t ->
-                Log.w(TAG, "openInputStream failed for $uri", t)
-                false
-            }
-            if (!copyOk) {
-                partFile.delete()
-                return@withContext SideloadResult.Failed(SideloadFailure.UriUnreadable)
-            }
-
-            val rejection = when (classifyEpubProtection(partFile)) {
-                EpubProtection.NO_MARKERS -> null
-                EpubProtection.PROTECTED -> SideloadFailure.ProtectedEpub
-                EpubProtection.UNREADABLE -> SideloadFailure.InvalidEpub
-            }
-            if (rejection != null) {
-                partFile.delete()
-                return@withContext SideloadResult.Failed(rejection)
-            }
-
-            if (!partFile.renameTo(finalFile)) {
-                partFile.delete()
-                return@withContext SideloadResult.Failed(SideloadFailure.IoError)
-            }
-
-            val identity = try {
-                extractIdentity(finalFile)
-            } catch (t: Throwable) {
-                Log.w(TAG, "extractIdentity threw for $finalFile", t)
-                finalFile.delete()
-                return@withContext SideloadResult.Failed(SideloadFailure.InvalidEpub)
-            }
-            if (identity.contentHash.isNullOrBlank()) {
-                finalFile.delete()
-                return@withContext SideloadResult.Failed(SideloadFailure.InvalidEpub)
-            }
-
-            documentRepository.findByIdentity(identity)?.let { existing ->
-                finalFile.delete()
-                return@withContext SideloadResult.AlreadyImported(existing.id, existing.title)
-            }
-
-            val bundle = readOpfBundle(finalFile, fallbackTitle = (displayNameHint ?: name)?.takeIf { it.isNotBlank() }
-                ?: finalFile.nameWithoutExtension)
-            val coverFile = writeCoverOrNull(finalFile, File(booksDir, "$baseName.cover"))
-
-            val insertedId = try {
-                documentRepository.insert(
-                    identity = DocumentIdentity(
-                        metadataId = identity.metadataId,
-                        contentHash = identity.contentHash,
-                        identityHashVersion = CURRENT_IDENTITY_HASH_VERSION,
-                    ),
-                    title = bundle.title,
-                    author = bundle.author,
-                    // Sideloaded books have no source URL. Use a synthetic
-                    // `sideload://` URI keyed by content hash so the NOT NULL
-                    // `downloadUrl` column stays satisfied and the value is
-                    // distinguishable from real OPDS hrefs. Stable across
-                    // re-imports of the same bytes — useful if we ever want
-                    // a "this is a sideload" filter without a schema column.
-                    downloadUrl = "${SIDELOAD_URL_PREFIX}v1/${identity.contentHash}",
-                    localPath = finalFile.absolutePath,
-                    coverPath = coverFile?.absolutePath,
-                    downloadedAt = nowMillis(),
-                    seriesName = bundle.seriesName,
-                    seriesIndex = bundle.seriesIndex,
-                    identityHashVersion = CURRENT_IDENTITY_HASH_VERSION,
-                )
-            } catch (e: SQLiteConstraintException) {
-                // Race: a parallel import won the insert. Treat as duplicate.
-                Log.d(TAG, "constraint hit on sideload insert (race against parallel import)", e)
-                finalFile.delete()
-                coverFile?.delete()
-                val existing = documentRepository.findByIdentity(identity)
-                return@withContext if (existing != null) {
-                    SideloadResult.AlreadyImported(existing.id, existing.title)
-                } else {
-                    SideloadResult.Failed(SideloadFailure.IoError)
+                val rejection = when (classifyEpubProtection(partFile)) {
+                    EpubProtection.NO_MARKERS -> null
+                    EpubProtection.PROTECTED -> SideloadFailure.ProtectedEpub
+                    EpubProtection.UNREADABLE -> SideloadFailure.InvalidEpub
                 }
+                if (rejection != null) return@withContext SideloadResult.Failed(rejection)
+
+                if (!partFile.renameTo(finalFile)) return@withContext SideloadResult.Failed(storageFailure())
+
+                val identity = try {
+                    extractIdentity(finalFile)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "extractIdentity threw for $finalFile", t)
+                    return@withContext SideloadResult.Failed(SideloadFailure.InvalidEpub)
+                }
+                if (identity.contentHash.isNullOrBlank()) {
+                    return@withContext SideloadResult.Failed(SideloadFailure.InvalidEpub)
+                }
+
+                documentRepository.findByIdentity(identity)?.let { existing ->
+                    // The same book whose file is gone from this device gets this copy.
+                    val fileLost = existing.identity.contentHash == identity.contentHash &&
+                        !File(existing.localPath).isFile
+                    if (fileLost) withContext(NonCancellable) {
+                        stored = documentRepository.attachDownload(existing, finalFile.absolutePath)
+                    }
+                    return@withContext SideloadResult.AlreadyImported(existing.id, existing.title, restored = stored)
+                }
+
+                val bundle = readOpfBundle(finalFile, fallbackTitle = (displayNameHint ?: name)?.takeIf { it.isNotBlank() }
+                    ?: finalFile.nameWithoutExtension)
+                val cover = writeCoverOrNull(finalFile, coverFile)
+
+                try {
+                    // A row that made it in must keep its file, even when the import is cancelled here.
+                    withContext(NonCancellable) {
+                        val id = documentRepository.insert(
+                            identity = DocumentIdentity(
+                                metadataId = identity.metadataId,
+                                contentHash = identity.contentHash,
+                                identityHashVersion = CURRENT_IDENTITY_HASH_VERSION,
+                            ),
+                            title = bundle.title,
+                            author = bundle.author,
+                            // Sideloaded books have no source URL. Use a synthetic
+                            // `sideload://` URI keyed by content hash so the NOT NULL
+                            // `downloadUrl` column stays satisfied and the value is
+                            // distinguishable from real OPDS hrefs. Stable across
+                            // re-imports of the same bytes — useful if we ever want
+                            // a "this is a sideload" filter without a schema column.
+                            downloadUrl = "${SIDELOAD_URL_PREFIX}v1/${identity.contentHash}",
+                            localPath = finalFile.absolutePath,
+                            coverPath = cover?.absolutePath,
+                            downloadedAt = nowMillis(),
+                            seriesName = bundle.seriesName,
+                            seriesIndex = bundle.seriesIndex,
+                            identityHashVersion = CURRENT_IDENTITY_HASH_VERSION,
+                        )
+                        stored = true
+                        SideloadResult.Imported(id, bundle.title)
+                    }
+                } catch (e: SQLiteConstraintException) {
+                    // Race: a parallel import won the insert. Treat as duplicate.
+                    Log.d(TAG, "constraint hit on sideload insert (race against parallel import)", e)
+                    val existing = documentRepository.findByIdentity(identity)
+                    return@withContext if (existing != null) {
+                        SideloadResult.AlreadyImported(existing.id, existing.title)
+                    } else {
+                        SideloadResult.Failed(SideloadFailure.IoError)
+                    }
+                } catch (e: SQLiteException) {
+                    Log.w(TAG, "sideload insert failed", e)
+                    return@withContext SideloadResult.Failed(storageFailure())
+                }
+            } finally {
+                if (!stored) listOf(partFile, finalFile, coverFile).forEach { it.delete() }
             }
 
             // Fire-and-forget library upload so the server learns about the
             // new identity. Mirrors the catalog path; failures are logged
             // inside the uploader and the next app-start backfill retries.
             uploaderScope.launch {
-                runCatching { libraryUploader.enqueueOne(insertedId).join() }
-                    .onFailure { Log.w(TAG, "enqueueOne failed for sideload id=$insertedId", it) }
+                runCatching { libraryUploader.enqueueOne(imported.documentId).join() }
+                    .onFailure { Log.w(TAG, "enqueueOne failed for sideload id=${imported.documentId}", it) }
             }
 
             runCatching { onSuccessfulImport() }
                 .onFailure { Log.w(TAG, "onSuccessfulImport hook failed", it) }
 
-            SideloadResult.Imported(insertedId, bundle.title)
+            imported
         }
+
+    /** Copies [uri] to [dest]. Null when it worked; a file that can't be read is told apart from one that can't be stored. */
+    private fun copyInto(dest: File, uri: Uri): SideloadFailure? {
+        var storing = false
+        return try {
+            val source = contentResolver.openInputStream(uri) ?: return SideloadFailure.UriUnreadable
+            source.use { input ->
+                storing = true
+                dest.outputStream().use { out ->
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    while (true) {
+                        storing = false
+                        val read = input.read(buffer)
+                        storing = true
+                        if (read < 0) break
+                        out.write(buffer, 0, read)
+                    }
+                }
+            }
+            null
+        } catch (e: Exception) {
+            Log.w(TAG, "copy failed for $uri", e)
+            if (storing) storageFailure() else SideloadFailure.UriUnreadable
+        }
+    }
+
+    private fun storageFailure(): SideloadFailure =
+        if (usableSpace() < MIN_FREE_BYTES) SideloadFailure.NoSpace else SideloadFailure.IoError
 
     /**
      * Removes any leaked `*.epub.part` and `*.cover.part` files in [booksDir].
@@ -273,6 +301,8 @@ class SideloadImporter(
 
     companion object {
         private const val TAG = "SideloadImporter"
+        /** Less free storage than this explains a failed write. */
+        private const val MIN_FREE_BYTES = 1L shl 20
         private const val KEY_COVER_BACKFILL_DONE = "sideload.cover_backfill_done"
 
         /**
@@ -292,7 +322,8 @@ class SideloadImporter(
 
 sealed interface SideloadResult {
     data class Imported(val documentId: Long, val title: String) : SideloadResult
-    data class AlreadyImported(val documentId: Long, val title: String) : SideloadResult
+    /** [restored]: the book had lost its file on this device and now has this copy. */
+    data class AlreadyImported(val documentId: Long, val title: String, val restored: Boolean = false) : SideloadResult
     data class Failed(val reason: SideloadFailure) : SideloadResult
 }
 
@@ -304,6 +335,8 @@ enum class SideloadFailure {
     ProtectedEpub,
     LicenseFile,
     KindleFormat,
-    /** Local I/O failure: rename failed, disk full, etc. */
+    /** The device has no storage left for the book. */
+    NoSpace,
+    /** Another local I/O failure, such as a failed rename. */
     IoError,
 }

@@ -11,6 +11,8 @@ import io.theficos.ereader.data.local.ProgressRepository
 import io.theficos.ereader.data.sync.SyncEnqueuer
 import io.theficos.ereader.data.sync.SyncOrchestrator
 import io.theficos.ereader.data.sync.SyncResult
+import io.theficos.ereader.ui.UiText
+import io.theficos.ereader.ui.failureMessage
 import io.theficos.ereader.data.local.db.LibrarySyncState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOn
@@ -33,7 +35,7 @@ sealed interface LibraryEvent {
     data class RestartFailed(val pending: PendingRestart) : LibraryEvent
     data object CopyKept : LibraryEvent
     data class RestoreFinished(val summary: io.theficos.ereader.domain.restore.RestoreSummary) : LibraryEvent
-    data class RestoreFailed(val message: String) : LibraryEvent
+    data class RestoreFailed(val message: UiText) : LibraryEvent
 }
 
 data class PendingRestart(
@@ -201,7 +203,7 @@ class LibraryViewModel(
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (t: Throwable) {
-                _events.tryEmit(LibraryEvent.RestoreFailed(t.message ?: t.javaClass.simpleName))
+                _events.tryEmit(LibraryEvent.RestoreFailed(failureMessage(t)))
             } finally {
                 _restoreRunning.value = false
                 _restoreProgress.value = null

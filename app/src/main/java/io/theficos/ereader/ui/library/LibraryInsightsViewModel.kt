@@ -11,6 +11,7 @@ import io.theficos.ereader.data.ai.ReaderProfileResponseDto
 import io.theficos.ereader.data.library.LibraryClient
 import io.theficos.ereader.data.library.LibraryStatsResponse
 import io.theficos.ereader.ui.UiText
+import io.theficos.ereader.ui.failureMessage
 import io.theficos.ereader.ui.uiText
 import io.theficos.quire.R
 import java.io.IOException
@@ -87,7 +88,7 @@ sealed interface LibraryInsightsUiState {
     sealed interface Error : LibraryInsightsUiState {
         val retryable: Boolean
 
-        data class Network(val detail: String) : Error {
+        data class Network(val detail: UiText) : Error {
             override val retryable: Boolean = true
         }
 
@@ -282,7 +283,7 @@ class LibraryInsightsViewModel(
             t is InterruptedIOException ->
                 LibraryInsightsUiState.Error.Timeout
             t is IOException ->
-                LibraryInsightsUiState.Error.Network(t.message.orEmpty())
+                LibraryInsightsUiState.Error.Network(failureMessage(t))
             else ->
                 LibraryInsightsUiState.Error.Unknown
         }

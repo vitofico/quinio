@@ -67,7 +67,6 @@ class InsightAuditViewModel(
     }
 
     sealed interface Event {
-        data object Invalidated : Event
         data class InvalidateFailed(val message: UiText) : Event
     }
 
@@ -90,10 +89,7 @@ class InsightAuditViewModel(
         viewModelScope.launch {
             _state.value = State.Invalidating
             runCatching { source.invalidate(loaded.identity) }
-                .onSuccess {
-                    _state.value = State.Done
-                    _events.emit(Event.Invalidated)
-                }
+                .onSuccess { _state.value = State.Done }
                 .onFailure { e ->
                     _state.value = loaded
                     _events.emit(Event.InvalidateFailed(invalidateErrorMessage(e)))

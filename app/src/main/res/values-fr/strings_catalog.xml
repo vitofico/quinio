@@ -5,4 +5,6 @@
     <string name="catalog_previous_page">Page précédente</string>
     <string name="catalog_next_page">Page suivante</string>
     <string name="catalog_no_matching_books">Aucun livre ne correspond à ces filtres.</string>
+    <string name="catalog_nothing_found">Aucun résultat.</string>
+    <string name="catalog_nothing_found_for">Aucun résultat pour « %1$s ».</string>
 </resources>

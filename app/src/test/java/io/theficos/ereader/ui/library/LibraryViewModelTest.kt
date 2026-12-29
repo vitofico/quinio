@@ -7,6 +7,7 @@ import app.cash.turbine.Event
 import app.cash.turbine.test
 import com.google.common.truth.Truth.assertThat
 import io.theficos.ereader.core.model.Document
+import io.theficos.ereader.sideload.SideloadFailure
 import io.theficos.ereader.sideload.SideloadResult
 import io.theficos.ereader.core.model.DocumentIdentity
 import io.theficos.ereader.data.ai.BookDetails
@@ -471,6 +472,10 @@ class LibraryViewModelTest {
         assertThat(rows[files[2]]?.result).isInstanceOf(SideloadResult.Imported::class.java)
         assertThat(seen).containsExactlyElementsIn(files.take(3)).inOrder()
         assertThat(remainingImports(files, rows)).containsExactly(files[0], files[3], files[4]).inOrder()
+
+        rows[files[2]] = ImportOutcome(files[2], "book", SideloadResult.Failed(SideloadFailure.NoSpace))
+        rows[files[3]] = ImportOutcome(files[3], "book", SideloadResult.Failed(SideloadFailure.InvalidEpub))
+        assertThat(remainingImports(files, rows)).containsExactly(files[0], files[2], files[4]).inOrder()
     }
 
     private suspend fun seedSeries(

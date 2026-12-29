@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
+import io.theficos.ereader.ui.localServerTime
 import io.theficos.ereader.core.model.DocumentIdentity
 import io.theficos.ereader.core.model.SIDELOAD_URL_PREFIX
 import io.theficos.ereader.data.ai.AiClient
@@ -27,6 +28,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -41,6 +43,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -63,10 +66,12 @@ class BookDetailViewModelDetailsTest {
     private lateinit var db: EReaderDatabase
     private lateinit var server: MockWebServer
     private lateinit var documents: DocumentRepository
+    private lateinit var client: AiClient
     private lateinit var ai: AiRepository
     private lateinit var details: BookDetailsRepository
     private val responses = ConcurrentHashMap<String, ConcurrentLinkedQueue<MockResponse>>()
     private val artRequests = ConcurrentLinkedQueue<String>()
+    private val lookups = AtomicInteger()
     private val holdTidy = CountDownLatch(1)
     private val viewModels = mutableListOf<BookDetailViewModel>()
     private val repositoryScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -81,6 +86,7 @@ class BookDetailViewModelDetailsTest {
         server = MockWebServer().apply {
             dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
+                    if (request.path == "/ai/v1/insights/lookup") lookups.incrementAndGet()
                     if (request.path == "/details/v1/tidy") holdTidy.await(10, TimeUnit.SECONDS)
                     if (request.path == "/details/v1/cover-art") {
                         val body = Json.parseToJsonElement(request.body.readUtf8()).jsonObject
@@ -91,7 +97,7 @@ class BookDetailViewModelDetailsTest {
             }
             start()
         }
-        val client = AiClient({ server.url("").toString().trimEnd('/') }, OkHttpClient.Builder().callTimeout(5, TimeUnit.SECONDS).build(), language = { "en" })
+        client = AiClient({ server.url("").toString().trimEnd('/') }, OkHttpClient.Builder().callTimeout(5, TimeUnit.SECONDS).build(), language = { "en" })
         ai = AiRepository(client, db.insightDao(), appLanguage = { "en" })
         answer("/ai/v1/config", """{"configured":true,"details_supported":true}""")
         answer("/ai/v1/preferences", """{"ai_enabled":true,"style":{"tone":"neutral","language":"auto"}}""")
@@ -145,6 +151,28 @@ class BookDetailViewModelDetailsTest {
         answer("/ai/v1/config", """{"configured":true,"details_supported":true,"cover_choice_supported":true,"cover_painting_supported":true,"cover_regeneration_supported":$regenerate}""")
         answer("/ai/v1/preferences", """{"ai_enabled":true,"style":{"tone":"neutral","language":"auto"}}""")
         ai.refresh()
+    }
+
+    @Test fun `an insight waits for the settings and a double retry asks once`() = runTest {
+        // The app starts with these two still on their way.
+        ai = AiRepository(client, db.insightDao(), appLanguage = { "en" })
+        val vm = viewModel()
+        vm.state.first { it.document != null }
+        assertThat(vm.state.value.insight).isEqualTo(InsightUiState.Hidden)
+        answer("/ai/v1/config", """{"configured":true}""")
+        answer("/ai/v1/preferences", """{"ai_enabled":true,"style":{"tone":"neutral","language":"auto"}}""")
+        answer("/ai/v1/insights/lookup", "{}", code = 503)
+        ai.refresh()
+        vm.state.first { it.insight is InsightUiState.Error }
+        assertThat(lookups.get()).isEqualTo(1)
+
+        answer("/ai/v1/insights/lookup", "{}", code = 503)
+        vm.retry()
+        vm.retry()
+        assertThat(vm.state.value.insight).isEqualTo(InsightUiState.Loading)
+        vm.state.first { it.insight is InsightUiState.Error }
+        advanceUntilIdle()
+        assertThat(lookups.get()).isEqualTo(2)
     }
 
     @Test fun `Improve details saves metadata without opening the cover sheet`() = runTest {
@@ -320,7 +348,7 @@ class BookDetailViewModelDetailsTest {
         val failed = vm.state.first { it.details.outcome.isNotEmpty() }
 
         assertThat(failed.details.outcome.single().asString(englishContext()))
-            .isEqualTo("You’ve used up your AI allowance. It renews on 2026-12-01.")
+            .isEqualTo("You’ve used up your AI allowance. It renews on ${localServerTime("2026-12-01T00:00:00+00:00")}.")
         assertThat(failed.details.stored).isNull()
     }
 
@@ -334,7 +362,7 @@ class BookDetailViewModelDetailsTest {
         val failed = vm.state.first { it.details.outcome.isNotEmpty() }
 
         assertThat(failed.details.outcome.single().asString(englishContext()))
-            .isEqualTo("You’ve reached today’s limit of 3 regenerations. It renews on 2026-12-01.")
+            .isEqualTo("You’ve reached today’s limit of 3 regenerations. It renews on ${localServerTime("2026-12-01T00:00:00+00:00")}.")
     }
 
     @Test fun `Use original is remembered for the book`() = runTest {

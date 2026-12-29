@@ -1,6 +1,5 @@
 package io.theficos.ereader.ui.library
 
-import android.content.ActivityNotFoundException
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -9,6 +8,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.theficos.ereader.queue.*
+import io.theficos.ereader.ui.openWebLink
 import io.theficos.quire.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -54,13 +54,8 @@ internal fun EbooksLookup(
         OutlinedCard(
             modifier = Modifier.fillMaxWidth(),
             onClick = {
-                openFailed = try {
-                    browser.openUri(offer.url)
-                    onOpened(offer.isbns)
-                    false
-                } catch (_: ActivityNotFoundException) { true }
-                catch (_: IllegalArgumentException) { true }
-                catch (_: SecurityException) { true }
+                openFailed = !browser.openWebLink(offer.url)
+                if (!openFailed) onOpened(offer.isbns)
             },
         ) {
             Column(Modifier.padding(12.dp)) {

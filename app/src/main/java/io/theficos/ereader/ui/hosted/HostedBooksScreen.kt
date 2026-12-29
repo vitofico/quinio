@@ -1,5 +1,6 @@
 package io.theficos.ereader.ui.hosted
 
+import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.theficos.ereader.data.library.hosted.HostedBook
@@ -48,6 +50,7 @@ fun HostedBooksScreen(
     var problem by remember(repository) { mutableStateOf<Int?>(null) }
     var download by remember(repository) { mutableStateOf<Job?>(null) }
     var downloading by remember(repository) { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     DisposableEffect(repository) { onDispose { download?.cancel() } }
 
@@ -73,7 +76,8 @@ fun HostedBooksScreen(
                 Text(stringResource(R.string.hosted_books_title), style = MaterialTheme.typography.headlineSmall)
                 Text(stringResource(R.string.hosted_download_explanation))
                 capability?.let {
-                    Text(stringResource(R.string.hosted_quota, it.usedBytes / 1048576, it.allowanceBytes / 1048576))
+                    Text(stringResource(R.string.hosted_quota, Formatter.formatShortFileSize(context, it.usedBytes),
+                        Formatter.formatShortFileSize(context, it.allowanceBytes)))
                 }
                 problem?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
                 if (loading) CircularProgressIndicator()
