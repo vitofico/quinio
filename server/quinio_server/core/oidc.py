@@ -343,14 +343,12 @@ class OIDCClient:
         except (jwt.PyJWTError, ValueError, TypeError, KeyError, OverflowError) as exc:
             raise OIDCError("The identity provider ID token is invalid.") from exc
         email = claims.get("email")
-        name = claims.get("name")
         return OIDCIdentity(
-            self.settings.issuer,
-            subject,
-            email if isinstance(email, str) else None,
-            claims.get("email_verified") is True,
-            name if isinstance(name, str) else None,
-            claims.get("auth_time"),
+            issuer=self.settings.issuer,
+            subject=subject,
+            email=email if isinstance(email, str) else None,
+            email_verified=claims.get("email_verified") is True,
+            auth_time=claims.get("auth_time"),
         )
 
 

@@ -100,7 +100,10 @@ async def test_changes_skip_idle_pages_and_selective_removal_survives_old_client
         assert len(first["sessions"]) == 2
         check = PATH + f"?changes=true&known_revision={first['revision']}"
         assert REVISION not in (await c.put(PATH, json=both)).headers
-        idle = (await c.get(check)).json()
+        answer = await c.get(check)
+        # Another layer inside the compression would hide the size of small answers.
+        assert "content-encoding" not in answer.headers
+        idle = answer.json()
         assert idle["unchanged"] and idle["sessions"] == []
         assert (await c.post(PATH + "/remove", json={"ids": [SESSION["id"]]})).status_code == 204
         # The removal moved the revision, not this upload. Naming it here would

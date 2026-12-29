@@ -347,6 +347,8 @@ def create_app() -> FastAPI:
     session_factory = make_session_factory(engine)
 
     app = FastAPI(title="quinio-server", version=settings.version)
+    # First, so innermost: every other layer passes bodies on as streams, which hides their size.
+    app.add_middleware(CompressionMiddleware)
     app.state.config_warnings = boot_warnings
     app.state.identity_settings = identity_settings
     app.state.canonical_url = settings.canonical_url
@@ -817,9 +819,8 @@ def create_app() -> FastAPI:
 
     # Middleware: registered LAST is OUTERMOST in ASGI execution order.
     # We want RequestID outermost so it can attach X-Request-ID to ANY
-    # response (including 413s from RequestSize). So add RequestSize before
-    # RequestID. Compression comes first: it has to see whole bodies.
-    app.add_middleware(CompressionMiddleware)
+    # response (including 413s from RequestSize). So add RequestSize first,
+    # then RequestID.
     app.add_middleware(
         RequestSizeMiddleware,
         max_bytes=settings.max_request_bytes,
