@@ -1,5 +1,4 @@
 import {
-  Component,
   lazy,
   Suspense,
   useCallback,
@@ -25,7 +24,7 @@ import {
 } from './data'
 import { openEpub, type Epub } from './books/epub'
 import type { SearchCatalog } from './books/MultiCatalogSearch'
-import { makeCatalogClient } from './books/opds'
+import { catalogAddress, makeCatalogClient } from './books/opds'
 import type { CatalogSession } from './books/Catalog'
 import {
   distinctSaved,
@@ -44,8 +43,9 @@ import { EditionComparison } from './ReadingLists'
 import { GuestImport, GuestPrompt } from './GuestImport'
 import { authors, findProgress, indexProgress, Shelf, shelfFilters, shelfSortOrders } from './Shelf'
 import { useReplica } from './useReplica'
+import { useOfflineStatus } from './offlineStatus'
 import noticesUrl from './legal/notices.txt?url'
-import { languages } from './locales'
+import { languages, preferredLanguage } from './locales'
 import { messages } from './messages'
 import { catalogInsightIdentity, promotePreview } from './discovery/api'
 import { missingProvider, useAiState } from './discovery/aiState'
@@ -56,7 +56,7 @@ import { bookIdentity, fetchCover, fillDetails } from './details'
 import { ConversionList, useConversions } from './Conversions'
 import { isPdf } from './convert'
 import { saveEpubCopy } from './books/download'
-import { importBook, importBatch, publicAcquisition, type ImportOutcome, type ImportOptions } from './books/import'
+import { importBook, importBatch, importFailure, publicAcquisition, type ImportOutcome, type ImportOptions } from './books/import'
 import { useHostingConsent } from './settings/useHostingConsent'
 import { allowsBasic, allowsNative } from './account/useAccount'
 import { Welcome } from './Welcome'
@@ -65,6 +65,9 @@ import { BookDetails } from './BookDetails'
 import { Mark } from './Mark'
 import { Menu } from './Menu'
 import { ask } from './ask'
+import { ErrorBoundary } from './ErrorBoundary'
+import { Splash } from './Splash'
+import { sharesIdentifier } from './discovery/books'
 
 const MultiCatalogSearch = lazy(() => import('./books/MultiCatalogSearch').then(m => ({ default: m.MultiCatalogSearch })))
 const SettingsPage = lazy(() => import('./settings/SettingsPage'))
@@ -161,34 +164,11 @@ function useOption(key: string, initial: string) {
     },
   ] as const
 }
-class ErrorBoundary extends Component<
-  { children: ReactNode },
-  { message: string }
-> {
-  state = { message: '' }
-  static getDerivedStateFromError(error: Error) {
-    return { message: error.message }
-  }
-  render() {
-    return this.state.message ? (
-      <div className="notice" role="alert">
-        {this.state.message}{' '}
-        <a href="#/library" onClick={() => this.setState({ message: '' })}>
-          Back to library
-        </a>
-      </div>
-    ) : (
-      this.props.children
-    )
-  }
-}
 const english = (key:string) => Object.hasOwn(messages,key) ? messages[key][0] : key
 function usePreferences() {
   const [lang, setLang] = useOption(
     'language',
-    navigator.language.split('-')[0] in languages
-      ? navigator.language.split('-')[0]
-      : 'en',
+    preferredLanguage(navigator.languages),
   )
   // The other four translations are available offline, but English needs only the stable message IDs.
   const initialLanguage = useRef(lang)
@@ -245,10 +225,10 @@ export default function App() {
   const guestAllowed = bootstrap?.guestReading !== false
   // Wait for the server's answer so a signed-in reader never sees the front door flash by.
   if (prefs.waiting || (status === 'loading' && active.mode !== 'connected'))
-    return <div className="splash" aria-busy="true" />
+    return <Splash t={prefs.t} />
   if (signInOffered && active.mode !== 'connected' && !(guestAllowed && guest === 'yes'))
     return (
-      <ErrorBoundary>
+      <ErrorBoundary t={prefs.t}>
         <Welcome
           account={account}
           artwork={prefs.art}
@@ -258,7 +238,7 @@ export default function App() {
       </ErrorBoundary>
     )
   return (
-    <ErrorBoundary>
+    <ErrorBoundary t={prefs.t}>
       <Workspace
         key={active.namespace}
         account={account}
@@ -290,7 +270,10 @@ function Workspace({
   const [catalogQuery, setCatalogQuery] = useState('')
   const [savedShelfView, setShelfView] = useOption('shelf-view', 'cover')
   const { lang, setLang, theme, deviceDark, setTheme, art, setArt, t } = prefs
-  const report = useCallback((s: string) => setNotice(s), [])
+  const report = useCallback((s: string, replaces?: string) =>
+    setNotice((shown) => replaces === undefined || shown === replaces ? s : shown), [])
+  const { update } = useOfflineStatus(),
+    [updateSeen, setUpdateSeen] = useState(false)
   const syncEnabled =
     active.mode === 'connected' &&
     (active.capabilities?.progress_metadata_sync ?? bootstrap?.sync ?? false)
@@ -325,6 +308,8 @@ function Workspace({
   const prompt = useRatingPrompt(replica, report)
   const completed = taste.ready && prompt.pending && !taste.ratings.has(prompt.pending)
     ? snapshot.books.find(b => b.key === prompt.pending) : undefined
+  const [openFailed, setOpenFailed] = useState(false),
+    [openAttempt, setOpenAttempt] = useState(0)
   const [epub, setEpub] = useState<Epub>(),
     [jump, setJump] = useState<Highlight>()
   const [catalogOverride, setCatalogOverride] = useState(''),
@@ -466,14 +451,23 @@ function Workspace({
     !b.catalog_id &&
     !(b.cover instanceof Blob) &&
     !coverless.current.has(b.key)
+  // The books change with every cover stored: one loop reads the newest list and runs to the end.
+  const latestBooks = useRef(snapshot.books)
+  latestBooks.current = snapshot.books
+  const coversMissing = snapshot.books.some(awaitsCatalogCover)
   useEffect(() => {
-    const missing = snapshot.books.filter(awaitsCatalogCover)
-    if (!replica || !missing.length) return
+    if (!replica || !coversMissing) return
     const stop = new AbortController()
     let retry: number | undefined
     void (async () => {
       const catalog = makeCatalogClient({ url: catalogUrl, request: catalogRequest })
-      for (const b of missing) {
+      while (!stop.signal.aborted) {
+        const b = latestBooks.current.find(awaitsCatalogCover)
+        if (!b) {
+          // Books the catalog has no cover for can now be looked up.
+          setCatalogChecked((n) => n + 1)
+          return
+        }
         try {
           const cover = await catalog.coverOf(b.title, b.opds_href!, stop.signal)
           if (stop.signal.aborted) return
@@ -485,14 +479,12 @@ function Workspace({
           return
         }
       }
-      // Books the catalog has no cover for can now be looked up.
-      setCatalogChecked((n) => n + 1)
     })()
     return () => {
       stop.abort()
       window.clearTimeout(retry)
     }
-  }, [replica, snapshot.books, catalogUrl, catalogRequest, savedReady, catalogRetry])
+  }, [replica, coversMissing, catalogUrl, catalogRequest, savedReady, catalogRetry, catalogChecked])
   const file = useRef<HTMLInputElement>(null),
     target = useRef<string | undefined>(undefined),
     alive = useRef(true)
@@ -556,7 +548,8 @@ function Workspace({
     (route.view === 'book' || route.view === 'read') && book
       ? book.title
       : route.view === 'highlights' ? t('Notebook') : t(section)
-  useEffect(() => {
+  // Before the effects of the page: the settings page adds the topic that is open.
+  useLayoutEffect(() => {
     document.title = 'Quinio · ' + pageTitle
   }, [pageTitle])
   useEffect(() => {
@@ -601,6 +594,7 @@ function Workspace({
   useEffect(() => {
     let live = true
     setEpub(undefined)
+    setOpenFailed(false)
     if (route.view === 'read' && replica && route.id) {
       replica
         .getEpub(route.id)
@@ -612,13 +606,15 @@ function Workspace({
           if (live) setEpub(parsed)
         })
         .catch((e) => {
-          if (live) report(String(e))
+          if (!live) return
+          setOpenFailed(true)
+          report(String(e))
         })
     }
     return () => {
       live = false
     }
-  }, [route.view, route.id, replica, report])
+  }, [route.view, route.id, replica, report, openAttempt])
   const run = async (fn: () => Promise<unknown>) => {
     setWorking(true)
     setNotice('')
@@ -688,14 +684,14 @@ function Workspace({
   async function importFiles(files: File[], match?: string) {
     if (!replica) return
     const pdfs = files.filter(isPdf), epubs = files.filter((picked) => !isPdf(picked))
+    let pdfsWaiting = false
     if (pdfs.length && match) {
       report('Choose an EPUB to replace this edition.')
     } else if (pdfs.length) {
       // A PDF becomes an EPUB on the server first: the reader confirms it in the conversions list.
       const refusal = await conversions.choose(pdfs, await storage())
       if (refusal) report(refusal)
-      // The list is on the shelf.
-      else if (!epubs.length && alive.current) go('library')
+      else pdfsWaiting = true
     }
     const outcomes = await importBatch(epubs,
       picked => performImport(picked, {match, origin: 'file'}),
@@ -703,7 +699,9 @@ function Workspace({
     if (!alive.current) return
     setBatch({owner: replica, match, results: outcomes})
     const completed = outcomes.filter(item => item.status === 'imported' || item.status === 'duplicate')
-    if (completed.length) {
+    // PDFs wait for the reader's word in a list on the shelf.
+    if (pdfsWaiting) go('library')
+    else if (completed.length) {
       const only = completed.length === 1 && outcomes.length === 1 ? completed[0] : undefined
       go(only && 'key' in only ? 'book' : 'library', only && 'key' in only ? only.key : undefined)
     }
@@ -845,7 +843,7 @@ function Workspace({
         collapsed={!!collapsed} toggle={() => setCollapsed(collapsed ? '' : 'yes')}
         onShortcut={value => { setShortcut(value); go('library') }}
         onCatalog={value => { setCatalogQuery(value); go('catalog') }}
-        details={details} read={read} choose={() => choose()} />
+        details={details} read={read} choose={() => choose()} pdf={conversions.offered} />
       <nav aria-label="Quinio">
         {sections.map((name) => (
           <a
@@ -958,8 +956,7 @@ function Workspace({
   } else if (route.view === 'book' && book) {
     content = (
       <>
-        {replica && book.hasDownload && snapshot.books.some(other => other.key !== book.key && other.hasDownload &&
-          ((book.metadata_id && book.metadata_id === other.metadata_id) || (book.isbn && book.isbn === other.isbn))) &&
+        {replica && book.hasDownload && snapshot.books.some(other => other.key !== book.key && other.hasDownload && sharesIdentifier(book, other)) &&
           <EditionComparison book={book} data={snapshot} t={t} />}
         {replica && current && snapshot.previousPositions?.[book.key] && (
           <EarlierPosition previous={snapshot.previousPositions[book.key]} current={current} t={t}
@@ -1164,18 +1161,21 @@ function Workspace({
         <p>
           {replica && !book
             ? t('This book is unavailable in this library.')
-            : t('Opening book…')}
+            : t(openFailed ? 'This book could not be opened.' : 'Opening book…')}
         </p>
-        {book && !epub && notice && (
-          <button onClick={() => choose(book.key)}>
-            {t('Open your copy')}
-          </button>
+        {book && openFailed && (
+          <div className="actions">
+            <button onClick={() => { setNotice(''); setOpenAttempt((n) => n + 1) }}>{t('Try again')}</button>
+            <button onClick={() => choose(book.key)}>
+              {t('Open your copy')}
+            </button>
+          </div>
         )}
       </section>
     )
   } else if (route.view === 'home') {
     content = <Home unavailable={storageUnavailable} remote={readingSync.snapshot?.sessions} replica={replica} data={snapshot} lists={lists} t={t} lang={lang}
-      cutoff={readingSync.snapshot?.cutoff} loadCover={loadCover} read={read} details={details} choose={() => choose()} />
+      cutoff={readingSync.snapshot?.cutoff} loadCover={loadCover} read={read} details={details} choose={() => choose()} pdf={conversions.offered} />
   } else if (route.view === 'highlights') {
     content = (
       <>
@@ -1203,7 +1203,7 @@ function Workspace({
         onSubmit={(e) => {
           e.preventDefault()
           void run(async () => {
-            const v = new URL(catalogDraft || catalogUrl, location.origin)
+            const v = catalogAddress(catalogDraft)
             if (
               v.username ||
               v.password ||
@@ -1304,7 +1304,7 @@ function Workspace({
     const searchAll = <MultiCatalogSearch key={active.namespace + ':' + catalogQuery} initialQuery={catalogQuery}
       locale={lang} data={snapshot} onDetails={details} replica={replica ?? undefined} onPrepare={prepare} onChoose={choose} canPrepare={canPrepare}
       conversions={route.id !== 'queue' ? conversionList : undefined} hosting={!!hosting} sources={searchSources} t={t} onRead={readFromCatalog}
-      onAcquire={(blob, publication, source) => imported(blob, {acquisition: publication.epubHref, catalogId: source.id || null})} />
+      onAcquire={(blob, publication, source, cover) => imported(blob, {acquisition: publication.epubHref, catalogCover: cover, catalogId: source.id || null})} />
     const otherSource = (!active.catalogUrl || open) && (
       <details className="catalog-source">
         <summary>{t('Use a different catalog')}</summary>
@@ -1336,6 +1336,7 @@ function Workspace({
             aiAvailable={aiAvailable}
             t={t}
             onImport={() => choose()}
+            pdf={conversions.offered}
             onAcquire={(blob, p, cover) =>
               imported(blob, {acquisition: p.epubHref, catalogCover: cover, catalogId: activeSaved.id})
             }
@@ -1363,6 +1364,7 @@ function Workspace({
           aiAvailable={aiAvailable}
           t={t}
           onImport={() => choose()}
+          pdf={conversions.offered}
           onAcquire={(blob, p, cover) =>
             imported(blob, {acquisition: p.epubHref, catalogCover: cover})
           }
@@ -1407,7 +1409,7 @@ function Workspace({
         </a>
       </nav>
       {searchAll}
-      {queue ? (replica ? <ReadingQueue cutoff={readingSync.snapshot?.cutoff} hosted={!!hosting} loadCover={loadCover} key={active.namespace} replica={replica} lang={lang}
+      {queue ? (replica ? <ReadingQueue cutoff={readingSync.snapshot?.cutoff} remote={readingSync.snapshot?.sessions} hosted={!!hosting} loadCover={loadCover} key={active.namespace} replica={replica} lang={lang}
         books={snapshot.books} progress={snapshot.progress} isolatedEditions={snapshot.isolatedEditions}
         onReopen={entry => {
           chooseCatalog(entry.catalogId)
@@ -1415,7 +1417,7 @@ function Workspace({
           go('catalog')
         }}
         suggestions={taste.suggestions} t={t} read={readFromCatalog} details={details} prepare={prepare}
-        choose={choose} canPrepare={canPrepare} conversions={conversionList} /> : <p role="status">{t('Storage is unavailable.')}</p>)
+        choose={choose} pdf={conversions.offered} canPrepare={canPrepare} conversions={conversionList} /> : <p role="status">{t('Storage is unavailable.')}</p>)
         : server ? <ServerShelf books={hosted} t={t} load={loadCover} details={details} read={readFromCatalog}
             replica={replica ?? undefined} download={fromLibrary} busy={busy} sync={() => run(sync)} />
         : content}
@@ -1571,7 +1573,7 @@ function Workspace({
                 }}
               />
               {hosting && (
-                <ServerBooks t={t} lang={lang} request={hosting} consentReady={consentReady} keep={keepNew} onKeepChange={(on) => void setKeepNew(on)} />
+                <ServerBooks t={t} lang={lang} request={hosting} stored={snapshot.books.filter((b) => b.hosted_book_id).length} consentReady={consentReady} keep={keepNew} onKeepChange={(on) => void setKeepNew(on)} />
               )}
             </>
           ),
@@ -1639,7 +1641,10 @@ function Workspace({
             setDrag(true)
           }
         }}
-        onDragLeave={() => setDrag(false)}
+        onDragLeave={(e) => {
+          // Moving on to an element inside is not leaving.
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDrag(false)
+        }}
         onDrop={(e) => {
           e.preventDefault()
           setDrag(false)
@@ -1667,11 +1672,28 @@ function Workspace({
             window.setTimeout(() => URL.revokeObjectURL(url), 1000)
           }}>{t('Export local highlights')}</button>
         </aside>}
-        {notice && (
-          <p role="status" className="notice">
-            {t(notice.replace(/^Error: /, ''))}
-          </p>
-        )}
+        {/* Settings, Storage says it too. The new version only opens once every tab is closed, so nothing is reloaded here. */}
+        {update && !updateSeen && route.view !== 'read' && !(route.view === 'settings' && route.id === 'storage') && <aside className="notice">
+          {t('An update is ready. Close all Quinio tabs and reopen to use it.')}{' '}
+          <button onClick={() => {
+            setUpdateSeen(true)
+            main.current?.focus({ preventScroll: true })
+          }}>{t('Dismiss')}</button>
+        </aside>}
+        {/* The live region stays in place; only its text changes. */}
+        <div className={notice ? 'page-notice notice' : 'page-notice'}>
+          <span role="status">{notice && t(notice.replace(/^Error: /, ''))}</span>
+          {notice && (
+            <button
+              onClick={() => {
+                setNotice('')
+                main.current?.focus({ preventScroll: true })
+              }}
+            >
+              {t('Dismiss')}
+            </button>
+          )}
+        </div>
 
         {replica && account.status !== 'loading' && <input
           ref={file}
@@ -1716,8 +1738,7 @@ function Workspace({
           <ul>{importOutcomes.map((item, index) => <li key={index}>
             {item.file.name}: {t(item.status === 'imported' ? 'Imported' : item.status === 'duplicate' ? 'Already in library' :
               item.status === 'cancelled' ? 'Cancelled' : item.status === 'not-attempted' ? 'Not attempted' : 'Import failed')}
-            {item.status === 'failed' && item.error instanceof Error && <span> · {t(item.error.name === 'QuotaExceededError'
-              ? 'Storage is full. Free space before retrying.' : item.error.message)}</span>}
+            {item.status === 'failed' && <span> · {t(importFailure(item.error))}</span>}
           </li>)}</ul>
           {importOutcomes.some(item => item.status === 'failed' || item.status === 'not-attempted') && <button
             disabled={working} onClick={() => void run(() => importFiles(importOutcomes.filter(item =>

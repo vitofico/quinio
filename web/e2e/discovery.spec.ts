@@ -50,7 +50,7 @@ test('Profile shows browser reading activity, even with AI off', async ({ page }
   expect(await stats.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
 
   await stats.getByRole('button', { name: 'Clear statistics', exact: true }).click()
-  await page.getByRole('dialog').getByRole('button', { name: 'Clear statistics', exact: true }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Clear statistics', exact: true }).click()
   await expect(stats.getByText('Open a book and read for at least 30 seconds to start seeing your activity.')).toBeVisible()
   const recording = stats.getByRole('checkbox', { name: 'Record reading statistics' })
   await recording.uncheck()
@@ -120,7 +120,7 @@ test('Profile syncs existing phone and browser sessions only after opt-in', asyn
   expect(history).toHaveLength(2)
 
   await stats.getByRole('button', { name: 'Clear statistics', exact: true }).click()
-  const confirmation = page.getByRole('dialog')
+  const confirmation = page.getByRole('alertdialog')
   await expect(confirmation.getByText(/from your Quinio account/)).toBeVisible()
   await confirmation.getByRole('button', { name: 'Clear statistics', exact: true }).click()
   await expect(stats.locator('.reading-chart-values').getByText(phone.title)).toHaveCount(0)

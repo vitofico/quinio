@@ -1,6 +1,5 @@
 package io.theficos.ereader.ui.library
 
-import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.compose.foundation.layout.*
@@ -25,6 +24,7 @@ import io.theficos.ereader.queue.QueueItem
 import io.theficos.ereader.queue.storeCountry
 import io.theficos.ereader.queue.storeQuery
 import io.theficos.ereader.queue.storesFor
+import io.theficos.ereader.ui.openWebLink
 import io.theficos.quire.R
 import java.util.Locale
 
@@ -134,13 +134,10 @@ internal fun BookStoreDialog(item: QueueItem, onImport: () -> Unit, onDismiss: (
                     OutlinedCard(
                         onClick = {
                             // Resolve a single search URL only after the reader chooses a store.
-                            failed = try {
-                                browser.openUri(shop.searchUrl(storeQuery(item), country))
+                            failed = if (browser.openWebLink(shop.searchUrl(storeQuery(item), country))) {
                                 onOpened(emptyList())
                                 null
-                            } catch (_: ActivityNotFoundException) { shop }
-                            catch (_: IllegalArgumentException) { shop }
-                            catch (_: SecurityException) { shop }
+                            } else shop
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) {

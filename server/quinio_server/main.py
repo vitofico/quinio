@@ -19,9 +19,11 @@ import logging
 import os
 import re
 import warnings
+from collections.abc import Callable, Coroutine
 from contextlib import AsyncExitStack
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 import httpx
 from fastapi import Depends, FastAPI
@@ -48,7 +50,7 @@ from quinio_server.core.auth_backend import (
     lock_calibre_scope,
     require_unbound_calibre_scope,
 )
-from quinio_server.core.logging_ctx import RequestIdLogFilter
+from quinio_server.core.logging_ctx import configure_logging
 from quinio_server.db.session import configure, make_engine, make_session_factory
 
 logger = logging.getLogger(__name__)
@@ -217,6 +219,22 @@ def _build_ai_authenticator(settings: Settings, validator, auth_backend, session
 CONVERT_UPLOAD = re.compile(r"/convert/v1/jobs/[0-9a-fA-F-]{32,36}/source")
 
 
+def _run_while_serving(app: FastAPI, work: Callable[[], Coroutine[Any, Any, None]]) -> None:
+    """Run a background loop from startup to shutdown, which waits until it has ended."""
+    tasks: list[asyncio.Task] = []
+
+    async def start() -> None:
+        tasks.append(asyncio.create_task(work()))
+
+    async def stop() -> None:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    app.router.add_event_handler("startup", start)
+    app.router.add_event_handler("shutdown", stop)
+
+
 def _install_convert(app: FastAPI, settings, session_factory) -> None:
     """Mount ``/convert/v1`` and its sweep, unless the job folder cannot be used."""
     from quinio_server.core import convert
@@ -237,19 +255,20 @@ def _install_convert(app: FastAPI, settings, session_factory) -> None:
     app.state.convert_folder = folder
     app.state.hosting_capabilities["pdf_conversion"] = True
     app.include_router(convert_router, prefix="/convert/v1")
-    tasks: list[asyncio.Task] = []
-
-    async def start() -> None:
-        tasks.append(asyncio.create_task(convert.run_sweeps(session_factory, folder, settings)))
-
-    async def stop() -> None:
-        for task in tasks:
-            task.cancel()
-
-    app.router.add_event_handler("startup", start)
-    app.router.add_event_handler("shutdown", stop)
+    _run_while_serving(app, lambda: convert.run_sweeps(session_factory, folder, settings))
 
 
+# The requests that wait for a model.
+SLOW_AI_PATHS = frozenset(
+    {
+        "/ai/v1/insights/lookup",
+        "/ai/v1/insights/regenerate",
+        "/ai/v1/profile/refresh",
+        "/ai/v1/highlights/discuss",
+        "/details/v1/lookup",
+        "/details/v1/tidy",
+    }
+)
 BOOK_UPLOAD = re.compile(r"/books/v1/books/[0-9a-fA-F-]{32,36}/content")
 
 
@@ -284,17 +303,7 @@ def _install_books(app: FastAPI, settings, session_factory) -> None:
     app.state.books_folder = folder
     app.state.hosting_capabilities["book_hosting"] = True
     app.include_router(books_router, prefix="/books/v1")
-    tasks: list[asyncio.Task] = []
-
-    async def start() -> None:
-        tasks.append(asyncio.create_task(books.run_sweeps(session_factory, folder)))
-
-    async def stop() -> None:
-        for task in tasks:
-            task.cancel()
-
-    app.router.add_event_handler("startup", start)
-    app.router.add_event_handler("shutdown", stop)
+    _run_while_serving(app, lambda: books.run_sweeps(session_factory, folder))
 
 
 def create_app() -> FastAPI:
@@ -310,16 +319,7 @@ def create_app() -> FastAPI:
     from quinio_server.core.login_guard import LoginGuard
 
     identity_settings = IdentitySettings()
-    logging.basicConfig(level=settings.log_level)
-    # Inject request_id into every log record routed through the root
-    # handlers. Logger-level filters on the root logger do NOT apply to
-    # records propagated up from child loggers, so we attach the filter to
-    # the handlers themselves. Idempotent if create_app() runs more than
-    # once (e.g., in tests).
-    _filter = RequestIdLogFilter()
-    for _h in logging.getLogger().handlers:
-        if not any(isinstance(f, RequestIdLogFilter) for f in _h.filters):
-            _h.addFilter(_filter)
+    configure_logging(settings.log_level)
 
     # Phase 0, task S-4: surface the deprecation of the server-side AI
     # metadata lookup fallback. Fires once at boot when the flag is True;
@@ -428,7 +428,6 @@ def create_app() -> FastAPI:
     if hosted_policy:
         resources.push_async_callback(hosted_policy.client.aclose)
     app.state.close_resources = resources.aclose
-    app.router.add_event_handler("shutdown", app.state.close_resources)
 
     # Always-on root endpoints (no prefix). Mounted before mode gates so they
     # remain available even when both flags are false.
@@ -441,10 +440,16 @@ def create_app() -> FastAPI:
     # admins. No names, no routes, the same 404 as a disabled mode.
     admin_users = admin_user_ids(settings)
     if admin_users:
-        from quinio_server.api.admin import ADMIN_PATH, LEGACY_ADMIN_PATH
+        from quinio_server.api.admin import (
+            ADMIN_PATH,
+            LEGACY_ADMIN_PATH,
+            AdminRefused,
+            answer_refusal,
+        )
         from quinio_server.api.admin import router as admin_router
 
         app.state.admin_users = admin_users
+        app.add_exception_handler(AdminRefused, answer_refusal)
         app.include_router(admin_router, prefix=ADMIN_PATH)
         app.include_router(admin_router, prefix=LEGACY_ADMIN_PATH, include_in_schema=False)
 
@@ -460,11 +465,12 @@ def create_app() -> FastAPI:
         app.include_router(browser_router, prefix="/auth/v1")
         app.include_router(lifecycle_router)
         from quinio_server.api.catalogs import router as catalogs_router
-        from quinio_server.core.catalog_proxy import FetchSlots, LoginBackoff, RateWindow
+        from quinio_server.core.catalog_proxy import FetchSlots, LoginBackoff
         from quinio_server.core.gutenberg import Catalog as GutenbergCatalog
+        from quinio_server.core.rate_limit import RateLimit
 
         app.include_router(catalogs_router, prefix="/catalogs/v1")
-        app.state.catalog_proxy_limit = RateWindow(settings.catalog_proxy_rate_per_min)
+        app.state.catalog_proxy_limit = RateLimit()
         app.state.catalog_proxy_slots = FetchSlots(4, settings.catalog_proxy_max_concurrent)
         app.state.catalog_proxy_backoff = LoginBackoff()
         app.state.gutenberg_catalog = GutenbergCatalog(Path(settings.gutenberg_cache_file))
@@ -485,6 +491,10 @@ def create_app() -> FastAPI:
         # A fenced request holds a connection while its handler uses another.
         # Reserve the pool's overflow capacity for handlers and account administration.
         fence_limit = asyncio.Semaphore(engine.pool.size())
+        # A model can take minutes, and five such requests used to stop every
+        # other reader's sync. They get slots of their own, few enough that
+        # both kinds, each with its handler's connection, fit in the pool.
+        slow_fence_limit = asyncio.Semaphore(2)
 
         @app.middleware("http")
         async def closure_fence(request, call_next):
@@ -525,7 +535,7 @@ def create_app() -> FastAPI:
                 or catalog_fetch
                 or convert_upload
                 or book_upload
-                or request.url.path in {"/", "/quire"}
+                or request.url.path in {"/", "/quire", "/health", "/readyz"}
                 or (
                     request.url.path.startswith("/quire/")
                     and not request.url.path.startswith("/quire/v1/")
@@ -540,7 +550,9 @@ def create_app() -> FastAPI:
                 return await call_next(request)
             try:
                 user = await app.state.auth_backend.current_user(request)
-                async with fence_limit, session_factory() as session:
+                slow = request.method == "POST" and request.url.path in SLOW_AI_PATHS
+                limit = slow_fence_limit if slow else fence_limit
+                async with limit, session_factory() as session:
                     if user.backend == "calibreweb":
                         await lock_calibre_scope(session, user.user_id, shared=True)
                         await require_unbound_calibre_scope(session, user.user_id)
@@ -577,10 +589,16 @@ def create_app() -> FastAPI:
                 headers = exc.headers
                 if (
                     settings.auth_backend == "transition"
-                    and request.url.path.startswith("/quinio-admin")
+                    and request.url.path.startswith(("/quinio-admin", "/quire-admin"))
                     and exc.status_code == 401
                 ):
                     headers = {"WWW-Authenticate": 'Basic realm="Quire Server", charset="UTF-8"'}
+                if admin_users and exc.status_code == 401:
+                    from quinio_server.api.admin import refusal_page
+
+                    page = refusal_page(request, exc.status_code, headers)
+                    if page is not None:
+                        return page
                 response = JSONResponse(
                     {"detail": exc.detail}, status_code=exc.status_code, headers=headers
                 )
@@ -652,7 +670,7 @@ def create_app() -> FastAPI:
             from quinio_server.core.ai._compat import _resolve_prompt_version
             from quinio_server.core.ai.client import AIClient
             from quinio_server.core.ai.health_state import AiHealthState
-            from quinio_server.core.ai.retrieval import Retriever
+            from quinio_server.core.ai.retrieval import Retriever, run_source_cache_prunes
             from quinio_server.core.ai.service import InsightOrchestrator
 
             ai_client = AIClient(
@@ -713,6 +731,7 @@ def create_app() -> FastAPI:
                 permission_check=_require_opt_in,
             )
             app.state.ai_orchestrator = orch
+            _run_while_serving(app, lambda: run_source_cache_prunes(session_factory))
             provider_orchestrators = {}
             provider_health = {"default": ai_health}
             for provider in settings.ai_providers:
@@ -816,6 +835,8 @@ def create_app() -> FastAPI:
         message = "Hosted books are off: they need QUINIO_SERVER_PROGRESS_ENABLED=true"
         logger.error(message)
         app.state.config_warnings.append(message)
+    # Shutdown handlers run in this order: the sweeps still need the database.
+    app.router.add_event_handler("shutdown", app.state.close_resources)
 
     # Middleware: registered LAST is OUTERMOST in ASGI execution order.
     # We want RequestID outermost so it can attach X-Request-ID to ANY

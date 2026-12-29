@@ -11,6 +11,10 @@ import io.theficos.ereader.data.local.ProgressRepository
 import io.theficos.ereader.data.sync.SyncEnqueuer
 import io.theficos.ereader.data.sync.SyncOrchestrator
 import io.theficos.ereader.data.sync.SyncResult
+import io.theficos.ereader.queue.searchWords
+import io.theficos.ereader.ui.UiText
+import io.theficos.ereader.ui.alphabetical
+import io.theficos.ereader.ui.failureMessage
 import io.theficos.ereader.data.local.db.LibrarySyncState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOn
@@ -33,7 +37,7 @@ sealed interface LibraryEvent {
     data class RestartFailed(val pending: PendingRestart) : LibraryEvent
     data object CopyKept : LibraryEvent
     data class RestoreFinished(val summary: io.theficos.ereader.domain.restore.RestoreSummary) : LibraryEvent
-    data class RestoreFailed(val message: String) : LibraryEvent
+    data class RestoreFailed(val message: UiText) : LibraryEvent
 }
 
 data class PendingRestart(
@@ -89,6 +93,12 @@ class LibraryViewModel(
 
     fun toggleShowFinished() =
         libraryPreferencesStore.updateShowFinished(!libraryPreferencesStore.flow.value.showFinished)
+
+    /** Turns off the filters that hide books. */
+    fun showHidden() {
+        libraryPreferencesStore.updateShowAbandoned(true)
+        libraryPreferencesStore.updateShowFinished(true)
+    }
 
     private val _query = kotlinx.coroutines.flow.MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
@@ -201,7 +211,7 @@ class LibraryViewModel(
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (t: Throwable) {
-                _events.tryEmit(LibraryEvent.RestoreFailed(t.message ?: t.javaClass.simpleName))
+                _events.tryEmit(LibraryEvent.RestoreFailed(failureMessage(t)))
             } finally {
                 _restoreRunning.value = false
                 _restoreProgress.value = null
@@ -293,6 +303,13 @@ data class LibraryRow(
     val sharing: LibrarySyncState? = null,
 ) {
     val shown: Document = document.shownWith(found)
+
+    /** What a search looks in: the shown details and the book's own, so a book is found by either. */
+    val searchText: String by lazy {
+        listOf(shown, document).distinct()
+            .flatMap { listOfNotNull(it.title, it.author, it.seriesName) }
+            .joinToString(" ", transform = ::searchWords)
+    }
 }
 
 /** A query or a visibility toggle filters the current order without sorting the whole library. */
@@ -318,16 +335,9 @@ internal fun shelfFlow(
         } else {
             // pr-δ: search bypasses the filters — a user explicitly
             // searching for a title should always be able to find it.
-            val needle = q.trim().lowercase()
+            val words = searchWords(q).split(' ')
             LibraryShelf(
-                // The shown details and the book's own, so a book is found by either.
-                books = sorted.filter { row ->
-                    listOf(row.shown, row.document).any { book ->
-                        book.title.lowercase().contains(needle) ||
-                            book.author?.lowercase()?.contains(needle) == true ||
-                            book.seriesName?.lowercase()?.contains(needle) == true
-                    }
-                },
+                books = sorted.filter { row -> words.all { it in row.searchText } },
                 hiddenCount = 0,
             )
         }
@@ -335,14 +345,8 @@ internal fun shelfFlow(
 }
 
 internal fun sortLibrary(list: List<LibraryRow>, by: LibrarySort): List<LibraryRow> = when (by) {
-    LibrarySort.RECENTLY_READ -> list.sortedWith(
-        compareByDescending<LibraryRow> { it.progressUpdatedAt }
-            .thenBy { it.shown.title.lowercase() }
-    )
+    LibrarySort.RECENTLY_READ -> list.alphabetical({ it.shown.title }).sortedByDescending { it.progressUpdatedAt }
     LibrarySort.RECENTLY_ADDED -> list.sortedByDescending { it.document.id }
-    LibrarySort.TITLE -> list.sortedBy { it.shown.title.lowercase() }
-    LibrarySort.AUTHOR -> list.sortedWith(
-        compareBy<LibraryRow> { it.shown.author?.lowercase() ?: "￿" }
-            .thenBy { it.shown.title.lowercase() }
-    )
+    LibrarySort.TITLE -> list.alphabetical({ it.shown.title })
+    LibrarySort.AUTHOR -> list.alphabetical({ it.shown.author }, { it.shown.title })
 }

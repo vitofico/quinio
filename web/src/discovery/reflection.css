@@ -6,3 +6,5 @@
   margin: .5rem 0;
 }
 .journal-entry [role=status] { margin-inline-start: .75rem; }
+
+.journal-other { white-space: pre-wrap; overflow-wrap: anywhere; margin-inline: 0; }

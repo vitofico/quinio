@@ -1,6 +1,7 @@
 import { AiAllowance } from "./AiAllowance";
 import { english, interpolate, type Translate } from "./translation";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { fold } from "../locales";
 import { Setting, SwitchSetting } from "../settings/Settings";
 import {
   type AiConfig, type DiscoveryRequest, type Preferences, type Profile, type Recommendation,
@@ -156,18 +157,21 @@ type Library = {books: readonly import('./books').DiscoveryBook[]; onOpenBook?: 
 
 function FindRecommendation({item, library, t}: {item: Recommendation; library: Library; t: Translate}) {
   const [query, setQuery] = useState(item.title)
+  const [open, setOpen] = useState(false)
   const {content_hash: hash, metadata_id: metadata} = item.identity ?? {}
   const exact = library.books.filter(b => hash ? b.id === hash : metadata && metadata === b.metadataId)
   if (exact.length === 1) return <button onClick={() => library.onOpenBook?.(exact[0].id)}>{t('Open book')}</button>
-  const results = exact.length ? exact : library.books.filter(b =>
-    (b.title + ' ' + (b.author ?? '')).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
-  return <details>
+  const wanted = open ? fold(query.trim()) : ''
+  const found = exact.length ? exact : wanted ? library.books.filter(b => fold(b.title + ' ' + (b.author ?? '')).includes(wanted)) : []
+  const results = found.slice(0, 20)
+  return <details onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>{t('Search library')}</summary>
     {!exact.length && <input type="search" aria-label={t('Search library')} value={query} onChange={e => setQuery(e.target.value)} />}
-    {!results.length && <p>{t('No matching books')}</p>}
+    {wanted && !found.length && <p>{t('No matching books')}</p>}
     {results.map(b => <button key={b.id} onClick={() => library.onOpenBook?.(b.id)}>
       {b.title} · {b.author} · {b.id.slice(0,8)}
     </button>)}
+    {found.length > results.length && <p className="hint">{interpolate(t, 'shelf.shown', {shown: results.length, count: found.length})}</p>}
   </details>
 }
 

@@ -2,18 +2,27 @@ package io.theficos.ereader.data.opds
 
 import com.google.common.truth.Truth.assertThat
 import io.theficos.ereader.auth.AccountCredentials
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import okio.Buffer
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
@@ -484,5 +493,65 @@ class OpdsClientTest {
         assertThat(error).isInstanceOf(OpdsHttpException::class.java)
         assertThat((error as OpdsHttpException).code).isEqualTo(401)
         assertThat(error.message).doesNotContain("unauthorized")
+    }
+
+    @Test fun `an entry keeps all its authors and readable text, and the ones without an EPUB are counted`() = runTest {
+        fun entry(title: String, type: String, rest: String = "") = """
+            <entry><title>$title</title><id>urn:$title</id><updated>2025-01-01T00:00:00Z</updated>$rest
+              <link rel="http://opds-spec.org/acquisition" type="$type" href="$title"/></entry>
+        """
+        val escaped = "&lt;p&gt;Tom &amp;amp; Jerry &amp;#8212; it&amp;#8217;s&amp;nbsp;&amp;quot;fun&amp;quot;&lt;/p&gt;"
+        val xml = """
+            <feed xmlns="http://www.w3.org/2005/Atom">
+              <id>urn:feed</id><title>Books</title><updated>2025-01-01T00:00:00Z</updated>
+              ${entry("one", "Application/EPUB+ZIP; version=3", """<author><name>Anna</name></author>
+                <author><name>Bruno</name></author><summary type="html">$escaped</summary>""")}
+              ${entry("two", "application/epub+zip", "<summary>R&amp;D: 1 &lt; 2 and 3 &gt; 2</summary>")}
+              ${entry("three", "application/pdf")}${entry("four", "application/pdf")}${entry("five", "application/pdf")}
+            </feed>
+        """.trimIndent()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) = MockResponse().setBody(xml)
+        }
+        val feed = client.fetch(server.url("/books").toString())
+        assertThat(feed.publications.map { it.title }).containsExactly("one", "two").inOrder()
+        assertThat(feed.withoutEpub).isEqualTo(3)
+        assertThat(feed.publications[0].byline).isEqualTo("Anna, Bruno")
+        assertThat(feed.publications[0].description).isEqualTo("Tom & Jerry \u2014 it\u2019s \"fun\"")
+        assertThat(feed.publications[1].description).isEqualTo("R&D: 1 < 2 and 3 > 2")
+    }
+
+    @Test fun `leaving a page aborts the request, even while its body is arriving`() = runBlocking {
+        val started = CompletableDeferred<Call>()
+        val http = okHttp.newBuilder().addInterceptor { chain ->
+            chain.proceed(chain.request()).also { started.complete(chain.call()) }
+        }.build()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) =
+                MockResponse().setBody("x".repeat(4096)).throttleBody(64, 1, TimeUnit.SECONDS)
+        }
+        val page = launch(Dispatchers.IO) { OpdsClient(http).fetch(server.url("/slow").toString()) }
+        val call = withTimeout(5_000) { started.await() }
+        withTimeout(1_000) { page.cancelAndJoin() }
+        assertThat(call.isCanceled()).isTrue()
+    }
+
+    @Test fun `an answer too large for a catalog page is refused`() = runTest {
+        // One announces its size, the other just keeps coming.
+        fun large(size: Int, chunked: Boolean) = MockResponse().apply {
+            val body = Buffer().write(ByteArray(size))
+            if (chunked) setChunkedBody(body, 64 * 1024) else setBody(body)
+        }
+        for (chunked in listOf(false, true)) {
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest) =
+                    large(if (request.path == "/osd") 2 * 1024 * 1024 else 17 * 1024 * 1024, chunked)
+            }
+            assertThat(runCatching { client.fetch(server.url("/book").toString()) }.exceptionOrNull())
+                .isInstanceOf(OpdsTooLargeException::class.java)
+            val search = OpdsSearchLink(server.url("/osd").toString(), server.url("/osd").toString(), isDescription = true)
+            assertThat(runCatching { client.resolveSearchUrl(search, "dune") }.exceptionOrNull())
+                .isInstanceOf(OpdsTooLargeException::class.java)
+        }
     }
 }

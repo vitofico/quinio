@@ -91,9 +91,15 @@ services:
       - quire_convert:/var/lib/quire-convert
       # Hosted books. Unused unless QUINIO_SERVER_BOOKS_DIR=/var/lib/quinio-books.
       - quinio_books:/var/lib/quinio-books
-    command: >
-      sh -c "python /app/scripts/migrate.py &&
-             uvicorn quinio_server.main:app --host 0.0.0.0 --port 8000"
+    # Root without the rest of its powers: these two let it read, chmod and clear
+    # what quire-convert (another user) leaves in the shared folder, and use
+    # bind mounts owned by someone else.
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE, FOWNER]
+    security_opt:
+      - no-new-privileges:true
+    # Longer than the 20 s the server gives open requests before it stops.
+    stop_grace_period: 30s
     # No `ports:` mapping - quinio-server is reached through Caddy.
     # Add `ports: ["127.0.0.1:8000:8000"]` temporarily for direct debugging;
     # anything that can reach this port can forge a client address.

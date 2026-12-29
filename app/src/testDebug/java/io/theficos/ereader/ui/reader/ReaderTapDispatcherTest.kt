@@ -11,6 +11,9 @@ import com.google.common.truth.Truth.assertThat
 import java.time.Duration
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.readium.r2.navigator.input.InputModifier
+import org.readium.r2.navigator.input.Key
+import org.readium.r2.navigator.input.KeyEvent
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -208,5 +211,40 @@ class ReaderTapDispatcherTest {
             events += event.actionMasked
             return true
         }
+    }
+
+    @Test fun `page keys, arrows and space turn the page the way the book reads`() {
+        fun turn(key: Key, vararg held: InputModifier, rtl: Boolean = false, type: KeyEvent.Type = KeyEvent.Type.Down) =
+            pageTurnFor(KeyEvent(type, key, held.toSet(), null), rtl)
+        assertThat(listOf(Key.PageDown, Key.ArrowRight, Key.Space).map { turn(it) }).containsExactly(true, true, true)
+        assertThat(listOf(Key.PageUp, Key.ArrowLeft).map { turn(it) }).containsExactly(false, false)
+        assertThat(turn(Key.Space, InputModifier.Shift)).isFalse()
+        assertThat(turn(Key.ArrowRight, rtl = true)).isFalse()
+        assertThat(turn(Key.ArrowLeft, rtl = true)).isTrue()
+        assertThat(turn(Key.PageDown, rtl = true)).isTrue()
+        assertThat(turn(Key.ArrowRight, InputModifier.Shift)).isNull()
+        assertThat(turn(Key.ArrowLeft, InputModifier.Alt)).isNull()
+        assertThat(turn(Key.PageDown, type = KeyEvent.Type.Up)).isNull()
+        assertThat(turn(Key.ArrowDown)).isNull()
+    }
+
+    @Test fun `a page key counts once, when it goes down`() {
+        fun native(action: Int, code: Int = android.view.KeyEvent.KEYCODE_PAGE_DOWN, repeat: Int = 0, meta: Int = 0) =
+            android.view.KeyEvent(0, 0, action, code, repeat, meta)
+        val down = android.view.KeyEvent.ACTION_DOWN
+        val up = android.view.KeyEvent.ACTION_UP
+        assertThat(pageTurnFor(native(down).toReadium()!!, rtl = false)).isTrue()
+        assertThat(pageTurnFor(native(up).toReadium()!!, rtl = false)).isNull()
+        assertThat(native(down, repeat = 1).toReadium()).isNull()
+        assertThat(native(down, code = android.view.KeyEvent.KEYCODE_A).toReadium()).isNull()
+        assertThat(pageTurnFor(native(down, meta = android.view.KeyEvent.META_CTRL_ON).toReadium()!!, rtl = false)).isNull()
+    }
+
+    @Test fun `an arrow key does not move the focus into the page, Tab does`() {
+        child.isFocusable = true
+        assertThat(dispatcher.requestFocus(View.FOCUS_DOWN)).isFalse()
+        assertThat(dispatcher.getFocusables(View.FOCUS_RIGHT)).isEmpty()
+        assertThat(dispatcher.getFocusables(View.FOCUS_FORWARD)).containsExactly(child)
+        assertThat(dispatcher.requestFocus(View.FOCUS_FORWARD)).isTrue()
     }
 }

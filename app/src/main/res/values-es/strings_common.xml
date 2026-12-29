@@ -65,8 +65,6 @@
     <string name="common_sort">"Ordenar"</string>
     <string name="common_search_this_catalog">"Buscar en este catálogo"</string>
     <string name="common_clear">"Borrar"</string>
-    <string name="common_fetch_failed">"No se pudieron obtener los datos"</string>
-    <string name="common_search_failed">"Error de búsqueda"</string>
     <string name="common_open_in_calibre_web">"Abrir en calibre-web"</string>
     <string name="common_continue_reading">"Seguir leyendo"</string>
     <string name="common_reading_percent">"%1$s%%"</string>
@@ -176,7 +174,6 @@
     <string name="common_affinity">"Afinidad"</string>
     <string name="common_enter_isbn">"Introducir ISBN"</string>
     <string name="common_look_up">"Buscar"</string>
-    <string name="common_affinity_request_failed">"Error al solicitar la afinidad."</string>
     <string name="common_something_went_wrong_2">"Algo salió mal."</string>
     <string name="common_open_source_licenses">"Licencias de código abierto"</string>
     <string name="common_auto">"Automático"</string>

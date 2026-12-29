@@ -19,6 +19,8 @@ from .pipeline import UsageError
 
 log = logging.getLogger("quire_convert")
 
+INTERRUPTED_EXIT_CODE = 130  # what a shell reports for a command stopped with Ctrl-C
+
 
 class _Parser(argparse.ArgumentParser):
     """Usage errors exit 64: exit code 2 already means Review."""
@@ -40,7 +42,9 @@ def build_parser() -> _Parser:
 
     inspect = sub.add_parser("inspect", help="describe a PDF without converting it")
     inspect.add_argument("pdf", type=Path)
-    inspect.add_argument("--json", action="store_true", help="print the summary as JSON")
+    inspect.add_argument(
+        "--json", action="store_true", help="print the summary as JSON; its page numbers start at 0"
+    )
 
     convert = sub.add_parser("convert", help="convert a PDF into an EPUB and a report")
     convert.add_argument("pdf", type=Path)
@@ -50,8 +54,15 @@ def build_parser() -> _Parser:
     convert.add_argument("--variant", choices=["baseline", "rules"], default="rules")
     convert.add_argument("--job-root", type=Path, default=None)
     convert.add_argument("--metadata", type=Path, help="catalog metadata JSON (highest trust)")
-    convert.add_argument("--diagnostics", action="store_true", help="keep book text locally")
-    convert.add_argument("--html-report", type=Path, help="write a local HTML review report")
+    convert.add_argument(
+        "--diagnostics", action="store_true", help="keep book text and scratch files locally"
+    )
+    convert.add_argument(
+        "--html-report",
+        type=Path,
+        metavar="FOLDER",
+        help="write a local HTML review report: index.html and its images in this folder",
+    )
     convert.add_argument(
         "--allow-review", action="store_true", help="also write --out for a Review outcome"
     )
@@ -106,6 +117,9 @@ def main(argv: list[str] | None = None) -> int:
     except StageError as exc:
         print(f"quire-convert: failed at {exc.stage}: {exc.reason}", file=sys.stderr)
         return Outcome.FAILED.exit_code
+    except KeyboardInterrupt:
+        print("quire-convert: interrupted", file=sys.stderr)
+        return INTERRUPTED_EXIT_CODE
 
 
 # --------------------------------------------------------------------------- inspect
@@ -114,6 +128,18 @@ def main(argv: list[str] | None = None) -> int:
 def _require_file(path: Path) -> None:
     if not path.is_file():
         raise UsageError(f"{path} is not a readable file")
+
+
+def _require_destination(path: Path, option: str) -> None:
+    """``path`` can be written as a file; creates its folder when it is missing."""
+    if path.is_dir():
+        raise UsageError(f"{option} takes a file and {path} is a folder")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise UsageError(f"cannot create the folder of {option}: {exc.strerror}") from exc
+    if not os.access(path.parent, os.W_OK | os.X_OK):
+        raise UsageError(f"{option}: no permission to write in {path.parent}")
 
 
 def _inspect(args: argparse.Namespace) -> int:
@@ -192,7 +218,7 @@ def format_inspect(summary: dict[str, Any]) -> str:
         return ", ".join(f"{k} {v}" for k, v in d.items()) or "none"
 
     runs = [
-        f"{r['style']} {r['first']}-{r['last']} (pages {r['start']}-{r['end']})"
+        f"{r['style']} {r['first']}-{r['last']} (pages {r['start'] + 1}-{r['end'] + 1})"
         for r in summary["page_label_runs"]
     ]
     lines = [
@@ -244,6 +270,11 @@ def _convert(args: argparse.Namespace) -> int:
     from .pipeline import convert
 
     _require_file(args.pdf)
+    # Before the conversion, which can take minutes.
+    _require_destination(args.out, "--out")
+    _require_destination(args.report, "--report")
+    if args.html_report is not None and args.html_report.exists() and not args.html_report.is_dir():
+        raise UsageError(f"--html-report takes a folder and {args.html_report} is a file")
     result = convert(
         args.pdf,
         job_root=args.job_root or default_job_root(),
@@ -252,7 +283,6 @@ def _convert(args: argparse.Namespace) -> int:
         diagnostics=args.diagnostics,
         html_report_dir=args.html_report,
     )
-    args.report.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_bytes(args.report, result.attempt.path("report.json").read_bytes())
     publish = result.outcome is Outcome.READY or (
         result.outcome is Outcome.REVIEW and args.allow_review
@@ -267,6 +297,8 @@ def _convert(args: argparse.Namespace) -> int:
         f"job {result.job.dir} attempt {result.attempt.number}",
         file=sys.stderr,
     )
+    if result.html_report is not None:
+        print(f"review report: {result.html_report}", file=sys.stderr)
     return result.exit_code
 
 

@@ -453,8 +453,7 @@ class BookDetailsRepositoryTest {
 
         val pass = async(Dispatchers.IO) { repo.runAutoPass() }
         while (lookups().isEmpty()) Thread.yield()
-        val proposal = repo.propose(doc.id)
-        repo.apply(proposal, DETAILS_FIELDS, COVER_KEEP, repo.coverPreview(proposal, COVER_KEEP))
+        repo.applyMetadata(repo.propose(doc.id))
         holdLookup!!.countDown()
         pass.await()
 
@@ -498,17 +497,16 @@ class BookDetailsRepositoryTest {
         assertThat(File(shown.coverPath!!).readText()).isEqualTo("drawn")
     }
 
-    @Test fun `applying keeps only the ticked fields, and a field the catalog changed since shows the catalog's`() = runBlocking {
+    @Test fun `an applied field shows until the catalog changes it, then shows the catalog's`() = runBlocking {
         val doc = book(author = "herbert")
         answer("/details/v1/tidy", details(title = "Dune"))
 
-        val proposal = repo.propose(doc.id)
-        val applied = repo.apply(proposal, listOf(FIELD_AUTHORS, FIELD_SERIES, FIELD_DESCRIPTION), COVER_KEEP, null)!!
+        assertThat(repo.applyMetadata(repo.propose(doc.id))).isTrue()
 
-        assertThat(doc.shownWith(applied).title).isEqualTo("dune_frank_herbert")
+        val applied = shownFor(doc.id, ::applied)
+        assertThat(doc.shownWith(applied).title).isEqualTo("Dune")
         assertThat(doc.shownWith(applied).author).isEqualTo("Frank Herbert")
         assertThat(doc.copy(author = "F. Herbert").shownWith(applied).author).isEqualTo("F. Herbert")
-        assertThat(doc.shownWith(shownFor(doc.id, ::applied)).author).isEqualTo("Frank Herbert")
     }
 
     /** The automatic pass stores "Dune" by Frank Herbert under [key] for [doc], and it shows. */
@@ -622,68 +620,6 @@ class BookDetailsRepositoryTest {
         assertThat(shown.author).isEqualTo("A. Writer")
     }
 
-    @Test fun `an Apply the screen stops waiting for still keeps the reader's choice`() = runBlocking {
-        offerCoverChoice()
-        val doc = book()
-        answer("/details/v1/tidy", drawnCover(painting = false))
-        answer(generatedCover, "drawn")
-        answer("/details/v1/lookup", drawnCover(painting = false))
-        val proposal = repo.propose(doc.id)
-        val preview = repo.coverPreview(proposal, COVER_PAINT)
-        answer("/details/v1/lookup", drawnCover(painting = true))
-        holdLookup = CountDownLatch(1)
-
-        val screen = launch(Dispatchers.IO) { repo.apply(proposal, DETAILS_FIELDS, COVER_PAINT, preview) }
-        while (lookups().size < 2) Thread.yield()
-        screen.cancel()
-        repo.close(proposal)
-        holdLookup!!.countDown()
-
-        val stored = shownFor(doc.id) { it.response.coverChoice == COVER_PAINT }
-        assertThat(stored.response.declined).isNull()
-        assertThat(doc.shownWith(stored).title).isEqualTo("Dune")
-    }
-
-    @Test fun `Use original chosen while Apply runs is not undone by it`() = runBlocking {
-        offerCoverChoice()
-        val doc = book()
-        answer("/details/v1/tidy", drawnCover(painting = false))
-        answer(generatedCover, "drawn")
-        answer("/details/v1/lookup", drawnCover(painting = false))
-        val proposal = repo.propose(doc.id)
-        val preview = repo.coverPreview(proposal, COVER_PAINT)
-        answer("/details/v1/lookup", drawnCover(painting = true))
-        holdLookup = CountDownLatch(1)
-
-        // Apply waits on the painting while the reader switches to the original.
-        val applying = async(Dispatchers.IO) { repo.apply(proposal, DETAILS_FIELDS, COVER_PAINT, preview) }
-        while (lookups().size < 2) Thread.yield()
-        repo.setUseOriginal(doc.id, true)
-        holdLookup!!.countDown()
-
-        assertThat(withTimeout(5_000) { applying.await() }!!.useOriginal).isTrue()
-        val stored = withTimeout(5_000) { repo.observe(doc.id).first { it != null && applied(it) } }!!
-        assertThat(stored.useOriginal).isTrue()
-    }
-
-    @Test fun `a server that can no longer paint when Apply asks keeps the drawn cover`() = runBlocking {
-        offerCoverChoice()
-        val doc = book()
-        answer("/details/v1/tidy", drawnCover(painting = false))
-        answer(generatedCover, "drawn")
-        answer("/details/v1/lookup", drawnCover(painting = false))
-        val proposal = repo.propose(doc.id)
-        val preview = repo.coverPreview(proposal, COVER_PAINT)
-        answer("/details/v1/lookup", """{"detail":"cover_art_unavailable"}""", code = 409)
-
-        val applied = repo.apply(proposal, DETAILS_FIELDS, COVER_PAINT, preview)!!
-
-        assertThat(applied.response.coverChoice).isEqualTo(COVER_DRAW)
-        assertThat(applied.response.cover.painting).isFalse()
-        assertThat(File(applied.coverPath!!).readText()).isEqualTo("drawn")
-        assertThat(db.bookDetailsDao().find(doc.id)!!.retryAt).isNull()
-    }
-
     private fun offerCoverChoice(painting: Boolean = true) = runBlocking {
         answer("/ai/v1/config", """{"configured":true,"details_supported":true,"cover_choice_supported":true,"cover_painting_supported":$painting}""")
         answer("/ai/v1/preferences", """{"ai_enabled":true,"style":{"tone":"neutral","language":"auto"}}""")
@@ -694,24 +630,21 @@ class BookDetailsRepositoryTest {
     private fun sentChoice(request: RecordedRequest) =
         Json.parseToJsonElement(request.body.clone().readUtf8()).jsonObject["cover_choice"]?.jsonPrimitive?.content
 
-    @Test fun `a painted cover replaces the book's own, is asked for only on apply, and checked again in an hour`() = runBlocking {
+    /** An answer whose painted cover the reader chose in an older version of the app, still waiting for the painting. */
+    private suspend fun paintingChosenFor(doc: Document) {
+        val answer = Json.decodeFromString(DetailsResponse.serializer(), drawnCover(painting = true)).copy(coverChoice = COVER_PAINT)
+        val drawn = File(dir, "drawn.cover").apply { writeText("drawn") }
+        db.bookDetailsDao().save(BookDetailsEntity(
+            doc.id, Json.encodeToString(DetailsResponse.serializer(), answer), drawn.path, useOriginal = false, retryAt = now + 3_600_000L,
+        ))
+    }
+
+    @Test fun `a chosen painting replaces the book's own cover, and the painted image follows in an hour`() = runBlocking {
         offerCoverChoice()
         val own = File(dir, "own.jpg").apply { writeText("own") }
         val doc = book(title = "Dune", author = "Frank Herbert", cover = own.path)
-        answer("/details/v1/tidy", details(cover = """{"source":"catalog","url":null,"generated":false}"""))
-        answer("/details/v1/lookup", drawnCover(painting = false))
-        answer(generatedCover, "drawn")
-        answer("/details/v1/lookup", drawnCover(painting = true))
-
-        val proposal = repo.propose(doc.id)
-        assertThat(sentChoice(received.first { it.path == "/details/v1/tidy" })).isNull()
-        val preview = repo.coverPreview(proposal, COVER_PAINT)
-        assertThat(sentChoice(lookups().single())).isEqualTo(COVER_DRAW)
-        val applied = repo.apply(proposal, DETAILS_FIELDS, COVER_PAINT, preview)!!
-
-        assertThat(lookups().map(::sentChoice)).containsExactly(COVER_DRAW, COVER_PAINT).inOrder()
-        assertThat(applied.response.cover.painting).isTrue()
-        assertThat(File(doc.shownWith(shownFor(doc.id, ::applied)).coverPath!!).readText()).isEqualTo("drawn")
+        paintingChosenFor(doc)
+        assertThat(File(doc.shownWith(shownFor(doc.id)).coverPath!!).readText()).isEqualTo("drawn")
 
         val painted = generatedCover.replace("v=7", "v=8")
         answer("/details/v1/lookup", drawnCover(url = painted, painting = false))
@@ -719,7 +652,7 @@ class BookDetailsRepositoryTest {
         now += 3_600_000L
         repo.runAutoPass()
 
-        assertThat(sentChoice(lookups().last())).isEqualTo(COVER_PAINT)
+        assertThat(sentChoice(lookups().single())).isEqualTo(COVER_PAINT)
         waitFor { File(doc.shownWith(shownFor(doc.id)).coverPath!!).readText() == "painted" }
 
         // Back to the original shows the book's own cover again.
@@ -789,12 +722,7 @@ class BookDetailsRepositoryTest {
     @Test fun `a server that stopped painting keeps the drawn cover and is asked for it from then on`() = runBlocking {
         offerCoverChoice()
         val doc = book()
-        answer("/details/v1/tidy", drawnCover(painting = false))
-        answer(generatedCover, "drawn")
-        answer("/details/v1/lookup", drawnCover(painting = false))
-        answer("/details/v1/lookup", drawnCover(painting = true))
-        val proposal = repo.propose(doc.id)
-        repo.apply(proposal, DETAILS_FIELDS, COVER_PAINT, repo.coverPreview(proposal, COVER_PAINT))
+        paintingChosenFor(doc)
 
         answer("/details/v1/lookup", """{"detail":"cover_art_unavailable"}""", code = 409)
         now += 3_600_000L
@@ -808,15 +736,15 @@ class BookDetailsRepositoryTest {
 
     @Test fun `a server that takes no cover choice is never sent one`() = runBlocking {
         val doc = book()
-        answer("/details/v1/tidy", drawnCover(painting = false))
+        answer("/details/v1/tidy", details())
+        answer("/details/v1/lookup", drawnCover(painting = false))
         answer(generatedCover, "drawn")
 
-        val proposal = repo.propose(doc.id)
-        repo.apply(proposal, DETAILS_FIELDS, COVER_KEEP, repo.coverPreview(proposal, COVER_KEEP))
+        repo.applyMetadata(repo.propose(doc.id))
+        assertThat(repo.saveCover(repo.previewCover(doc.id, COVER_DRAW))).isTrue()
 
-        val body = received.first { it.path == "/details/v1/tidy" }.body.readUtf8()
-        assertThat(body).doesNotContain("cover_choice")
-        assertThat(File(doc.shownWith(shownFor(doc.id, ::applied)).coverPath!!).readText()).isEqualTo("drawn")
+        assertThat(received.filter { it.method == "POST" }.map(::sentChoice)).containsExactly(null, null)
+        assertThat(File(doc.shownWith(shownFor(doc.id) { it.hasSelectedCover }).coverPath!!).readText()).isEqualTo("drawn")
     }
 
     @Test fun `a cover preview that fails leaves the cover as it is and the text changes still apply`() = runBlocking {
@@ -828,9 +756,10 @@ class BookDetailsRepositoryTest {
         // The drawn cover's image is not served: its download fails.
 
         val proposal = repo.propose(doc.id)
-        runCatching { repo.coverPreview(proposal, COVER_DRAW) }.also { assertThat(it.isFailure).isTrue() }
-        val applied = repo.apply(proposal, DETAILS_FIELDS, COVER_KEEP, null)!!
+        runCatching { repo.previewCover(doc.id, COVER_DRAW) }.also { assertThat(it.isFailure).isTrue() }
+        assertThat(repo.applyMetadata(proposal)).isTrue()
 
+        val applied = shownFor(doc.id, ::applied)
         assertThat(doc.shownWith(applied).title).isEqualTo("Dune")
         assertThat(doc.shownWith(applied).coverPath).isEqualTo(own.path)
     }

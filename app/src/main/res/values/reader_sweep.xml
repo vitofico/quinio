@@ -53,4 +53,19 @@
     <string name="reader_speech_interrupted">Playback paused after an interruption. Tap Play to resume this sentence.</string>
     <string name="reader_speech_offline_voice">Choose an installed offline voice</string>
     <string name="reader_speech_voice_choice">%1$s · Voice %2$d</string>
+    <string name="common_discard">Discard</string>
+    <string name="reader_discard_title">Discard what you wrote?</string>
+    <string name="reader_keep_editing">Keep editing</string>
+    <string name="discuss_close_title">Discard this conversation?</string>
+    <string name="discuss_keep">Keep</string>
+    <string name="reader_place_removed">Bookmark removed</string>
+    <string name="reader_highlight_removed">Highlight removed</string>
+    <string name="reader_position_in_book">Position in book</string>
+    <string name="reader_seek_moved">Moved to another place in the book.</string>
+    <string name="reader_jump_failed">Could not open this passage. Try again.</string>
+    <string name="reader_search_range">Passages %1$d to %2$d</string>
+    <string name="reader_link_title">Link in this book</string>
+    <string name="reader_link_failed">No app on this device could open this link.</string>
+    <string name="reader_text_send_failed">Could not send this text to another app. Try again.</string>
+    <string name="reader_file_missing">The file of this book is no longer on this device. Remove the book and download or import it again.</string>
 </resources>

@@ -8,8 +8,11 @@ export interface SearchBoundary { index: number; prefix: string }
 export function pastBoundary(index: number, doc?: Document, range?: Range): SearchBoundary {
   if (!doc || !range || !doc.body.contains(range.startContainer)) return {index, prefix: ''}
   const {text, chunks} = searchableText(doc.body)
-  const start = chunks.find(chunk => chunk.node === range.startContainer)
-  return {index, prefix: start ? text.slice(0, start.start + range.startOffset) : ''}
+  const from = range.startContainer
+  // A range can start in text the search leaves out, such as a reading above a word.
+  const start = chunks.find(chunk => chunk.node === from ||
+    (from.nodeType === 3 && from.compareDocumentPosition(chunk.node) & Node.DOCUMENT_POSITION_FOLLOWING))
+  return {index, prefix: start ? text.slice(0, start.start + (start.node === from ? range.startOffset : 0)) : ''}
 }
 
 export interface BookMatch { index: number; occurrence: number; context: string }

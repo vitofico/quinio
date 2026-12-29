@@ -15,6 +15,12 @@ def gh(*args):
     return subprocess.run(["gh", *args], check=True, capture_output=True).stdout
 
 
+def describe(error):
+    """The error, with the last lines a failed command wrote: they name the cause."""
+    detail = getattr(error, "stderr", None) or b""
+    return "\n".join([str(error), *detail.decode("utf-8", "replace").strip().splitlines()[-5:]])
+
+
 def find_release(repo, tag):
     try:
         return json.loads(gh("api", f"repos/{repo}/releases/tags/{quote(tag, safe='')}"))
@@ -111,7 +117,7 @@ def main():
         else:
             publish(args.repo, args.tag, args.asset, args.latest)
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
-        print(str(error), file=sys.stderr)
+        print(describe(error), file=sys.stderr)
         return 1
     return 0
 

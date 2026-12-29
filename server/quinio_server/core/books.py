@@ -112,12 +112,9 @@ class Folder:
         """Delete every file the account keeps here; quietly."""
         shutil.rmtree(self.account(owner), ignore_errors=True)
 
-    def stored(self) -> set[tuple[str, str]]:
-        """Every stored file, as ``(account folder, file name)``."""
-        return {(a.name, e.name) for a in _entries(self.store) for e in _entries(a)}
-
     def batches(self, size: int = 256) -> Iterator[list[tuple[str, str]]]:
-        """List before looking up rows, preserving the upload publication ordering."""
+        """Every stored file, as ``(account folder, file name)``. List before looking
+        up rows, preserving the upload publication ordering."""
 
         def entries() -> Iterator[tuple[str, str]]:
             with os.scandir(self.store) as accounts:
@@ -133,7 +130,7 @@ class Folder:
             yield batch
 
     def entry(self, owner: str, book_id: UUID) -> tuple[str, str]:
-        """``path(owner, book_id)`` in the form ``stored`` lists it."""
+        """``path(owner, book_id)`` in the form ``batches`` lists it."""
         path = self.path(owner, book_id)
         return path.parent.name, path.name
 

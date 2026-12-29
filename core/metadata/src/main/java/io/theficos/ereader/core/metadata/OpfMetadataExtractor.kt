@@ -35,7 +35,7 @@ object OpfMetadataExtractor {
         val subjects = collectText(metadata, "subject")
 
         // EPUB 3 series via belongs-to-collection (Calibre-style)
-        val (seriesName, seriesPosition) = parseSeries(metadata)
+        val (seriesName, seriesIndex) = parseSeries(metadata)
 
         return MetadataBundle(
             title = title.trim(),
@@ -47,7 +47,8 @@ object OpfMetadataExtractor {
             subjects = subjects,
             description = description?.trim(),
             seriesName = seriesName?.trim(),
-            seriesPosition = seriesPosition,
+            seriesPosition = seriesIndex?.toInt(),
+            seriesIndex = seriesIndex,
         )
     }
 
@@ -84,11 +85,11 @@ object OpfMetadataExtractor {
      *   <meta name="calibre:series" content="Foundation"/>
      *   <meta name="calibre:series_index" content="1"/>
      */
-    private fun parseSeries(metadata: Element): Pair<String?, Int?> {
+    private fun parseSeries(metadata: Element): Pair<String?, Double?> {
         val metas = metadata.getElementsByTagNameNS("*", "meta")
         val types = mutableMapOf<String, String>()
         var calibreName: String? = null
-        var calibreIndex: Int? = null
+        var calibreIndex: Double? = null
         for (i in 0 until metas.length) {
             val m = metas.item(i) as? Element ?: continue
             if (m.getAttribute("property") == "collection-type") {
@@ -97,13 +98,13 @@ object OpfMetadataExtractor {
             when (m.getAttribute("name")) {
                 "calibre:series" -> calibreName = m.getAttribute("content").takeIf { it.isNotBlank() }
                 "calibre:series_index" ->
-                    calibreIndex = m.getAttribute("content").toFloatOrNull()?.toInt()
+                    calibreIndex = seriesNumber(m.getAttribute("content"))
             }
         }
         if (calibreName != null) return calibreName to calibreIndex
 
         var name: String? = null
-        var position: Int? = null
+        var position: Double? = null
         var collectionId: String? = null
         for (i in 0 until metas.length) {
             val m = metas.item(i) as? Element ?: continue
@@ -122,12 +123,14 @@ object OpfMetadataExtractor {
                 if (m.getAttribute("refines") == "#$collectionId" &&
                     m.getAttribute("property") == "group-position"
                 ) {
-                    position = m.textContent?.trim()?.toFloatOrNull()?.toInt()
+                    position = seriesNumber(m.textContent)
                 }
             }
         }
         return name to position
     }
+
+    private fun seriesNumber(text: String): Double? = text.trim().toDoubleOrNull()?.takeIf { it.isFinite() }
 }
 
 /**

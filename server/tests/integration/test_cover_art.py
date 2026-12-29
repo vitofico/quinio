@@ -14,7 +14,7 @@ import pytest
 from PIL import Image
 from sqlalchemy import select, update
 
-from quinio_server.core.cover_art import ImageProvider
+from quinio_server.core.cover_art import ImageProvider, due
 from quinio_server.db.models import (
     AIGenerationLog,
     AIUsageDaily,
@@ -433,3 +433,33 @@ async def test_explicit_artwork_distinguishes_provider_and_budget_errors(
         budget = (await client.post(path, headers=auth, json=payload)).json()
         assert budget["error"] == "budget" and not budget["cover"]["painting"]
         assert len(calls) == 1
+
+
+async def test_a_painting_cut_short_by_a_shutdown_may_be_asked_for_at_once(
+    client_factory, app, session
+):
+    book = body()
+    payload = {"request_id": str(uuid4()), "book": book["book"], "identity": book["identity"]}
+    path = "/details/v1/cover-art"
+    auth = creds("alice")
+    async with client_factory(**ART_ENV) as client:
+        install(app, tidy_answer())
+        calls = await paint_with(app, gate=asyncio.Event())
+        await opt_in(client, "alice")
+        # One the reader asked for, already claimed and waiting its turn, and
+        # one queued by a lookup, claimed when its painting starts.
+        shared = await lookup(client)
+        assert shared["cover"]["painting"]
+        for _ in range(500):
+            if calls:
+                break
+            await asyncio.sleep(0.01)
+        assert (await client.post(path, headers=auth, json=payload)).json()["cover"]["painting"]
+
+        await app.state.cover_artist.aclose()
+
+        rows = (await session.scalars(select(BookCoverArt))).all()
+        assert len(rows) == 2
+        assert all(r.status == "pending" and due(r.status, r.attempted_at) for r in rows)
+        cut_short = (await client.post(path, headers=auth, json=payload)).json()
+        assert cut_short["cover"]["painting"] is False and cut_short["error"] == "failed"

@@ -88,14 +88,6 @@ class InsightDaoTest {
         assertThat(got!!.tone).isEqualTo("scholarly")
     }
 
-    @Test fun `latestGeneratedAt and latestServerId return cursor tip`() = runTest {
-        dao.upsert(row(serverId = 1L, generatedAt = 1_000L))
-        dao.upsert(row(metadataId = "m2", identityKey = "m2", serverId = 2L, generatedAt = 1_000L))
-        dao.upsert(row(metadataId = "m3", identityKey = "m3", serverId = 3L, generatedAt = 2_000L))
-        assertThat(dao.latestGeneratedAt()).isEqualTo(2_000L)
-        assertThat(dao.latestServerId()).isEqualTo(3L)
-    }
-
     @Test fun `latestSyncedAt reflects most recent upsert`() = runTest {
         dao.upsert(row(syncedAt = 100L))
         dao.upsert(row(metadataId = "m2", identityKey = "m2", syncedAt = 5_000L))

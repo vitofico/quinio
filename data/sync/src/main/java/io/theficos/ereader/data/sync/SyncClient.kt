@@ -18,29 +18,15 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 
 class SyncClient(
-    private val baseUrlProvider: () -> String?,
-    private val okHttp: OkHttpClient,
+    okHttp: OkHttpClient,
     private val json: Json = Json { ignoreUnknownKeys = true },
 ) {
-
-    suspend fun pushProgress(body: ProgressPushBody): SyncResult<ProgressPushResponse> = withContext(Dispatchers.IO) {
-        val base = baseUrlProvider() ?: return@withContext SyncResult.Unauthorized
-        post(base, SyncApi.PATH_PROGRESS_PUSH, body, ProgressPushBody.serializer(), ProgressPushResponse.serializer())
-    }
-
-    suspend fun pullProgress(sinceIso8601: String): SyncResult<ProgressPullResponse> = withContext(Dispatchers.IO) {
-        val base = baseUrlProvider() ?: return@withContext SyncResult.Unauthorized
-        val url = (base.trimEnd('/') + SyncApi.PATH_PROGRESS_PULL).toHttpUrl()
-            .newBuilder().addQueryParameter("since", sinceIso8601).build()
-        val req = Request.Builder().url(url).get().build()
-        execute(req, ProgressPullResponse.serializer())
-    }
 
     suspend fun pushProgress(session: HighlightSyncSession, body: ProgressPushBody): SyncResult<ProgressPushResponse> =
         withContext(Dispatchers.IO) {
             val payload = json.encodeToString(ProgressPushBody.serializer(), body).toRequestBody("application/json".toMediaType())
             execute(Request.Builder().url(session.baseUrl.trimEnd('/') + SyncApi.PATH_PROGRESS_PUSH)
-                .header("Authorization", session.authorization).post(payload).build(), ProgressPushResponse.serializer(), highlightHttp)
+                .header("Authorization", session.authorization).post(payload).build(), ProgressPushResponse.serializer())
         }
 
     suspend fun pullProgress(session: HighlightSyncSession, since: String, cursor: String? = null): SyncResult<ProgressPullResponse> =
@@ -50,18 +36,18 @@ class SyncClient(
                 .apply { if (cursor != null) addQueryParameter("cursor", cursor) }
                 .build()
             execute(Request.Builder().url(url).header("Authorization", session.authorization).build(),
-                ProgressPullResponse.serializer(), highlightHttp)
+                ProgressPullResponse.serializer())
         }
 
-    // Redirects can replay a private POST body; this endpoint never follows them.
-    private val highlightHttp = okHttp.newBuilder().followRedirects(false).followSslRedirects(false).build()
+    // Redirects can replay a private POST body; these endpoints never follow them.
+    private val noRedirects = okHttp.newBuilder().followRedirects(false).followSslRedirects(false).build()
 
     suspend fun pullHighlights(session: HighlightSyncSession, cursor: Long): SyncResult<HighlightPullResponse> =
         withContext(Dispatchers.IO) {
             val url = (session.baseUrl.trimEnd('/') + SyncApi.PATH_HIGHLIGHTS).toHttpUrl()
                 .newBuilder().addQueryParameter("since", cursor.toString()).addQueryParameter("limit", "500").build()
             execute(Request.Builder().url(url).header("Authorization", session.authorization).get().build(),
-                HighlightPullResponse.serializer(), highlightHttp)
+                HighlightPullResponse.serializer())
         }
 
     suspend fun pushHighlights(session: HighlightSyncSession, items: List<HighlightEntity>): SyncResult<HighlightPushResponse> =
@@ -78,27 +64,11 @@ class SyncClient(
                 .toRequestBody("application/json".toMediaType())
             val request = Request.Builder().url(session.baseUrl.trimEnd('/') + SyncApi.PATH_HIGHLIGHTS)
                 .header("Authorization", session.authorization).post(body).build()
-            execute(request, HighlightPushResponse.serializer(), highlightHttp)
+            execute(request, HighlightPushResponse.serializer())
         }
 
-    private fun <Req, Resp> post(
-        baseUrl: String,
-        path: String,
-        body: Req,
-        reqSerializer: KSerializer<Req>,
-        respSerializer: KSerializer<Resp>,
-    ): SyncResult<Resp> {
-        val payload = json.encodeToString(reqSerializer, body)
-            .toRequestBody("application/json".toMediaType())
-        val req = Request.Builder()
-            .url(baseUrl.trimEnd('/') + path)
-            .post(payload)
-            .build()
-        return execute(req, respSerializer)
-    }
-
-    private fun <T> execute(req: Request, serializer: KSerializer<T>, http: OkHttpClient = okHttp): SyncResult<T> = try {
-        http.newCall(req).execute().use { resp ->
+    private fun <T> execute(req: Request, serializer: KSerializer<T>): SyncResult<T> = try {
+        noRedirects.newCall(req).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
             when {
                 resp.code == 401 -> SyncResult.Unauthorized

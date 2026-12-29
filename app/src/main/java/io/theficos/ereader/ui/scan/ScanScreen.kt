@@ -1,7 +1,15 @@
 package io.theficos.ereader.ui.scan
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.SystemClock
+import android.provider.Settings
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -12,15 +20,19 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
@@ -28,11 +40,12 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -49,11 +62,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.google.common.util.concurrent.ListenableFuture
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
@@ -61,9 +79,11 @@ import com.google.zxing.LuminanceSource
 import com.google.zxing.MultiFormatReader
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
+import io.theficos.ereader.ui.components.StatusText
+import io.theficos.ereader.ui.components.loadingLabel
 import io.theficos.quire.R
+import java.util.Locale
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Book-scan entry screen.
@@ -90,16 +110,14 @@ fun ScanScreen(
     viewModel: ScanViewModel,
     onResult: (ScanResultData) -> Unit,
     onBack: () -> Unit,
+    cameraProvider: (Context) -> ListenableFuture<ProcessCameraProvider> = ProcessCameraProvider::getInstance,
 ) {
     val state by viewModel.state.collectAsState()
+    val attempts by viewModel.attempts.collectAsState()
     val context = LocalContext.current
 
-    var hasCameraPermission by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-                PackageManager.PERMISSION_GRANTED,
-        )
-    }
+    var hasCameraPermission by remember { mutableStateOf(cameraAllowed(context)) }
+    var cameraFailed by remember { mutableStateOf(false) }
     var permissionDenied by remember { mutableStateOf(false) }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -112,12 +130,17 @@ fun ScanScreen(
             permissionLauncher.launch(Manifest.permission.CAMERA)
         }
     }
+    // The reader may be back from the system settings.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { hasCameraPermission = cameraAllowed(context) }
 
     // Surface a successful scan to the caller for navigation. Done in an
     // effect so navigation is a side effect of state, not of composition.
+    // Until this page leaves, the barcode is still in view: a second scan would open its result over the way back.
+    var resultShown by remember { mutableStateOf(false) }
     LaunchedEffect(state) {
         val s = state
         if (s is ScanUiState.Result) {
+            resultShown = true
             onResult(
                 ScanResultData(
                     isbn13 = s.bundle.isbn ?: "",
@@ -126,6 +149,7 @@ fun ScanScreen(
                     affinityUnavailable = s.affinityUnavailable,
                 ),
             )
+            viewModel.onResultShown()
         }
     }
 
@@ -144,52 +168,82 @@ fun ScanScreen(
             )
         },
     ) { padding ->
-        Column(
-            modifier = Modifier
-                .padding(padding)
-                .fillMaxSize()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            if (hasCameraPermission) {
-                // Re-arm on every outcome the user can scan again from. Working keeps
-                // the latch held, and a Result navigates away.
-                BarcodeCameraPreview(
-                    onDecoded = { viewModel.onIsbnSubmitted(it) },
-                    rearmKey = state,
-                    rearm = state != ScanUiState.Working && state !is ScanUiState.Result,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(3f / 4f),
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(3f / 4f),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = if (permissionDenied) {
-                            stringResource(R.string.scan_camera_permission_denied_enter_the_isbn_below)
-                        } else {
-                            stringResource(R.string.scan_camera_unavailable_enter_the_isbn_below)
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(24.dp),
+        BoxWithConstraints(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()) {
+            // On a phone on its side the full width would push the ISBN field out of view.
+            val previewHeight = maxHeight * 0.6f
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                if (hasCameraPermission && !cameraFailed) {
+                    // Re-arm on every outcome the user can scan again from. Working keeps
+                    // the latch held, and a Result navigates away.
+                    BarcodeCameraPreview(
+                        onDecoded = { viewModel.onIsbnSubmitted(it) },
+                        rearmKey = attempts to state,
+                        rearm = !resultShown && state != ScanUiState.Working && state !is ScanUiState.Result,
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .heightIn(max = previewHeight)
+                            .aspectRatio(3f / 4f),
+                        onUnavailable = { cameraFailed = true },
+                        cameraProvider = cameraProvider,
                     )
+                } else {
+                    val denied = permissionDenied && !hasCameraPermission
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(
+                            text = if (denied) {
+                                stringResource(R.string.scan_camera_permission_denied_enter_the_isbn_below)
+                            } else {
+                                stringResource(R.string.scan_camera_unavailable_enter_the_isbn_below)
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (denied) {
+                            OutlinedButton(onClick = {
+                                // Android stops showing the question once it was refused for good.
+                                val asks = context.activity()?.let {
+                                    ActivityCompat.shouldShowRequestPermissionRationale(it, Manifest.permission.CAMERA)
+                                } == true
+                                if (asks) permissionLauncher.launch(Manifest.permission.CAMERA) else openAppSettings(context)
+                            }) { Text(stringResource(R.string.scan_allow_camera)) }
+                        }
+                    }
                 }
+
+                ManualIsbnField(
+                    isError = state is ScanUiState.InvalidIsbn,
+                    onSubmit = { viewModel.onIsbnSubmitted(it) },
+                )
+
+                StatusArea(state = state)
             }
-
-            ManualIsbnField(
-                isError = state is ScanUiState.InvalidIsbn,
-                onSubmit = { viewModel.onIsbnSubmitted(it) },
-            )
-
-            StatusArea(state = state)
         }
     }
+}
+
+internal fun cameraAllowed(context: Context) =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+/** The app's page in the system settings, where a refused permission can be given. */
+internal fun openAppSettings(context: Context) = context.startActivity(
+    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
+)
+
+private tailrec fun Context.activity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.activity()
+    else -> null
 }
 
 @Composable
@@ -201,7 +255,7 @@ private fun ManualIsbnField(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
             value = value,
-            onValueChange = { value = it },
+            onValueChange = { typed -> value = typed.uppercase(Locale.ROOT).filter { it in '0'..'9' || it in "X -" } },
             label = { Text(stringResource(R.string.common_enter_isbn)) },
             isError = isError,
             supportingText = if (isError) {
@@ -209,7 +263,10 @@ private fun ManualIsbnField(
             } else null,
             singleLine = true,
             keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Number,
+                // Not a number pad: the check digit of an ISBN-10 may be an X.
+                keyboardType = KeyboardType.Ascii,
+                capitalization = KeyboardCapitalization.Characters,
+                autoCorrectEnabled = false,
                 imeAction = ImeAction.Done,
             ),
             keyboardActions = KeyboardActions(onDone = {
@@ -238,32 +295,34 @@ private fun StatusArea(state: ScanUiState) {
             modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.Center,
         ) {
-            CircularProgressIndicator()
+            CircularProgressIndicator(Modifier.loadingLabel())
         }
-        ScanUiState.NotFound -> Text(
+        ScanUiState.NotFound -> StatusText(
             stringResource(R.string.scan_no_book_found_for_that_isbn_try),
             style = MaterialTheme.typography.bodyMedium,
+            color = LocalContentColor.current,
         )
-        ScanUiState.ReauthRequired -> Text(
+        ScanUiState.ReauthRequired -> StatusText(
             stringResource(R.string.scan_your_session_expired_sign_in_again_then),
             style = MaterialTheme.typography.bodyMedium,
+            color = LocalContentColor.current,
         )
-        is ScanUiState.Failed -> Text(
+        is ScanUiState.Failed -> StatusText(
             state.message.asString(),
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.error,
         )
     }
 }
 
 /**
  * CameraX preview + barcode analysis. Binds to the current lifecycle and
- * tears the analysis executor down on dispose. The [onIsbnDecoded] callback is
+ * tears the analysis executor down on dispose. The [onDecoded] callback is
  * captured via [rememberUpdatedState] so the long-lived analyzer always calls
- * the latest lambda. A successful decode latches [decoded] so we don't fire a
- * burst of submits for the same barcode held in frame; the latch is released
- * again whenever [state] settles into a re-scannable outcome (a miss, error, or
- * idle) so auto-decoding resumes without forcing the manual-entry fallback.
+ * the latest lambda. A successful decode closes the [DecodeGate] so we don't
+ * fire a burst of submits for the same barcode held in frame; it opens again
+ * when [rearmKey] changes with [rearm] set, so auto-decoding resumes without
+ * forcing the manual-entry fallback. [onUnavailable] is told when the camera
+ * cannot start.
  */
 @Composable
 internal fun BarcodeCameraPreview(
@@ -272,28 +331,31 @@ internal fun BarcodeCameraPreview(
     rearm: Boolean,
     modifier: Modifier = Modifier,
     formats: List<BarcodeFormat> = listOf(BarcodeFormat.EAN_13, BarcodeFormat.EAN_8, BarcodeFormat.UPC_A),
+    onUnavailable: () -> Unit = {},
+    cameraProvider: (Context) -> ListenableFuture<ProcessCameraProvider> = ProcessCameraProvider::getInstance,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentOnDecoded by rememberUpdatedState(onDecoded)
+    val currentOnUnavailable by rememberUpdatedState(onUnavailable)
 
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     // Used to marshal a successful decode back onto the main thread, since the
     // analyzer runs on the dedicated single-thread analysis executor.
     val mainExecutor = remember(context) { ContextCompat.getMainExecutor(context) }
-    // Latch so one held barcode doesn't fire repeatedly. The VM also dedups
-    // via its generation guard, but latching avoids submit spam.
-    val decoded = remember { AtomicBoolean(false) }
+    // One held barcode doesn't fire repeatedly. The VM also dedups via its
+    // generation guard, but the gate avoids submit spam.
+    val gate = remember { DecodeGate() }
 
-    // Release the latch whenever the scan settles into a state the user can
+    // Open the gate whenever the scan settles into a state the user can
     // re-scan from. Without this, the first decode would wedge auto-scanning:
     // for any outcome that keeps us on this screen (NotFound / Failed /
     // ReauthRequired / InvalidIsbn / back to Idle) the camera would otherwise
     // never auto-decode again, silently forcing manual entry. A successful
     // Result navigates away and disposes this composable, so it deliberately
-    // does not reset; Working keeps the latch held while a scan is in flight.
+    // does not reset; Working keeps the gate closed while a scan is in flight.
     LaunchedEffect(rearmKey) {
-        if (rearm) decoded.set(false)
+        if (rearm) gate.open()
     }
     // Hints are passed to reader.decode(bitmap, hints) on every frame rather
     // than stashed once via setHints(): the single-arg MultiFormatReader.decode
@@ -315,40 +377,40 @@ internal fun BarcodeCameraPreview(
         modifier = modifier,
         factory = { ctx ->
             val previewView = PreviewView(ctx)
-            val providerFuture = ProcessCameraProvider.getInstance(ctx)
+            val providerFuture = cameraProvider(ctx)
             providerFuture.addListener({
-                val provider = providerFuture.get()
-                val preview = Preview.Builder().build().also {
-                    it.setSurfaceProvider(previewView.surfaceProvider)
-                }
-                val analysis = ImageAnalysis.Builder()
-                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                    .build()
-                    .also { ia ->
-                        ia.setAnalyzer(analysisExecutor) { proxy ->
-                            try {
-                                decodeBarcode(proxy, reader, decodeHints)?.let { isbn ->
-                                    if (decoded.compareAndSet(false, true)) {
-                                        // Hop to the main thread: onIsbnSubmitted
-                                        // touches Compose/VM state and must not be
-                                        // called from the analysis worker thread.
-                                        mainExecutor.execute { currentOnDecoded(isbn) }
+                runCatching {
+                    val provider = providerFuture.get()
+                    val preview = Preview.Builder().build().also {
+                        it.setSurfaceProvider(previewView.surfaceProvider)
+                    }
+                    val analysis = ImageAnalysis.Builder()
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                        .build()
+                        .also { ia ->
+                            ia.setAnalyzer(analysisExecutor) { proxy ->
+                                try {
+                                    decodeBarcode(proxy, reader, decodeHints)?.let { isbn ->
+                                        if (gate.accepts(isbn)) {
+                                            // Hop to the main thread: onIsbnSubmitted
+                                            // touches Compose/VM state and must not be
+                                            // called from the analysis worker thread.
+                                            mainExecutor.execute { currentOnDecoded(isbn) }
+                                        }
                                     }
+                                } catch (_: Throwable) {
+                                    // Never let a decode-path failure escape into
+                                    // CameraX: it would be thrown once per frame on the
+                                    // analysis thread (log spam, wasted CPU) and mask
+                                    // genuine read failures. A no-read is just a null.
+                                } finally {
+                                    // Always close so STRATEGY_KEEP_ONLY_LATEST keeps
+                                    // delivering frames; an un-closed proxy stalls the
+                                    // pipeline after a single frame.
+                                    proxy.close()
                                 }
-                            } catch (_: Throwable) {
-                                // Never let a decode-path failure escape into
-                                // CameraX: it would be thrown once per frame on the
-                                // analysis thread (log spam, wasted CPU) and mask
-                                // genuine read failures. A no-read is just a null.
-                            } finally {
-                                // Always close so STRATEGY_KEEP_ONLY_LATEST keeps
-                                // delivering frames; an un-closed proxy stalls the
-                                // pipeline after a single frame.
-                                proxy.close()
                             }
                         }
-                    }
-                runCatching {
                     provider.unbindAll()
                     provider.bindToLifecycle(
                         lifecycleOwner,
@@ -356,11 +418,39 @@ internal fun BarcodeCameraPreview(
                         preview,
                         analysis,
                     )
+                }.onFailure {
+                    Log.w("BarcodeCamera", "the camera could not start", it)
+                    currentOnUnavailable()
                 }
             }, ContextCompat.getMainExecutor(ctx))
             previewView
         },
     )
+}
+
+/**
+ * Lets one decoded barcode through until [open]. The same one passes again only after it was out of view for
+ * [REPEAT_AFTER_MS], so a book held in front of the camera is looked up once.
+ */
+internal class DecodeGate(private val now: () -> Long = SystemClock::elapsedRealtime) {
+    private var open = true
+    private var last: String? = null
+    private var lastSeenAt = 0L
+
+    @Synchronized fun open() { open = true }
+
+    @Synchronized fun accepts(code: String): Boolean {
+        val held = code == last && now() - lastSeenAt < REPEAT_AFTER_MS
+        if (held || open) {
+            last = code
+            lastSeenAt = now()
+        }
+        if (held || !open) return false
+        open = false
+        return true
+    }
+
+    companion object { const val REPEAT_AFTER_MS = 3_000L }
 }
 
 /**

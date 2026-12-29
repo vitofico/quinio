@@ -10,7 +10,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33])
+@Config(sdk = [33], application = android.app.Application::class)
 class ReadingExplorationTest {
     @Test fun `successive previews retain the original position until explicitly accepted or returned`() {
         val first = Locator(Url("first.xhtml")!!, MediaType.XHTML)

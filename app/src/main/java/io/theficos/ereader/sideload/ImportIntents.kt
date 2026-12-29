@@ -34,3 +34,15 @@ fun extractImportUri(intent: Intent?): Uri? {
         else -> null
     }
 }
+
+/** Every file an intent for [ImportActivity] carries: the ones shared together, or the single one. */
+fun extractImportUris(intent: Intent?): List<Uri> {
+    if (intent?.action != Intent.ACTION_SEND_MULTIPLE) return listOfNotNull(extractImportUri(intent))
+    @Suppress("DEPRECATION")
+    val shared: List<Uri?>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+    } else {
+        intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+    }
+    return shared.orEmpty().filterNotNull().distinct()
+}

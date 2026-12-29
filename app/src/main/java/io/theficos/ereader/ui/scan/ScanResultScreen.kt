@@ -66,8 +66,8 @@ internal fun ScanResultScreen(
     val data = viewModel.data
     val bundle = data.bundle
     val insight by viewModel.insight.collectAsState()
-    val coverUrl = data.isbn13.takeIf { it.isNotBlank() }
-        ?.let { "https://covers.openlibrary.org/b/isbn/$it-L.jpg" }
+    val insightAvailable by viewModel.insightAvailable.collectAsState()
+    val coverUrl = data.isbn13.takeIf { it.isNotBlank() }?.let(::openLibraryCover)
 
     Scaffold(
         topBar = {
@@ -135,12 +135,21 @@ internal fun ScanResultScreen(
                 data.affinity != null -> AffinityCard(data.affinity)
             }
 
-            Button(
-                onClick = { viewModel.loadInsight() },
-                enabled = viewModel.insightAvailable() && insight !is InsightUiState.Loading,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(stringResource(R.string.common_get_full_insight))
+            if (insight !is InsightUiState.Loaded) {
+                Button(
+                    onClick = { viewModel.loadInsight() },
+                    enabled = insightAvailable == true && insight !is InsightUiState.Loading,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.common_get_full_insight))
+                }
+                if (insightAvailable == false) {
+                    Text(
+                        stringResource(R.string.details_ai_not_available),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
 
             InsightSection(
@@ -153,6 +162,9 @@ internal fun ScanResultScreen(
         }
     }
 }
+
+/** Without `default=false` a missing cover answers as a loaded, blank image, and the drawn one never shows. */
+internal fun openLibraryCover(isbn: String) = "https://covers.openlibrary.org/b/isbn/$isbn-L.jpg?default=false"
 
 @Composable
 private fun OwnedBanner(readingStatus: String) {

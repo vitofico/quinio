@@ -43,7 +43,7 @@ class AccountProgressRepositoryTest {
         repository.save(Progress(id, "guest-turn", .6, 11))
         assertThat(db.progressDao().ownedBy("A")).isEmpty()
         assertThat(db.progressDao().ownedBy("").single().locator).isEqualTo("guest-turn")
-        repository.importGuestProgress()
+        db.progressDao().importGuest("A", listOf(id))
         assertThat(db.progressDao().dirty("A").single().locator).isEqualTo("guest-turn")
         assertThat(db.progressDao().ownedBy("")).hasSize(1)
     }

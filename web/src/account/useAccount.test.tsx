@@ -146,6 +146,22 @@ test('a native session replaced by another tab cannot be used by the old transpo
   expect(request).toHaveBeenCalledTimes(calls)
 })
 
+test('names the account exports after Quinio', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (path: string | URL) => path === '/quire/v1/bootstrap'
+    ? Response.json({ ...config, login: 'native', password: true })
+    : path === '/auth/v1/me' ? Response.json({ version: 1, user: { id: 'native:1', backend: 'native' }, csrf_token: 'csrf' })
+      : Response.json({})))
+  const names: string[] = []
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { names.push(this.download) })
+  URL.createObjectURL = () => 'blob:export'
+  URL.revokeObjectURL = () => {}
+  const { result } = renderHook(() => useAccount())
+  await waitFor(() => expect(result.current.active.identity?.id).toBe('native:1'))
+  await act(async () => { await result.current.exportAccount(true) })
+  await act(async () => { await result.current.exportAccount() })
+  expect(names).toEqual(['quinio-account.json', 'quinio-reading.json'])
+})
+
 test('remembered Basic data can reopen offline in its original sync namespace', async () => {
   const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
   const fetcher = vi.fn(async (path: string | URL) =>
@@ -398,4 +414,103 @@ test.each([{ version: 2 }, { version: 1 }, {version: 1, login: 'native', guestRe
   expect(result.current.bootstrapFailed).toBe(false)
   expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['/quire/v1/bootstrap', '/quire/v1/bootstrap', '/auth/v1/me'])
   unmount()
+})
+
+test('says once why a provider sign-in failed and drops it from the address', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ...config, login: 'native', oidc: true })))
+  sessionStorage.setItem('quire-web:v1:oidc-remember', 'yes')
+  history.replaceState(null, '', '/quire/?signin=cancelled#/shelf')
+  const first = renderHook(() => useAccount())
+  await waitFor(() => expect(first.result.current.status).toBe('ready'))
+  expect(first.result.current.error).toBe('Sign-in was cancelled.')
+  expect(location.pathname + location.search + location.hash).toBe('/quire/#/shelf')
+  expect(sessionStorage.length).toBe(0)
+  first.unmount()
+  const again = renderHook(() => useAccount())
+  await waitFor(() => expect(again.result.current.status).toBe('ready'))
+  expect(again.result.current.error).toBe('')
+  history.replaceState(null, '', '/')
+})
+
+const native = { ...config, login: 'native', password: true }
+function Settings() {
+  return <AccountSettings account={useAccount()} pending={0} sync={async () => {}} clear={async () => {}} />
+}
+const offlineButton = 'Open remembered account offline'
+
+test.each([
+  [401, 'Sign-in failed. Check your credentials and try again.'],
+  [429, 'Too many attempts. Wait a moment and try again.'],
+  [503, 'The server is unavailable right now. Try again later.'],
+])('says what a refused sign-in with status %i means and keeps the email', async (status, message) => {
+  vi.stubGlobal('fetch', vi.fn(async (path: string | URL) => path === '/quire/v1/bootstrap'
+    ? Response.json(native) : new Response(null, { status: path === '/auth/v1/me' ? 401 : status })))
+  render(<Settings />)
+  const email = await screen.findByLabelText<HTMLInputElement>('Email')
+  const password = screen.getByLabelText<HTMLInputElement>('Password')
+  fireEvent.change(email, { target: { value: 'reader@example.test' } })
+  fireEvent.change(password, { target: { value: 'mistyped' } })
+  fireEvent.submit(email.form!)
+  expect((await screen.findByRole('alert')).textContent).toBe(message)
+  expect(email.value).toBe('reader@example.test')
+  expect(password.value).toBe('')
+})
+
+test('gives up a sign-in that is never answered, in words a reader knows', async () => {
+  const stalled = new AbortController()
+  const deadline = vi.spyOn(AbortSignal, 'timeout')
+  vi.stubGlobal('fetch', vi.fn(async (path: string | URL, init?: RequestInit) => {
+    if (path === '/quire/v1/bootstrap') return Response.json(native)
+    if (path === '/auth/v1/me') return new Response(null, { status: 401 })
+    return new Promise<Response>((_, reject) => init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason)))
+  }))
+  try {
+    const { result } = renderHook(() => useAccount())
+    await waitFor(() => expect(result.current.status).toBe('ready'))
+    deadline.mockReturnValue(stalled.signal)
+    let attempt!: Promise<void>
+    act(() => { attempt = result.current.signInPassword('reader@example.test', 'secret') })
+    expect(result.current.status).toBe('busy')
+    await act(async () => { stalled.abort(new DOMException('signal timed out', 'TimeoutError')); await attempt })
+    expect(result.current.status).toBe('ready')
+    expect(result.current.error).toBe('Quinio could not reach the server. Try again.')
+  } finally { deadline.mockRestore() }
+})
+
+test.each(['bootstrap', 'session'])('opens the remembered library while the server does not answer the %s request, and reconnects later', async failing => {
+  localStorage.setItem('quire-web:v1:remembered-account', JSON.stringify({ backend: 'native', id: 'native:1' }))
+  let down = true
+  vi.stubGlobal('fetch', vi.fn(async (path: string | URL) => {
+    if (path === '/quire/v1/bootstrap') {
+      if (down && failing === 'bootstrap') throw new TypeError('Failed to fetch')
+      return Response.json(native)
+    }
+    return down ? new Response(null, { status: 502 })
+      : Response.json({ version: 1, user: { id: 'native:1', backend: 'native' }, csrf_token: 'csrf' })
+  }))
+  const { result } = renderHook(() => useAccount())
+  await waitFor(() => expect(result.current.offlineOffered).toBe(true))
+  expect(navigator.onLine).toBe(true)
+  act(() => result.current.openRememberedOffline())
+  expect(result.current.active).toMatchObject({ mode: 'connected', offline: true, remembered: true, identity: { id: 'native:1' } })
+  down = false
+  await act(async () => { await result.current.revalidate() })
+  await waitFor(() => expect(result.current.bootstrap?.login).toBe('native'))
+  expect(result.current.active.offline).toBeUndefined()
+  expect(result.current.active.request).toBeDefined()
+})
+
+test('keeps the remembered library closed after the server refused the session', async () => {
+  localStorage.setItem('quire-web:v1:remembered-account', JSON.stringify({ backend: 'native', id: 'native:1' }))
+  const fetcher = vi.fn(async (path: string | URL) =>
+    path === '/quire/v1/bootstrap' ? Response.json(native) : new Response(null, { status: 401 }))
+  vi.stubGlobal('fetch', fetcher)
+  render(<Settings />)
+  await screen.findByLabelText('Email')
+  await waitFor(() => expect(fetcher).toHaveBeenCalledWith('/auth/v1/me', expect.anything()))
+  expect(screen.queryByText(offlineButton)).toBeNull()
+  cleanup()
+  fetcher.mockRejectedValue(new TypeError('Failed to fetch'))
+  render(<Settings />)
+  expect(await screen.findByText(offlineButton)).toBeTruthy()
 })

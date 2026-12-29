@@ -79,6 +79,10 @@ async def sweep(app) -> None:
     await books.sweep(app.state.identity_factory, app.state.books_folder)
 
 
+def stored(folder) -> set[tuple[str, str]]:
+    return {entry for batch in folder.batches() for entry in batch}
+
+
 async def test_off_unless_a_folder_is_set(client_factory, service, app, session):
     async with client_factory(auth_backend="native", skip_auth_overrides=True) as client:
         auth = await bearer(app)
@@ -209,7 +213,7 @@ async def test_upload_checks(service, app, folder, session):
         assert corrupted.status_code == 422
         assert corrupted.json() == {"detail": "checksum_mismatch"}
         assert list(folder.incoming.iterdir()) == []
-        assert folder.stored() == set()
+        assert stored(folder) == set()
 
         # Any media type is accepted, and the body may arrive chunked.
         sent = await upload(
@@ -251,7 +255,7 @@ async def test_allowance_from_settings(service, app, folder, session):
 
         deleted = await client.delete(f"{BOOKS}/{first}", headers=auth)
         assert deleted.status_code == 204
-        assert folder.stored() == set()
+        assert stored(folder) == set()
         assert (await client.delete(f"{BOOKS}/{first}", headers=auth)).status_code == 404
         assert (await client.get(f"{BOOKS}/{first}/content", headers=auth)).status_code == 404
         assert (await create(client, auth, EPUB + b"\n\n", "hash-3")).status_code == 201
@@ -307,7 +311,7 @@ async def test_a_calibre_bound_account(service, app, folder, session):
         assert set(policy.asked) == {f"native:{number}"}
         owners = (await session.scalars(text("SELECT user_id FROM hosted_books"))).all()
         assert owners == ["calibre-reader"]
-        assert folder.stored() == {folder.entry("calibre-reader", UUID(book_id))}
+        assert stored(folder) == {folder.entry("calibre-reader", UUID(book_id))}
         assert (await client.get(f"{BOOKS}/{book_id}/content", headers=auth)).content == EPUB
 
 
@@ -374,7 +378,7 @@ async def test_the_upload_route_still_checks_the_login(service, app, folder, ses
         )
         await session.commit()
         assert (await upload(client, auth, book_id)).status_code == 401
-        assert folder.stored() == set()
+        assert stored(folder) == set()
 
 
 async def test_library_delta_sync_sees_the_file_come_and_go(service, app, folder, session):
@@ -534,7 +538,7 @@ def test_forget_account_removes_its_folder_only(folder):
     folder.forget_account("native:1")
     folder.forget_account("native:1")
     assert not folder.account("native:1").exists()
-    assert folder.stored() == {(folder.account("native:2").name, "a" * 32)}
+    assert stored(folder) == {(folder.account("native:2").name, "a" * 32)}
 
 
 async def test_hosted_listing_cursor_and_legacy_response(service, app, folder, session):

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { footers, zones, type ReadingTools } from './ReadingTools'
 import { fonts, pagePalette, defaults, pageLayouts, paletteNames, shownValue, type ReaderPreferences } from './preferences'
 import { readerStrings } from './strings'
+import { canStayAwake } from './stayAwake'
 
 interface Props {
   tools: ReadingTools
@@ -72,9 +73,14 @@ export function Appearance({tools, update, apply, lang, doc, preferences, editio
           <button type="button" onClick={() => apply(row.settings)}>{row.name}</button>
           <button type="button" aria-label={t('Delete') + ' ' + row.name} onClick={() => update({saved: tools.saved.filter((_, n) => n !== i)})}>×</button>
         </div>)}
-        <label>{t('Preset name')}<input value={name} onChange={e => setName(e.target.value)} maxLength={40} /></label>
-        <button type="button" disabled={!name.trim() || tools.saved.length >= 12 || tools.saved.some(row => row.name === name.trim())}
-          onClick={() => {update({saved: [...tools.saved, {name: name.trim(), settings: preferences}]}); setName('')}}>{t('Save preset')}</button>
+        <form onSubmit={event => {
+          event.preventDefault()
+          update({saved: [...tools.saved, {name: name.trim(), settings: preferences}]})
+          setName('')
+        }}>
+          <label>{t('Preset name')}<input value={name} onChange={e => setName(e.target.value)} maxLength={40} enterKeyHint="done" /></label>
+          <button type="submit" disabled={!name.trim() || tools.saved.length >= 12 || tools.saved.some(row => row.name === name.trim())}>{t('Save preset')}</button>
+        </form>
       </details>
     </>}
     {fixed ? <>
@@ -115,6 +121,7 @@ export function Appearance({tools, update, apply, lang, doc, preferences, editio
       <summary>{t('Reading controls')}</summary>
       <div className="qr-fields">
         <label className="qr-check"><input type="checkbox" checked={tools.autoHide} onChange={e => update({autoHide: e.target.checked})} />{t('Hide controls after 8 seconds')}</label>
+        {canStayAwake() && <label className="qr-check"><input type="checkbox" checked={tools.awake} onChange={e => update({awake: e.target.checked})} />{t('Keep screen awake')}</label>}
         <label>{t('Tap zones')}<select value={tools.taps} onChange={e => update({taps: e.target.value as ReadingTools['taps']})}>
           {zones.map(item => <option key={item} value={item}>{t(item)}</option>)}
         </select></label>

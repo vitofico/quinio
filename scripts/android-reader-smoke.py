@@ -141,7 +141,11 @@ def open_highlight_picker():
                 ),
                 "",
             )
-            frame = re.search(r" frame=\[(\d+),(\d+)\]\[(\d+),(\d+)\]", popup)
+            # With an overflow menu the window is taller than the bar it shows, so
+            # go by the area that takes touches.
+            frame = re.search(
+                r"touchable region=SkRegion\(\((\d+),(\d+),(\d+),(\d+)\)\)", popup
+            )
             if frame:
                 left, top, right, bottom = map(int, frame.groups())
                 if (

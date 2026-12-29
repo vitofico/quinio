@@ -89,7 +89,10 @@ export async function keepOnServer(request: DiscoveryRequest, epub: Blob, identi
 export async function downloadHosted(request: DiscoveryRequest, id: string): Promise<Blob> {
   const response = await request(`/books/v1/books/${encodeURIComponent(id)}/content`).catch(fail(downloadFailed))
   if (!response.ok || Number(response.headers.get('Content-Length')) > MAX_FILE) fail(downloadFailed)(undefined)
-  return response.blob()
+  const epub = await response.blob().catch(fail(downloadFailed))
+  // A server that sends no length says how large the file is only by sending it.
+  if (epub.size > MAX_FILE) fail(downloadFailed)(undefined)
+  return epub
 }
 
 export async function removeFromServer(request: DiscoveryRequest, id: string): Promise<void> {
@@ -98,10 +101,4 @@ export async function removeFromServer(request: DiscoveryRequest, id: string): P
     if (error instanceof DiscoveryHttpError && error.status === 404) return
     fail(removeFailed)(error)
   })
-}
-
-/** Bytes as the reader reads them: 820 KB, 12.5 MB, 1.2 GB. */
-export function size(bytes: number, lang?: string) {
-  const [unit, scale] = bytes >= 1e9 ? ['gigabyte', 1e9] as const : bytes >= 1e6 ? ['megabyte', 1e6] as const : ['kilobyte', 1e3] as const
-  return new Intl.NumberFormat(lang, { style: 'unit', unit, maximumFractionDigits: unit === 'kilobyte' ? 0 : 1 }).format(bytes / scale)
 }

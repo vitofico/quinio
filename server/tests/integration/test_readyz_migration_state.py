@@ -142,3 +142,23 @@ async def test_readyz_503_with_neither_mode_below_backbone(
     assert "catalogs_001" in body["missing"]
     assert "convert_001" in body["missing"]
     assert "books_001" in body["missing"]
+
+
+async def test_readyz_reads_the_migration_scripts_once(
+    managed_app_factory, monkeypatch, postgres_url, alembic_upgrade
+):
+    from alembic.script import ScriptDirectory
+
+    from quinio_server.api import health
+
+    health._script_directory.cache_clear()
+    reads = []
+    load = ScriptDirectory.from_config
+    monkeypatch.setattr(
+        ScriptDirectory, "from_config", lambda config: reads.append(config) or load(config)
+    )
+    app = _build_app(managed_app_factory, monkeypatch, postgres_url, progress=True, ai=True)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:
+        answers = [await c.get("/readyz") for _ in range(2)]
+    assert len(reads) == 1
+    assert answers[0].json() == answers[1].json()

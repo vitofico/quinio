@@ -1,6 +1,7 @@
 package io.theficos.ereader.ui.bookdetail
 
 import com.google.common.truth.Truth.assertThat
+import io.theficos.ereader.ui.localServerTime
 import io.theficos.ereader.data.ai.AiHttpException
 import io.theficos.ereader.data.ai.AiProviderException
 import io.theficos.ereader.data.ai.AiQuotaException
@@ -33,14 +34,14 @@ class InsightErrorMessagesTest {
     fun `quota exception names the reset date`() {
         val e = AiQuotaException(QuotaInfo(used = 200, limit = 200, resetsAt = "2026-09-17T00:00:00+00:00"))
         assertThat(insightErrorMessage(e).asString(englishContext()))
-            .isEqualTo("You’ve used up your AI allowance. It renews on 2026-09-17.")
+            .isEqualTo("You’ve used up your AI allowance. It renews on ${localServerTime("2026-09-17T00:00:00+00:00")}.")
     }
 
     @Test
     fun `the regeneration limit is named apart from the allowance`() {
         val e = AiQuotaException(QuotaInfo(used = 3, limit = 3, resetsAt = "2026-09-17T00:00:00+00:00", cap = "regenerate"))
         assertThat(insightErrorMessage(e).asString(englishContext()))
-            .isEqualTo("You’ve reached today’s limit of 3 regenerations. It renews on 2026-09-17.")
+            .isEqualTo("You’ve reached today’s limit of 3 regenerations. It renews on ${localServerTime("2026-09-17T00:00:00+00:00")}.")
     }
 
     @Test

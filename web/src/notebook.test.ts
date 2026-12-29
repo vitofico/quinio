@@ -65,3 +65,17 @@ it('requires a quoted phrase to occur within one field', () => {
   expect(match(note,'"end start"')).toBe(false)
   expect(match(note,'end start')).toBe(true)
 })
+
+it('writes each book once in the Markdown file, in title order, with its passages below', () => {
+  const passage = (id: string, title: string, text: string) =>
+    row(id, {book_title: title, text, comment: null, locator: '', document: {content_hash: title === 'Zadig' ? 'a' : 'b'}})
+  const text = notebook([passage('1', 'Zadig', 'one'), passage('2', 'Émile', 'two'), passage('3', 'Zadig', 'three'), passage('4', 'Émile', 'four')], 'md')
+  expect(text).toBe('# Quinio\n\n## Émile — 作者\n\nEdition: b\n\n> two\n\n> four\n\n---\n\n## Zadig — 作者\n\nEdition: a\n\n> one\n\n> three\n')
+})
+
+it('finds an accented name from plain letters, also inside a quoted phrase', () => {
+  const match = passageSearch(), note = row('a', {book_author: 'Gabriel García Márquez'})
+  expect(match(note, 'garcia')).toBe(true)
+  expect(match(note, '"garcia marquez"')).toBe(true)
+  expect(match(row('b', {book_author: 'Garcia'}), 'García')).toBe(true)
+})

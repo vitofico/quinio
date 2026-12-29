@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import io.theficos.ereader.data.library.LibraryHttpException
 import io.theficos.ereader.data.library.LibraryStatsResponse
 import io.theficos.ereader.ui.UiText
+import io.theficos.ereader.ui.failureMessage
 import io.theficos.ereader.ui.uiText
 import io.theficos.quire.R
 import java.time.DayOfWeek
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -75,10 +77,12 @@ class ReadingStatsViewModel(
     zone: () -> ZoneId = ZoneId::systemDefault,
     firstDayOfWeek: () -> DayOfWeek = { WeekFields.of(Locale.getDefault()).firstDayOfWeek },
     private val activitySync: ReadingActivitySync? = null,
+    /** True for the older calibre-web sign-in, whose password is calibre-web's. */
+    private val legacySignIn: () -> Boolean = { false },
 ) : ViewModel() {
     val activity = activitySync?.state ?: MutableStateFlow(ReadingActivityState()).asStateFlow()
     private val sessions = activitySync?.let { sync ->
-        combine(repository.sessions, activity, sync::merged)
+        combine(repository.sessions, activity, sync::merged).flowOn(Dispatchers.Default)
     } ?: repository.sessions
     /** Ticks now and just after each midnight, so a screen left open moves on to the new day. */
     private val days = flow {
@@ -137,7 +141,7 @@ class ReadingStatsViewModel(
             } catch (e: LibraryHttpException) {
                 LibraryStatsUiState.Error(messageForHttp(e.code))
             } catch (e: Throwable) {
-                LibraryStatsUiState.Error(uiText(R.string.library_couldn_t_reach_the_server_2, e.message ?: ""))
+                LibraryStatsUiState.Error(failureMessage(e))
             }
             if (mine != libraryRequest) return@launch
             if (result is LibraryStatsUiState.Ready) libraryCache.lastReady = account to result.stats
@@ -173,7 +177,7 @@ class ReadingStatsViewModel(
     }
 
     private fun messageForHttp(code: Int): UiText = when (code) {
-        401 -> uiText(R.string.library_sign_in_to_your_calibre_web_instance)
+        401 -> uiText(if (legacySignIn()) R.string.library_sign_in_to_your_calibre_web_instance else R.string.quire_account_expired)
         404 -> uiText(R.string.library_library_stats_aren_t_available_on_this)
         else -> uiText(R.string.library_couldn_t_load_stats_http, code)
     }

@@ -93,6 +93,16 @@
   background: var(--accent);
 }
 
+@media (forced-colors: active) {
+  .reading-chart-bars > span {
+    outline: 1px solid CanvasText;
+  }
+
+  .reading-chart-bars > span > span {
+    background: Highlight;
+  }
+}
+
 .reading-chart-range {
   display: flex;
   justify-content: space-between;

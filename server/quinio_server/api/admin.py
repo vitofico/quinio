@@ -11,6 +11,7 @@ PUT  /quinio-admin/v1/settings   change the AI settings listed in `runtime_setti
 GET  /quinio-admin               the status as an HTML page
 POST /quinio-admin/probe         the page's button: probe, then render the page
 POST /quinio-admin/settings      the page's settings form: save, then render the page
+GET  either of those two         back to the page, for a reload or a restored tab
 
 The AI provider modules are imported inside the functions that need them, so
 a sync-only deploy with admin users set keeps its lazy-import boundary.
@@ -25,11 +26,12 @@ from typing import Annotated, Any
 from urllib.parse import parse_qsl, urlsplit
 
 from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, Request, status
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.exception_handlers import http_exception_handler
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel
 from sqlalchemy import func, select
 
-from quinio_server.api.admin_page import normalize_background_style, render_page
+from quinio_server.api.admin_page import normalize_background_style, render_page, render_refusal
 from quinio_server.api.health import _enabled_modes, migration_state
 from quinio_server.config import ENV_PREFIX, Settings, get_settings
 from quinio_server.core.auth import get_auth_backend
@@ -101,6 +103,51 @@ def _challenge() -> str:
     return "Bearer"
 
 
+class AdminRefused(HTTPException):
+    """The status page is closed to this caller; ``account`` when they are signed in."""
+
+    def __init__(
+        self, status_code: int, detail: Any, headers: dict | None = None, account: str | None = None
+    ) -> None:
+        super().__init__(status_code=status_code, detail=detail, headers=headers)
+        self.account = account
+
+
+def refusal_page(
+    request: Request, status_code: int, headers: Any = None, account: str | None = None
+) -> HTMLResponse | None:
+    """The refusal as a page, when a browser asked for the status page itself.
+
+    None for everyone else, who gets the JSON error.
+    """
+    if (
+        request.method != "GET"
+        or request.url.path not in {ADMIN_PATH, LEGACY_ADMIN_PATH}
+        or "text/html" not in request.headers.get("accept", "")
+    ):
+        return None
+    from quinio_server.api.web_account import native_web_allowed
+
+    if get_settings().auth_backend in {"calibreweb", "transition"}:
+        how = "Reload this page and enter the login the browser asks for."
+    elif native_web_allowed(request):
+        how = '<a href="/quire/">Sign in to Quinio</a>, then open this page again.'
+    else:
+        how = (
+            "This server has no sign-in page. Read the status with a bearer token at "
+            f"<code>{ADMIN_PATH}/v1/status</code>."
+        )
+    return HTMLResponse(
+        render_refusal(account, how), status_code, headers={**(headers or {}), **PAGE_HEADERS}
+    )
+
+
+async def answer_refusal(request: Request, exc: Exception) -> Response:
+    assert isinstance(exc, AdminRefused)
+    page = refusal_page(request, exc.status_code, exc.headers, exc.account)
+    return page or await http_exception_handler(request, exc)
+
+
 async def require_admin(
     request: Request,
     backend: Annotated[object, Depends(get_auth_backend)],
@@ -115,17 +162,16 @@ async def require_admin(
         user = await backend.current_user(request)  # type: ignore[attr-defined]
     except HTTPException as exc:
         if exc.status_code == status.HTTP_401_UNAUTHORIZED:
-            raise HTTPException(
-                status_code=exc.status_code,
-                detail=exc.detail,
-                headers={"WWW-Authenticate": _challenge()},
+            raise AdminRefused(
+                exc.status_code, exc.detail, headers={"WWW-Authenticate": _challenge()}
             ) from None
         raise
     if user.user_id.lower() not in request.app.state.admin_users:
         logger.info("event=admin.forbidden user_id=%s", user.user_id)
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="This account is not listed in QUINIO_SERVER_ADMIN_USERS.",
+        raise AdminRefused(
+            status.HTTP_403_FORBIDDEN,
+            "This account is not listed in QUINIO_SERVER_ADMIN_USERS.",
+            account=user.user_id,
         )
     return user.user_id
 
@@ -557,6 +603,19 @@ async def get_page(request: Request, _: Admin) -> HTMLResponse:
     return _page_response(request, await build_status(request.app))
 
 
+def _base_path(request: Request) -> str:
+    """The page's address on the path the request came through."""
+    return LEGACY_ADMIN_PATH if request.url.path.startswith(LEGACY_ADMIN_PATH) else ADMIN_PATH
+
+
+@router.get("/probe")
+@router.get("/settings")
+async def reopen_page(request: Request) -> RedirectResponse:
+    """The two form addresses stay in the address bar after an answer, and a
+    reload, a bookmark or a restored tab asks for them again."""
+    return RedirectResponse(_base_path(request), status.HTTP_303_SEE_OTHER, headers=NO_STORE)
+
+
 def _page_response(request: Request, page_status: dict, **kwargs) -> HTMLResponse:
     style = request.query_params.get(
         "background", request.cookies.get("quire_background_style", "original")
@@ -570,8 +629,7 @@ def _page_response(request: Request, page_status: dict, **kwargs) -> HTMLRespons
         if cookie:
             csrf_token = csrf(cookie)
     # Forms and the cookie stay on the path the request came through.
-    legacy = request.url.path.startswith(LEGACY_ADMIN_PATH)
-    base_path = LEGACY_ADMIN_PATH if legacy else ADMIN_PATH
+    base_path = _base_path(request)
     response = HTMLResponse(
         render_page(
             page_status,

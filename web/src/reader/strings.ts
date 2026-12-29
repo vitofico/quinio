@@ -39,6 +39,7 @@ const strings: Record<string, string[]> = {
   "Stopping places": ["Lesepausen", "Dónde parar", "Points d’arrêt", "Dove fermarsi"],
   "Reading window (minutes)": ["Lesezeit (Minuten)", "Tiempo de lectura (minutos)", "Temps de lecture (minutes)", "Tempo di lettura (minuti)"],
   "Estimate locally": ["Lokal schätzen", "Estimar en el dispositivo", "Estimer sur l’appareil", "Stima sul dispositivo"],
+  "End of section": ["Ende des Abschnitts", "Fin de la sección", "Fin de la section", "Fine della sezione"],
   "End of chapter": ["Ende von Kapitel", "Fin del capítulo", "Fin du chapitre", "Fine del capitolo"],
   "Follow app theme": ["App-Design","Tema de la app","Thème de l’appli","Tema dell’app"],
   "Publisher fonts vary by book.": ["Die Verlagsschrift hängt vom Buch ab.","La fuente de la editorial varía según el libro.","La police de l’éditeur varie selon le livre.","Il carattere dell’editore varia a seconda del libro."],
@@ -169,6 +170,7 @@ const strings: Record<string, string[]> = {
   "No previous comments": ["Keine früheren Kommentare", "Sin comentarios anteriores", "Aucun commentaire précédent", "Nessun commento precedente"],
   "Restore comment": ["Kommentar wiederherstellen", "Restaurar comentario", "Restaurer le commentaire", "Ripristina commento"],
   "Clear comment history": ["Kommentarverlauf löschen", "Borrar historial de comentarios", "Effacer l’historique des commentaires", "Cancella cronologia commenti"],
+  "Clear the earlier comments on this passage?": ["Frühere Kommentare zu dieser Textstelle löschen?", "¿Borrar los comentarios anteriores de este pasaje?", "Effacer les commentaires précédents de ce passage ?", "Cancellare i commenti precedenti di questo brano?"],
   "Could not load comment history": ["Kommentarverlauf konnte nicht geladen werden", "No se pudo cargar el historial", "Impossible de charger l’historique", "Impossibile caricare la cronologia"],
   "Could not clear comment history": ["Kommentarverlauf konnte nicht gelöscht werden", "No se pudo borrar el historial", "Impossible d’effacer l’historique", "Impossibile cancellare la cronologia"],
   "Pause sharing": ["Pausennotiz teilen", "Compartir pausa", "Partage de pause", "Condivisione pausa"],
@@ -185,7 +187,11 @@ const strings: Record<string, string[]> = {
   "Could not load pause sharing": ["Pausenfreigabe konnte nicht geladen werden", "No se pudo cargar la sincronización de pausa", "Impossible de charger le partage de pause", "Impossibile caricare la condivisione pausa"],
   "Could not save pause sharing": ["Pausenfreigabe konnte nicht gespeichert werden", "No se pudo guardar la sincronización de pausa", "Impossible d’enregistrer le partage de pause", "Impossibile salvare la condivisione pausa"],
   "Could not sync pause note. Your local note is safe.": ["Pausennotiz konnte nicht synchronisiert werden. Die lokale Notiz bleibt erhalten.", "No se pudo sincronizar la nota de pausa. Tu nota local está a salvo.", "Impossible de synchroniser la note de pause. Votre note locale est conservée.", "Impossibile sincronizzare la nota di pausa. La nota locale è al sicuro."],
-
+  "Space": ["Leertaste", "Espacio", "Espace", "Spazio"],
+  "Keep screen awake": ["Bildschirm eingeschaltet lassen", "Mantener la pantalla encendida", "Garder l’écran allumé", "Mantieni lo schermo acceso"],
+  "Could not load bookmarks": ["Lesezeichen konnten nicht geladen werden", "No se pudieron cargar los marcadores", "Impossible de charger les marque-pages", "Impossibile caricare i segnalibri"],
+  "Remove this bookmark?": ["Dieses Lesezeichen entfernen?", "¿Quitar este marcador?", "Supprimer ce marque-page ?", "Rimuovere questo segnalibro?"],
+  "Remove this bookmark and its note?": ["Dieses Lesezeichen mit seiner Notiz entfernen?", "¿Quitar este marcador y su nota?", "Supprimer ce marque-page et sa note ?", "Rimuovere questo segnalibro e la sua nota?"],
 }
 
 export function readerStrings(locale: string) {

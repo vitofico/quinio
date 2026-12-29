@@ -63,16 +63,19 @@ export function Reference({epub, current, jump, t}: Props) {
     <div className="qr-fields">
       <button type="button" onClick={() => void copy()}>{t('Copy reference')}</button>
       {code && <code>{code}</code>}
-      <label>{t('Reading reference')}<input value={input} placeholder="Q1-…-1-1" maxLength={60}
-        onChange={event => { setInput(event.target.value); setNotice('') }} /></label>
-      <button type="button" disabled={!input.trim()} onClick={() => {
+      <form className="qr-fields" onSubmit={event => {
+        event.preventDefault()
         try {
           const result = resolveReference(epub, input)
           if (result === 'other') setNotice(t('This reference belongs to a different edition.'))
           else if (result) jump(result.index, result.block)
           else setNotice(t('Reference unavailable'))
         } catch { setNotice(t('Reference unavailable')) }
-      }}>{t('Open reference')}</button>
+      }}>
+        <label>{t('Reading reference')}<input value={input} placeholder="Q1-…-1-1" maxLength={60} enterKeyHint="go"
+          onChange={event => { setInput(event.target.value); setNotice('') }} /></label>
+        <button type="submit" disabled={!input.trim()}>{t('Open reference')}</button>
+      </form>
       {notice && <p role="status">{notice}</p>}
     </div>
   </details>

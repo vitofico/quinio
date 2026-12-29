@@ -43,6 +43,25 @@ class QueueProcessorTest {
         assertThat(current.protectedEpub).isFalse()
     }
 
+    @Test fun downloadPercentIsShownWithoutSavingTheQueueEachTime() = runTest {
+        store.add(item)
+        val prefs = context.getSharedPreferences("reading_queue", Context.MODE_PRIVATE)
+        val shown = mutableListOf<Int?>()
+        val saved = mutableSetOf<String?>()
+        processor { _, report ->
+            for (sent in 1L..99L) {
+                report(sent, 100)
+                shown += current.progress
+                saved += prefs.getString(store.owner, null)
+            }
+            book
+        }.process(current)
+        assertThat(shown).isEqualTo((1..99).toList())
+        assertThat(saved).hasSize(1)
+        assertThat(QueueStore(context, store.owner).state.value).isEqualTo(store.state.value)
+        assertThat(current.status).isEqualTo(QueueStatus.READY)
+    }
+
     @Test fun missingThenAvailableNotifiesOnceAfterDailyCheck() = runTest {
         store.add(item)
         found = SearchResult(emptyList())

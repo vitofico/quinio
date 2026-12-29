@@ -1,10 +1,13 @@
+import errno
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
 import zipfile
+from dataclasses import fields
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -14,6 +17,7 @@ from lxml import etree
 from quire_convert import pipeline, worker
 from quire_convert.models import Issue, Outcome, Severity
 from quire_convert.source import poppler
+from quire_convert.tools import Toolchain
 
 PDF = b"%PDF-1.7\n1 0 obj<<>>endobj\n%%EOF\n"
 
@@ -57,6 +61,13 @@ def fake_runner(child: dict, epub: bytes | None = b"epub bytes"):
 
 
 READY = {"outcome": "ready", "code": None, "epub": {"sha256": "x", "bytes": 10}}
+
+
+def raising(error: Exception):
+    def fail(*args, **kwargs):
+        raise error
+
+    return fail
 
 
 def result_of(root: Path, name: str) -> dict:
@@ -184,6 +195,73 @@ def test_missing_folders_stop_the_worker(tmp_path):
     assert worker.Worker(tmp_path, engine="e").run(once=True) == 1
 
 
+def test_a_claim_that_cannot_be_written_is_given_back(tmp_path, monkeypatch, caplog):
+    root = make_root(tmp_path)
+    name = queue_job(root)
+    w = worker.Worker(root, engine="e")
+    with monkeypatch.context() as patch:
+        patch.setattr(worker, "atomic_write_bytes", raising(OSError(errno.ENOSPC, "full")))
+        assert w.claim() is None
+    assert not (root / "running" / name).exists()
+    assert f"event=convert.claim_failed job={name} error=OSError" in caplog.messages
+    assert w.claim().name == name
+
+
+def test_a_result_that_cannot_be_published_becomes_a_failure(tmp_path, monkeypatch, caplog):
+    caplog.set_level("INFO")
+    root = make_root(tmp_path)
+    name = queue_job(root)
+    rename, failures = os.rename, [OSError(errno.ENOSPC, "full")]
+
+    def full_once(src, dst):
+        if failures:
+            raise failures.pop()
+        rename(src, dst)
+
+    monkeypatch.setattr(os, "rename", full_once)
+    worker.Worker(root, engine="e", runner=fake_runner(READY)).run(once=True)
+    result = result_of(root, name)
+    assert (result["outcome"], result["code"]) == ("failed", "worker_error")
+    assert not (root / "done" / name / "book.epub").exists()
+    text = caplog.text
+    assert "convert.publish_failed" in text and "failure_reported=True" in text
+    assert "convert.published" not in text
+
+
+def test_a_restarted_worker_fails_the_attempt_it_was_killed_in(tmp_path):
+    root = make_root(tmp_path)
+    mine = queue_job(root, attempt=1)
+    worker.Worker(root, engine="e", worker_id="w1").claim()
+    (root / "running" / mine / "out").mkdir()
+    (root / "running" / mine / "out" / "book.epub").write_bytes(b"half")
+    other = queue_job(root, attempt=2)
+    worker.Worker(root, engine="e", worker_id="w2").claim()
+
+    runner = fake_runner(READY)
+    worker.Worker(root, engine="e", runner=runner, worker_id="w1").run(once=True)
+    assert runner.calls == []
+    assert result_of(root, mine)["code"] == "worker_error"
+    assert [p.name for p in (root / "done" / mine).iterdir()] == ["result.json"]
+    assert not (root / "done" / other).exists()
+
+    # Published and collected by the server: the claim that stays behind means nothing.
+    shutil.rmtree(root / "done" / mine)
+    (root / "queue" / mine / "job.json").unlink()
+    worker.Worker(root, engine="e", runner=runner, worker_id="w1").run(once=True)
+    assert not (root / "done" / mine).exists()
+
+
+def test_a_worker_without_all_of_poppler_does_not_start(tmp_path, monkeypatch):
+    root = make_root(tmp_path)
+    found = Toolchain(**{f.name: Path("/bin/x") for f in fields(Toolchain) if f.init})
+    found.pdftoppm = None
+    monkeypatch.setattr("quire_convert.tools.find_tools", lambda: found)
+    monkeypatch.setattr(os, "umask", lambda mask: 0)
+    with pytest.raises(worker.StageError, match="missing tools: pdftoppm "):
+        worker.main(root, once=True, poll_s=0.01)
+    assert list((root / "workers").iterdir()) == []
+
+
 # ---------------------------------------------------------------------- supervise
 
 
@@ -210,6 +288,26 @@ def test_supervise_reports_a_crashed_child(tmp_path):
     argv = [sys.executable, "-c", "raise SystemExit(3)"]
     assert worker.supervise(argv, tmp_path, 60, lambda: False, lambda: None) == "worker_error"
     assert worker.supervise(sleeper(0), tmp_path, 60, lambda: False, lambda: None) is None
+
+
+@pytest.mark.parametrize(
+    ("script", "logged"),
+    [
+        ("import os, signal; os.kill(os.getpid(), signal.SIGKILL)", "exit=SIGKILL"),
+        ("print('a line of the book'); raise SystemExit(3)", "exit=3"),
+        (
+            "import sys; from quire_convert import worker\n"
+            "def broken(*a): raise TypeError('a line of the book')\n"
+            "worker.convert_one = broken\n"
+            "sys.exit(worker._child_main(['in.pdf', 'out', '5']))",
+            "exit=1 error=TypeError",
+        ),
+    ],
+)
+def test_supervise_logs_how_the_child_died(tmp_path, caplog, script, logged):
+    argv = [sys.executable, "-c", script]
+    assert worker.supervise(argv, tmp_path, 60, lambda: False, lambda: None) == "worker_error"
+    assert caplog.messages == [f"event=convert.child_failed job={tmp_path.name} {logged}"]
 
 
 @pytest.mark.skipif(not Path("/proc").is_dir(), reason="descendants are found through /proc")
@@ -329,6 +427,8 @@ def report(outcome, **kw):
         affected_pages=[],
         input_sha256="0" * 64,
         settings={"variant": "rules"},
+        stage_seconds={"preflight": 1.0, "calibre": 41.24},
+        peak_memory={"peak_bytes": 700 * 2**20},
     )
     return SimpleNamespace(**(fields | kw))
 
@@ -340,12 +440,14 @@ def report(outcome, **kw):
         (None, poppler.PdfInfo(10, True, {}), "encrypted"),
         (None, poppler.PdfInfo(21, False, {}), "too_many_pages"),
         (worker.StageError("preflight", "pdfinfo failed: x"), None, "unreadable_pdf"),
+        (worker.StageError("preflight", "pdfinfo timed out", True), None, "worker_error"),
     ],
 )
 def test_the_child_refuses_before_converting(child, raises, info, code):
     child.raises, child.info = raises, info
     child.result = "never used"
-    assert child.run()["code"] == code
+    result = child.run()
+    assert (result["code"], result["retryable"]) == (code, code == "worker_error")
 
 
 def test_the_child_maps_unsupported_and_failed_outcomes(child):
@@ -362,6 +464,7 @@ def test_the_child_maps_unsupported_and_failed_outcomes(child):
         "failed at calibre",
         True,
     )
+    assert result["log"]["reason"] == "exited with 1"
 
 
 def test_the_child_copies_a_review_epub_with_its_blocking_issues(child, tmp_path):
@@ -399,6 +502,66 @@ def test_the_child_copies_a_review_epub_with_its_blocking_issues(child, tmp_path
     # Counted from 1 for the server, from 0 in the pipeline.
     assert result["affected_pages"] == [{"page": 4, "label": "iii"}]
     assert (child.out / "book.epub").read_bytes() == b"the book"
+
+
+def test_the_most_serious_issues_survive_the_cut(child, tmp_path):
+    epub = tmp_path / "attempt.epub"
+    epub.write_bytes(b"the book")
+    issues = [Issue("figure.lost", Severity.MAJOR, "lost", page=200 - n) for n in range(150)]
+    issues.append(Issue("asset.missing", Severity.CRITICAL, "an image is missing"))
+    child.result = SimpleNamespace(
+        outcome=Outcome.REVIEW, epub_path=epub, report=report(Outcome.REVIEW, issues=issues)
+    )
+    sent = child.run()["issues"]
+    assert len(sent) == worker.MAX_ISSUES
+    assert [(i["code"], i["page"]) for i in sent[:2]] == [
+        ("asset.missing", None),
+        ("figure.lost", 52),
+    ]
+
+
+def convert_queued(child, tmp_path) -> tuple[dict, str]:
+    """One job through the worker, with the ``child`` fixture as its conversion."""
+    root = make_root(tmp_path)
+    name = queue_job(root)
+
+    def runner(claim, withdrawn, tick):
+        return None if worker._child_main([str(claim.source), str(claim.out), "20"]) == 0 else "x"
+
+    worker.Worker(root, engine="e", runner=runner).run(once=True)
+    return result_of(root, name), name
+
+
+def test_the_log_says_how_big_a_conversion_was(child, tmp_path, caplog):
+    caplog.set_level("INFO")
+    epub = tmp_path / "attempt.epub"
+    epub.write_bytes(b"the book")
+    child.result = SimpleNamespace(
+        outcome=Outcome.READY, epub_path=epub, report=report(Outcome.READY)
+    )
+    result, _ = convert_queued(child, tmp_path)
+    assert "log" not in result
+    [line] = [m for m in caplog.messages if "convert.published" in m]
+    assert line.endswith("pages=10 slowest=calibre:41.2s peak_mb=700")
+
+
+@pytest.mark.parametrize(
+    ("reason", "logged"),
+    [
+        ("timed out after 900s", "timed out after 900s"),
+        ("ebook-convert exited with -9; see calibre.log", "ebook-convert exited with -9"),
+        ("pdftotext failed: Syntax Error in 'My Secret Book'", "pdftotext failed"),
+    ],
+)
+def test_the_log_says_why_a_stage_failed(child, tmp_path, caplog, reason, logged):
+    failure = {"stage": "calibre", "reason": reason, "retryable": True}
+    child.result = SimpleNamespace(outcome=Outcome.FAILED, report=report(None, failure=failure))
+    result, name = convert_queued(child, tmp_path)
+    assert result["detail"] == "failed at calibre" and "log" not in result
+    assert (
+        f'event=convert.failed job={name} stage=calibre reason="{logged}" retryable=True'
+        in caplog.messages
+    )
 
 
 # ---------------------------------------------------------------------- end to end

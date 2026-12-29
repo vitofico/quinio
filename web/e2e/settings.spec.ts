@@ -368,11 +368,48 @@ test('saved catalogs reorder and remove from settings through the account', asyn
   ]])
   await expect(catalogs.getByRole('listitem').nth(1)).toContainText('Home shelf')
   await catalogs.getByRole('button', { name: 'Remove Project Gutenberg' }).click()
-  await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click()
   await expect(catalogs.getByRole('listitem')).toHaveCount(2)
   expect(server.deletes).toEqual(['6c1f6a4e-0000-4000-8000-000000000001'])
   await page.reload()
   await expect(page.getByRole('region', { name: 'Catalogs' }).getByRole('listitem').first()).toContainText('Home shelf')
+})
+
+test('a catalog moves several places from the keyboard without finding its button again', async ({ page }) => {
+  const server = await signedIn(page)
+  await page.goto('/quire/#/settings/catalogs')
+  const catalogs = page.getByRole('region', { name: 'Catalogs' })
+  const down = catalogs.getByRole('button', { name: 'Move Project Gutenberg down' })
+  await down.focus()
+  await page.keyboard.press('Enter')
+  await expect(catalogs.getByRole('listitem').nth(1)).toContainText('Project Gutenberg')
+  await expect(down).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(catalogs.getByRole('listitem').nth(2)).toContainText('Project Gutenberg')
+  expect(server.orders).toHaveLength(2)
+  // At the end of the list only the other arrow is left.
+  await expect(catalogs.getByRole('button', { name: 'Move Project Gutenberg up' })).toBeFocused()
+})
+
+test('an on switch differs from an off one in high contrast colours', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Only Chromium draws emulated forced colours.')
+  await signedIn(page)
+  await page.emulateMedia({ forcedColors: 'active' })
+  await page.goto('/quire/#/settings/ai')
+  const toggle = page.getByRole('switch', { name: /Enable AI insights/ })
+  const look = () => toggle.evaluate(element => {
+    const track = getComputedStyle(element), thumb = getComputedStyle(element, '::after')
+    return { track: track.backgroundColor, border: track.borderTopWidth, thumb: thumb.backgroundColor }
+  })
+  await expect(toggle).not.toBeChecked()
+  const off = await look()
+  expect(off.border).toBe('1px')
+  expect(off.thumb).not.toBe(off.track)
+  await toggle.check()
+  await page.waitForTimeout(300)
+  const on = await look()
+  expect(on.track).not.toBe(off.track)
+  expect(on.thumb).not.toBe(on.track)
 })
 
 test('books added from a file keep their files, synced or still waiting to upload', async ({ page }) => {

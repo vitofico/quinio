@@ -33,9 +33,9 @@ from typing import Literal
 from urllib.parse import quote
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import delete, select, tuple_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from quinio_server.api.ai_schemas import Citation
 from quinio_server.core.ai.health_state import AiHealthState
@@ -45,6 +45,7 @@ from quinio_server.core.ai.matching import (  # noqa: F401
     _by_someone_else,
     _direct_page_is_another_work,
     _formats,
+    _is_same_person,
     _is_set_index,
     _latin,
     _marker_volume,
@@ -61,6 +62,7 @@ from quinio_server.core.ai.matching import (  # noqa: F401
     _title_candidates,
     _volume_number,
 )
+from quinio_server.core.tls import tls_context
 from quinio_server.db.models import ExternalSourceCacheEntry
 
 logger = logging.getLogger(__name__)
@@ -70,10 +72,11 @@ _WIKI_BASE = "https://en.wikipedia.org/api/rest_v1"
 _WIKI_SEARCH = "https://en.wikipedia.org/w/rest.php/v1/search/page"
 _OL_BASE = "https://openlibrary.org"
 _USER_AGENT = "quinio-server/ai-retrieval (+https://github.com/vitofico/quinio)"
-# Prefix of the wikipedia title keys and the openlibrary keys. Bump it when the
+# Prefix of the wikipedia title keys, the openlibrary keys and the author
+# bibliographies. Bump it when the
 # lookup strategy changes: an empty result cached by the old strategy would
 # otherwise keep a book ungrounded for the rest of its 30 days.
-_LOOKUP_KEY_VERSION = "v2"
+_LOOKUP_KEY_VERSION = "v3"
 _SNIPPET_CAP = 1200
 # Search hits whose summary is fetched before the lookup gives up.
 _MAX_HIT_SUMMARIES = 2
@@ -83,6 +86,11 @@ _OL_COVERS = "https://covers.openlibrary.org/b/id"
 _BIBLIO_TTL = timedelta(days=30)
 _BIBLIO_NEG_TTL = timedelta(hours=24)
 _BIBLIO_429_CAP = timedelta(hours=6)
+# Rows this old are long past every TTL above. They stay that long because a
+# bibliography is served stale while Open Library is down.
+_PRUNE_AFTER = timedelta(days=90)
+_PRUNE_BATCH = 1000
+_PRUNE_EVERY_S = 24 * 3600
 
 
 @dataclass(frozen=True)
@@ -132,6 +140,13 @@ class _SourceDown(Exception):
     404, or got a body that is not JSON, or the lookup ran out of time. The
     lookup stops and caches nothing, so the next attempt retries instead of
     remembering an outage for 30 days."""
+
+
+class _RateLimited(Exception):
+    """Open Library answered 429, naming how long to wait or not."""
+
+    def __init__(self, retry_after: str | None) -> None:
+        self.retry_after = retry_after
 
 
 def _work_description(work: dict | None) -> str | None:
@@ -185,12 +200,8 @@ def _openlibrary_snippet(doc: dict, work: dict | None) -> str:
     if doc.get("first_publish_year"):
         parts.append(f"({doc['first_publish_year']})")
     snippet = " ".join(parts) + "."
-    work = work or {}
-    description = work.get("description")
-    if isinstance(description, dict):
-        description = description.get("value")
-    if isinstance(description, str) and description.strip():
-        snippet += " " + " ".join(description.split())
+    if description := _work_description(work):
+        snippet += f" {description}"
     subjects = _work_subjects(work)
     if subjects:
         snippet += f" Subjects: {', '.join(subjects[:5])}."
@@ -234,7 +245,7 @@ def _parse_openlibrary_language(payload: dict, bibkey: str) -> str | None:
     "/languages/fre"}]}}}``. Returns the bare code (``"fre"``) or ``None`` when
     the record, the details block, or the languages array is missing/empty.
     """
-    rec = (payload or {}).get(bibkey)
+    rec = payload.get(bibkey) if isinstance(payload, dict) else None
     if not isinstance(rec, dict):
         return None
     details = rec.get("details")
@@ -321,115 +332,98 @@ class Retriever:
         Resilience contract (coordinator §3.7, plan §4.5(c)):
 
           * Positive cache TTL 30d; on hit, deserialize and return.
-          * 404 / empty-search → write negative-cache row (24h) and return [].
+          * 404 / no author of that name → write negative-cache row (24h) and
+            return [].
           * 429 → respect ``Retry-After`` capped at 6h; negative-cache the
             outcome for that window; return [] without raising.
-          * 5xx / timeout / network exception → fall back to ``allow_stale``
-            positive-cache read; serve stale if present (emit
-            ``retrieval.stale_serve``), otherwise return [].
+          * 5xx / timeout / network exception / a body that is not JSON / both
+            requests together over the time budget → serve the positive-cache
+            row whatever its age (emit ``retrieval.stale_serve``), otherwise
+            return [].
 
         Empty list on any unrecoverable failure; never raises. Callers
-        invoke sequentially per refresh (closes OQ 11.3 by design — at most
-        5 authors × ~8s fits under the 90s profile timeout).
+        invoke sequentially per refresh (closes OQ 11.3 by design).
         """
-        key = _normalize_key(name)
+        key = f"{_LOOKUP_KEY_VERSION}:{_normalize_key(name)}"
         positive_source = "openlibrary_bibliography"
         negative_source = "openlibrary_bibliography_negative"
         now = datetime.now(UTC)
 
-        # 1. Positive cache (fresh).
         cached = await self._read_cache(positive_source, key, ttl=_BIBLIO_TTL)
         if cached is not None:
             return _deserialize_book_refs(cached.get("books", []))
-
-        # 2. Negative cache (fresh).
-        neg = await self._read_cache(negative_source, key, ttl=_BIBLIO_NEG_TTL)
-        if neg is not None:
+        if await self._read_cache(negative_source, key, ttl=_BIBLIO_NEG_TTL) is not None:
             return []
 
-        # 3. Network fetch.
+        deadline = asyncio.get_running_loop().time() + self._budget_s
         try:
-            async with self._http() as http:
-                # 3a. Resolve author key.
-                author_resp = await http.get(
-                    f"{_OL_BASE}/search/authors.json",
-                    params={"q": name},
-                )
-                if author_resp.status_code == 429:
-                    await self._biblio_negative_cache_429(negative_source, key, author_resp, now)
-                    logger.info(
-                        "retrieval.openlibrary_429 author=%s retry_after=%s",
-                        name,
-                        author_resp.headers.get("Retry-After"),
-                    )
-                    return []
-                if author_resp.status_code >= 500:
-                    return await self._biblio_stale_or_empty(positive_source, key, name)
-                if author_resp.status_code != 200:
-                    # 4xx other than 429: treat as "no such author".
-                    await self._write_cache(negative_source, key, {"reason": "no_match"})
-                    await self._record_retrieval(name="openlibrary", success=True)
-                    return []
-                docs = (author_resp.json() or {}).get("docs") or []
-                if not docs:
-                    await self._write_cache(negative_source, key, {"reason": "no_match"})
-                    await self._record_retrieval(name="openlibrary", success=True)
-                    return []
-                author_key = docs[0].get("key") or ""
-                # Normalize to bare key form ("OL...A"). search returns
-                # either "OL...A" or "/authors/OL...A" depending on the
-                # release; accept both.
-                if author_key.startswith("/authors/"):
-                    author_key = author_key.removeprefix("/authors/")
-                if not author_key:
-                    await self._write_cache(negative_source, key, {"reason": "no_key"})
-                    await self._record_retrieval(name="openlibrary", success=True)
-                    return []
-
-                # 3b. Works fetch.
-                works_resp = await http.get(
-                    f"{_OL_BASE}/authors/{author_key}/works.json",
-                    params={"limit": "50"},
-                )
-                if works_resp.status_code == 429:
-                    await self._biblio_negative_cache_429(negative_source, key, works_resp, now)
-                    logger.info(
-                        "retrieval.openlibrary_429 author=%s retry_after=%s",
-                        name,
-                        works_resp.headers.get("Retry-After"),
-                    )
-                    return []
-                if works_resp.status_code >= 500:
-                    return await self._biblio_stale_or_empty(positive_source, key, name)
-                if works_resp.status_code != 200:
-                    await self._write_cache(negative_source, key, {"reason": "no_works"})
-                    await self._record_retrieval(name="openlibrary", success=True)
-                    return []
-
-                entries = (works_resp.json() or {}).get("entries") or []
-                refs = _parse_openlibrary_works(entries, default_author=name)
-                payload = {"books": [_serialize_book_ref(b) for b in refs]}
-                await self._write_cache(positive_source, key, payload)
-                await self._record_retrieval(name="openlibrary", success=True)
-                return refs
-        except httpx.HTTPError as e:
+            async with self._http() as http, self._within(deadline, "openlibrary"):
+                refs = await self._fetch_bibliography(http, name)
+        except _RateLimited as e:
+            await self._biblio_negative_cache_429(negative_source, key, e.retry_after, now)
+            logger.info("retrieval.openlibrary_429 author=%s retry_after=%s", name, e.retry_after)
+            return []
+        except (_SourceDown, httpx.HTTPError) as e:
             logger.info("retrieval.openlibrary_error author=%s err=%s", name, type(e).__name__)
             return await self._biblio_stale_or_empty(positive_source, key, name)
+
+        if refs is None:
+            await self._write_cache(negative_source, key, {"reason": "no_match"})
+        else:
+            await self._write_cache(
+                positive_source, key, {"books": [_serialize_book_ref(b) for b in refs]}
+            )
+        await self._record_retrieval(name="openlibrary", success=True)
+        return refs or []
+
+    async def _fetch_bibliography(self, http: httpx.AsyncClient, name: str) -> list[BookRef] | None:
+        """The author's works, or None when Open Library knows no such author."""
+        found = await self._biblio_json(http, "/search/authors.json", {"q": name})
+        for doc in (found or {}).get("docs") or []:
+            names = [doc.get("name"), *(doc.get("alternate_names") or [])]
+            if _is_same_person(name, [n for n in names if isinstance(n, str)]):
+                break
+        else:
+            return None
+        # The search returns "OL...A" or "/authors/OL...A" depending on the release.
+        author_key = (doc.get("key") or "").removeprefix("/authors/")
+        if not author_key:
+            return None
+        works = await self._biblio_json(http, f"/authors/{author_key}/works.json", {"limit": "50"})
+        if works is None:
+            return None
+        return _parse_openlibrary_works(works.get("entries") or [], default_author=name)
+
+    async def _biblio_json(
+        self, http: httpx.AsyncClient, path: str, params: dict[str, str]
+    ) -> dict | None:
+        """GET one JSON object; None for a 4xx other than 429, "no such author"."""
+        r = await http.get(f"{_OL_BASE}{path}", params=params)
+        if r.status_code == 429:
+            raise _RateLimited(r.headers.get("Retry-After"))
+        if r.status_code >= 500:
+            raise _SourceDown
+        if r.status_code != 200:
+            return None
+        try:
+            data = r.json()
+        except ValueError as e:
+            raise _SourceDown from e
+        return data if isinstance(data, dict) else None
 
     async def _biblio_negative_cache_429(
         self,
         negative_source: str,
         key: str,
-        response: httpx.Response,
+        raw: str | None,
         now: datetime,
     ) -> None:
         """Write a negative-cache row that expires at ``now + retry_after``.
 
-        ``Retry-After`` may be numeric seconds or an HTTP-date. Cap at 6h
+        ``raw`` is the ``Retry-After`` header. It may be numeric seconds or an HTTP-date. Cap at 6h
         per coordinator §3.7. We don't update health here — 429 means
         OpenLibrary is degraded (rate-limited), not down.
         """
-        raw = response.headers.get("Retry-After")
         retry_after: timedelta
         if raw is None:
             retry_after = _BIBLIO_429_CAP
@@ -723,10 +717,11 @@ class Retriever:
                     logger.info("ai.retrieval.openlibrary_language.status status=%s", r.status_code)
                     return None
                 language = _parse_openlibrary_language(r.json(), bibkey)
-        except httpx.HTTPError as e:
+        except (httpx.HTTPError, ValueError) as e:
             logger.info("ai.retrieval.openlibrary_language.fail err=%s", e)
             await self._record_retrieval(name="openlibrary", success=False)
-            # Don't cache a network failure — let the next attempt retry.
+            # Don't cache a network failure or a body that is not JSON: let the
+            # next attempt retry.
             return None
 
         # Only confirmed 200 responses reach here — cache the positive code or
@@ -839,6 +834,7 @@ class Retriever:
             "timeout": httpx.Timeout(self._timeout_s, connect=min(self._timeout_s, 5.0)),
             # Wikimedia rate-limits clients that give no contact far sooner.
             "headers": {"User-Agent": _USER_AGENT},
+            "verify": tls_context(),
         }
         if self._transport is not None:
             kwargs["transport"] = self._transport
@@ -850,30 +846,13 @@ class Retriever:
         key: str,
         *,
         ttl: timedelta = _TTL,
-        allow_stale: bool = False,
     ) -> dict | None:
-        """Return the cached payload, or None when no usable row exists.
-
-        ``allow_stale=False`` (default, matching pre-pr-β behavior): rows
-        older than ``ttl`` are treated as absent and the function returns
-        ``None``. ``allow_stale=True`` (pr-β stale-if-error branch): rows
-        are returned regardless of TTL; the caller decides whether to use
-        them. The is-stale signal is implicit (``row.fetched_at`` vs.
-        ``ttl``); callers needing the boolean flag use ``_read_cache_row``
-        instead.
-        """
-        row = (
-            await self._session.execute(
-                select(ExternalSourceCacheEntry).where(
-                    ExternalSourceCacheEntry.source == source,
-                    ExternalSourceCacheEntry.key == key,
-                )
-            )
-        ).scalar_one_or_none()
-        if row is None:
-            return None
-        is_stale = row.fetched_at < datetime.now(UTC) - ttl
-        if is_stale and not allow_stale:
+        """Return the cached payload, or None when no row younger than ``ttl``
+        exists. The caller then asks the network, so the read transaction ends
+        here and its connection goes back to the pool for that wait."""
+        row = await self._read_cache_row(source, key)
+        if row is None or row.fetched_at < datetime.now(UTC) - ttl:
+            await self._session.commit()
             return None
         return row.payload
 
@@ -884,9 +863,7 @@ class Retriever:
     ) -> ExternalSourceCacheEntry | None:
         """Return the raw cache row regardless of TTL (or None if absent).
 
-        pr-β uses this from ``author_bibliography`` to distinguish "no row"
-        from "stale row" without paying for a second query in the
-        stale-if-error branch.
+        ``author_bibliography`` serves a stale one when Open Library fails.
         """
         return (
             await self._session.execute(
@@ -913,3 +890,36 @@ class Retriever:
         )
         await self._session.execute(stmt)
         await self._session.commit()
+
+
+async def prune_source_cache(factory: async_sessionmaker[AsyncSession]) -> int:
+    """Delete cache rows no lookup would use again; how many went."""
+    expired = (
+        select(ExternalSourceCacheEntry.source, ExternalSourceCacheEntry.key)
+        .where(ExternalSourceCacheEntry.fetched_at < datetime.now(UTC) - _PRUNE_AFTER)
+        .limit(_PRUNE_BATCH)
+    )
+    entry = tuple_(ExternalSourceCacheEntry.source, ExternalSourceCacheEntry.key)
+    removed = 0
+    while True:
+        async with factory() as session, session.begin():
+            result = await session.execute(
+                delete(ExternalSourceCacheEntry)
+                .where(entry.in_(expired))
+                .returning(ExternalSourceCacheEntry.source)
+            )
+            batch = len(result.all())
+        removed += batch
+        if batch < _PRUNE_BATCH:
+            return removed
+
+
+async def run_source_cache_prunes(factory: async_sessionmaker[AsyncSession]) -> None:
+    """The server's daily pass; one that fails is logged and the next one runs."""
+    while True:
+        try:
+            if removed := await prune_source_cache(factory):
+                logger.info("event=ai.source_cache.pruned rows=%d", removed)
+        except Exception as exc:  # noqa: BLE001 - the loop must outlive one bad pass
+            logger.warning("event=ai.source_cache.prune_failed error=%s", type(exc).__name__)
+        await asyncio.sleep(_PRUNE_EVERY_S)

@@ -27,6 +27,7 @@ from sqlalchemy import and_, delete, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from quinio_server.api.no_store import NoStoreRoute
+from quinio_server.api.text_fields import ExactText
 from quinio_server.api.upload import receive
 from quinio_server.config import Settings, get_settings
 from quinio_server.core import books
@@ -57,8 +58,8 @@ Folder = Annotated[books.Folder, Depends(_folder)]
 class BookCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    content_hash: str = Field(min_length=1, max_length=1024)
-    identity_hash_version: int = Field(default=1, ge=1)
+    content_hash: ExactText = Field(min_length=1, max_length=1024)
+    identity_hash_version: int = Field(default=1, ge=1, le=2**31 - 1)
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     bytes: int = Field(ge=1)
 

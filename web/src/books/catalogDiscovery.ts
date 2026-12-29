@@ -6,8 +6,6 @@ export function words(value: string) {
   return value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
 }
 
-export const isbn = (value?: string | null) => normalizeIsbn(value?.replace(/^(?:urn:)?isbn:/i, ''))
-
 /** Keep every edition actionable, even when title and author happen to coincide. */
 export function work(title: string, author: string, fallback: string) {
   const name = words(author)
@@ -20,13 +18,13 @@ export function ownership(books: ShelfBook[]) {
   const identifiers = new Map<string, ShelfBook | null>()
   for (const book of books) {
     if (book.opds_href) links.set(JSON.stringify([book.catalog_id ?? '', book.opds_href]), book)
-    const id = isbn(book.isbn) ?? isbn(book.metadata_id)
+    const id = normalizeIsbn(book.isbn) ?? normalizeIsbn(book.metadata_id)
     if (id) identifiers.set(id, identifiers.has(id) ? null : book)
   }
   return (sourceId: string, publication: OpdsPublication) => {
     const link = links.get(JSON.stringify([sourceId, publication.epubHref]))
     if (link) return link
-    const id = isbn(publication.metadataId)
+    const id = normalizeIsbn(publication.metadataId)
     const book = id && identifiers.get(id)
     if (!book) return
     if (book.editionConflict || (book.language && publication.language &&

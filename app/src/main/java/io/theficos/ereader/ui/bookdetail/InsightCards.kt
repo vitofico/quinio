@@ -7,8 +7,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.ClickableText
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -18,19 +18,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import io.theficos.ereader.data.ai.AuthorInsight
 import io.theficos.ereader.data.ai.Citation
 import io.theficos.ereader.data.ai.ComparativeAnchor
 import io.theficos.ereader.data.ai.SeriesInsight
+import io.theficos.ereader.ui.appendWebLink
 import io.theficos.ereader.ui.components.QuireCard
+import io.theficos.ereader.ui.components.StatusText
+import io.theficos.ereader.ui.isWebLink
+import io.theficos.ereader.ui.rememberWebLinkOpener
 import io.theficos.ereader.ui.themeLabel
 import io.theficos.ereader.queue.QueueSource
 import io.theficos.ereader.ui.library.Recommendation
@@ -90,7 +90,7 @@ internal fun InsightSection(state: InsightUiState, onRetry: () -> Unit, origin: 
 private fun LoadingCard() {
     QuireCard(modifier = Modifier.fillMaxWidth()) {
         Column {
-            Text(stringResource(R.string.common_generating_insights), style = MaterialTheme.typography.titleSmall)
+            StatusText(stringResource(R.string.common_generating_insights), style = MaterialTheme.typography.titleSmall, color = LocalContentColor.current)
             Spacer(Modifier.height(8.dp))
             CircularProgressIndicator()
         }
@@ -101,7 +101,7 @@ private fun LoadingCard() {
 private fun ErrorCard(message: String, onRetry: () -> Unit) {
     QuireCard(modifier = Modifier.fillMaxWidth()) {
         Column {
-            Text(message, style = MaterialTheme.typography.bodyMedium)
+            StatusText(message, style = MaterialTheme.typography.bodyMedium, color = LocalContentColor.current)
             Spacer(Modifier.height(8.dp))
             TextButton(onClick = onRetry) { Text(stringResource(R.string.common_retry)) }
         }
@@ -305,41 +305,17 @@ private fun DiscussionPromptsCard(prompts: List<String>) {
 
 @Composable
 private fun SourcesFooter(sources: List<Citation>) {
-    val uriHandler = LocalUriHandler.current
-    val labels = sources.mapNotNull { c ->
-        when (c.kind) {
-            "wikipedia" -> "Wikipedia" to c.url
-            "openlibrary" -> "OpenLibrary" to c.url
-            "model" -> stringResource(R.string.common_ai_model, c.title) to null
-            "opf" -> stringResource(R.string.common_book_metadata) to null
-            else -> c.title to c.url
-        }
-    }
+    val openLink = rememberWebLinkOpener()
     val text = buildAnnotatedString {
         append(stringResource(R.string.common_based_on))
-        labels.forEachIndexed { i, (label, url) ->
+        sources.forEachIndexed { i, source ->
             if (i > 0) append(" · ")
-            if (url != null) {
-                pushStringAnnotation("URL", url)
-                withStyle(SpanStyle(textDecoration = TextDecoration.Underline)) {
-                    append(label)
-                }
-                pop()
-            } else {
-                append(label)
-            }
+            val label = citationLabel(source)
+            val url = citationUrl(source)
+            if (url != null) appendWebLink(label, url, openLink) else append(label)
         }
     }
-    ClickableText(
-        text = text,
-        modifier = Modifier.padding(vertical = 8.dp),
-        style = MaterialTheme.typography.bodySmall,
-        onClick = { offset ->
-            text.getStringAnnotations("URL", offset, offset).firstOrNull()?.let {
-                uriHandler.openUri(it.item)
-            }
-        },
-    )
+    Text(text, modifier = Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodySmall)
 }
 
 internal fun claimSources(ids: List<Int>?, sources: List<Citation>): List<Citation> =
@@ -349,7 +325,7 @@ internal fun claimSources(ids: List<Int>?, sources: List<Citation>): List<Citati
 @Composable
 private fun ClaimSources(ids: List<Int>?, sources: List<Citation>) {
     val cited = claimSources(ids, sources)
-    val handler = LocalUriHandler.current
+    val openLink = rememberWebLinkOpener()
     if (cited.isEmpty()) Text(stringResource(R.string.claim_uncited), style = MaterialTheme.typography.bodySmall)
     for (source in cited) {
         val scope = stringResource(when (source.matchScope) {
@@ -358,8 +334,8 @@ private fun ClaimSources(ids: List<Int>?, sources: List<Citation>) {
             else -> R.string.claim_unknown
         })
         val label = "$scope · ${source.title}"
-        val link = source.url?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+        val link = source.url?.takeIf(::isWebLink)
         if (link == null) Text(label, style = MaterialTheme.typography.bodySmall)
-        else TextButton(onClick = { handler.openUri(link) }) { Text(label) }
+        else TextButton(onClick = { openLink(link) }) { Text(label) }
     }
 }

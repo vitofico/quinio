@@ -63,20 +63,6 @@ interface InsightDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(items: List<InsightEntity>)
 
-    /** Latest server-side `generated_at` we've cached locally; cursor coord 1. */
-    @Query(
-        "SELECT generatedAt FROM book_insights " +
-            "ORDER BY generatedAt DESC, serverId DESC LIMIT 1"
-    )
-    suspend fun latestGeneratedAt(): Long?
-
-    /** Server PK at the same `(generatedAt, serverId)` tip; cursor coord 2. */
-    @Query(
-        "SELECT serverId FROM book_insights " +
-            "ORDER BY generatedAt DESC, serverId DESC LIMIT 1"
-    )
-    suspend fun latestServerId(): Long?
-
     /** Wall-clock millis of the last upsert; drives the Settings "last synced" status. */
     @Query("SELECT MAX(syncedAt) FROM book_insights")
     suspend fun latestSyncedAt(): Long?

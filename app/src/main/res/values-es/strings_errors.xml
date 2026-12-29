@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="error_cleartext_blocked">"Android bloquea las conexiones http:// sin cifrar, por lo que Quinio no puede acceder a este servidor. Usa su dirección https://. Un certificado privado funciona si su autoridad de certificación está instalada en este dispositivo."</string>
+    <string name="error_tls">No se pudo verificar el certificado del servidor.</string>
+    <string name="error_server_answer">El servidor dio una respuesta inesperada (%1$s).</string>
+    <string name="error_catalog_login">El catálogo rechazó tu usuario y contraseña (%1$s). Compruébalos en Ajustes.</string>
+    <string name="error_catalog_not_found">El catálogo ya no tiene esta página.</string>
+    <string name="error_open_link">No se pudo abrir este enlace. Comprueba que haya un navegador instalado.</string>
+    <string name="error_catalog_too_large">Esta dirección contiene más de lo que cabe en una página de catálogo. Puede que lleve a un archivo.</string>
 </resources>

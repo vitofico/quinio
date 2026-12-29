@@ -49,6 +49,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -60,13 +62,19 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -80,8 +88,8 @@ import io.theficos.ereader.queue.QueueStore
 import io.theficos.ereader.queue.queueCatalogKey
 import io.theficos.ereader.ui.library.queueStatusText
 import io.theficos.ereader.ui.bookdetail.coverNote
-import io.theficos.ereader.ui.bookdetail.withNote
 import io.theficos.ereader.ui.components.catalogCoverRequest
+import io.theficos.ereader.ui.components.catalogCoverScope
 import io.theficos.ereader.ui.components.CoverImage
 import io.theficos.ereader.ui.components.CoverInfoButton
 import io.theficos.ereader.ui.components.SectionLabel
@@ -199,9 +207,16 @@ private fun OpdsCatalogPane(
     val canGoBack = when (val s = state) {
         is CatalogUiState.Loaded -> s.canGoBack
         is CatalogUiState.Error -> s.canGoBack
-        else -> false
+        is CatalogUiState.Loading -> s.canGoBack
+        CatalogUiState.Idle -> false
     }
     BackHandler(enabled = canGoBack) { viewModel.back() }
+    val pages = rememberSaveableStateHolder()
+    val snackbar = remember { SnackbarHostState() }
+    val context = LocalContext.current
+    LaunchedEffect(viewModel) {
+        viewModel.messages.collect { snackbar.showSnackbar(it.asString(context)) }
+    }
 
     Column(Modifier.fillMaxSize()) {
         if (initialSearch != null && !searchable && (empty || current != null || state is CatalogUiState.Error)) {
@@ -218,7 +233,7 @@ private fun OpdsCatalogPane(
                 NoCatalog(catalogsViewModel)
             } else when (val s = state) {
                 CatalogUiState.Idle -> {}
-                CatalogUiState.Loading -> QuireLoading(Modifier.align(Alignment.Center))
+                is CatalogUiState.Loading -> QuireLoading(Modifier.align(Alignment.Center))
                 is CatalogUiState.Error -> CatalogError(
                     state = s,
                     onRetry = viewModel::retry,
@@ -227,27 +242,31 @@ private fun OpdsCatalogPane(
                 )
                 is CatalogUiState.Loaded -> {
                     val sort by viewModel.sort.collectAsState()
+                    val catalogKey = remember(catalog) { catalog?.let(::queueCatalogKey) }
                     PullToRefreshBox(
                         isRefreshing = isRefreshing,
                         onRefresh = { viewModel.refresh() },
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        Loaded(
-                            state = s,
-                            downloadedHashes = downloadedHashes,
-                            queue = queue,
-                            catalogKey = remember(catalog) { catalog?.let(::queueCatalogKey) },
-                            onPlan = onPlan,
-                            storedCovers = storedCovers,
-                            sort = sort,
-                            languageFilter = viewModel.languageFilter(s.url),
-                            onSort = viewModel::setSort,
-                            onNavigate = viewModel::load,
-                            onBack = viewModel::back,
-                            onSearch = viewModel::search,
-                            onDownload = { pub -> if (catalog != null) viewModel.enqueue(catalog, pub, queueStore) },
-                            onShowDetails = onShowDetails,
-                        )
+                        RememberedPage(pages, s) {
+                            CatalogPage(
+                                state = s,
+                                downloadedHashes = downloadedHashes,
+                                queue = queue,
+                                catalogKey = catalogKey,
+                                coverScope = catalogCoverScope(queueStore.owner, catalogKey),
+                                onPlan = onPlan,
+                                storedCovers = storedCovers,
+                                sort = sort,
+                                languageFilter = viewModel.languageFilter(s.url),
+                                onSort = viewModel::setSort,
+                                onNavigate = viewModel::load,
+                                onBack = viewModel::back,
+                                onSearch = viewModel::search,
+                                onDownload = { pub -> if (catalog != null) viewModel.enqueue(catalog, pub, queueStore) },
+                                onShowDetails = onShowDetails,
+                            )
+                        }
                     }
                 }
             }
@@ -263,6 +282,8 @@ private fun OpdsCatalogPane(
             ) {
                 Icon(Icons.Default.QrCodeScanner, contentDescription = stringResource(R.string.common_scan_a_book))
             }
+            // Above the scan button.
+            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 72.dp))
         }
     }
 }
@@ -320,9 +341,11 @@ internal fun CatalogSelector(
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             @Composable
             fun option(label: String, kind: CatalogSource, id: String? = null) {
+                val chosen = kind == source && (id == null || id == activeId)
                 DropdownMenuItem(
                     text = { Text(label) },
-                    trailingIcon = if (kind == source && (id == null || id == activeId)) {
+                    modifier = Modifier.semantics { selected = chosen },
+                    trailingIcon = if (chosen) {
                         { Icon(Icons.Filled.Check, null) }
                     } else null,
                     onClick = {
@@ -364,13 +387,19 @@ internal fun CatalogError(
     }
 }
 
+/** Each page keeps its scroll position and typed words while the reader is on another one. */
+@Composable
+internal fun RememberedPage(pages: SaveableStateHolder, page: CatalogUiState.Loaded, content: @Composable () -> Unit) =
+    pages.SaveableStateProvider("${page.visit} ${page.url}", content)
+
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
-private fun Loaded(
+internal fun CatalogPage(
     state: CatalogUiState.Loaded,
     downloadedHashes: Map<String, String>,
     queue: QueueState,
     catalogKey: String?,
+    coverScope: String?,
     onPlan: () -> Unit,
     storedCovers: Map<String, BookDetails>,
     sort: CatalogSort,
@@ -395,9 +424,11 @@ private fun Loaded(
         queue.items.mapNotNull { item -> item.hash?.let { it to item } }.toMap()
     }
 
+    val words = languageFilter?.terms.orEmpty().ifEmpty { state.query }
     LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
-        contentPadding = PaddingValues(16.dp),
+        columns = GridCells.Adaptive(138.dp),
+        // Clear of the scan button over the bottom corner.
+        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 88.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize(),
@@ -411,7 +442,7 @@ private fun Loaded(
         }
         if (state.feed.searchLink != null || languageFilter != null) {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                SearchField(onSearch = onSearch, initialQuery = languageFilter?.terms.orEmpty())
+                SearchField(onSearch = onSearch, initialQuery = words)
             }
         }
         if (state.feed.facets.isNotEmpty() || languageFilter != null) {
@@ -443,7 +474,7 @@ private fun Loaded(
                     ),
                 ) {
                     Box {
-                        val catalogCover = catalogCoverRequest(pub.coverUrl)
+                        val catalogCover = catalogCoverRequest(pub.coverUrl, coverScope)
                         val found = storedCovers[pub.epubDownloadHref].takeIf { catalogCover == null }
                         CoverImage(
                             source = catalogCover ?: found?.coverPath,
@@ -452,7 +483,7 @@ private fun Loaded(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .aspectRatio(2f / 3f),
-                            contentDescription = withNote(pub.title, found?.let(::coverNote)),
+                            contentDescription = found?.let(::coverNote)?.let { stringResource(it) },
                         )
                         when {
                             hash != null -> Box(
@@ -517,16 +548,29 @@ private fun Loaded(
                 }
             }
         }
-        if (publications.isEmpty() && state.feed.navigation.isEmpty() &&
-            (languageFilter?.selected != null || state.feed.facets.any { it.active })
-        ) {
+        if (state.feed.withoutEpub > 0) {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                Text(stringResource(R.string.catalog_no_matching_books))
+                Text(
+                    pluralStringResource(R.plurals.catalog_without_epub, state.feed.withoutEpub, state.feed.withoutEpub),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else if (publications.isEmpty() && state.feed.navigation.isEmpty()) {
+            val filtered = languageFilter?.selected != null || state.feed.facets.any { it.active }
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Text(
+                    when {
+                        filtered -> stringResource(R.string.catalog_no_matching_books)
+                        words.isNotEmpty() -> stringResource(R.string.catalog_nothing_found_for, words)
+                        else -> stringResource(R.string.catalog_nothing_found)
+                    },
+                )
             }
         }
         if (state.feed.previousHref != null || state.feed.nextHref != null) {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                Row(modifier = Modifier.padding(bottom = 64.dp)) {
+                Row {
                     state.feed.previousHref?.let { href ->
                         TextButton(onClick = { onNavigate(href) }) { Text(stringResource(R.string.catalog_previous_page)) }
                     }
@@ -588,6 +632,7 @@ private fun CatalogFilterMenu(label: String, options: List<OpdsFacet>, onNavigat
             options.forEach { option ->
                 DropdownMenuItem(
                     text = { Text(option.title) },
+                    modifier = Modifier.semantics { this.selected = option.active },
                     leadingIcon = if (option.active) { { Icon(Icons.Filled.Check, contentDescription = null) } } else null,
                     onClick = {
                         expanded = false
@@ -628,6 +673,7 @@ private fun CatalogBooksHeader(
                 catalogSortLabels.forEach { (key, label) ->
                     DropdownMenuItem(
                         text = { Text(stringResource(label)) },
+                        modifier = Modifier.semantics { selected = sort == key },
                         leadingIcon = if (sort == key) {
                             { Icon(Icons.Filled.Check, contentDescription = null) }
                         } else null,
@@ -691,7 +737,11 @@ private fun SearchField(onSearch: (String) -> Unit, initialQuery: String) {
         singleLine = true,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = {
-            if (query.isNotBlank()) onSearch(query)
+            if (query.isNotBlank()) {
+                onSearch(query)
+                // The page being left keeps its own words for when the reader comes back to it.
+                query = initialQuery
+            }
         }),
         modifier = Modifier.fillMaxWidth(),
     )

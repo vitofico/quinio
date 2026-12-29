@@ -1,4 +1,4 @@
-"""The in-process limits of /details/v1: per-reader rate and the cover cache."""
+"""The in-process per-reader rate limit, and the cover cache of /details/v1."""
 
 from quinio_server.api import details as api
 from quinio_server.core import rate_limit
@@ -21,6 +21,19 @@ def test_the_rate_limit_forgets_idle_readers(monkeypatch):
     assert limit.retry_after("f", 1) is None
     assert limit.retry_after("g", 1) is None
     assert len(limit) == 4
+
+
+def test_the_rate_limit_holds_across_a_minute_boundary(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(rate_limit.time, "monotonic", lambda: now[0])
+    limit = rate_limit.RateLimit()
+    now[0] += 59
+    assert limit.retry_after("a", 2) is None and limit.retry_after("a", 2) is None
+    assert limit.retry_after("b", 2) is None  # counted apart
+    now[0] += 2
+    assert limit.retry_after("a", 2) == 59
+    now[0] += 58
+    assert limit.retry_after("a", 2) is None
 
 
 def test_the_cover_cache_keeps_the_most_recent():

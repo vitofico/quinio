@@ -226,6 +226,12 @@ and may be learned later for the same hash. A shared metadata ID does
 not authorize attaching a position to a different edition. Check the
 local content hash and hash version before applying a saved position.
 
+Limits on these writes: a content hash has 1 to 1,024 characters, a metadata
+ID at most 1,024, and `identity_hash_version` is at most 2147483647. Anything
+else gets a `422`. The database cannot hold U+0000: the server drops it from
+titles, authors, highlight quotations and other book text, and refuses a
+content hash or a locator that contains it with a `422`.
+
 ## Progress
 
 ### `POST /sync/v1/progress`
@@ -304,6 +310,8 @@ Preferences apply across the reader's connected assistants.
 
 Pull the authenticated user's full progress snapshot. `since` remains a
 required ISO 8601 parameter for existing clients, but does not filter rows.
+A value the server cannot read gets `422 invalid_since`, here and on
+`GET /library/v1/items`; one without a time zone is read as UTC.
 An offline device may upload progress whose client timestamp predates a
 previous pull, and an in-flight write may commit after that pull's SELECT.
 Returning the snapshot ensures the next pull can see both kinds of update.
@@ -1161,8 +1169,8 @@ the API key, the prompt, or provider response text.
 |---|---|---|
 | 504 | `provider_timeout` | No answer within `QUINIO_SERVER_AI_TIMEOUT_S` (`QUINIO_SERVER_AI_PROFILE_TIMEOUT_S` for the profile). The server has stopped waiting; let the user retry in a minute. |
 | 502 | `provider_unreachable` | Connection error, or a 5xx from the provider. `provider_status` stays null even for that 5xx: the server treats an upstream 5xx like an outage rather than an answer. |
-| 502 | `provider_rejected` | The provider answered 4xx; `provider_status` carries it (401/403 credentials, 404 unknown model). |
-| 502 | `provider_invalid_output` | The provider answered 200 but not with parseable structured JSON, even after one retry, or the body was not a JSON object at all (for example a proxy answering with a web page in place of the provider). |
+| 502 | `provider_rejected` | The provider answered 4xx; `provider_status` carries it (401/403 credentials, 402 no credit left, 404 unknown model, 429 rate limit). |
+| 502 | `provider_invalid_output` | The provider answered 200 but not with parseable structured JSON, even after one retry, or the body was not a JSON object at all (for example a proxy answering with a web page in place of the provider). A model that declines to answer gets the same code. |
 | 502 | `provider_error` | Any other provider failure. |
 
 Clients that predate this section keep working: they see a 502 or 504
@@ -2135,7 +2143,8 @@ Body:
   then the client's own: `"find"`, `"draw"` or `"paint"` on a `/lookup`
   that has no record to serve and did not tidy (`tidy` `"not_needed"`,
   `"quota_exceeded"` or `"failed"`) answer with the client's own cover, or
-  `source: null` without one. The
+  `source: null` without one. So does a book whose title uses a script the
+  server's cover fonts lack, such as Hebrew or Thai. The
   cover choice is not part of the record key: every choice of the same
   book is served from the same record, so trying choices one after another
   with `/lookup` after a `/tidy` costs no generation.
@@ -2282,7 +2291,7 @@ rather than a real cover.
 | 401 | Not authenticated. |
 | 404 | `{"detail": "cover_not_found"}`: no record has this key, or `?v=` names a cover since redrawn (look the book up again for the new address). Also when the feature or AI is off. |
 | 409 | `{"detail": "ai_not_opted_in"}`: the reader has not opted in to AI. |
-| 429 | `{"detail": "cover_rate_limited"}` with `Retry-After`: the reader fetched more than `QUINIO_SERVER_DETAILS_COVER_RATE_PER_MIN` covers in the last minute (counted per server process; a `304` does not count). |
+| 429 | `{"detail": "cover_rate_limited"}` with `Retry-After`: the server had to draw more than `QUINIO_SERVER_DETAILS_COVER_RATE_PER_MIN` covers for the reader in the last minute (counted per server process; a `304` or a cover still in memory does not count). |
 
 ### Painted cover artwork
 

@@ -2,21 +2,29 @@
 export function positionCapture(delay = 140) {
   let timer: ReturnType<typeof setTimeout> | undefined
   let pending: (() => void) | undefined
+  let leave: (() => void) | undefined
   const cancel = () => {
     clearTimeout(timer)
     timer = undefined
     pending = undefined
+    leave = undefined
   }
-  const flush = () => {
+  const run = () => {
     const task = pending
     cancel()
     task?.()
   }
+  const flush = () => {
+    leave?.()
+    run()
+  }
   return {
-    schedule(task: () => void) {
+    /** `leaving` also runs on a flush, when the page may be gone before the task can measure it. */
+    schedule(task: () => void, leaving?: () => void) {
       cancel()
       pending = task
-      timer = setTimeout(flush, delay)
+      leave = leaving
+      timer = setTimeout(run, delay)
     },
     flush,
     cancel,

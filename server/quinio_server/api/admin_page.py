@@ -9,7 +9,7 @@ Every value passes through ``_e`` before it reaches the markup.
 from __future__ import annotations
 
 from base64 import b64encode
-from datetime import datetime
+from datetime import UTC, datetime
 from html import escape
 from importlib.resources import files
 
@@ -205,7 +205,7 @@ def _probe_box(probe: dict) -> str:
     seconds = probe["elapsed_ms"] / 1000
     if probe["ok"]:
         return (
-            '<div class="probe ok"><strong>The AI provider answered in '
+            '<div class="probe ok" role="status"><strong>The AI provider answered in '
             f"{seconds:.1f} s.</strong><p>Model {_e(probe['model'])} "
             "returned a valid structured answer.</p></div>"
         )
@@ -217,7 +217,7 @@ def _probe_box(probe: dict) -> str:
         else ""
     )
     return (
-        f'<div class="probe bad"><strong>{_e(error["message"])}</strong>{hint}'
+        f'<div class="probe bad" role="alert"><strong>{_e(error["message"])}</strong>{hint}'
         f'<p class="meta">Code {_e(error["code"])}{upstream}, after {seconds:.1f} s.</p></div>'
     )
 
@@ -226,11 +226,11 @@ def _ai_section(status: dict, probe: dict | None, csrf_field: str, base_path: st
     ai = status["ai"]
     if ai is None:
         return (
-            "<section><h2>AI provider</h2>"
+            '<section id="ai-provider"><h2>AI provider</h2>'
             "<p>AI insights are switched off (<code>QUINIO_SERVER_AI_ENABLED=false</code>).</p>"
             "</section>"
         )
-    parts = ["<section><h2>AI provider</h2>"]
+    parts = ['<section id="ai-provider"><h2>AI provider</h2>']
     if not ai["configured"]:
         parts.append(
             '<p class="bad">AI insights are on, but no provider is configured, so the app '
@@ -263,7 +263,7 @@ def _ai_section(status: dict, probe: dict | None, csrf_field: str, base_path: st
     timeout = _setting(status, "QUINIO_SERVER_AI_TIMEOUT_S")
     seconds = f"{timeout:g}" if isinstance(timeout, int | float) else _value(timeout)
     parts.append(
-        f'<form method="post" action="{base_path}/probe">{csrf_field}'
+        f'<form method="post" action="{base_path}/probe#ai-provider">{csrf_field}'
         '<button type="submit">Test AI connection</button>'
         f'<p class="note">Sends a short test request to the provider and waits up to '
         f"{_e(seconds)} seconds in total (<code>QUINIO_SERVER_AI_TIMEOUT_S</code>).</p></form>"
@@ -287,15 +287,18 @@ def _sources_text(value: str) -> str:
 def _settings_notice(notice: dict) -> str:
     if not notice["ok"]:
         items = "".join(f"<li>{_e(message)}</li>" for message in notice["errors"])
-        return f'<div class="probe bad"><strong>Nothing was saved.</strong><ul>{items}</ul></div>'
+        return (
+            '<div class="probe bad" role="alert"><strong>Nothing was saved.</strong>'
+            f"<ul>{items}</ul></div>"
+        )
     if not notice["changed"]:
         return (
-            '<div class="probe ok"><strong>Nothing changed.</strong>'
+            '<div class="probe ok" role="status"><strong>Nothing changed.</strong>'
             "<p>Every value was already the one in force.</p></div>"
         )
     changed = ", ".join(notice["changed"])
     return (
-        '<div class="probe ok"><strong>Saved. The next AI request uses the new '
+        '<div class="probe ok" role="status"><strong>Saved. The next AI request uses the new '
         f"values.</strong><p>Changed: <code>{_e(changed)}</code>.</p></div>"
     )
 
@@ -378,9 +381,9 @@ def _editable_section(status: dict, notice: dict | None, csrf_field: str, base_p
         "kept in the database. A value set in the server's environment or <code>.env</code> "
         "wins over one saved here.</p>"
         f"{shown_notice}"
-        f'<form method="post" action="{base_path}/settings">{csrf_field}{fields}'
+        f'<form method="post" action="{base_path}/settings#ai-settings">{csrf_field}{fields}'
         '<button type="submit">Save AI settings</button></form>'
-        f'<form id="reset-settings" method="post" action="{base_path}/settings">'
+        f'<form id="reset-settings" method="post" action="{base_path}/settings#ai-settings">'
         f"{csrf_field}</form>"
         "</section>"
     )
@@ -408,18 +411,55 @@ def _migrations_section(status: dict) -> str:
     )
 
 
+def _size(count: float) -> str:
+    unit = "bytes"
+    for larger in ("KB", "MB", "GB", "TB"):
+        if count < 1024:
+            break
+        count, unit = count / 1024, larger
+    return f"{count:.0f} {unit}" if unit == "bytes" else f"{count:.1f} {unit}"
+
+
+def _duration(seconds: float) -> str:
+    minutes = int(seconds // 60)
+    if minutes < 1:
+        return "under a minute"
+    if minutes < 120:
+        return f"{minutes} min"
+    if minutes < 48 * 60:
+        return f"{minutes // 60} h"
+    return f"{minutes // (24 * 60)} days"
+
+
 def _storage_section(status: dict) -> str:
-    rows = []
+    parts = []
     for feature, data in status.get("storage", {}).items():
         label = "PDF conversion" if feature == "convert" else "Hosted books"
-        state = (
-            "disabled" if not data["enabled"] else ("degraded" if data["degraded"] else "healthy")
-        )
-        details = " · ".join(
-            f"{_e(k)}: {_e(v)}" for k, v in data.items() if k not in {"enabled", "degraded"}
-        )
-        rows.append(f"<h3>{_e(label)}: {_e(state)}</h3><p>{details}</p>")
-    return "<section><h2>File storage</h2>" + "".join(rows) + "</section>" if rows else ""
+        if not data["enabled"]:
+            parts.append(f"<h3>{label}: disabled</h3>")
+            continue
+        rows = []
+        # A failed look at the disk or the database leaves its fields out.
+        if "disk_free_bytes" in data:
+            rows.append(("Free space", _size(data["disk_free_bytes"])))
+        if "pending_jobs" in data:
+            rows.append(("Waiting", data["pending_jobs"]))
+        if data.get("oldest_pending_age_s") is not None:
+            rows.append(("Oldest waiting", _duration(data["oldest_pending_age_s"])))
+        swept = data["last_successful_sweep"]
+        if swept:
+            age = datetime.now(UTC) - datetime.fromisoformat(swept).astimezone(UTC)
+            swept = f"{_duration(age.total_seconds())} ago"
+        rows.append(("Last cleanup", swept or "none since the server started"))
+        if "worker_present" in data:
+            rows.append(("Conversion worker", "running" if data["worker_present"] else "not seen"))
+        for name, key in (("Cleanup error", "sweep_error"), ("Status error", "status_error")):
+            if data.get(key):
+                rows.append((name, data[key]))
+        cells = "".join(f"<dt>{name}</dt><dd>{_e(value)}</dd>" for name, value in rows)
+        state = "degraded" if data["degraded"] else "healthy"
+        parts.append(f"<h3>{label}: {state}</h3><dl>{cells}</dl>")
+    return "<section><h2>File storage</h2>" + "".join(parts) + "</section>" if parts else ""
 
 
 def _catalogs_section(status: dict) -> str:
@@ -462,8 +502,54 @@ def _settings_section(status: dict) -> str:
         "environment or <code>.env</code>; <em>saved</em> was saved under AI settings "
         "above; <em>default</em> means nothing set it, so the built-in value applies. "
         "Secrets and URL passwords show as <code>***</code>.</p>"
-        '<div class="table"><table><thead><tr><th>Variable</th><th>Value</th><th></th></tr>'
+        '<div class="table"><table><thead><tr><th scope="col">Variable</th>'
+        '<th scope="col">Value</th><th scope="col">Source</th></tr>'
         f"</thead><tbody>{rows}</tbody></table></div></section>"
+    )
+
+
+def _document(title: str, background_style: str, content: str) -> str:
+    return (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        f"<title>{_e(title)}</title>"
+        f"<style>{_STYLE}{_BACKGROUND_RULES.get(background_style, '')}</style></head>"
+        f'<body data-background-style="{background_style}"><main>{content}</main></body></html>'
+    )
+
+
+def _title(probe: dict | None, settings_notice: dict | None) -> str:
+    """The page's title, with the outcome of a save or a test first: the title
+    is what a screen reader reads when the answer opens."""
+    outcome = ""
+    if settings_notice is not None:
+        if not settings_notice["ok"]:
+            outcome = "Not saved, "
+        else:
+            outcome = "Saved, " if settings_notice["changed"] else "Nothing changed, "
+    elif probe is not None:
+        outcome = "AI connection works, " if probe["ok"] else "AI connection failed, "
+    return f"{outcome}Quinio Server status"
+
+
+def render_refusal(account: str | None, how_to_sign_in: str) -> str:
+    """What a browser shows someone the status page is closed to.
+
+    ``account`` is the signed-in account that is not an admin, None when
+    nobody is signed in. ``how_to_sign_in`` is markup.
+    """
+    if account is None:
+        body = f"<h2>Sign in to see the server status</h2><p>{how_to_sign_in}</p>"
+    else:
+        body = (
+            "<h2>This account cannot see the server status</h2>"
+            f"<p>You are signed in as <code>{_e(account)}</code>. To let this account in, add it "
+            "to <code>QUINIO_SERVER_ADMIN_USERS</code> and restart the server.</p>"
+        )
+    return _document(
+        "Quinio Server status",
+        "plain",
+        f"<header><h1>Quinio Server</h1></header><section>{body}</section>",
     )
 
 
@@ -485,12 +571,9 @@ def render_page(
         for value, label in _BACKGROUND_NAMES.items()
     )
     serving = ", ".join(_MODE_LABELS.get(m, m) for m in status["modes"]) or "health checks only"
-    return (
-        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        f"<title>Quinio Server status</title>"
-        f"<style>{_STYLE}{_BACKGROUND_RULES.get(background_style, '')}</style></head>"
-        f'<body data-background-style="{background_style}"><main>'
+    return _document(
+        _title(probe, settings_notice),
+        background_style,
         "<header><h1>Quinio Server</h1>"
         f'<p class="meta">Build <code>{_e(status["version"])}</code>. '
         f"Serving {_e(serving)}.</p>"
@@ -500,6 +583,5 @@ def render_page(
         '<button class="quiet" type="submit">Apply</button></form></header>'
         f"{_warnings_section(status)}{_ai_section(status, probe, csrf_field, base_path)}"
         f"{_editable_section(status, settings_notice, csrf_field, base_path)}"
-        f"{_migrations_section(status)}{_catalogs_section(status)}{_storage_section(status)}{_settings_section(status)}"
-        "</main></body></html>"
+        f"{_migrations_section(status)}{_catalogs_section(status)}{_storage_section(status)}{_settings_section(status)}",
     )

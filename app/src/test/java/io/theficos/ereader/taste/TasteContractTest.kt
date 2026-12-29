@@ -5,8 +5,18 @@ import kotlinx.serialization.json.*
 import org.junit.Test
 
 class TasteContractTest {
+    private val cases = Json.parseToJsonElement(checkNotNull(javaClass.getResource("/taste.v1.json")).readText()).jsonObject
+
+    @Test fun classifiesSubjectsLikeWeb() {
+        val expected = cases.getValue("genres").jsonObject.mapValues { TasteGenre.valueOf(it.value.jsonPrimitive.content) }
+        val books = expected.keys.map { TasteBook(it, listOf(it)) }
+        assertThat(estimateTaste(books, emptyList(), emptyMap()).mapValues { it.value.genre }).isEqualTo(expected)
+        // One subject about Rome does not hide a novel filed under another.
+        val both = TasteBook("both", listOf("Roman law", "Roman policier"))
+        assertThat(estimateTaste(listOf(both), emptyList(), emptyMap()).getValue("both").genre).isEqualTo(TasteGenre.FICTION)
+    }
+
     @Test fun matchesWebAcrossLearningThresholds() {
-        val cases = Json.parseToJsonElement(checkNotNull(javaClass.getResource("/taste.v1.json")).readText()).jsonObject
         fun JsonElement.ints() = jsonArray.map { it.jsonPrimitive.int }
         val books = List(74) { i ->
             TasteBook(i.toString(), listOf(if (i % 2 == 1) "Fiction" else "Philosophy"),

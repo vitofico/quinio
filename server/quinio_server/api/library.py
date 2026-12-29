@@ -59,6 +59,7 @@ from quinio_server.api.library_schemas import (
     TopAuthor,
     TopTheme,
 )
+from quinio_server.api.timestamps import parse_since
 from quinio_server.config import Settings, get_settings
 from quinio_server.core.affinity import score_affinity
 from quinio_server.core.auth import current_user_id
@@ -259,10 +260,7 @@ async def list_items(
 
     where = [LibraryItem.user_id == user_id, LibraryItem.updated_at <= server_time]
     if since is not None:
-        # httpx encodes `+` as space in query strings; the same trick `progress.py`
-        # uses normalizes it back.
-        since_dt = datetime.fromisoformat(since.replace(" ", "+"))
-        where.append(LibraryItem.updated_at > since_dt)
+        where.append(LibraryItem.updated_at > parse_since(since))
         # With `since`, tombstones (deleted_at IS NOT NULL) are included so
         # clients can mirror them.
     else:

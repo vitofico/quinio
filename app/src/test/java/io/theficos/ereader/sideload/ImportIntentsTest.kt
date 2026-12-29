@@ -43,6 +43,16 @@ class ImportIntentsTest {
         assertThat(extractImportUri(intent)).isNull()
     }
 
+    @Test fun `several files shared at once are each found once`() {
+        val one = Uri.parse("content://com.example/one.epub")
+        val two = Uri.parse("content://com.example/two.epub")
+        val several = Intent(Intent.ACTION_SEND_MULTIPLE)
+            .putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(one, two, one))
+        assertThat(extractImportUris(several)).containsExactly(one, two).inOrder()
+        assertThat(extractImportUris(Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, one))).containsExactly(one)
+        assertThat(extractImportUris(Intent(Intent.ACTION_SEND_MULTIPLE))).isEmpty()
+    }
+
     @Test fun `null intent returns null`() {
         assertThat(extractImportUri(null)).isNull()
     }

@@ -1,6 +1,7 @@
 package io.theficos.ereader.sideload
 
 import android.content.Context
+import android.database.sqlite.SQLiteFullException
 import android.net.Uri
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -10,7 +11,11 @@ import io.theficos.ereader.core.model.DocumentIdentity
 import io.theficos.ereader.data.library.LibraryClient
 import io.theficos.ereader.data.library.LibraryUploader
 import io.theficos.ereader.data.local.DocumentRepository
+import io.theficos.ereader.data.local.db.DocumentDao
+import io.theficos.ereader.data.local.db.DocumentEntity
 import io.theficos.ereader.data.local.db.EReaderDatabase
+import io.theficos.ereader.ui.uiText
+import io.theficos.quire.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -75,14 +80,69 @@ class SideloadImporterTest {
         // enqueueOne fires a launch into uploaderScope that 404s harmlessly.
         // The importer only needs `enqueueOne` to not throw synchronously.
         libraryUploader = LibraryUploader(uploaderScope) { io.theficos.ereader.data.library.UploadResult(0, 0, false) }
-        importer = SideloadImporter(
-            documentRepository = documentRepository,
-            libraryUploader = libraryUploader,
-            booksDir = booksDir,
-            contentResolver = ctx.contentResolver,
-            uploaderScope = uploaderScope,
-            nowMillis = { 1_700_000_000_000L },
-        )
+        importer = importerWith()
+    }
+
+    private fun importerWith(
+        repository: DocumentRepository = documentRepository,
+        directory: File = booksDir,
+        usableSpace: () -> Long = { 1L shl 30 },
+    ) = SideloadImporter(
+        documentRepository = repository,
+        libraryUploader = libraryUploader,
+        booksDir = directory,
+        contentResolver = ApplicationProvider.getApplicationContext<Context>().contentResolver,
+        uploaderScope = uploaderScope,
+        nowMillis = { 1_700_000_000_000L },
+        usableSpace = usableSpace,
+    )
+
+    private fun epubUri(id: String, title: String): Uri = Uri.fromFile(writeTestEpub(tmp.newFile("$id.epub"), id, title))
+
+    @Test fun `a full device is told apart from a file that cannot be read`() = runTest {
+        val uri = epubUri("full", "Full")
+        val gone = File(tmp.root, "gone")
+        fun importer(free: Long) = importerWith(directory = gone, usableSpace = { free }).also { gone.delete() }
+
+        assertThat(importer(free = 0).import(uri)).isEqualTo(SideloadResult.Failed(SideloadFailure.NoSpace))
+        assertThat(importer(free = 1L shl 30).import(uri)).isEqualTo(SideloadResult.Failed(SideloadFailure.IoError))
+        assertThat(importerWith(usableSpace = { 0 }).import(Uri.fromFile(File(tmp.root, "missing.epub"))))
+            .isEqualTo(SideloadResult.Failed(SideloadFailure.UriUnreadable))
+    }
+
+    @Test fun `a book the database cannot store leaves no file behind`() = runTest {
+        val full = object : DocumentDao by db.documentDao() {
+            override suspend fun insert(doc: DocumentEntity): Long = throw SQLiteFullException()
+        }
+        val result = importerWith(DocumentRepository(full), usableSpace = { 0 }).import(epubUri("unstored", "Unstored"))
+
+        assertThat(result).isEqualTo(SideloadResult.Failed(SideloadFailure.NoSpace))
+        assertThat(booksDir.listFiles()).isEmpty()
+    }
+
+    @Test fun `importing a book again gives it back its lost file`() = runTest {
+        val uri = epubUri("lost", "Lost")
+        val id = (importer.import(uri) as SideloadResult.Imported).documentId
+        assertThat(File(documentRepository.findById(id)!!.localPath).delete()).isTrue()
+
+        assertThat(importer.import(uri)).isEqualTo(SideloadResult.AlreadyImported(id, "Lost", restored = true))
+
+        assertThat(File(documentRepository.findById(id)!!.localPath).isFile).isTrue()
+        assertThat(documentRepository.observeLibrary().first()).hasSize(1)
+        // With its file in place the next import changes nothing.
+        assertThat(importer.import(uri)).isEqualTo(SideloadResult.AlreadyImported(id, "Lost"))
+        assertThat(booksDir.listFiles()).hasLength(1)
+    }
+
+    @Test fun `books shared together are all imported and told in one message`() = runTest {
+        val uris = listOf(epubUri("one", "One"), epubUri("two", "Two"), Uri.fromFile(File(tmp.root, "missing.epub")))
+
+        val message = importer.importShared(uris) { false }
+
+        assertThat(message).isEqualTo(uiText(R.string.sideload_several_done, 2, 0, 1))
+        assertThat(documentRepository.observeLibrary().first().map { it.title }).containsExactly("One", "Two")
+        assertThat(importer.importShared(uris.take(1)) { false })
+            .isEqualTo(uiText(R.string.sideload_already_in_your_library, "One"))
     }
 
     @After fun tearDown() {
@@ -189,6 +249,12 @@ class SideloadImporterTest {
 
         assertThat(again).isEqualTo(SideloadResult.AlreadyImported((first as SideloadResult.Imported).documentId, "Field notes"))
         assertThat(documentRepository.observeLibrary().first()).hasSize(1)
+    }
+
+    @Test fun `a novella keeps its fractional series number`() = runTest {
+        val series = """<meta name="calibre:series" content="Foundation"/><meta name="calibre:series_index" content="1.5"/>"""
+        importer.import(Uri.fromFile(writeTestEpub(tmp.newFile("novella.epub"), "novella", "Between", metadata = series)))
+        assertThat(documentRepository.observeLibrary().first().single().seriesIndex).isEqualTo(1.5)
     }
 
     @Test fun `protected EPUB is rejected before identity matching or saving a copy`() = runTest {

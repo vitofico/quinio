@@ -47,6 +47,7 @@ export default function Home({
   read,
   details,
   choose,
+  pdf,
 }: {
   replica: Replica | null
   unavailable: boolean
@@ -60,6 +61,8 @@ export default function Home({
   read: (id: string, h?: Highlight) => void
   details: (key: string) => void
   choose: () => void
+  /** The server turns PDFs into EPUBs, so the picker takes both. */
+  pdf?: boolean
 }) {
   const { current, queue } = useMemo(() => homeSelection(data, lists), [data, lists])
   const sessions = useLocalSessions(replica, cutoff)
@@ -136,7 +139,7 @@ export default function Home({
           <h2>{t(data.books.length ? 'home.find' : 'Add your first book')}</h2>
           <button className="primary" onClick={choose}>
             <Icon name="upload" />
-            {t('Import EPUB')}
+            {t(pdf ? 'Import EPUB or PDF' : 'Import EPUB')}
           </button>
         </section>
       )}
@@ -174,7 +177,7 @@ export default function Home({
         <section className="home-excerpt">
           <blockquote>{excerpt.text}</blockquote>
           <button className="link" onClick={() => openNote(excerpt)}>
-            {excerpt.book_title}
+            {excerpt.book_title || t('Untitled book')}
           </button>
           {excerpts.length > 1 && (
             <button

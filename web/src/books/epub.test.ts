@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { zipSync } from 'fflate'
 import { describe, expect, it } from 'vitest'
+import { translator } from '../language'
 import { normalizeMetadataId, openEpub, resolveEpubHref, sampledContentHash } from './epub'
 
 const fixtureDirectory = resolve('../core/identity/src/test/resources/identity')
@@ -89,6 +90,28 @@ describe('EPUB resource boundaries', () => {
     await expect(openEpub(fixture(sampleOpf, chapter, { '../outside.xhtml': chapter }).blob)).rejects.toThrow('path')
     const encryption = '<encryption><EncryptionMethod Algorithm="urn:unknown"/></encryption>'
     await expect(openEpub(fixture(sampleOpf, chapter, { 'META-INF/encryption.xml': encryption }).blob)).rejects.toThrow('encrypted')
+  })
+
+  it('says that a damaged file is damaged, in the reader’s language, and keeps what was wrong as the cause', async () => {
+    const broken = [
+      fixture('<package').blob,
+      fixture('<!DOCTYPE package [<!ENTITY x "y">]>' + sampleOpf).blob,
+      new NodeBlob([zipSync({ mimetype: new Uint8Array([1]) }).slice()]) as unknown as Blob,
+      new NodeBlob([new Uint8Array(200)]) as unknown as Blob,
+    ]
+    for (const blob of broken) {
+      const error = await openEpub(blob).then(() => { throw new Error('should fail') }, (reason: Error) => reason)
+      expect(error.message).toBe('This EPUB is damaged and cannot be opened.')
+      expect(error.cause).toBeTruthy()
+      expect(translator('it')(error.message)).not.toBe(error.message)
+    }
+  })
+
+  it('reads a description written in HTML as prose', async () => {
+    const described = (text: string) => openEpub(fixture(sampleOpf.replace(/<dc:description>[^]*?<\/dc:description>/, '')
+      .replace('</metadata>', `<dc:description>${text}</dc:description></metadata>`)).blob).then(book => book.metadata.description)
+    expect(await described('&lt;p class="description"&gt;One&lt;/p&gt;&lt;p&gt;Two &amp;amp; three&lt;/p&gt;')).toBe('One Two & three')
+    expect(await described('1 &lt; 2')).toBe('1 < 2')
   })
 })
 

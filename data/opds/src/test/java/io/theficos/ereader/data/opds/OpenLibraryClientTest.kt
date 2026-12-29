@@ -5,9 +5,11 @@ import com.google.common.truth.Truth.assertThat
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
+import java.io.IOException
 
 class OpenLibraryClientTest {
     private lateinit var server: MockWebServer
@@ -49,5 +51,16 @@ class OpenLibraryClientTest {
         server.enqueue(MockResponse().setBody("""{"ISBN:9780261103573":{}}"""))
 
         assertThat(client().lookupByIsbn("9780261103573")).isNull()
+    }
+
+    @Test fun `an answer that says nothing about the book is a failure, not an unknown book`() {
+        server.enqueue(MockResponse().setResponseCode(500))
+        server.enqueue(MockResponse().setBody("<html>Maintenance</html>"))
+        server.enqueue(MockResponse().setBody("[]"))
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+        repeat(4) {
+            assertThat(runCatching { client().lookupByIsbn("9780261103573") }.exceptionOrNull())
+                .isInstanceOf(IOException::class.java)
+        }
     }
 }

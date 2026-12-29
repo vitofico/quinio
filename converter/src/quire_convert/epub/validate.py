@@ -35,7 +35,7 @@ _NOTE_TYPES = {"footnote", "endnote", "note", "rearnote"}
 _NOTE_ROLES = {"doc-footnote", "doc-endnote"}
 # An image is "blank" when fewer than this share of its pixels differ visibly from the
 # most common value: a white page with a speck of dust, a lost vector drawing.
-_INK_SHARE = 0.0005
+INK_SHARE = 0.0005
 _INK_DELTA = 24
 _PARSER = etree.XMLParser(resolve_entities=False, no_network=True, huge_tree=True)
 
@@ -209,23 +209,15 @@ class _Checker:
         return True
 
     def check_image(self, href: str) -> None:
-        try:
-            with Image.open(io.BytesIO(self.zf.read(href))) as img:
-                img.load()
-                gray = _flatten(img)
-        except Exception:  # noqa: BLE001 - any decoder failure means the asset is unusable
+        size, ink = measure_image(self.zf.read(href))
+        if size is None:
             self.add("asset.undecodable", Severity.CRITICAL, "image does not decode", evidence=href)
-            return
-        hist = gray.histogram()
-        total = sum(hist)
-        mode = max(range(256), key=hist.__getitem__)
-        near = sum(hist[max(0, mode - _INK_DELTA) : mode + _INK_DELTA + 1])
-        if total and (total - near) / total < _INK_SHARE:
+        elif ink < INK_SHARE:
             self.add(
                 "asset.blank",
                 Severity.MAJOR,
                 "image is visually blank",
-                evidence=f"{href} ink share {(total - near) / total:.5f}",
+                evidence=f"{href} ink share {ink:.5f}",
             )
 
     def check_document(self, href: str) -> None:
@@ -366,6 +358,20 @@ def _is_noteref(el: etree._Element) -> bool:
 def _is_note(el: etree._Element) -> bool:
     types = set((el.get(f"{{{OPS}}}type") or "").split())
     return bool(types & _NOTE_TYPES) or el.get("role") in _NOTE_ROLES
+
+
+def measure_image(data: bytes) -> tuple[tuple[int, int] | None, float]:
+    """Pixel size (None when it does not decode) and ink share, blank below ``INK_SHARE``."""
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            img.load()
+            size, hist = img.size, _flatten(img).histogram()
+    except Exception:  # noqa: BLE001 - any decoder failure means the asset is unusable
+        return None, 0.0
+    total = sum(hist)
+    mode = max(range(256), key=hist.__getitem__)
+    near = sum(hist[max(0, mode - _INK_DELTA) : mode + _INK_DELTA + 1])
+    return size, (total - near) / total
 
 
 def _flatten(img: Image.Image) -> Image.Image:

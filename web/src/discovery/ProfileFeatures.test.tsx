@@ -7,6 +7,8 @@ import { DiscoveryPanel } from './DiscoveryPanel'
 import { ReadingCalendar } from './ReadingCalendar'
 import { readingStatistics } from './readingStatistics'
 import { YearReview } from './YearReview'
+import { ReadingStatisticsPanel } from './ReadingStatisticsPanel'
+import { Reflection } from './Reflection'
 import { TasteProfile } from './TasteUi'
 import { profileLabels } from './profileLabels'
 import { useTaste } from './useTaste'
@@ -124,4 +126,68 @@ it('keeps session reflections editable independently of sessions and supports er
   fireEvent.click(screen.getByText('Save'))
   await waitFor(() => expect(screen.queryByText('All reflections · 1')).toBeNull())
   expect((await storage.getPreference<Map<string,string>>('journal-entries'))?.size).toBe(0)
+})
+
+it('brings an unsaved reflection back to its own library, and saves it only when asked', async () => {
+  const storage = await account(), other = await account()
+  const reflection = (store: Replica) => <Reflection id="book:a" title="Volume I" storage={store} lang="en" />
+  const text = async () => (await screen.findByRole('textbox') as HTMLTextAreaElement).value
+  const view = render(reflection(storage))
+  fireEvent.click(screen.getByText(/Volume I/))
+  fireEvent.change(await screen.findByRole('textbox'), {target:{value:'Half a thought'}})
+  view.unmount()
+  const elsewhere = render(reflection(other))
+  expect(screen.queryByRole('textbox')).toBeNull()
+  elsewhere.unmount()
+  const back = render(reflection(storage))
+  expect(await text()).toBe('Half a thought')
+  expect(await storage.getPreference('journal-entries')).toBeUndefined()
+  // Another tab saved the entry meanwhile: the draft does not silently replace it.
+  await storage.setPreference('journal-entries', new Map([['book:a', 'From another tab']]))
+  fireEvent.click(screen.getByText('Save'))
+  await screen.findByText('From another tab')
+  fireEvent.click(screen.getByText('Keep mine'))
+  await screen.findByText('Saved')
+  expect(await storage.getPreference('journal-entries')).toEqual(new Map([['book:a', 'Half a thought']]))
+  expect(document.activeElement).toBe(screen.getByRole('textbox'))
+  // The other way round: the text of the other tab wins, and can be edited on.
+  await storage.setPreference('journal-entries', new Map([['book:a', 'Changed again']]))
+  fireEvent.change(screen.getByRole('textbox'), {target:{value:'Mine'}})
+  fireEvent.click(screen.getByText('Save'))
+  fireEvent.click(await screen.findByText('Use the other one'))
+  expect(await text()).toBe('Changed again')
+  expect(screen.queryByRole('alert')).toBeNull()
+  back.unmount()
+  render(reflection(storage))
+  expect(screen.queryByRole('textbox')).toBeNull()
+})
+
+it('names the session each reflection in the archive was written about', async () => {
+  const storage = await account()
+  const {generation} = await storage.updateReadingRecording({enabled:true})
+  const session = {bookId:'a',utcOffsetMinutes:0,seconds:60}
+  await storage.saveReadingSession({...session,id:'here',title:'Read here',startedAt:Date.UTC(2026,1,1,12)}, generation)
+  await storage.setPreference('journal-entries', new Map([['session:here','One'],['session:phone','Two'],['session:gone','Three']]))
+  render(<YearReview books={[]} lang="en" t={s=>s} storage={storage}
+    sessions={[{...session,id:'phone',title:'Read on the phone',startedAt:Date.UTC(2026,1,2,12)}]} />)
+  await screen.findByText('All reflections · 3')
+  expect([...document.querySelectorAll('.journal-entry summary')].map(s => s.textContent!.replace(/\s/g, ' '))).toEqual([
+    'Reading journal · Read here · Feb 1, 2026, 12:00 PM “One”',
+    'Reading journal · Read on the phone · Feb 2, 2026, 12:00 PM “Two”',
+    'Reading journal · Session not found “Three”',
+  ])
+})
+
+it('shows the ten most read books until the reader asks for all of them', async () => {
+  const storage = await account()
+  const {generation} = await storage.updateReadingRecording({enabled:true})
+  for (let i = 0; i < 40; i++) {
+    await storage.saveReadingSession({id:'s' + i,bookId:'b' + i,title:'Book ' + i,startedAt:Date.now() - 3_600_000,utcOffsetMinutes:0,seconds:60 + i}, generation)
+  }
+  render(<ReadingStatisticsPanel storage={storage} t={s=>s} />)
+  const section = (await screen.findByText('Time by book')).closest('details')!
+  expect(section.querySelectorAll('dt')).toHaveLength(10)
+  expect(section.querySelector('dt')!.textContent).toBe('Book 39')
+  fireEvent.click(screen.getByRole('button', {name:'Show all 40'}))
+  expect(section.querySelectorAll('dt')).toHaveLength(40)
 })

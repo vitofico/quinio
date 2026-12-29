@@ -55,4 +55,5 @@
     <string name="stats_sync_error">No se pudo sincronizar la actividad de lectura.</string>
     <string name="stats_sync_clear_body">¿Borrar las estadísticas de lectura de tu cuenta de Quinio y de los dispositivos sincronizados?</string>
     <string name="stats_clear_failed">No se ha podido completar el borrado de las estadísticas de lectura. Comprueba la cuenta actual y vuelve a intentarlo.</string>
+    <string name="stats_themes_note">Las estadísticas temáticas incluyen libros con temas identificados por IA. Puede que falten análisis antiguos hasta que se vuelvan a generar.</string>
 </resources>

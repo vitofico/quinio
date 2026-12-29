@@ -1,6 +1,11 @@
 package io.theficos.ereader.ui.settings
 
+import io.theficos.ereader.core.model.parseServerTime
+import io.theficos.ereader.ui.copyText
 import io.theficos.ereader.ui.showRestoreResult
+import android.content.res.Resources
+import android.text.format.DateUtils
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,6 +28,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -30,8 +37,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -44,7 +49,6 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -63,8 +67,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
@@ -73,13 +83,16 @@ import androidx.compose.ui.unit.dp
 import io.theficos.ereader.auth.AccountCredentials
 import io.theficos.ereader.data.ai.AiHealthResponse
 import io.theficos.ereader.data.ai.RetrievalSourceHealth
+import io.theficos.ereader.data.sync.SyncWork
 import io.theficos.ereader.notify.NotificationFeatures
 import io.theficos.ereader.reader.ReaderFontFamily
+import io.theficos.ereader.reader.ReaderPreferences
 import io.theficos.ereader.reader.ReaderTheme
 import io.theficos.ereader.ui.components.ArtworkBackground
 import io.theficos.ereader.ui.components.QuireCard
 import io.theficos.ereader.ui.components.RadioOptionRow
 import io.theficos.ereader.ui.components.SectionLabel
+import io.theficos.ereader.ui.components.StatusText
 import io.theficos.ereader.ui.stats.ClearStatisticsDialog
 import io.theficos.ereader.ui.stats.ClearStatisticsError
 import io.theficos.ereader.ui.stats.ActivitySyncSettings
@@ -96,45 +109,8 @@ import io.theficos.ereader.ui.theme.BackgroundStyle
 import io.theficos.ereader.ui.theme.Palette
 import io.theficos.ereader.ui.theme.ThemeFamily
 import io.theficos.ereader.ui.theme.ThemeMode
-import io.theficos.ereader.ui.toneLabel
 import io.theficos.quire.R
-import java.time.Instant
 import java.time.format.DateTimeParseException
-
-/**
- * Curated languages shown in the AI insight language dropdown. The server
- * accepts ANY ISO 639-1 code, and `auto` now writes each insight in the
- * book's own language (server `_resolve_response_language`), so this list only
- * needs to cover users who want to PIN a preferred language that differs from
- * the book. It is intentionally a curated subset of the most widely-spoken
- * languages rather than the full ISO 639-1 set — a plain, non-searchable
- * dropdown stops being usable much past ~20 entries. Every code here is also
- * one the server's auto-resolver understands, so explicit and auto stay
- * consistent. Labels are the native names so users in the target locale
- * recognize them even before the app itself is localized.
- */
-private val LANGUAGE_OPTIONS: List<Pair<String, String>> = listOf(
-    "auto" to "Auto",
-    "en" to "English",
-    "zh" to "中文",
-    "hi" to "हिन्दी",
-    "es" to "Español",
-    "ar" to "العربية",
-    "fr" to "Français",
-    "pt" to "Português",
-    "ru" to "Русский",
-    "ja" to "日本語",
-    "de" to "Deutsch",
-    "ko" to "한국어",
-    "it" to "Italiano",
-    "tr" to "Türkçe",
-    "pl" to "Polski",
-    "nl" to "Nederlands",
-    "uk" to "Українська",
-    "sv" to "Svenska",
-    "vi" to "Tiếng Việt",
-    "id" to "Bahasa Indonesia",
-)
 
 @Composable
 internal fun SettingsScreen(
@@ -168,7 +144,10 @@ internal fun SettingsScreen(
                     )
                     return@collect
                 }
-                is SettingsEvent.RestoreFailed -> context.getString(R.string.common_restore_failed, event.message)
+                is SettingsEvent.RestoreFailed ->
+                    context.getString(R.string.common_restore_failed, event.message.asString(context))
+                SettingsEvent.AiSaveFailed -> context.getString(R.string.settings_ai_save_failed)
+                is SettingsEvent.GuestImported -> event.message(context.resources)
             }
             snackbarHostState.showSnackbar(msg)
         }
@@ -202,7 +181,7 @@ internal fun SettingsScreen(
                     QueueNetworkSettings(queueStore)
                     StorageBudgetSettings(viewModel)
                 }
-                SettingsPage.AI -> AiPage(viewModel)
+                SettingsPage.AI -> AiPage(viewModel, onQuireSignIn)
                 SettingsPage.ABOUT -> AboutPage(onNavigateToLicenses)
             }
         }
@@ -211,6 +190,16 @@ internal fun SettingsScreen(
             modifier = Modifier.align(Alignment.BottomCenter),
         )
     }
+}
+
+/** Names what was moved, for example "Added to your account: 12 positions, 40 highlights." */
+internal fun SettingsEvent.GuestImported.message(resources: Resources): String {
+    val parts = listOf(
+        R.plurals.guest_imported_positions to positions,
+        R.plurals.guest_imported_highlights to highlights,
+        R.plurals.guest_imported_sessions to sessions,
+    ).filter { (_, count) -> count > 0 }.map { (id, count) -> resources.getQuantityString(id, count, count) }
+    return resources.getString(R.string.guest_imported, parts.joinToString(", "))
 }
 
 @Composable
@@ -276,46 +265,78 @@ private fun AccountPage(
 
     if (account is AccountCredentials.Basic) {
         // The legacy sign-in keeps its own form: this catalog is also the sync account.
-        SectionLabel(stringResource(R.string.quire_account_legacy_sign_in))
-        QuireCard(modifier = Modifier.fillMaxWidth()) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = calibre.baseUrl,
-                    onValueChange = viewModel::onBaseUrlChange,
-                    label = { Text(stringResource(R.string.common_calibre_web_url)) },
-                    isError = calibre.error != null,
-                    supportingText = calibre.error?.let { message -> { Text(message.asString()) } },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = calibre.username,
-                    onValueChange = viewModel::onUsernameChange,
-                    label = { Text(stringResource(R.string.common_username)) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = calibre.password,
-                    onValueChange = viewModel::onPasswordChange,
-                    label = { Text(stringResource(R.string.common_password)) },
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = calibre.quireServerUrl,
-                    onValueChange = viewModel::onQuireServerUrlChange,
-                    label = { Text(stringResource(R.string.settings_quire_server_url_optional)) },
-                    placeholder = { Text(stringResource(R.string.common_same_as_calibre_web_url)) },
-                    supportingText = {
-                        Text(stringResource(R.string.settings_only_set_this_if_sync_ai_run))
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Button(
-                    onClick = viewModel::saveCalibre,
-                    enabled = calibre.baseUrl.isNotBlank() && calibre.username.isNotBlank() && calibre.password.isNotBlank(),
-                ) {
-                    Text(if (calibre.saved) stringResource(R.string.common_saved) else stringResource(R.string.common_save))
-                }
+        LegacySignInForm(
+            calibre = calibre,
+            onBaseUrlChange = viewModel::onBaseUrlChange,
+            onUsernameChange = viewModel::onUsernameChange,
+            onPasswordChange = viewModel::onPasswordChange,
+            onQuireServerUrlChange = viewModel::onQuireServerUrlChange,
+            onSave = viewModel::saveCalibre,
+        )
+    }
+}
+
+@Composable
+internal fun LegacySignInForm(
+    calibre: CalibreUiState,
+    onBaseUrlChange: (String) -> Unit,
+    onUsernameChange: (String) -> Unit,
+    onPasswordChange: (String) -> Unit,
+    onQuireServerUrlChange: (String) -> Unit,
+    onSave: () -> Unit,
+) {
+    val canSave = calibre.baseUrl.isNotBlank() && calibre.username.isNotBlank() && calibre.password.isNotBlank()
+    fun keyboard(type: KeyboardType, action: ImeAction = ImeAction.Next) = KeyboardOptions(
+        capitalization = KeyboardCapitalization.None, autoCorrect = false, keyboardType = type, imeAction = action,
+    )
+    SectionLabel(stringResource(R.string.quire_account_legacy_sign_in))
+    QuireCard(modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedTextField(
+                value = calibre.baseUrl,
+                onValueChange = onBaseUrlChange,
+                singleLine = true,
+                keyboardOptions = keyboard(KeyboardType.Uri),
+                label = { Text(stringResource(R.string.common_calibre_web_url)) },
+                isError = calibre.error != null,
+                supportingText = calibre.error?.let { message -> { Text(message.asString()) } },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = calibre.username,
+                onValueChange = onUsernameChange,
+                singleLine = true,
+                keyboardOptions = keyboard(KeyboardType.Text),
+                label = { Text(stringResource(R.string.common_username)) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = calibre.password,
+                onValueChange = onPasswordChange,
+                singleLine = true,
+                keyboardOptions = keyboard(KeyboardType.Password),
+                label = { Text(stringResource(R.string.common_password)) },
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = calibre.quireServerUrl,
+                onValueChange = onQuireServerUrlChange,
+                singleLine = true,
+                keyboardOptions = keyboard(KeyboardType.Uri, ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = {
+                    if (canSave) onSave()
+                    defaultKeyboardAction(ImeAction.Done)
+                }),
+                label = { Text(stringResource(R.string.settings_quire_server_url_optional)) },
+                placeholder = { Text(stringResource(R.string.common_same_as_calibre_web_url)) },
+                supportingText = {
+                    Text(stringResource(R.string.settings_only_set_this_if_sync_ai_run))
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Button(onClick = onSave, enabled = canSave) {
+                Text(if (calibre.saved) stringResource(R.string.common_saved) else stringResource(R.string.common_save))
             }
         }
     }
@@ -327,26 +348,7 @@ private fun ReaderPage(viewModel: SettingsViewModel) {
     SectionLabel(stringResource(R.string.common_reader_defaults))
     QuireCard(modifier = Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Column {
-                Text(stringResource(R.string.common_font_size, "%.1fx".format(reader.fontScale)), style = MaterialTheme.typography.bodyMedium)
-                Slider(
-                    value = reader.fontScale.toFloat(),
-                    onValueChange = { viewModel.setFontScale(it.toDouble()) },
-                    valueRange = 0.5f..2.0f,
-                    steps = 14,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            Column {
-                Text(stringResource(R.string.common_line_spacing, "%.1f".format(reader.lineSpacing)), style = MaterialTheme.typography.bodyMedium)
-                Slider(
-                    value = reader.lineSpacing.toFloat(),
-                    onValueChange = { viewModel.setLineSpacing(it.toDouble()) },
-                    valueRange = 1.0f..1.8f,
-                    steps = 7,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
+            TextSizeSliders(reader, viewModel::setFontScale, viewModel::setLineSpacing)
             Column {
                 Text(stringResource(R.string.reader_page_theme), style = MaterialTheme.typography.bodyMedium)
                 // A column, not a row: four themes with labels as long as stringResource(R.string.reader_dark_sepia)
@@ -375,6 +377,50 @@ private fun ReaderPage(viewModel: SettingsViewModel) {
                 }
             }
         }
+    }
+}
+
+/** Each slider reads as its name and the value shown above it, not as a percentage. */
+@Composable
+internal fun TextSizeSliders(reader: ReaderPreferences, onFontScale: (Double) -> Unit, onLineSpacing: (Double) -> Unit) {
+    Column {
+        val name = stringResource(R.string.settings_font_size)
+        val value = "%.1fx".format(reader.fontScale)
+        Text(stringResource(R.string.common_font_size, value), style = MaterialTheme.typography.bodyMedium)
+        Slider(
+            value = reader.fontScale.toFloat(),
+            onValueChange = { onFontScale(it.toDouble()) },
+            valueRange = 0.5f..2.0f,
+            steps = 14,
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = name; stateDescription = value },
+        )
+    }
+    Column {
+        val name = stringResource(R.string.settings_line_spacing)
+        val value = "%.1f".format(reader.lineSpacing)
+        Text(stringResource(R.string.common_line_spacing, value), style = MaterialTheme.typography.bodyMedium)
+        Slider(
+            value = reader.lineSpacing.toFloat(),
+            onValueChange = { onLineSpacing(it.toDouble()) },
+            valueRange = 1.0f..1.8f,
+            steps = 7,
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = name; stateDescription = value },
+        )
+    }
+}
+
+/** "Sync now" with what became of the last tap: waiting for a connection, or syncing. */
+@Composable
+internal fun SyncNowButton(work: SyncWork, enabled: Boolean, onClick: () -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Button(onClick = onClick, enabled = enabled && work != SyncWork.RUNNING) {
+            Text(stringResource(R.string.common_sync_now))
+        }
+        when (work) {
+            SyncWork.WAITING -> R.string.sync_waiting
+            SyncWork.RUNNING -> R.string.sync_running
+            SyncWork.IDLE -> null
+        }?.let { StatusText(stringResource(it), color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }
 
@@ -415,10 +461,8 @@ private fun SyncPage(
                     Text(stringResource(message), style = MaterialTheme.typography.bodyMedium)
                 }
             }
-            Button(
-                onClick = { viewModel.syncNow(context) },
-                enabled = syncState.hasCredentials,
-            ) { Text(stringResource(R.string.common_sync_now)) }
+            val work by viewModel.syncWork.collectAsState()
+            SyncNowButton(work, enabled = syncState.hasCredentials) { viewModel.syncNow(context) }
         }
     }
 
@@ -487,228 +531,7 @@ private fun SyncPage(
 }
 
 @Composable
-private fun AiPage(viewModel: SettingsViewModel) {
-    val isConnected by viewModel.isConnected.collectAsState()
-    val needsReauth by viewModel.needsReauth.collectAsState()
-    val aiState by viewModel.ai.collectAsState()
-    val deleteInFlight by viewModel.deleteProfileInFlight.collectAsState()
-    val hasStoredDetails by viewModel.hasStoredDetails.collectAsState()
-    QuireCard(modifier = Modifier.fillMaxWidth()) {
-        if (!isConnected || needsReauth || aiState.config?.configured != true) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(stringResource(R.string.common_ai_not_configured), style = MaterialTheme.typography.titleMedium)
-                Text(
-                    stringResource(R.string.settings_your_administrator_has_not_configured_an_ai),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (hasStoredDetails) {
-                    Spacer(Modifier.height(12.dp))
-                    TidyDetailsSwitch(viewModel)
-                }
-            }
-        } else {
-            val cfg = aiState.config!!
-            val enabled = aiState.preferences?.aiEnabled == true
-            val health = aiState.health
-            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                if (health != null) {
-                    AiHealthStatusBlock(health)
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
-                        Text(
-                            stringResource(R.string.settings_enable_ai_features_for_this_account),
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        Text(
-                            stringResource(R.string.settings_when_enabled_quire_sends_the_title_author, cfg.baseUrlHost ?: stringResource(R.string.settings_ai_endpoint), cfg.modelId ?: stringResource(R.string.common_unknown)),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        if (cfg.sourcesEnabled.isNotEmpty()) {
-                            Text(
-                                stringResource(R.string.settings_external_sources_used, cfg.sourcesEnabled.joinToString(", ")),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Text(
-                            stringResource(R.string.settings_nothing_is_sent_until_you_opt_in),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(
-                        checked = enabled,
-                        onCheckedChange = { viewModel.toggleAi(it) },
-                    )
-                }
-
-                if (cfg.providers.size > 1) {
-                    var providerMenuOpen by remember { mutableStateOf(false) }
-                    Column {
-                        Text(stringResource(R.string.settings_ai_provider), style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            stringResource(R.string.settings_ai_provider_description),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        TextButton(
-                            onClick = { providerMenuOpen = true },
-                            enabled = !aiState.selectingProvider,
-                        ) {
-                            Text(cfg.providers.firstOrNull { it.id == cfg.providerId }?.label
-                                ?: stringResource(R.string.settings_ai_provider_unavailable))
-                        }
-                        DropdownMenu(expanded = providerMenuOpen, onDismissRequest = { providerMenuOpen = false }) {
-                            cfg.providers.forEach { provider ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Column {
-                                            Text(provider.label)
-                                            Text(provider.baseUrlHost, style = MaterialTheme.typography.bodySmall)
-                                        }
-                                    },
-                                    onClick = {
-                                        providerMenuOpen = false
-                                        viewModel.setAiProvider(provider.id)
-                                    },
-                                )
-                            }
-                        }
-                        if (aiState.providerChangeFailed) {
-                            Text(stringResource(R.string.settings_ai_provider_change_failed), color = MaterialTheme.colorScheme.error)
-                        }
-                    }
-                }
-
-                // Also with AI off while found details are stored, so they can be put away.
-                if ((enabled && cfg.detailsSupported) || hasStoredDetails) {
-                    TidyDetailsSwitch(viewModel)
-                }
-
-                if (enabled) {
-                    val tone = aiState.preferences?.style?.tone ?: "neutral"
-                    var menuOpen by remember { mutableStateOf(false) }
-                    Column {
-                        Text(stringResource(R.string.common_insight_tone), style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            stringResource(R.string.settings_how_book_insights_are_written),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        TextButton(onClick = { menuOpen = true }) {
-                            Text(toneLabel(tone))
-                        }
-                        DropdownMenu(
-                            expanded = menuOpen,
-                            onDismissRequest = { menuOpen = false },
-                        ) {
-                            listOf("neutral", "enthusiastic", "scholarly", "casual").forEach { option ->
-                                DropdownMenuItem(
-                                    text = { Text(toneLabel(option)) },
-                                    onClick = {
-                                        viewModel.setStyleTone(option)
-                                        menuOpen = false
-                                    },
-                                )
-                            }
-                        }
-                    }
-
-                    // PR-η: user-initiated bulk sync of /ai/v1/insights/sync.
-                    Column {
-                        Text(stringResource(R.string.common_refresh_insights), style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            buildString {
-                                val last = aiState.lastInsightSyncMs
-                                append(
-                                    if (last != null) stringResource(R.string.settings_last_synced_sentence, formatRelative(last))
-                                    else stringResource(R.string.common_not_yet_synced),
-                                )
-                                when (val s = aiState.syncStatus) {
-                                    is InsightSyncStatus.Syncing -> append(stringResource(R.string.common_syncing))
-                                    is InsightSyncStatus.Error -> {
-                                        append(" ")
-                                        append(stringResource(R.string.settings_last_attempt_failed_sentence, s.message.asString()))
-                                    }
-                                    InsightSyncStatus.Idle -> Unit
-                                }
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Button(
-                            onClick = { viewModel.refreshInsights() },
-                            enabled = aiState.syncStatus !is InsightSyncStatus.Syncing,
-                        ) { Text(stringResource(R.string.common_refresh_insights)) }
-                    }
-
-                    val language = aiState.preferences?.style?.language ?: "auto"
-                    var langMenuOpen by remember { mutableStateOf(false) }
-                    Column {
-                        Text(stringResource(R.string.common_insight_language), style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            stringResource(R.string.settings_language_the_model_writes_insights_in_auto),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        TextButton(onClick = { langMenuOpen = true }) {
-                            Text(
-                                LANGUAGE_OPTIONS.firstOrNull { it.first == language }?.second
-                                    ?.let { if (language == "auto") stringResource(R.string.common_auto) else it }
-                                    ?: language,
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = langMenuOpen,
-                            onDismissRequest = { langMenuOpen = false },
-                        ) {
-                            LANGUAGE_OPTIONS.forEach { (code, label) ->
-                                DropdownMenuItem(
-                                    text = { Text(if (code == "auto") stringResource(R.string.common_auto) else label) },
-                                    onClick = {
-                                        viewModel.setStyleLanguage(code)
-                                        langMenuOpen = false
-                                    },
-                                )
-                            }
-                        }
-                    }
-
-                    // PR-δ: delete server-side reader profile.
-                    Column {
-                        Text(
-                            stringResource(R.string.common_reader_profile),
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        Text(
-                            stringResource(R.string.settings_removes_the_ai_generated_profile_from_the),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Button(
-                            onClick = { viewModel.deleteReaderProfile() },
-                            enabled = !deleteInFlight,
-                        ) {
-                            Text(
-                                if (deleteInFlight) stringResource(R.string.common_deleting) else stringResource(R.string.common_delete_reader_profile),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AboutPage(onNavigateToLicenses: () -> Unit) {
+internal fun AboutPage(onNavigateToLicenses: () -> Unit) {
     QuireCard(modifier = Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Column {
@@ -719,16 +542,67 @@ private fun AboutPage(onNavigateToLicenses: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Text(
-                stringResource(R.string.common_open_source_licenses),
-                style = MaterialTheme.typography.bodyLarge,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onNavigateToLicenses)
-                    .padding(vertical = 8.dp),
-            )
+            Column {
+                val context = LocalContext.current
+                val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
+                val versionText = stringResource(R.string.settings_version, version)
+                val copied = stringResource(R.string.discuss_copied)
+                AboutRow(versionText, onClickLabel = stringResource(R.string.discuss_copy)) {
+                    if (context.copyText(versionText, versionText)) {
+                        Toast.makeText(context, copied, Toast.LENGTH_SHORT).show()
+                    }
+                }
+                AboutRow(stringResource(R.string.common_open_source_licenses), onClick = onNavigateToLicenses)
+            }
         }
     }
+}
+
+/** The code another device scans. Once it expired or could not be made, a new one is a tap away. */
+@Composable
+internal fun PairingDialog(pairing: PairingState, onNewCode: () -> Unit, onDismiss: () -> Unit) {
+    val close = @Composable { TextButton(onClick = onDismiss) { Text(stringResource(R.string.batch_close)) } }
+    val needsNewCode = pairing == PairingState.Expired || pairing == PairingState.Failed
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.quire_pairing_add_device)) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                when (pairing) {
+                    is PairingState.Ready -> {
+                        PairingQr(pairing.code, Modifier.fillMaxWidth().aspectRatio(1f))
+                        Text(stringResource(R.string.quire_pairing_expires_in, DateUtils.formatElapsedTime(pairing.secondsLeft)))
+                        Text(stringResource(R.string.quire_pairing_show_help))
+                    }
+                    PairingState.Expired -> StatusText(stringResource(R.string.quire_pairing_expired))
+                    PairingState.Failed -> StatusText(stringResource(R.string.quire_pairing_failed))
+                    else -> CircularProgressIndicator()
+                }
+            }
+        },
+        confirmButton = {
+            if (needsNewCode) {
+                TextButton(onClick = onNewCode) { Text(stringResource(R.string.quire_pairing_new_code)) }
+            } else {
+                close()
+            }
+        },
+        dismissButton = if (needsNewCode) close else null,
+    )
+}
+
+@Composable
+private fun AboutRow(text: String, onClickLabel: String? = null, onClick: () -> Unit) {
+    Box(
+        contentAlignment = Alignment.CenterStart,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClickLabel = onClickLabel, role = Role.Button, onClick = onClick)
+            .heightIn(min = 48.dp),
+    ) { Text(text, style = MaterialTheme.typography.bodyLarge) }
 }
 
 @Composable
@@ -793,27 +667,7 @@ private fun QuireAccountSettings(
             }
         }
     }
-    if (pairing != PairingState.Hidden) {
-        AlertDialog(
-            onDismissRequest = onDismissPairing,
-            title = { Text(stringResource(R.string.quire_pairing_add_device)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    when (pairing) {
-                        is PairingState.Ready -> {
-                            PairingQr(pairing.code, Modifier.fillMaxWidth().aspectRatio(1f))
-                            Text(stringResource(R.string.quire_pairing_show_help))
-                        }
-                        PairingState.Failed -> Text(stringResource(R.string.quire_pairing_failed))
-                        else -> CircularProgressIndicator()
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = onDismissPairing) { Text(stringResource(R.string.common_cancel)) }
-            },
-        )
-    }
+    if (pairing != PairingState.Hidden) PairingDialog(pairing, onAddDevice, onDismissPairing)
     if (confirmDisconnect && (native != null || legacy)) {
         // A real sign-out asks what happens to the saved logins; an expired session never comes here.
         AlertDialog(
@@ -854,7 +708,7 @@ private fun QuireAccountSettings(
 }
 
 @Composable
-private fun formatRelative(epochMs: Long): String {
+internal fun formatRelative(epochMs: Long): String {
     val deltaSec = (System.currentTimeMillis() - epochMs) / 1000
     return when {
         deltaSec < 60 -> stringResource(R.string.common_just_now)
@@ -868,14 +722,14 @@ private fun formatRelative(epochMs: Long): String {
 private fun parseIsoOrNull(iso: String?): Long? {
     if (iso == null) return null
     return try {
-        Instant.parse(iso).toEpochMilli()
+        parseServerTime(iso).toEpochMilli()
     } catch (_: DateTimeParseException) {
         null
     }
 }
 
 @Composable
-private fun AiHealthStatusBlock(health: AiHealthResponse) {
+internal fun AiHealthStatusBlock(health: AiHealthResponse) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(stringResource(R.string.common_status_2), style = MaterialTheme.typography.titleMedium)
 
@@ -1215,28 +1069,6 @@ private fun ReadingStatsSettings(viewModel: SettingsViewModel) {
     }
 }
 
-/** "Tidy up book details", on or off. */
-@Composable
-private fun TidyDetailsSwitch(viewModel: SettingsViewModel) {
-    val tidyDetails by viewModel.tidyDetails.collectAsState()
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
-            Text(stringResource(R.string.settings_tidy_book_details), style = MaterialTheme.typography.titleMedium)
-            Text(
-                stringResource(R.string.settings_tidy_book_details_description),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Switch(checked = tidyDetails, onCheckedChange = viewModel::setTidyDetails)
-    }
-}
-
-
 @Composable
 private fun GuestImportSettings(viewModel: SettingsViewModel) {
     val state by viewModel.guestImport.collectAsState()
@@ -1247,7 +1079,8 @@ private fun GuestImportSettings(viewModel: SettingsViewModel) {
             TextButton(onClick = viewModel::previewGuestImport, enabled = !state.busy) {
                 Text(stringResource(R.string.guest_import_preview))
             }
-            if (state.failed && state.preview == null) Text(stringResource(R.string.guest_import_failed), color = MaterialTheme.colorScheme.error)
+            if (state.busy && state.preview == null) CircularProgressIndicator()
+            if (state.failed && state.preview == null) StatusText(stringResource(R.string.guest_import_failed))
         }
     }
     val preview = state.preview ?: return
@@ -1271,7 +1104,8 @@ private fun GuestImportSettings(viewModel: SettingsViewModel) {
                     onCheckedChange = { history = it }, description = stringResource(R.string.guest_import_history_hint))
                 if (preview.progressDocumentIds.isEmpty() && preview.highlightIds.isEmpty() && preview.sessionIds.isEmpty())
                     Text(stringResource(R.string.guest_import_empty))
-                if (state.failed) Text(stringResource(R.string.guest_import_failed), color = MaterialTheme.colorScheme.error)
+                if (state.busy) CircularProgressIndicator()
+                if (state.failed) StatusText(stringResource(R.string.guest_import_failed))
             }
         },
         confirmButton = {

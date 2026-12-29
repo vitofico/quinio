@@ -1,5 +1,6 @@
 import asyncio
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -20,10 +21,11 @@ def backup_archive(postgres_container, monkeypatch, tmp_path):
     """Run the backup CLI with the matching tools inside the Postgres testcontainer."""
     container = postgres_container.get_wrapped_container()
     destination = tmp_path.resolve() / "backup"
-    archive = destination / "core.dump"
     container_archive = f"/tmp/quire-backup-{uuid4().hex}.dump"
 
     def invoke(arguments, env):
+        # A backup is written under a temporary name until it is complete.
+        archive = next((Path(arg) for arg in arguments if arg.endswith("core.dump")), None)
         command = [container_archive if arg == str(archive) else arg for arg in arguments]
         result = container.exec_run(
             command,
@@ -37,7 +39,7 @@ def backup_archive(postgres_container, monkeypatch, tmp_path):
         )
         if result.exit_code:
             raise ValueError(f"{arguments[0]} failed in the testcontainer: {result.output!r}")
-        if command[0] == "pg_dump" and "--file" in command:
+        if command[0] == "pg_dump" and archive is not None:
             copied = container.exec_run(["cat", container_archive])
             assert copied.exit_code == 0, copied.output
             archive.write_bytes(copied.output)

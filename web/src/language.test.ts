@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { languages, legacyCatalogs, translator } from './language'
+import { fileSize, preferredLanguage } from './locales'
 import { messages } from './messages'
 
 const slots = (text: string) => text.match(/\{[a-zA-Z0-9_]+\}/g)?.sort() ?? []
@@ -62,4 +63,19 @@ it('resolves literal and conditional translation calls in the corresponding cata
     visit(source)
   }
   expect(issues).toEqual([])
+})
+
+it('starts in the first language of the browser that Quinio speaks', () => {
+  expect(preferredLanguage(['ca', 'es-ES', 'en'])).toBe('es')
+  expect(preferredLanguage(['IT'])).toBe('it')
+  expect(preferredLanguage(['ja'])).toBe('en')
+})
+
+it('shows sizes in the units and the number format a reader expects', () => {
+  expect(fileSize(0, 'en')).toBe('0 kB')
+  expect(fileSize(120, 'en')).toBe('1 kB')
+  expect(fileSize(820_000, 'en')).toBe('820 kB')
+  expect(fileSize(1_234_567, 'en')).toBe('1.2 MB')
+  expect(fileSize(1_234_567, 'de')).toBe('1,2 MB')
+  expect(fileSize(1_073_741_824, 'en')).toBe('1.1 GB')
 })

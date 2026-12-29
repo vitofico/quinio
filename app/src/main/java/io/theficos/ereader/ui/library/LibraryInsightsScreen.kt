@@ -17,10 +17,13 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -36,8 +39,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalConfiguration
@@ -48,11 +55,12 @@ import io.theficos.ereader.data.ai.ReaderProfileResponseDto
 import io.theficos.ereader.queue.QueueSource
 import io.theficos.ereader.queue.QueueStore
 import io.theficos.ereader.taste.TastePick
+import io.theficos.ereader.ui.components.StatusText
+import io.theficos.ereader.ui.localServerTime
+import io.theficos.ereader.ui.relativeFromNow
+import io.theficos.ereader.ui.relativeServerTime
 import io.theficos.ereader.ui.themeLabel
 import io.theficos.quire.R
-import java.time.Duration
-import java.time.Instant
-import java.time.format.DateTimeParseException
 import java.util.Locale
 
 @Composable
@@ -89,6 +97,7 @@ internal fun LibraryInsightsScreen(
         onOpenSettings = onOpenSettings,
         onRefresh = { viewModel.refresh() },
         onRetry = viewModel::reload,
+        onDismissNotice = viewModel::dismissNotice,
     )
 }
 
@@ -110,6 +119,7 @@ internal fun LibraryInsightsScreenContent(
     onOpenSettings: () -> Unit,
     onRefresh: () -> Unit,
     onRetry: () -> Unit = onRefresh,
+    onDismissNotice: () -> Unit = {},
 ) {
     // Keep local recommendations usable independently of the AI account and network.
     LazyColumn(
@@ -154,7 +164,7 @@ internal fun LibraryInsightsScreenContent(
             is LibraryInsightsUiState.Disabled -> item { DisabledScreen(state, onOpenSettings) }
             is LibraryInsightsUiState.Empty -> emptyProfile(state, onRefresh)
             is LibraryInsightsUiState.Loading -> item { LoadingScreen(state) }
-            is LibraryInsightsUiState.Loaded -> loadedProfile(queue, state, onRefresh, onOpenBook, onOpenWeb)
+            is LibraryInsightsUiState.Loaded -> loadedProfile(queue, state, onRefresh, onDismissNotice, onOpenBook, onOpenWeb)
             is LibraryInsightsUiState.Error -> item { ErrorScreen(state, onRetry) }
         }
     }
@@ -273,6 +283,7 @@ private fun LazyListScope.loadedProfile(
     queue: RecommendationQueue?,
     loaded: LibraryInsightsUiState.Loaded,
     onRefresh: () -> Unit,
+    onDismissNotice: () -> Unit,
     onOpenBook: (DocumentIdentity) -> Unit,
     onOpenWeb: (String) -> Unit,
 ) {
@@ -282,6 +293,7 @@ private fun LazyListScope.loadedProfile(
         }
     }
     item { HeaderRow(loaded = loaded, onRefresh = onRefresh) }
+    loaded.notice?.let { notice -> item { RefreshNotice(notice, onDismissNotice) } }
     if (loaded.stale) {
         item {
             Text(
@@ -341,7 +353,7 @@ private fun HeaderRow(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                stringResource(R.string.library_last_generated, relativeTime(loaded.profile.generatedAt), loaded.profile.modelId),
+                stringResource(R.string.library_last_generated, relativeServerTime(loaded.profile.generatedAt) ?: loaded.profile.generatedAt, loaded.profile.modelId),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),
@@ -355,6 +367,16 @@ private fun HeaderRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+}
+
+/** Why a refresh changed nothing, above the profile it left in place. */
+@Composable
+private fun RefreshNotice(notice: LibraryInsightsUiState.Error, onDismiss: () -> Unit) {
+    val (title, body) = errorText(notice)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        StatusText("$title\n$body", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+        IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, stringResource(R.string.batch_close)) }
     }
 }
 
@@ -465,8 +487,14 @@ private fun BookRecCard(
     onOpenWeb: (String) -> Unit,
 ) {
     var expanded by remember(rec) { mutableStateOf(false) }
+    val expansion = stringResource(if (expanded) R.string.notebook_expanded else R.string.notebook_collapsed)
+    val toggle = stringResource(if (expanded) R.string.common_show_less else R.string.common_show)
     Card(
-        modifier = Modifier.width(220.dp),
+        modifier = Modifier.width(220.dp).semantics {
+            stateDescription = expansion
+            // Only names what the card's own click does.
+            onClick(label = toggle, action = null)
+        },
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         onClick = { expanded = !expanded },
@@ -475,12 +503,16 @@ private fun BookRecCard(
             modifier = Modifier.fillMaxWidth().padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text(
-                rec.title,
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    rec.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(Icons.Filled.KeyboardArrowDown, null, Modifier.rotate(if (expanded) 0f else -90f))
+            }
             Text(
                 rec.author,
                 style = MaterialTheme.typography.bodySmall,
@@ -531,7 +563,7 @@ private fun BookRecCard(
 @Composable
 private fun FooterAttribution(profile: ReaderProfileResponseDto) {
     Text(
-        stringResource(R.string.common_generated_by, profile.generatedAt, profile.modelId),
+        stringResource(R.string.common_generated_by, localServerTime(profile.generatedAt), profile.modelId),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -542,22 +574,25 @@ private fun FooterAttribution(profile: ReaderProfileResponseDto) {
 // --------------------------------------------------------------------------
 
 @Composable
+private fun errorText(error: LibraryInsightsUiState.Error): Pair<String, String> = when (error) {
+    is LibraryInsightsUiState.Error.Network ->
+        stringResource(R.string.library_couldn_t_reach_the_server) to error.detail.asString()
+    LibraryInsightsUiState.Error.Timeout ->
+        stringResource(R.string.library_the_server_took_too_long_to_answer) to stringResource(R.string.library_it_may_still_be_generating_try_again)
+    is LibraryInsightsUiState.Error.RateLimit ->
+        stringResource(R.string.library_daily_refresh_limit_reached) to stringResource(R.string.common_try_again_tomorrow)
+    LibraryInsightsUiState.Error.ModelFailure ->
+        stringResource(R.string.library_the_ai_model_returned_an_error) to stringResource(R.string.library_try_refresh_in_a_few_minutes)
+    LibraryInsightsUiState.Error.Unknown ->
+        stringResource(R.string.common_something_went_wrong) to stringResource(R.string.common_try_again)
+}
+
+@Composable
 private fun ErrorScreen(
     error: LibraryInsightsUiState.Error,
     onRetry: () -> Unit,
 ) {
-    val (title, body) = when (error) {
-        is LibraryInsightsUiState.Error.Network ->
-            stringResource(R.string.library_couldn_t_reach_the_server) to error.detail
-        LibraryInsightsUiState.Error.Timeout ->
-            stringResource(R.string.library_the_server_took_too_long_to_answer) to stringResource(R.string.library_it_may_still_be_generating_try_again)
-        is LibraryInsightsUiState.Error.RateLimit ->
-            stringResource(R.string.library_daily_refresh_limit_reached) to stringResource(R.string.common_try_again_tomorrow)
-        LibraryInsightsUiState.Error.ModelFailure ->
-            stringResource(R.string.library_the_ai_model_returned_an_error) to stringResource(R.string.library_try_refresh_in_a_few_minutes)
-        LibraryInsightsUiState.Error.Unknown ->
-            stringResource(R.string.common_something_went_wrong) to stringResource(R.string.common_try_again)
-    }
+    val (title, body) = errorText(error)
     Box(
         modifier = Modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center,
@@ -587,18 +622,3 @@ internal fun extractHost(url: String): String {
     val afterScheme = url.substringAfter("://", missingDelimiterValue = url)
     return afterScheme.substringBefore('/')
 }
-
-private fun relativeTime(iso: String): String =
-    try {
-        relativeFromNow(Instant.parse(iso))
-    } catch (_: DateTimeParseException) {
-        iso
-    }
-
-// These are moments that already happened. The server stamps some of them, and
-// its clock can run slightly ahead of this device's: unclamped, that reads as
-// "In 0 minutes".
-internal fun relativeFromNow(at: Instant, now: Instant = Instant.now()): String =
-    android.text.format.DateUtils.getRelativeTimeSpanString(
-        minOf(at, now).toEpochMilli(), now.toEpochMilli(), android.text.format.DateUtils.MINUTE_IN_MILLIS,
-    ).toString()

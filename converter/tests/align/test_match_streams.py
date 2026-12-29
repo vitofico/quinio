@@ -5,7 +5,7 @@ import random
 import pytest
 
 from quire_convert.align.align import DUPLICATE, EXACT, FUZZY, MOVED, match_streams
-from quire_convert.align.normalize import Token, normalize, similar, tokenize
+from quire_convert.align.normalize import Token, _normalize, normalize, similar, tokenize
 
 _RNG = random.Random(3)
 
@@ -94,6 +94,14 @@ def test_common_words_do_not_scatter_across_unrelated_text():
 def test_normalize_folds_ligatures_quotes_dashes_and_case():
     assert normalize("“Don’t” — ﬁnal ſtate").text == '"don\'t" - final state'
     assert normalize("  Wide\t\n space  ").text == "wide space"
+
+
+def test_plain_words_normalize_the_same_way_on_the_short_path():
+    rng = random.Random(11)
+    printable = [chr(c) for c in range(0x20, 0x7F)]
+    for _ in range(3000):
+        text = "".join(rng.choices(printable, k=rng.randrange(12)))
+        assert normalize(text) == _normalize(text), repr(text)
 
 
 def test_composed_and_decomposed_forms_tokenize_alike():

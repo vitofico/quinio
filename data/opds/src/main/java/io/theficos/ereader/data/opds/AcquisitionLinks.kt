@@ -1,5 +1,7 @@
 package io.theficos.ereader.data.opds
 
+import java.util.Locale
+
 /**
  * What counts as a downloadable book in an OPDS feed.
  *
@@ -27,7 +29,7 @@ fun isAcquisitionRel(rel: String): Boolean =
 /**
  * True for the EPUB media types seen in real feeds. The bare `application/epub`
  * is not spec-correct, but Flibusta emits it on a real minority of entries and
- * rejecting those hides books for no gain.
+ * rejecting those hides books for no gain. Case and parameters mean nothing in a media type.
  */
 fun isEpubMediaType(type: String): Boolean =
-    type == "application/epub+zip" || type == "application/epub"
+    type.substringBefore(';').trim().lowercase(Locale.ROOT) in setOf("application/epub+zip", "application/epub")

@@ -11,6 +11,7 @@ import pytest
 from quinio_server.core.ai.client import (
     ProviderError,
     ProviderParseError,
+    ProviderRefused,
     ProviderRejected,
     ProviderTimeout,
     ProviderUnreachable,
@@ -146,3 +147,33 @@ def test_exception_text_never_reaches_the_detail():
     exc = ProviderRejected(400, "provider 400: leaked sk-secret-token")
     detail = describe(exc, timeout_s=5.0, model="m").as_detail()
     assert "sk-secret-token" not in json.dumps(detail)
+
+
+def test_a_cut_off_or_refused_answer_is_not_blamed_on_a_small_model():
+    cut = describe(ProviderParseError("x", cut_off=True), timeout_s=1.0, model="llama3.1:8b")
+    refused = describe(ProviderRefused("x"), timeout_s=1.0, model="llama3.1:8b")
+    assert {cut.code, refused.code} == {"provider_invalid_output"}
+    assert cut.hint is not None and "output limit" in cut.hint
+    assert refused.hint is not None and "declined" in refused.hint
+    assert "too small" not in cut.hint + refused.hint
+
+
+@pytest.mark.parametrize(
+    "status,message,hint",
+    [
+        (
+            429,
+            "The AI provider is limiting requests. Try again in a minute.",
+            "Lower QUINIO_SERVER_AI_RATE_PER_MIN, or raise the limit at the provider.",
+        ),
+        (
+            402,
+            "The AI provider account has no credit left.",
+            "Check the billing page of the provider account.",
+        ),
+    ],
+)
+def test_limits_and_billing_are_not_blamed_on_the_model(status, message, hint):
+    info = describe(ProviderRejected(status, "x"), timeout_s=1.0, model="m")
+    assert (info.code, info.http_status, info.provider_status) == ("provider_rejected", 502, status)
+    assert (info.message, info.hint) == (message, hint)

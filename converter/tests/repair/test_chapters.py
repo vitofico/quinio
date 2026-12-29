@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from fixtures.build import HARBOUR, RIVER, M, _canvas, _furniture, _heading, _paragraph
 from lxml import etree
+from pages_support import body_text, context, epub, source
 
 from quire_convert import pipeline
 from quire_convert.align.align import align_book
@@ -150,6 +151,50 @@ def test_same_title_drops_numbering_on_one_side_only():
     assert chapters.same_title(n("INTERLUDE"), n("Interlude"))
     assert not chapters.same_title(n("Chapter One: The Sea"), n("Chapter Two: The Sea"))
     assert not chapters.same_title(n("The River"), n("The Bridge"))
+
+
+def test_numbered_labels_are_read_in_every_app_language():
+    n = chapters.norms_of
+    for numbered, bare in (
+        ("Capitolo primo Il fiume", "Il fiume"),
+        ("Capítulo primero El río", "El río"),
+        ("CAPITULO DECIMOSEPTIMO El río", "El río"),
+        ("Kapitel eins Der Fluss", "Der Fluss"),
+        ("Erstes Kapitel: Der Fluss", "Der Fluss"),
+        ("Chapitre dix-sept : Le fleuve", "Le fleuve"),
+        ("Chapitre un Le fleuve", "Le fleuve"),
+    ):
+        assert chapters.same_title(n(numbered), n(bare)), numbered
+        assert chapters._kind(numbered) == ("chapter", 1), numbered
+    for title in ("Parte seconda", "Première partie", "Zweiter Teil"):
+        assert chapters._kind(title) == ("part", 1), title
+    # Without a label these are articles and ordinary words.
+    for title, other in (("Un amour", "Amour"), ("Once upon a time", "Upon a time")):
+        assert not chapters.same_title(n(title), n(other))
+    assert chapters._kind("Un libro di ricette") == ("", 1)
+
+
+@pytest.mark.parametrize(
+    ("first", "last", "marks"),
+    [
+        ("Sommario", "Indice dei nomi", {"toc": "Sommario", "index": "Indice dei nomi"}),
+        ("Indice", "Indice", {"toc": "Indice", "index": "Indice"}),
+        ("Inhaltsverzeichnis", "Register", {"toc": "Inhaltsverzeichnis", "index": "Register"}),
+        ("Prefazione", "Indice", {"toc": "Indice"}),
+    ],
+)
+def test_contents_and_index_landmarks_in_other_languages(tmp_path, first, last, marks):
+    titles = [first, "Capitolo primo", last]
+    src = source([{"lines": [title, body_text(p)]} for p, title in enumerate(titles)])
+    for page in src.pages:
+        for word in page.blocks[0].lines[0].words:
+            word.font_size, word.bold = 20.0, True
+    paras = "".join(f"<p>{t}</p><p>{body_text(p)}</p>" for p, t in enumerate(titles))
+    ctx = context(src, epub(tmp_path / "b.epub", [paras]), tmp_path)
+    chapters.apply(ctx)
+    found = {m.type: (m.title, m.href) for m in ctx.book.landmarks if m.type != "bodymatter"}
+    assert {kind: title for kind, (title, _) in found.items()} == marks
+    assert len({href for _, href in found.values()}) == len(marks)
 
 
 def test_wrap_links_a_range_across_inline_markup():

@@ -62,7 +62,7 @@ class BookStoreDialogTest {
             ReadingQueueRow(
                 item = failed, book = null, state = QueueState(items = listOf(failed)), store = store,
                 result = null, onOpen = {}, onSearchCatalog = {}, onImport = { imported = true },
-                onInsights = {}, onFirst = {},
+                onInsights = {}, onFirst = {}, onRemove = {},
             )
         }
         compose.onNodeWithText(context.getString(R.string.queue_protected_epub)).assertExists()

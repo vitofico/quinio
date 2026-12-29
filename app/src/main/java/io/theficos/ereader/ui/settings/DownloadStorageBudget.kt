@@ -81,4 +81,5 @@ class DownloadStorageBudget(
 }
 
 data class StorageBudgetUiState(val preview: StorageBudgetPreview? = null, val busy: Boolean = false,
-    val reclaimed: StorageReclaimed? = null, val failed: Boolean = false)
+    val reclaimed: StorageReclaimed? = null, val failed: Boolean = false,
+    val exported: Boolean = false)

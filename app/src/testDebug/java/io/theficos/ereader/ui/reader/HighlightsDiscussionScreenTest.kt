@@ -3,6 +3,8 @@ package io.theficos.ereader.ui.reader
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -20,6 +22,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import com.google.common.truth.Truth.assertThat
@@ -129,5 +132,24 @@ class HighlightsDiscussionScreenTest {
         compose.onNodeWithContentDescription("Back").assertIsDisplayed().assertIsEnabled()
         scrollTo(hasTestTag("discuss-question"))
         compose.onNodeWithTag("discuss-question").assertIsDisplayed()
+    }
+
+    @Test fun `Back asks before it discards an answer and closes at once without one`() {
+        vm.open(listOf(highlight("a", "Fear is the mind-killer.")))
+        compose.setContent { MaterialTheme { HighlightsDiscussionDialog(vm) } }
+        fun tap(node: SemanticsNodeInteraction) = node.performSemanticsAction(SemanticsActions.OnClick)
+        tap(compose.onNodeWithContentDescription("Back"))
+        compose.runOnIdle { assertThat(vm.state.value.open).isFalse() }
+
+        vm.open(listOf(highlight("a", "Fear is the mind-killer.")))
+        vm.ask("Why?")
+        compose.waitForIdle()
+        tap(compose.onNodeWithContentDescription("Back"))
+        tap(compose.onNodeWithText("Keep"))
+        compose.onNodeWithText("Discard this conversation?").assertDoesNotExist()
+        tap(compose.onNodeWithContentDescription("Back"))
+        compose.runOnIdle { assertThat(vm.state.value.exchanges).hasSize(1) }
+        tap(compose.onNodeWithText("Discard"))
+        compose.runOnIdle { assertThat(vm.state.value.open).isFalse() }
     }
 }

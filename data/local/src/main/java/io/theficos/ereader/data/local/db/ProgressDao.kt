@@ -12,6 +12,9 @@ interface ProgressDao {
     @Query("SELECT COALESCE(MAX(id), 0) FROM documents")
     suspend fun latestDocumentId(): Long
 
+    @Query("SELECT id FROM documents")
+    suspend fun documentIds(): List<Long>
+
     @Query("SELECT contentHash FROM library_sync_state WHERE ownerScope = :scope AND conflictFingerprint IS NOT NULL")
     suspend fun conflictedHashes(scope: String): List<String>
 
@@ -48,6 +51,13 @@ interface ProgressDao {
         }
     }
 
+    /** A whole page as one write, so the screens that watch positions refresh once. Books removed meanwhile are skipped. */
+    @Transaction
+    suspend fun applyPulled(page: List<ProgressEntity>) {
+        val present = documentIds().toSet()
+        page.forEach { if (it.documentId in present) applyPulledIfNewer(it) }
+    }
+
     @Transaction
     suspend fun applyPulledIfNewer(incoming: ProgressEntity) {
         val existing = findByDocument(incoming.documentId, incoming.ownerScope)
@@ -55,13 +65,14 @@ interface ProgressDao {
             (existing.updatedAt == incoming.updatedAt && existing.localUpdatedAt > existing.syncedAt))) return
         val same = existing?.locator == incoming.locator
         val remember = existing != null && !same && existing.userPosition && existing.locator.isNotBlank()
-        upsert(incoming.copy(
+        val next = incoming.copy(
             id = existing?.id ?: 0L,
             previousLocator = if (remember) existing?.locator else existing?.previousLocator,
             previousPercent = if (remember) existing?.percent else existing?.previousPercent,
             previousUntil = if (remember) System.currentTimeMillis() + 7 * 86_400_000L else existing?.previousUntil,
             userPosition = same && existing?.userPosition == true,
-        ))
+        )
+        if (next != existing) upsert(next)
     }
 
     @Query("UPDATE progress SET previousLocator = NULL, previousPercent = NULL, previousUntil = NULL WHERE previousUntil <= :now")
@@ -99,13 +110,7 @@ interface ProgressDao {
         saveLocal(existing.copy(id = 0L, ownerScope = scope, updatedAt = now, abandonedAt = null))
     }
 
-    @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertIfAbsent(progress: ProgressEntity)
-
     /** Explicit guest import copies positions; signing in by itself never transfers ownership. */
-    @Transaction
-    suspend fun importGuest(scope: String) = importGuest(scope, ownedBy("").map { it.documentId })
-
     @Transaction
     suspend fun importGuest(scope: String, documentIds: List<Long>) {
         require(scope.isNotEmpty())

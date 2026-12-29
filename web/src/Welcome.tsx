@@ -36,7 +36,7 @@ export function Welcome({ account, artwork, t, readAsGuest }: Props) {
             </p>
           )}
           <SignIn account={account} t={t} />
-          {account.rememberedIdentity && !account.online && (
+          {account.rememberedIdentity && account.offlineOffered && (
             <button type="button" onClick={account.openRememberedOffline}>
               {t('Open remembered account offline')}
             </button>

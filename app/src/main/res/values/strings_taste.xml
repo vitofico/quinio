@@ -14,6 +14,7 @@
     <string name="taste_score">%1$d/100</string>
     <string name="taste_why">How was this estimated?</string>
     <string name="taste_confidence_hint">Confidence reflects how much evidence is available. It does not measure accuracy.</string>
+    <string name="taste_estimating">Working out an estimate…</string>
     <string name="taste_insufficient">More reading is needed for an estimate.</string>
     <string name="taste_profile">Your reading profile</string>
     <string name="taste_profile_hint">Engagement describes how you read. Enjoyment estimates how much you liked a book. Both are calculated on this device.</string>

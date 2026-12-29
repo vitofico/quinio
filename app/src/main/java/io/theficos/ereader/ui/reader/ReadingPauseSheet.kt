@@ -7,10 +7,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -23,10 +20,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.theficos.ereader.data.local.db.MemoryBookmark
+import io.theficos.ereader.ui.components.StatusText
+import io.theficos.ereader.ui.components.loadingLabel
 import io.theficos.quire.R
 
 /** Deliberately opened from reader controls; never interrupts opening or rotating a book. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReadingPauseSheet(
     memory: MemoryBookmark?,
@@ -52,9 +50,7 @@ fun ReadingPauseSheet(
         mutableStateOf(memory?.note.orEmpty())
     }
     val noteTooLong = draft.codePointCount(0, draft.length) > 4000
-    // This scrollable form needs the available viewport, particularly at large font sizes.
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+    DraftSheet(unsaved = draft.trim() != memory?.note.orEmpty().trim(), onDismiss = onDismiss) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding()
             .verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -85,13 +81,13 @@ fun ReadingPauseSheet(
                     description = stringResource(R.string.reader_pause_share_detail),
                     checked = sharing.enabled, onCheckedChange = onShare,
                 )
-                if (sharing.busy) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (sharing.busy) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().loadingLabel())
                 if (sharing.failed) {
-                    Text(stringResource(R.string.reader_pause_share_failed), color = MaterialTheme.colorScheme.error)
+                    StatusText(stringResource(R.string.reader_pause_share_failed))
                     TextButton(onClick = onRetrySharing, enabled = !sharing.busy) { Text(stringResource(R.string.common_retry)) }
                 }
                 if (sharing.conflict) {
-                    Text(stringResource(R.string.reader_pause_conflict), color = MaterialTheme.colorScheme.error)
+                    StatusText(stringResource(R.string.reader_pause_conflict))
                     Text(sharing.remote?.bookmark?.note ?: stringResource(R.string.reader_pause_shared_removed))
                     sharing.remote?.bookmark?.passage?.takeIf { it.isNotBlank() }?.let { Text(it) }
                     TextButton(onClick = onReplaceShared, enabled = !sharing.busy) { Text(stringResource(if (memory == null) R.string.reader_pause_delete_shared else R.string.reader_pause_replace_shared)) }
@@ -113,7 +109,7 @@ fun ReadingPauseSheet(
                 isError = noteTooLong,
                 supportingText = if (noteTooLong) {{ Text(stringResource(R.string.reader_pause_note_limit)) }} else null,
                 enabled = !busy, minLines = 2, maxLines = 6, modifier = Modifier.fillMaxWidth())
-            if (error) Text(stringResource(R.string.reader_memory_error), color = MaterialTheme.colorScheme.error)
+            if (error) StatusText(stringResource(R.string.reader_memory_error))
             TextButton(onClick = { onSave(draft, false) }, enabled = canSave && !busy && !noteTooLong && (memory == null || canReturn)) {
                 Text(stringResource(if (memory == null) R.string.reader_memory_save else R.string.reader_memory_edit))
             }

@@ -95,6 +95,47 @@ def test_isbn_check_digits():
     assert metadata.normalize_isbn("12345") is None
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "ISBN 978-0-306-40615-7 10 9 8 7 6",
+        "ISBN 9780306406157 0306406152",
+        "ISBN 9780306406157 2019",
+        "ISBN 978\u20130\u2013306\u201340615\u20137",
+        "ISBN (ebook): 978\u20110\u2011306\u201140615\u20117",
+        "ISBN-10: 0-306-40615-2 2 4 6 8",
+        "ISBN-13 978 0 306 40615 7",
+    ],
+)
+def test_printed_isbns(text):
+    [match] = metadata._ISBN.finditer(text)
+    assert metadata.normalize_isbn(metadata._printed_isbn(match[1])) == "9780306406157"
+
+
+def test_printed_isbn_with_a_wrong_check_digit_is_rejected():
+    for text in ("ISBN 978-0-306-40615-8 10 9 8", "ISBN 0306406153 2019"):
+        [match] = metadata._ISBN.finditer(text)
+        assert metadata._printed_isbn(match[1]) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "names"),
+    [
+        ("Jane Doe, John Smith", ["Jane Doe", "John Smith"]),
+        ("Carlo Fruttero, Franco Lucentini", ["Carlo Fruttero", "Franco Lucentini"]),
+        ("Jane Doe, John Smith, and Ann Lee", ["Jane Doe", "John Smith", "Ann Lee"]),
+        ("Doe, Jane and Smith, John", ["Jane Doe", "John Smith"]),
+        ("Marsh, Elena", ["Elena Marsh"]),
+        ("Le Guin, Ursula K.", ["Ursula K. Le Guin"]),
+        ("van Gogh, Vincent Willem", ["Vincent Willem van Gogh"]),
+        ("Martin Luther King, Jr.", ["Martin Luther King, Jr."]),
+        ("Martin Luther King, Jr., Jane Doe", ["Martin Luther King, Jr.", "Jane Doe"]),
+    ],
+)
+def test_authors_separated_by_commas(text, names):
+    assert metadata._split_people(text) == names
+
+
 def test_junk_filters():
     for title in ("Microsoft Word - draft3.docx", "untitled", "Document1", "scan_0001", "x.pdf"):
         assert metadata.junk_title(title, set())

@@ -1,5 +1,6 @@
 package io.theficos.ereader.ui.scan
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.theficos.ereader.core.metadata.Isbn
@@ -9,8 +10,10 @@ import io.theficos.ereader.data.library.AffinityRequestBody
 import io.theficos.ereader.data.library.AffinityResponse
 import io.theficos.ereader.data.library.LibraryHttpException
 import io.theficos.ereader.ui.UiText
+import io.theficos.ereader.ui.failureMessage
 import io.theficos.ereader.ui.uiText
 import io.theficos.quire.R
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,7 +31,7 @@ import kotlinx.coroutines.withContext
  *      [ScanUiState.InvalidIsbn] and stops.
  *   2. Emit [ScanUiState.Working] and launch on `viewModelScope`.
  *   3. [lookup] the ISBN-13 against an external metadata source (OpenLibrary).
- *      A miss yields [ScanUiState.NotFound].
+ *      A miss yields [ScanUiState.NotFound], an [IOException] [ScanUiState.Failed].
  *   4. Ask the Quinio server to score the book via [runAffinity]. Success →
  *      [ScanUiState.Result] with the affinity attached. A 404 (no affinity
  *      backend / book not scoreable) or a code-0 unreachable/unconfigured
@@ -61,11 +64,19 @@ class ScanViewModel(
     private val _state = MutableStateFlow<ScanUiState>(ScanUiState.Idle)
     val state: StateFlow<ScanUiState> = _state.asStateFlow()
 
+    /** Grows with every submission: two refusals in a row are equal states, and the camera re-arms after each. */
+    private val _attempts = MutableStateFlow(0)
+    val attempts: StateFlow<Int> = _attempts.asStateFlow()
+
     private var scanJob: Job? = null
 
     @Volatile private var generation: Long = 0L
 
+    /** The result page is open: going back from it finds a scanner that is ready again. */
+    fun onResultShown() { _state.value = ScanUiState.Idle }
+
     fun onIsbnSubmitted(raw: String) {
+        _attempts.value++
         val isbn13 = Isbn.toIsbn13(raw)
         if (isbn13 == null) {
             _state.value = ScanUiState.InvalidIsbn
@@ -77,7 +88,13 @@ class ScanViewModel(
         val mine = ++generation
         scanJob = viewModelScope.launch {
             try {
-                val bundle = withContext(Dispatchers.IO) { lookup(isbn13) }
+                val bundle = try {
+                    withContext(Dispatchers.IO) { lookup(isbn13) }
+                } catch (e: IOException) {
+                    Log.w("ScanViewModel", "Open Library lookup failed", e)
+                    if (mine == generation) _state.value = ScanUiState.Failed(uiText(R.string.scan_open_library_unreachable))
+                    return@launch
+                }
                 if (mine != generation) return@launch
                 if (bundle == null) {
                     _state.value = ScanUiState.NotFound
@@ -112,7 +129,7 @@ class ScanViewModel(
                             // they have an actionable screen to re-scan from.
                             ScanUiState.ReauthRequired
                         }
-                        else -> ScanUiState.Failed(e.localizedMessage?.let(UiText::Dynamic) ?: uiText(R.string.common_affinity_request_failed))
+                        else -> ScanUiState.Failed(failureMessage(e))
                     }
                 }
                 if (mine != generation) return@launch
@@ -121,7 +138,7 @@ class ScanViewModel(
                 throw e
             } catch (e: Throwable) {
                 if (mine != generation) return@launch
-                _state.value = ScanUiState.Failed(e.localizedMessage?.let(UiText::Dynamic) ?: uiText(R.string.common_something_went_wrong_2))
+                _state.value = ScanUiState.Failed(failureMessage(e))
             }
         }
     }

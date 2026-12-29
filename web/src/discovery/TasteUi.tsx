@@ -45,7 +45,9 @@ export function BookRating({book, taste, lang, prompt}: Shared & {book: ShelfBoo
   const title = useId()
   if (!taste.ready) return taste.failed ? <p role="alert">{label('unavailable')}</p> : null
   const rating = taste.ratings.get(book.key)
+  // While a save runs the controls stay focusable and do nothing: one that disables itself loses the keyboard's place.
   async function save(value: number | null) {
+    if (saving) return
     setFailed(false)
     setSaving(true)
     try {
@@ -60,11 +62,11 @@ export function BookRating({book, taste, lang, prompt}: Shared & {book: ShelfBoo
     </strong>
     <div className="actions">
       <div className="taste-stars" role="group" aria-label={label('rating')}>
-        {stars.map(n => <button key={n} type="button" disabled={saving}
+        {stars.map(n => <button key={n} type="button" aria-disabled={saving}
           aria-label={label('score').replace('{n}', String(n))} aria-pressed={rating === n}
           onClick={() => void save(n)}>{n <= (rating ?? 0) ? '★' : '☆'}</button>)}
       </div>
-      {rating != null && <button className="link" disabled={saving} onClick={() => void save(null)}>{label('clear')}</button>}
+      {rating != null && <button className="link" aria-disabled={saving} onClick={() => void save(null)}>{label('clear')}</button>}
       {prompt && <>
         <button disabled={saving || prompt.saving} onClick={prompt.dismiss}>{label('skip')}</button>
         <button className="link" disabled={saving || prompt.saving} onClick={() => void prompt.change(false)}>{label('stop')}</button>
@@ -73,8 +75,9 @@ export function BookRating({book, taste, lang, prompt}: Shared & {book: ShelfBoo
     {failed && <p role="alert">{label('storageError')}</p>}
     {taste.enabled && taste.failed && <p role="alert">{label('syncError')}</p>}
     {!prompt && taste.exclude && <label className="taste-ignore">
-      <input type="checkbox" checked={taste.excluded?.has(book.key) ?? false} disabled={saving}
+      <input type="checkbox" checked={taste.excluded?.has(book.key) ?? false} aria-disabled={saving}
         onChange={event => {
+          if (saving) return
           setSaving(true)
           setFailed(false)
           void taste.exclude!(book.key, event.target.checked).catch(() => setFailed(true)).finally(() => setSaving(false))

@@ -31,13 +31,14 @@ internal fun TasteProfile() {
     val container = (LocalContext.current.applicationContext as? EReaderApp)?.container ?: return
     val store = container.ratings
     val votes by store.ratings.collectAsState()
-    val estimates by container.taste.estimates.collectAsState()
+    val computed by container.taste.estimates.collectAsState()
+    val estimates = computed.orEmpty()
     QuireCard(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SectionLabel(stringResource(R.string.taste_profile))
             Text(stringResource(R.string.taste_count, votes.size))
             val count = remember(estimates) { estimates.values.count { it.appreciation != null } }
-            Text(stringResource(R.string.taste_summary, count))
+            Text(if (computed == null) stringResource(R.string.taste_estimating) else stringResource(R.string.taste_summary, count))
             Text(stringResource(R.string.taste_profile_hint), style = MaterialTheme.typography.bodyMedium)
             val means = remember(estimates) {
                 val books = estimates.values

@@ -2,6 +2,7 @@ import { useMemo, useRef, useEffect } from 'react'
 import { Cover, type LoadCover } from './Shelf'
 import { withDetails } from './details'
 import type { ShelfBook } from './data'
+import { sharesIdentifier } from './discovery/books'
 import { bookDetailLabels } from './bookDetailLabels'
 
 const normalize = (value?: string | null) => value?.normalize('NFKC').trim().toLowerCase() || ''
@@ -19,9 +20,7 @@ export function bookConnections(own: ShelfBook, books: ShelfBook[]) {
     if (other.key === book.key) continue
     const candidate = withDetails(other)
     const author = names(candidate).find(name => authors.has(name))
-    const sameIdentifier = (own.metadata_id && own.metadata_id === other.metadata_id) ||
-      (own.isbn && own.isbn === other.isbn)
-    if (sameIdentifier || (author && normalize(candidate.title) === normalize(book.title))) {
+    if (sharesIdentifier(own, other) || (author && normalize(candidate.title) === normalize(book.title))) {
       editions.push(candidate)
     } else if (family && normalize(candidate.series_name) === family) {
       series.push(candidate)

@@ -65,7 +65,7 @@ from quinio_server.core.ai.retrieval import (
     plain_text,
 )
 from quinio_server.core.ai.service import InsightOrchestrator, QuotaExceeded
-from quinio_server.core.covers import RENDERER_VERSION
+from quinio_server.core.covers import RENDERER_VERSION, can_write
 from quinio_server.db.models import BookDetails, BookDetailsReader
 
 logger = logging.getLogger(__name__)
@@ -795,7 +795,7 @@ def assemble(
         cover = DetailsCover(source=body.cover)
     elif choice in ("keep", "find") and book and book.cover_url:
         cover = DetailsCover(source="openlibrary", url=book.cover_url)
-    elif row is not None:
+    elif row is not None and can_write(record.get("title") or ""):
         cover = DetailsCover(
             source="generated",
             url=f"/details/v1/covers/{key}?v={cover_etag(row)}",

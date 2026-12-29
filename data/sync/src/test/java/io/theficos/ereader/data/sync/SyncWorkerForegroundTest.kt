@@ -1,5 +1,7 @@
 package io.theficos.ereader.data.sync
 
+import android.app.Notification
+import android.app.NotificationManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.TestListenableWorkerBuilder
 import com.google.common.truth.Truth.assertThat
@@ -30,5 +32,15 @@ class SyncWorkerForegroundTest {
 
         assertThat(info.notificationId).isNotEqualTo(0)
         assertThat(info.notification).isNotNull()
+    }
+
+    @Test
+    @Config(qualifiers = "it")
+    fun `the notification and its channel are in the reader's language`() = runTest {
+        val info = TestListenableWorkerBuilder<SyncWorker>(context).build().getForegroundInfo()
+
+        assertThat(info.notification.extras.getString(Notification.EXTRA_TITLE)).isEqualTo("Sincronizzazione dei progressi di lettura")
+        val channels = context.getSystemService(NotificationManager::class.java).notificationChannels
+        assertThat(channels.single().name.toString()).isEqualTo("Sincronizzazione")
     }
 }

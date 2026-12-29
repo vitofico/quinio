@@ -99,8 +99,10 @@ describe('saved catalogs', () => {
     await expect(failing(404, { detail: 'Not Found' })).rejects
       .toThrow('This Quinio server does not open saved catalogs in the browser.')
     await expect(failing(502, { detail: 'catalog_error', status: 500 })).rejects
-      .toThrow('Catalog returned HTTP 500')
-    await expect(failing(500, null)).rejects.toThrow('Catalog returned HTTP 500')
+      .toMatchObject({ message: 'The catalog answered with an error. Try again later.', cause: 'HTTP 500' })
+    await expect(failing(502, { detail: 'catalog_error', status: 404 })).rejects
+      .toMatchObject({ message: 'The catalog has nothing at this address.', cause: 'HTTP 404' })
+    await expect(failing(500, null)).rejects.toThrow('The catalog answered with an error. Try again later.')
   })
 
   it('keeps under the server’s limit of fetches in flight', async () => {
@@ -122,6 +124,25 @@ describe('saved catalogs', () => {
     while (answers.length) answers.shift()?.()
     await Promise.all(pending)
     expect(request).toHaveBeenCalledTimes(4)
+  })
+
+  it('answers what the reader asked for before the covers still waiting', async () => {
+    const answers: Array<() => void> = []
+    const asked: string[] = []
+    const relay = savedCatalogRequest((path) => {
+      asked.push(new URL(path, 'https://quinio.example').searchParams.get('url')!)
+      return new Promise<Response>(resolve => answers.push(() => resolve(new Response(feed))))
+    }, catalog)
+    const fetchAs = (Accept: string) => (name: string) => relay(name, { headers: { Accept } })
+    const covers = ['1', '2', '3', '4', '5'].map(fetchAs('image/webp, image/png'))
+    const pages = ['next', 'book'].map(fetchAs('application/atom+xml'))
+    await vi.waitFor(() => expect(asked).toEqual(['1', '2', '3']))
+    for (const expected of ['next', 'book', '4', '5']) {
+      answers.shift()!()
+      await vi.waitFor(() => expect(asked.at(-1)).toBe(expected))
+    }
+    while (answers.length) answers.shift()!()
+    await Promise.all([...covers, ...pages])
   })
 
   it('lists none when the server keeps no list', async () => {

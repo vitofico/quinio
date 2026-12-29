@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { CoverChoice, DetailsAnswer, ShelfBook, TidiedField } from './data'
 import { type CoverPreview, type DetailsStore, type Proposal, foundCover, proposeDetails, withDetails } from './details'
+import { plainText } from './books/plainText'
 import { type DiscoveryRequest, requestMessage, translateRequestMessage } from './discovery/api'
 import { useAiOperation } from './discovery/aiOperation'
 import { Cover, type LoadCover, authors } from './Shelf'
@@ -27,7 +28,7 @@ function valueOf(field: TidiedField, book: { title: string; authors?: string[]; 
   if (field === 'title') return book.title
   if (field === 'authors') return book.authors?.length ? book.authors.join(', ') : book.author ?? ''
   if (field === 'series') return [book.series_name, book.series_index].filter((x) => x != null).join(' · ')
-  return book.description ?? ''
+  return plainText(book.description ?? '')
 }
 
 /** The fields whose proposed value differs from what the reader sees now. */

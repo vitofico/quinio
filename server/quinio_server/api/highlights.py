@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from quinio_server.api.text_fields import CleanText, ExactText
 from quinio_server.core.auth import current_user_id
 from quinio_server.core.identity import normalize_metadata_id
 from quinio_server.db.models import Highlight, HighlightSyncState
@@ -18,8 +19,8 @@ MAX_INT = 2**63 - 1
 
 
 class HighlightDocument(BaseModel):
-    metadata_id: str | None = None
-    content_hash: str = Field(min_length=1, max_length=1024)
+    metadata_id: CleanText | None = None
+    content_hash: ExactText = Field(min_length=1, max_length=1024)
     identity_hash_version: int = Field(default=1, ge=1, le=2**31 - 1)
 
     @field_validator("metadata_id")
@@ -41,23 +42,20 @@ class HighlightItem(BaseModel):
 
     id: UUID
     document: HighlightDocument
-    locator: str = Field(min_length=1, max_length=262144)
-    text: str = Field(min_length=1, max_length=262144)
-    comment: str | None = Field(default=None, max_length=16384)
+    locator: ExactText = Field(min_length=1, max_length=262144)
+    text: CleanText = Field(min_length=1, max_length=262144)
+    comment: CleanText | None = Field(default=None, max_length=16384)
     colour: Literal["YELLOW", "GREEN", "PINK"]
-    book_title: str = Field(max_length=16384)
-    book_author: str | None = Field(default=None, max_length=16384)
+    book_title: CleanText = Field(max_length=16384)
+    book_author: CleanText | None = Field(default=None, max_length=16384)
     created_at: int = Field(ge=0, le=MAX_INT)
     updated_at: int = Field(ge=0, le=MAX_INT)
     deleted_at: int | None = Field(default=None, ge=0, le=MAX_INT)
 
-    @field_validator("comment", mode="before")
+    @field_validator("comment")
     @classmethod
-    def normalize_comment(cls, value: object) -> object:
-        if isinstance(value, str):
-            value = value.replace("\x00", "")
-            return value if value.strip() else None
-        return value
+    def normalize_comment(cls, value: str | None) -> str | None:
+        return value if value and value.strip() else None
 
     @field_validator("locator", "text")
     @classmethod

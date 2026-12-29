@@ -53,4 +53,5 @@
     <string name="stats_sync_error">Could not sync reading activity.</string>
     <string name="stats_sync_clear_body">Clear reading statistics from your Quinio account and synced devices?</string>
     <string name="stats_clear_failed">Could not finish clearing reading statistics. Check the current account and try again.</string>
+    <string name="stats_themes_note">Theme stats include books with AI theme data. Older saved insights may be missing until regenerated.</string>
 </resources>

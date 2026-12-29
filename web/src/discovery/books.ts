@@ -1,3 +1,4 @@
+import { collator } from "../locales";
 import type { InsightMetadata } from "./api";
 
 export type DiscoveryBook = {
@@ -14,8 +15,9 @@ export type DiscoveryBook = {
   seriesPosition?: number | null;
 };
 
+/** An ISBN as people paste it, with a label in front and any kind of dash, as its thirteen digits. */
 export function normalizeIsbn(raw?: string | null): string | undefined {
-  const value = raw?.replace(/[\s-]/g, "").toUpperCase() ?? "";
+  const value = raw?.replace(/^\s*(?:urn:)?isbn(?:[\s\p{Pd}]?1[03](?=[\s:]))?[\s:]*/iu, "").replace(/[\s\p{Pd}\u2212\u00ad]/gu, "").toUpperCase() ?? "";
   const sum13 = (digits: string) => Array.from(digits).reduce((sum, char, i) => sum + Number(char) * (i % 2 ? 3 : 1), 0);
   if (/^97[89]\d{10}$/.test(value) && sum13(value) % 10 === 0) return value;
   if (!/^\d{9}[\dX]$/.test(value)) return;
@@ -23,6 +25,17 @@ export function normalizeIsbn(raw?: string | null): string | undefined {
   if (sum10 % 11 !== 0) return;
   const prefix = `978${value.slice(0, 9)}`;
   return `${prefix}${(10 - sum13(prefix) % 10) % 10}`;
+}
+
+type Identifiers = { metadata_id?: string | null; isbn?: string | null };
+
+/** Whether two books are the same edition by what they say of themselves. An ISBN-10 equals its ISBN-13. */
+export function sharesIdentifier(a: Identifiers, b: Identifiers): boolean {
+  if (a.metadata_id && a.metadata_id === b.metadata_id) return true;
+  if (!a.isbn || !b.isbn) return false;
+  if (a.isbn === b.isbn) return true;
+  const isbn = normalizeIsbn(a.isbn);
+  return !!isbn && isbn === normalizeIsbn(b.isbn);
 }
 
 export function readingStatus(book: DiscoveryBook): string {
@@ -39,15 +52,16 @@ export function seriesContinuation(books: readonly DiscoveryBook[]): DiscoveryBo
     series.set(name, group);
   }
   const next: DiscoveryBook[] = [];
+  const byName = collator().compare;
   for (const group of series.values()) {
     const completed = group.filter((book) => readingStatus(book) === "finished");
     if (!completed.length) continue;
     const latest = Math.max(...completed.map((book) => book.seriesPosition!));
     const candidates = group.filter((book) => book.seriesPosition! > latest && ["unread", "in_progress"].includes(readingStatus(book)));
-    candidates.sort((a, b) => a.seriesPosition! - b.seriesPosition! || a.title.localeCompare(b.title));
+    candidates.sort((a, b) => a.seriesPosition! - b.seriesPosition! || byName(a.title, b.title));
     if (candidates[0]) next.push(candidates[0]);
   }
-  return next.sort((a, b) => a.seriesName!.localeCompare(b.seriesName!));
+  return next.sort((a, b) => byName(a.seriesName!, b.seriesName!));
 }
 
 export function localLibraryStats(books: readonly DiscoveryBook[]) {

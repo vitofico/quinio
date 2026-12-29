@@ -77,6 +77,13 @@ def test_usage_errors(job, server, extra):
     assert exc.value.code == USAGE_EXIT_CODE
 
 
+def test_a_bad_port_in_the_catalog_url_is_a_usage_error(job):
+    argv = ["deliver", str(job.dir), "--to", "calibre-web", "--new", "--user", "alice"]
+    with pytest.raises(SystemExit) as exc:
+        cli.main([*argv, "--password-env", "QC_TEST_PW", "--url", "http://localhost:80a"])
+    assert exc.value.code == USAGE_EXIT_CODE
+
+
 def test_missing_password_env_and_review_jobs_are_usage_errors(job, server, monkeypatch, tmp_path):
     monkeypatch.delenv("QC_TEST_PW")
     with pytest.raises(SystemExit) as exc:

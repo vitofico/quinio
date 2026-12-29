@@ -32,7 +32,7 @@ class SpokenSentenceTest {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 1.5f)) {
                 MaterialTheme {
                     ReadAloudSheet(
-                        chapterKey = chapter.value, load = { chapter.value to "en-US" },
+                        chapterKey = chapter.value, load = { ChapterSpeech(chapter.value, "en-US") },
                         moveSection = { false }, onDismiss = {},
                     )
                 }

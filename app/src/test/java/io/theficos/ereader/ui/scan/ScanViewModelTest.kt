@@ -6,9 +6,13 @@ import io.theficos.ereader.core.metadata.MetadataBundle
 import io.theficos.ereader.data.library.AffinityRequestBody
 import io.theficos.ereader.data.library.AffinityResponse
 import io.theficos.ereader.data.library.LibraryHttpException
+import io.theficos.ereader.ui.uiText
+import io.theficos.quire.R
+import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -16,8 +20,13 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], application = android.app.Application::class)
 class ScanViewModelTest {
 
     // A valid ISBN-13 (978-0-306-40615-7).
@@ -166,7 +175,8 @@ class ScanViewModelTest {
             vm.onIsbnSubmitted(isbn13)
             var s = awaitItem()
             while (s is ScanUiState.Working) s = awaitItem()
-            assertThat(s).isInstanceOf(ScanUiState.Failed::class.java)
+            // In the app's words, never the exception's.
+            assertThat(s).isEqualTo(ScanUiState.Failed(uiText(R.string.onboarding_server_error_try_again_later, 500)))
             cancelAndIgnoreRemainingEvents()
         }
     }
@@ -289,5 +299,54 @@ class ScanViewModelTest {
         }
         assertThat(sentBody!!.identity.isbn).isEqualTo(isbn13)
         assertThat(sentBody!!.identity.metadataId).isEqualTo("isbn:$isbn13")
+    }
+
+    @Test fun `an opened result leaves a scanner that is ready again`() = runTest {
+        val vm = ScanViewModel(
+            lookup = { bundle },
+            runAffinity = { affinity },
+            onReauth = { error("onReauth should not be called") },
+        )
+        repeat(2) {
+            vm.onIsbnSubmitted(isbn13)
+            vm.state.first { it is ScanUiState.Result }
+            vm.onResultShown()
+            assertThat(vm.state.value).isEqualTo(ScanUiState.Idle)
+        }
+    }
+
+    @Test fun `each refused barcode re-arms the camera, even when the answer is the same`() {
+        val vm = ScanViewModel(lookup = { null }, runAffinity = { affinity }, onReauth = {})
+        val keys = List(2) {
+            vm.onIsbnSubmitted("4006381333931")
+            vm.attempts.value to vm.state.value
+        }
+        assertThat(keys.map { it.second }).containsExactly(ScanUiState.InvalidIsbn, ScanUiState.InvalidIsbn)
+        assertThat(keys[0]).isNotEqualTo(keys[1])
+    }
+
+    @Test fun `an unreachable Open Library is not taken for an unknown book`() = runTest {
+        val vm = ScanViewModel(
+            lookup = { throw IOException("offline") },
+            runAffinity = { error("affinity should not be called") },
+            onReauth = { error("onReauth should not be called") },
+        )
+        vm.onIsbnSubmitted(isbn13)
+        assertThat(vm.state.first { it != ScanUiState.Working })
+            .isEqualTo(ScanUiState.Failed(uiText(R.string.scan_open_library_unreachable)))
+    }
+
+    @Test fun `a barcode held in view is let through once`() {
+        var now = 0L
+        val gate = DecodeGate { now }
+        // Every miss opens the gate again while the camera still sees the book.
+        fun seen(code: String) = gate.accepts(code).also { gate.open(); now += 500 }
+        assertThat(List(10) { seen("book") }.count { it }).isEqualTo(1)
+        assertThat(seen("other")).isTrue()
+        now += DecodeGate.REPEAT_AFTER_MS
+        assertThat(seen("other")).isTrue()
+
+        gate.accepts("third")
+        assertThat(gate.accepts("fourth")).isFalse()
     }
 }

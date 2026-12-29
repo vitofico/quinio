@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { CatalogDiagnostics } from './CatalogDiagnostics'
 import { InsightPanel } from '../discovery/Insights'
 import { catalogInsightIdentity } from '../discovery/api'
@@ -8,11 +8,12 @@ import type { Replica, ShelfBook } from '../data'
 import { usePlanStorage, type CatalogPick } from '../ReadingLists'
 import { queueLabels } from '../queueLabels'
 import { catalogPick, enqueuePublication } from './catalogQueue'
-import { ownership, isbn } from './catalogDiscovery'
+import { ownership } from './catalogDiscovery'
+import { normalizeIsbn } from '../discovery/books'
 import { discoveryLabels } from './discoveryLabels'
-import { useTransfers } from './transfers'
+import { progressText, useTransfers } from './transfers'
 import { catalogLanguageFilter } from './catalogFilters'
-import { makeCatalogClient, type OpdsFacet, type OpdsFeed, type OpdsPublication, type OpdsSearch } from './opds'
+import { CATALOG_TIMEOUT_MS, makeCatalogClient, type OpdsFacet, type OpdsFeed, type OpdsPublication, type OpdsSearch } from './opds'
 
 type Client = ReturnType<typeof makeCatalogClient>
 type Request = (url: string, init?: RequestInit) => Promise<Response>
@@ -33,6 +34,8 @@ export interface CatalogProps {
   /** Resolves to the library key of the imported book, when there is one. */
   onAcquire: (blob: Blob, publication: OpdsPublication, cover?: Blob) => Promise<string | void>
   onImport?: () => void
+  /** The server turns PDFs into EPUBs, so the picker takes both. */
+  pdf?: boolean
   onRead?: (key: string) => void
   queueReplica?: Replica
   queueCatalogId?: string
@@ -57,12 +60,27 @@ export interface CatalogProps {
 
 type Destination = { href: string } | { search: OpdsSearch; query: string }
 
+const CREDENTIALS = 'The catalog requires valid credentials'
+/** Where the reader had scrolled a page to when they went on from it. */
+const leftAt = new WeakMap<OpdsFeed, number>()
+
 function Cover({ client, publication }: { client: Client; publication: OpdsPublication }) {
   const [source, setSource] = useState<string>()
+  const [near, setNear] = useState(typeof IntersectionObserver === 'undefined')
+  const placeholder = useRef<HTMLDivElement>(null)
   const href = publication.coverHref
   useEffect(() => {
+    if (near || !href || !placeholder.current) return
+    // A long page asks only for the covers within about a screen of what is shown.
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) setNear(true)
+    }, {rootMargin: '100% 0px'})
+    observer.observe(placeholder.current)
+    return () => observer.disconnect()
+  }, [near, href])
+  useEffect(() => {
     setSource(undefined)
-    if (!href) return
+    if (!href || !near) return
     const request = new AbortController()
     let objectUrl: string | undefined
     void client.cover(href, request.signal).then(blob => {
@@ -74,16 +92,16 @@ function Cover({ client, publication }: { client: Client; publication: OpdsPubli
       request.abort()
       if (objectUrl) URL.revokeObjectURL(objectUrl)
     }
-  }, [client, href])
+  }, [client, href, near])
 
   return source
     ? <img className="catalog-cover" src={source} alt="" />
-    : <div className="catalog-cover catalog-cover-fallback" aria-hidden="true">{publication.title.slice(0, 1)}</div>
+    : <div ref={placeholder} className="catalog-cover catalog-cover-fallback" aria-hidden="true">{publication.title.slice(0, 1)}</div>
 }
 
 export function Catalog({
   queueReplica, queueCatalogId = '', queueBooks, queueTarget, onQueueTargetHandled,
-  url, authorization, request, onAcquire, onImport, t = key => key, locale = 'en', apiRequest, aiAvailable,
+  url, authorization, request, onAcquire, onImport, pdf, t = key => key, locale = 'en', apiRequest, aiAvailable,
   catalogAuthenticated, signInCatalog: signIn, signOutCatalog, signInOnError, children, focusHeading, onRead, session,
 }: CatalogProps) {
   const restored = useRef(session?.current?.url === url && session.current.request === request &&
@@ -107,15 +125,21 @@ export function Catalog({
   const [acquired, setAcquired] = useState<{ href: string; key?: string } | undefined>(restored?.acquired)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  // The page that did not open, for another try.
+  const [unopened, setUnopened] = useState<{destination: Destination; history: OpdsFeed[]}>()
+  const [rejected, setRejected] = useState(false)
+  const rejectedId = useId()
+  const password = useRef<HTMLInputElement>(null)
+  useEffect(() => { if (rejected) password.current?.focus() }, [rejected])
   const [downloading, setDownloading] = useState(false)
   const [showCredentials, setShowCredentials] = useState(false)
   const [authenticating, setAuthenticating] = useState(false)
   const navigation = useRef<AbortController | null>(null)
-  const acquisition = useRef<AbortController | null>(null)
+  const acquisition = useRef<string | undefined>(undefined)
   const { stored, failed, save } = usePlanStorage(queueReplica)
   const plan = stored && stored.owner === queueReplica ? stored.value : undefined
   const label = queueLabels(locale)
-  const {items, run} = useTransfers(queueReplica)
+  const {items, run, cancel} = useTransfers(queueReplica)
   const inLibrary = useMemo(() => ownership(queueBooks ?? []), [queueBooks])
   const [unresolved, setUnresolved] = useState('')
   const [adding, setAdding] = useState('')
@@ -150,10 +174,15 @@ export function Catalog({
     onQueueTargetHandled?.()
   }, [queueTarget, queueCatalogId, url, feed, trail, latest, loading, onQueueTargetHandled])
 
-  async function load(active: Client, destination: Destination, history: OpdsFeed[]) {
+  /** `asked`: the reader did, so the page takes the focus when it opens. The first page opens by itself. */
+  async function load(active: Client, destination: Destination, history: OpdsFeed[], asked = true) {
     navigation.current?.abort()
     const operation = new AbortController()
     navigation.current = operation
+    let late = false
+    const timeout = window.setTimeout(() => { late = true; operation.abort() }, CATALOG_TIMEOUT_MS)
+    setUnopened({destination, history})
+    setRejected(false)
     setLoading(true)
     setUnresolved('')
     setError('')
@@ -162,7 +191,10 @@ export function Catalog({
       const result = 'href' in destination
         ? await active.feed(destination.href, operation.signal)
         : await active.search(destination.search, destination.query, operation.signal)
-      if (operation.signal.aborted) return
+      operation.signal.throwIfAborted()
+      clearTimeout(timeout)
+      if (asked) landing.current = {top: 0}
+      setUnopened(undefined)
       setFeed(result)
       const language = catalogLanguageFilter(url, result.url)
       if (language) setQuery(language.terms)
@@ -174,12 +206,46 @@ export function Catalog({
       }
       if (result.search) setSearchLink(result.search)
     } catch (reason) {
-      if (operation.signal.aborted) return
-      setError(reason instanceof Error ? reason.message : String(reason))
+      if (operation.signal.aborted && !late) return
+      setError(late ? 'The catalog took too long to answer.' : reason instanceof Error ? reason.message : String(reason))
       if (!history.length) setHomeFailed(true)
     } finally {
-      if (!operation.signal.aborted) setLoading(false)
+      clearTimeout(timeout)
+      if (!operation.signal.aborted || late) setLoading(false)
     }
+  }
+
+  function stopLoading() {
+    navigation.current?.abort()
+    setLoading(false)
+    // With a page still shown there is nothing to try again.
+    if (feed) setUnopened(undefined)
+    heading.current?.focus({preventScroll: true})
+  }
+
+  // Where the next render puts the reader: at a book in the list, or else at the page's heading.
+  const landing = useRef<{top?: number; book?: string} | undefined>(undefined)
+  const opened = useRef<{top: number; book: string} | undefined>(undefined)
+  const list = useRef<HTMLUListElement>(null)
+  useLayoutEffect(() => {
+    const target = landing.current
+    if (!target) return
+    landing.current = undefined
+    const book = target.book && Array.from(list.current?.querySelectorAll<HTMLElement>('.catalog-book') ?? [])
+      .find(button => button.dataset.book === target.book)
+    ;(book || heading.current)?.focus({preventScroll: target.top !== undefined})
+    if (target.top !== undefined) window.scrollTo(0, target.top)
+  }, [feed, selected])
+
+  function open(publication: OpdsPublication) {
+    opened.current = {top: window.scrollY, book: publication.epubHref}
+    setSelected(publication)
+  }
+
+  function close() {
+    const book = selected?.epubHref
+    landing.current = opened.current?.book === book ? opened.current : {book}
+    setSelected(undefined)
   }
 
   useEffect(() => {
@@ -196,9 +262,12 @@ export function Catalog({
     if (session?.current) session.current.scroll = window.scrollY
   }, [session])
   useEffect(() => {
+    // A download outlives this page, but not the address or login it was started with.
+    if (acquisition.current) cancel(acquisition.current)
+    acquisition.current = undefined
     if (restored) {
       setClient(makeCatalogClient({url, authorization, request}))
-      return () => { navigation.current?.abort(); acquisition.current?.abort() }
+      return () => navigation.current?.abort()
     }
     setFeed(undefined)
     setLatest(undefined)
@@ -211,27 +280,34 @@ export function Catalog({
     setDownloading(false)
     setError('')
     setHomeFailed(false)
+    setUnopened(undefined)
+    setRejected(false)
     setLoading(false)
     try {
       const active = makeCatalogClient({ url, authorization, request })
       setClient(active)
-      void load(active, { href: url }, [])
+      void load(active, { href: url }, [], false)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason))
     }
-    return () => {
-      navigation.current?.abort()
-      acquisition.current?.abort()
-    }
+    return () => navigation.current?.abort()
   }, [url, authorization, request])
 
+  function goOn(destination: Destination) {
+    if (!client || !feed) return
+    leftAt.set(feed, window.scrollY)
+    void load(client, destination, [...trail, feed])
+  }
+
   function navigate(href: string) {
-    if (client && feed) void load(client, { href }, [...trail, feed])
+    goOn({ href })
   }
 
   function back() {
     const prior = trail.at(-1)
     if (!prior) return
+    landing.current = {top: leftAt.get(prior) ?? 0}
+    setUnopened(undefined)
     setSelected(undefined)
     setFeed(prior)
     const language = catalogLanguageFilter(url, prior.url)
@@ -246,7 +322,7 @@ export function Catalog({
     if (languageFilter) {
       navigate(languageFilter.destination(languageFilter.code, query))
     } else if (searchLink) {
-      void load(client, { search: searchLink, query: query.trim() }, [...trail, feed])
+      goOn({ search: searchLink, query: query.trim() })
     }
   }
 
@@ -256,13 +332,16 @@ export function Catalog({
     const form = event.currentTarget
     const data = new FormData(form)
     setAuthenticating(true)
+    setRejected(false)
     setError('')
     try {
       await signInCatalog(String(data.get('catalogUsername') ?? ''), String(data.get('catalogPassword') ?? ''), url)
       form.reset()
       setShowCredentials(false)
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason))
+      const message = reason instanceof Error ? reason.message : String(reason)
+      setError(message)
+      setRejected(message === CREDENTIALS)
     } finally {
       setAuthenticating(false)
     }
@@ -270,35 +349,38 @@ export function Catalog({
 
   async function acquire(publication: OpdsPublication) {
     if (!client || acquisition.current) return
-    const operation = new AbortController()
-    acquisition.current = operation
+    const pick = catalogPick(queueCatalogId, url, publication)
+    acquisition.current = pick.id
     setDownloading(true)
     setError('')
-    const pick = catalogPick(queueCatalogId, url, publication)
     try {
-      await run(pick.id, publication.title, async () => {
-        const blob = await client.acquire(publication.epubHref, operation.signal)
+      await run(pick.id, publication.title, async ({signal, progress}) => {
+        progress(0)
+        const blob = await client.acquire(publication.epubHref, signal, progress)
         // The catalog's cover stands in for books that carry none inside the EPUB.
         const cover = publication.coverHref
-          ? await client.cover(publication.coverHref, operation.signal).catch(() => undefined)
+          ? await client.cover(publication.coverHref, signal).catch(() => undefined)
           : undefined
-        operation.signal.throwIfAborted()
+        signal.throwIfAborted()
+        progress()
         const key = await onAcquire(blob, publication, cover)
         if (key && queueReplica) {
           // Do not re-add a book the reader removed while the download was running.
           await save(old => old.catalog?.some(item => item.id === pick.id) ? enqueuePublication(old, pick, key) : old)
         }
-        if (!operation.signal.aborted) setAcquired({ href: publication.epubHref, key: key || undefined })
+        if (acquisition.current === pick.id) setAcquired({ href: publication.epubHref, key: key || undefined })
         return key
       })
     } finally {
-      if (acquisition.current === operation) acquisition.current = null
-      if (!operation.signal.aborted) setDownloading(false)
+      if (acquisition.current === pick.id) {
+        acquisition.current = undefined
+        setDownloading(false)
+      }
     }
   }
 
   const needsSignIn = !feed && !catalogAuthenticated && !!signInCatalog &&
-    error === 'The catalog requires valid credentials'
+    error === CREDENTIALS
   useEffect(() => {
     if (needsSignIn) setShowCredentials(true)
   }, [needsSignIn])
@@ -310,6 +392,14 @@ export function Catalog({
   // An ISBN may be shared by different files. Allow an explicit import unless the source matches.
   const done = acquiredHere ? !!openKey || !acquired?.key : !!(openKey && selected && editions.get(selected.epubHref) === openKey)
   const inFlight = downloading || current?.busy
+  // Cancel goes away with the download it stops, so the focus returns to the button that started it.
+  const download = useRef<HTMLButtonElement>(null)
+  const cancelled = useRef(false)
+  useEffect(() => {
+    if (inFlight || !cancelled.current) return
+    cancelled.current = false
+    download.current?.focus()
+  }, [inFlight])
 
   const home = !trail.length && !feed?.publications.length && latest?.publications.length ? latest : undefined
   const publications = home ? home.publications.slice(0, 12) : [...(feed?.publications ?? [])]
@@ -336,22 +426,27 @@ export function Catalog({
           <button type="button" onClick={() => setShowCredentials(open => !open)} aria-expanded={showCredentials}>
             {t('Catalog sign-in')}
           </button>}
-        {onImport && <button type="button" onClick={onImport}>{t('Import EPUB')}</button>}
+        {onImport && <button type="button" onClick={onImport}>{t(pdf ? 'Import EPUB or PDF' : 'Import EPUB')}</button>}
       </div>
     </header>
     {children}
     {needsSignIn && <p>{t('Sign in to browse this catalog.')}</p>}
     {showCredentials && signInCatalog && <form className="catalog-credentials" onSubmit={connect}>
       <label>{t('Catalog username')} <input name="catalogUsername" autoComplete="username" required autoFocus /></label>
-      <label>{t('Catalog password')} <input name="catalogPassword" type="password" autoComplete="current-password" required /></label>
+      <label>{t('Catalog password')} <input name="catalogPassword" type="password" autoComplete="current-password" required
+        ref={password} aria-invalid={rejected || undefined} aria-describedby={rejected ? rejectedId : undefined} /></label>
+      {rejected && <p role="alert" id={rejectedId}>{t(CREDENTIALS)}</p>}
       <button type="submit" className="primary" disabled={authenticating}>{t(authenticating ? 'Signing in…' : 'Catalog sign-in')}</button>
     </form>}
     {failed && <p role="alert">{t('shelf.unavailable')}</p>}
     {unresolved && <p role="status">{label('find')} · {unresolved}</p>}
-    {error && !needsSignIn && <p role="alert">{t(error)}</p>}
-    {loading && <p role="status">{t('Loading catalog…')}</p>}
-    {!loading && error && !needsSignIn && !feed && client &&
-      <button type="button" onClick={() => void load(client, { href: url }, [])}>{t('Retry')}</button>}
+    {error && !needsSignIn && !rejected && <p role="alert">{t(error)}</p>}
+    {loading && <div className="catalog-actions">
+      <p role="status">{t('Loading catalog…')}</p>
+      <button type="button" onClick={stopLoading}>{t('Cancel')}</button>
+    </div>}
+    {!loading && !authenticating && unopened && !needsSignIn && client &&
+      <button type="button" onClick={() => void load(client, unopened.destination, unopened.history)}>{t('Retry')}</button>}
     {(searchLink || languageFilter) && <form className="catalog-actions catalog-search" onSubmit={search}>
       <input type="search" aria-label={t('Search catalog')} placeholder={t('Search catalog')} value={query}
         onChange={event => setQuery(event.target.value)} />
@@ -370,15 +465,19 @@ export function Catalog({
       <div className="catalog-summary">
         <h2>{selected.title}</h2>
         {selected.authors.length > 0 && <p>{selected.authors.join(', ')}</p>}
-        <p className="hint">{[discoveryLabels(locale)('epub'), selected.language, selected.year, isbn(selected.metadataId),
+        <p className="hint">{[discoveryLabels(locale)('epub'), selected.language, selected.year, normalizeIsbn(selected.metadataId),
           owned && t('In your library')].filter(Boolean).join(' · ')}</p>
         {current?.error && <p role="alert">{t(current.error)}</p>}
         {selected.description && <p>{selected.description}</p>}
         <div className="catalog-actions">
-          <button type="button" className={done ? undefined : 'primary'} onClick={() => void acquire(selected)}
+          <button ref={download} type="button" className={done ? undefined : 'primary'} onClick={() => void acquire(selected)}
             disabled={inFlight || !!adding || !!done}>
-            {t(inFlight ? 'Downloading…' : done ? owned?.hasDownload ? 'Available offline' : 'Download complete' : 'Download EPUB')}
+            {inFlight ? t('Downloading…') + (current ? progressText(current, locale) : '') : t(done ? owned?.hasDownload ? 'Available offline' : 'Download complete' : 'Download EPUB')}
           </button>
+          {current?.progress && <button type="button" onClick={() => {
+            cancelled.current = true
+            cancel(catalogPick(queueCatalogId, url, selected).id)
+          }}>{t('Cancel')}</button>}
           {queueAction(selected)}
           {owned && !openKey && <a className="button" href={'#/book/' + encodeURIComponent(owned.key)}>{t('Open in library')}</a>}
           {openKey && <>
@@ -387,7 +486,7 @@ export function Catalog({
             }}>{t('Read now')}</a>
             <a className="button" href={'#/book/' + encodeURIComponent(openKey)}>{t('Open in library')}</a>
           </>}
-          <button type="button" onClick={() => setSelected(undefined)} disabled={downloading}>{t('Close details')}</button>
+          <button type="button" onClick={close} disabled={downloading}>{t('Close details')}</button>
         </div>
       </div>
       {aiAvailable && apiRequest && <InsightPanel t={t} request={apiRequest} aiAvailable
@@ -404,9 +503,9 @@ export function Catalog({
         <option value="title">{t('Title')}</option>
         <option value="author">{t('Author')}</option>
       </select></label>}
-      {client && publications.length > 0 && <ul className="catalog-publications">
+      {client && publications.length > 0 && <ul ref={list} className="catalog-publications">
         {publications.map(book => <li key={book.epubHref}>
-          <button type="button" className="catalog-book" onClick={() => setSelected(book)} disabled={loading}>
+          <button type="button" className="catalog-book" data-book={book.epubHref} onClick={() => open(book)} disabled={loading}>
             <Cover client={client} publication={book} />
             <span className="who">
               <strong>{book.title}</strong>{book.group && <small>{book.group}</small>}

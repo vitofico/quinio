@@ -45,10 +45,13 @@ class ProgressTracker(
         if (locatorUpdates != null) collectJob = scope.launch { locatorUpdates.collect { record(it) } }
     }
 
-    /** Accept the locator synchronously. A lifecycle pause may be the very next main-thread event. */
-    fun record(locator: Locator) {
+    /**
+     * Accept the locator synchronously. A lifecycle pause may be the very next main-thread event.
+     * A [jump] is saved like a page turn, but arriving at the end that way does not finish the book.
+     */
+    fun record(locator: Locator, jump: Boolean = false) {
         if (documentId < 0) return
-        val update = Pending(locator, nowMs())
+        val update = Pending(locator, nowMs(), jump)
         pending.value = update
         observationJob?.cancel()
         observationJob = scope.launch {
@@ -107,7 +110,7 @@ class ProgressTracker(
     }
 
     private suspend fun savePosition(p: Pending) {
-        val finishedAt = computeFinishedAt(p.locator, p.timestampMs)
+        val finishedAt = stickyFinishedAt ?: p.timestampMs.takeIf { !p.jump && atEnd(p.locator) }
         save(Progress(
             documentId = documentId,
             locator = serialize(p.locator),
@@ -126,20 +129,19 @@ class ProgressTracker(
         }
     }
 
-    private fun computeFinishedAt(locator: Locator, nowMs: Long): Long? {
-        stickyFinishedAt?.let { return it }
+    /** Whether reading on at [locator] finishes the book, which has not been finished before. */
+    fun wouldFinish(locator: Locator): Boolean = stickyFinishedAt == null && atEnd(locator)
+
+    private fun atEnd(locator: Locator): Boolean {
         val total = locator.locations.totalProgression
-        if (total != null && total >= FINISHED_TOTAL_THRESHOLD) return nowMs
+        if (total != null && total >= FINISHED_TOTAL_THRESHOLD) return true
         val prog = locator.locations.progression
         val last = lastSpineHref
-        if (last != null && locator.href == last && prog != null && prog >= FINISHED_LAST_RESOURCE_THRESHOLD) {
-            return nowMs
-        }
-        return null
+        return last != null && locator.href == last && prog != null && prog >= FINISHED_LAST_RESOURCE_THRESHOLD
     }
 
-    private class Pending(val locator: Locator, val timestampMs: Long, val turn: Any = Any()) {
-        fun refined(anchor: Locator) = Pending(anchor, timestampMs, turn)
+    private class Pending(val locator: Locator, val timestampMs: Long, val jump: Boolean, val turn: Any = Any()) {
+        fun refined(anchor: Locator) = Pending(anchor, timestampMs, jump, turn)
     }
 
     companion object {

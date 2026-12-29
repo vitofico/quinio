@@ -1,7 +1,5 @@
 package io.theficos.ereader.data.library
 
-import kotlinx.serialization.EncodeDefault
-import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -35,52 +33,8 @@ data class LibraryStatsResponse(
 )
 
 /**
- * Body of `PUT /library/v1/items` — the identity (`content_hash`) travels in
- * the JSON body, not the path. Mirrors
- * `server/quinio_server/api/library_schemas.py:LibraryItemRequest`.
- *
- * `series_index` is a wire-side double — the server stores it as Postgres
- * `Numeric` for exactness, but serializes as a JSON number (float-64 is
- * plenty for the rare 1.5-style novella positions).
- *
- * Optional list fields default to empty rather than null because the server
- * tolerates either, and emitting `[]` keeps the payload self-describing.
- */
-@Serializable
-data class LibraryItemRequest(
-    @SerialName("content_hash") val contentHash: String,
-    val title: String,
-    val authors: List<String> = emptyList(),
-    @SerialName("metadata_id") val metadataId: String? = null,
-    @SerialName("series_name") val seriesName: String? = null,
-    @SerialName("series_index") val seriesIndex: Double? = null,
-    val isbn: String? = null,
-    val language: String? = null,
-    val subjects: List<String> = emptyList(),
-    @SerialName("opds_href") val opdsHref: String? = null,
-    // Phase-0 / F-2: stamps which client hash-function version produced
-    // `contentHash`. Defaults to `1` for wire back-compat with an older
-    // server that doesn't yet emit the field (F-1 lands it server-side).
-    @SerialName("identity_hash_version") val identityHashVersion: Int = 1,
-    // The saved catalog the book came from. Never sent as null: the server keeps the stored value
-    // when the field is absent and clears it only on an explicit null.
-    @OptIn(ExperimentalSerializationApi::class)
-    @EncodeDefault(EncodeDefault.Mode.NEVER)
-    @SerialName("catalog_id") val catalogId: String? = null,
-)
-
-/**
- * Single-item wrapper required by the server. The shape keeps the door open
- * for a future bulk endpoint shaped `{"items": [...]}` without breaking
- * clients.
- */
-@Serializable
-data class LibraryItemPutBody(val item: LibraryItemRequest)
-
-/**
- * Response body of `PUT /library/v1/items`. Server-owned timestamps are
- * always present; `deleted_at` is non-null for tombstones (only returned via
- * `GET ?since=`, never by PUT).
+ * One book of `GET /library/v1/items`. Server-owned timestamps are always
+ * present; `deleted_at` is non-null for tombstones, returned only with `?since=`.
  *
  * Datetimes arrive as ISO-8601 with explicit `+00:00`. The current uploader
  * doesn't parse them — they're kept as strings so the parse cost is paid

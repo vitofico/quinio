@@ -51,16 +51,6 @@ class FakeInsightDao : InsightDao {
         items.forEach { rows[it.key()] = it }
     }
 
-    override suspend fun latestGeneratedAt(): Long? =
-        rows.values.maxOfOrNull { it.generatedAt }
-
-    override suspend fun latestServerId(): Long? {
-        val tip = rows.values.maxWithOrNull(
-            compareBy<InsightEntity>({ it.generatedAt }, { it.serverId })
-        ) ?: return null
-        return tip.serverId
-    }
-
     override suspend fun latestSyncedAt(): Long? =
         rows.values.maxOfOrNull { it.syncedAt }
 

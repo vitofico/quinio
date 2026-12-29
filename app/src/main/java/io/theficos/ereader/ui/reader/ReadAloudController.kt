@@ -10,8 +10,12 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import java.text.BreakIterator
 import java.util.Locale
+import kotlin.math.abs
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 
 internal data class SpeechVoiceChoice(val id: String, val language: String)
 internal enum class SpeechProblem { ENGINE, NO_VOICE, EMPTY, READ_FAILED }
@@ -48,13 +52,38 @@ internal fun speechSentences(text: String, locale: Locale): List<String> {
     return parts
 }
 
+private val blankRun = Regex("\\s+")
+
+/**
+ * The sentence where the page begins: the one holding the start of [quote], the page's first
+ * paragraph. A short line can stand in several places, so the one nearest [progression] through
+ * the chapter wins. The first sentence when the quote is not found.
+ */
+internal fun sentenceAt(sentences: List<String>, quote: String?, progression: Double?): Int {
+    val wanted = quote?.trim()?.replace(blankRun, " ")?.take(60)?.takeIf { it.isNotEmpty() } ?: return 0
+    val starts = IntArray(sentences.size)
+    val text = buildString {
+        sentences.forEachIndexed { i, sentence ->
+            if (i > 0) append(' ')
+            starts[i] = length
+            append(sentence.replace(blankRun, " "))
+        }
+    }
+    val page = (progression ?: 0.0) * text.length
+    val found = generateSequence(text.indexOf(wanted, ignoreCase = true)) { text.indexOf(wanted, it + 1, ignoreCase = true) }
+        .takeWhile { it >= 0 }
+        .minByOrNull { abs(it - page) } ?: return 0
+    return starts.indexOfLast { it <= found }
+}
+
 /** A foreground-only chapter prototype. Only installed voices declaring offline support are used. */
-internal class ReadAloudController(context: Context) {
+internal class ReadAloudController(context: Context, private val background: CoroutineDispatcher = Dispatchers.Default) {
     private val app = context.applicationContext
+    private val choices = app.getSharedPreferences("read_aloud", Context.MODE_PRIVATE)
     private val handler = Handler(Looper.getMainLooper())
     private val audio = app.getSystemService(AudioManager::class.java)
     private val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
-    private val _state = MutableStateFlow(ReadAloudState())
+    private val _state = MutableStateFlow(ReadAloudState(speed = choices.getFloat("speed", 1f)))
     val state = _state.asStateFlow()
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(attributes)
         .setOnAudioFocusChangeListener { change -> if (change != AudioManager.AUDIOFOCUS_GAIN && _state.value.playing) interrupt() }.build()
@@ -66,6 +95,7 @@ internal class ReadAloudController(context: Context) {
     private var sentences = emptyList<String>()
     private var index = 0
     private var generation = 0
+    private var loads = 0
 
     private var engineFailed = false
     private var engineGeneration = 0
@@ -129,6 +159,7 @@ internal class ReadAloudController(context: Context) {
 
     fun unload() {
         pause()
+        loads++
         sourceLoaded = false
         sentences = emptyList()
         index = 0
@@ -136,17 +167,24 @@ internal class ReadAloudController(context: Context) {
         _state.value = _state.value.copy(ready = false, problem = if (engineFailed) SpeechProblem.ENGINE else null, sentence = "")
     }
 
-    fun load(text: String?, language: String?) {
+    /** A converted book can be one resource of over a million characters, so it is split in the background. */
+    suspend fun load(text: String?, language: String?, startAt: String? = null, progression: Double? = null) {
         unload()
-        locale = language?.let(Locale::forLanguageTag)?.takeUnless { it.language.isBlank() } ?: Locale.getDefault()
+        val load = loads
+        val spoken = language?.let(Locale::forLanguageTag)?.takeUnless { it.language.isBlank() } ?: Locale.getDefault()
+        val (split, start) = withContext(background) {
+            speechSentences(text.orEmpty(), spoken).let { it to sentenceAt(it, startAt, progression) }
+        }
+        if (closed || load != loads) return
+        locale = spoken
         sourceLoaded = true
-        sentences = speechSentences(text.orEmpty(), locale)
+        sentences = split
         textProblem = when {
             text == null -> SpeechProblem.READ_FAILED
             sentences.isEmpty() -> SpeechProblem.EMPTY
             else -> null
         }
-        index = 0
+        index = start
         chooseVoice()
     }
 
@@ -159,11 +197,12 @@ internal class ReadAloudController(context: Context) {
             )
             return
         }
-        val choices = runCatching { offlineSpeechVoices(engine?.voices.orEmpty(), locale) }.getOrElse {
+        val voices = runCatching { offlineSpeechVoices(engine?.voices.orEmpty(), locale) }.getOrElse {
             engineError()
             return
         }
-        val selected = choices.firstOrNull { it.name == _state.value.selectedVoice } ?: choices.firstOrNull()
+        val chosen = choices.getString(voiceKey(), null)
+        val selected = voices.firstOrNull { it.name == chosen } ?: voices.firstOrNull()
         val accepted = selected != null && runCatching { engine?.setVoice(selected) }.getOrNull() == TextToSpeech.SUCCESS
         _state.value = _state.value.copy(
             ready = accepted,
@@ -172,17 +211,23 @@ internal class ReadAloudController(context: Context) {
                 selected == null -> SpeechProblem.NO_VOICE
                 else -> SpeechProblem.ENGINE
             },
-            sentence = sentences.getOrNull(index).orEmpty(), voices = choices.map { SpeechVoiceChoice(it.name, it.locale.toLanguageTag()) },
+            sentence = sentences.getOrNull(index).orEmpty(), voices = voices.map { SpeechVoiceChoice(it.name, it.locale.toLanguageTag()) },
             selectedVoice = selected?.name,
         )
     }
 
+    /** A voice speaks one language, so the choice is kept for each. */
+    private fun voiceKey() = "voice:${locale.language}"
+
     fun voice(id: String) {
         if (closed || !initialized) return
         val choice = runCatching { offlineSpeechVoices(engine?.voices.orEmpty(), locale).firstOrNull { it.name == id } }.getOrNull() ?: return
+        val wasPlaying = _state.value.playing
         pause()
         val accepted = runCatching { engine?.setVoice(choice) }.getOrNull() == TextToSpeech.SUCCESS
         _state.value = _state.value.copy(selectedVoice = if (accepted) id else null, ready = accepted && sentences.isNotEmpty(), problem = if (accepted) null else SpeechProblem.ENGINE)
+        if (accepted) choices.edit().putString(voiceKey(), id).apply()
+        if (wasPlaying) play()
     }
 
     fun play() {
@@ -214,6 +259,7 @@ internal class ReadAloudController(context: Context) {
         val wasPlaying = _state.value.playing
         if (wasPlaying) pause()
         _state.value = _state.value.copy(speed = speed)
+        choices.edit().putFloat("speed", speed).apply()
         if (wasPlaying) play()
     }
 

@@ -37,9 +37,6 @@ abstract class HighlightSyncDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract suspend fun put(row: HighlightEntity)
 
-    @Query("DELETE FROM highlights WHERE ownerScope = :scope")
-    abstract suspend fun deleteOwnedBy(scope: String)
-
     @Query("INSERT OR REPLACE INTO sync_state (tableName, lastPulledAt) VALUES (:key, :cursor)")
     abstract suspend fun setCursor(key: String, cursor: Long)
 

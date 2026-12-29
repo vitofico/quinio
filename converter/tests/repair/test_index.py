@@ -131,6 +131,26 @@ def test_duplicated_printed_label_abstains(tmp_path):
     assert "'4'" in issues["index.unresolved_reference"].uncertainty
 
 
+def test_many_unlinked_references_raise_one_issue(tmp_path):
+    lines = [f"term{n}, {n}, {n + 100}, {n + 200}" for n in range(1, 31)]
+    unlabelled = context(
+        source([{"lines": [body_text(0)]}, {"lines": ["Index", *lines]}]),
+        epub(tmp_path / "a.epub", [f"<p>{body_text(0)}</p><h2>Index</h2><p>{' '.join(lines)}</p>"]),
+        tmp_path,
+    )
+    pages.apply(unlabelled)
+    index.apply(unlabelled)
+    [issue] = [i for i in unlabelled.issues if i.code.startswith("index.")]
+    assert (issue.code, issue.severity) == ("index.no_page_labels", Severity.MAJOR)
+    assert "count=90" in issue.evidence
+
+    labelled = indexed_book(tmp_path, ["1", "2", "3"], ["mill, 2", *lines])
+    [issue] = [i for i in labelled.issues if i.code.startswith("index.")]
+    assert (issue.code, issue.page) == ("index.unresolved_reference", 3)
+    assert "count=86" in issue.evidence and "'101', '201', '102'" in issue.uncertainty
+    assert issue.uncertainty.count("'") == 2 * index.MAX_LABELS
+
+
 def test_index_without_page_anchors_abstains_once(tmp_path):
     ctx = indexed_book(tmp_path, ["1", "2", "3"], ["bridge, 2", "mill, 3"], run_pages=False)
     assert links(index_para(ctx)) == []

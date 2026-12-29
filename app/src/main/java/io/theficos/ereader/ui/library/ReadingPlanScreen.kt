@@ -191,6 +191,22 @@ internal fun ReadingPlanScreen(
             catch (_: Exception) { R.string.plan_failed }
         }
     }
+    val snackbar = remember { SnackbarHostState() }
+    fun remove(id: String) {
+        val items = queueStore.state.value.items
+        val index = items.indexOfFirst { it.id == id }
+        if (index < 0) return
+        queueStore.remove(id)
+        scope.launch {
+            // Each removal has its own Undo: one still on screen would hold the next one back.
+            snackbar.currentSnackbarData?.dismiss()
+            val undo = snackbar.showSnackbar(
+                context.getString(R.string.queue_removed), context.getString(R.string.common_undo),
+                duration = SnackbarDuration.Long,
+            )
+            if (undo == SnackbarResult.ActionPerformed) queueStore.restore(items[index], index)
+        }
+    }
     fun checkQueue() {
         scope.launch {
             checking = true
@@ -270,69 +286,73 @@ internal fun ReadingPlanScreen(
             confirmButton = { TextButton(onClick = { collections = false }) { Text(stringResource(R.string.common_back)) } },
         )
     }
-    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item(key = "options") {
-            val count = jobs.size + queue.items.size
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (onBack != null) {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.common_back))
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item(key = "options") {
+                val count = jobs.size + queue.items.size
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    if (onBack != null) {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.common_back))
+                        }
                     }
-                }
-                Text(
-                    if (onBack != null) stringResource(R.string.queue_ui_title)
-                    else pluralStringResource(R.plurals.queue_catalog_items, count, count),
-                    style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f),
-                )
-                if (queue.paused) {
-                    TextButton(onClick = { queueStore.setPaused(false) }) {
-                        Text(stringResource(R.string.queue_catalog_resume))
+                    Text(
+                        if (onBack != null) stringResource(R.string.queue_ui_title)
+                        else pluralStringResource(R.plurals.queue_catalog_items, count, count),
+                        style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f),
+                    )
+                    if (queue.paused) {
+                        TextButton(onClick = { queueStore.setPaused(false) }) {
+                            Text(stringResource(R.string.queue_catalog_resume))
+                        }
                     }
+                    QueueOptions(
+                        paused = queue.paused, onPause = { queueStore.setPaused(!queue.paused) },
+                        onHistory = onHistory.takeIf { conversions != null },
+                        onCollections = { collections = true }, hasCollections = plan.collections.isNotEmpty(),
+                        onImport = { open.launch(arrayOf("application/json", "text/plain")) },
+                        onExport = {
+                            includeSearches = false
+                            if (plan.searches.isNotEmpty() || queue.items.any { it.hash == null }) exporting = true
+                            else create.launch("quinio-reading-lists.json")
+                        },
+                        canCheck = plan.queue.isNotEmpty(), checking = checking, onCheck = ::checkQueue,
+                    )
                 }
-                QueueOptions(
-                    paused = queue.paused, onPause = { queueStore.setPaused(!queue.paused) },
-                    onHistory = onHistory.takeIf { conversions != null },
-                    onCollections = { collections = true }, hasCollections = plan.collections.isNotEmpty(),
-                    onImport = { open.launch(arrayOf("application/json", "text/plain")) },
-                    onExport = {
-                        includeSearches = false
-                        if (plan.searches.isNotEmpty() || queue.items.any { it.hash == null }) exporting = true
-                        else create.launch("quinio-reading-lists.json")
+                if (count == 0 && (conversions == null || pdfs != null)) {
+                    Text(stringResource(R.string.queue_ui_hint), style = MaterialTheme.typography.bodyMedium)
+                }
+                if (importing || checking) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (results.isNotEmpty()) {
+                    Text(stringResource(R.string.plan_check_hint), style = MaterialTheme.typography.bodySmall)
+                }
+                status?.let { Text(stringResource(it)) }
+            }
+            if (conversions != null) {
+                items(jobs, key = { "pdf:${it.id}" }) { job -> ConversionCard(job, conversions, onOpen) }
+            }
+            items(queue.items, key = { "q:${it.id}" }) { item ->
+                ReadingQueueRow(
+                    item = item, book = item.hash?.let(editions::get), state = queue, store = queueStore,
+                    result = item.hash?.let(results::get), onOpen = onOpen, onSearchCatalog = onSearchCatalog,
+                    onImport = {
+                        if (!importing) {
+                            clearImport()
+                            target = item.id
+                            pickBook.launch(queueImportTypes())
+                        }
                     },
-                    canCheck = plan.queue.isNotEmpty(), checking = checking, onCheck = ::checkQueue,
+                    onRemove = { remove(item.id) },
+                    onInsights = onInsights, sourceBook = item.sourceHash?.let(editions::get), onSourceBook = onSourceBook,
+                    onFirst = {
+                        queueStore.first(item.id)
+                        scope.launch { list.animateScrollToItem(if (jobs.isEmpty()) 0 else jobs.size + 1) }
+                    },
                 )
             }
-            if (count == 0 && (conversions == null || pdfs != null)) {
-                Text(stringResource(R.string.queue_ui_hint), style = MaterialTheme.typography.bodyMedium)
-            }
-            if (importing || checking) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (results.isNotEmpty()) {
-                Text(stringResource(R.string.plan_check_hint), style = MaterialTheme.typography.bodySmall)
-            }
-            status?.let { Text(stringResource(it)) }
         }
-        if (conversions != null) {
-            items(jobs, key = { "pdf:${it.id}" }) { job -> ConversionCard(job, conversions, onOpen) }
-        }
-        items(queue.items, key = { "q:${it.id}" }) { item ->
-            ReadingQueueRow(
-                item = item, book = item.hash?.let(editions::get), state = queue, store = queueStore,
-                result = item.hash?.let(results::get), onOpen = onOpen, onSearchCatalog = onSearchCatalog,
-                onImport = {
-                    if (!importing) {
-                        clearImport()
-                        target = item.id
-                        pickBook.launch(queueImportTypes())
-                    }
-                },
-                onInsights = onInsights, sourceBook = item.sourceHash?.let(editions::get), onSourceBook = onSourceBook,
-                onFirst = {
-                    queueStore.first(item.id)
-                    scope.launch { list.animateScrollToItem(if (jobs.isEmpty()) 0 else jobs.size + 1) }
-                },
-            )
-        }
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
     }
 }
 

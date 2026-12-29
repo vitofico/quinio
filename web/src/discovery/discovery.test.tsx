@@ -9,7 +9,7 @@ import { translator } from "../language";
 import { DiscoveryPanel } from "./DiscoveryPanel";
 import { AiSettingsPanel, ReaderProfilePanel } from "./AiSettings";
 import { InsightPanel } from "./Insights";
-import { normalizeIsbn, seriesContinuation } from "./books";
+import { normalizeIsbn, seriesContinuation, sharesIdentifier } from "./books";
 
 const sample = { metadata_id: "book-123", content_hash: "hash-123" };
 const style = { tone: "neutral", language: "auto" };
@@ -50,8 +50,17 @@ afterEach(() => {
 describe("discovery", () => {
   it("normalizes valid ISBNs and continues the first unread volume after the latest finished book", () => {
     expect(normalizeIsbn("0-8044-2957-X")).toBe("9780804429573");
+    for (const pasted of ["ISBN 978-0-8044-2957-3", "ISBN-13: 9780804429573", "978\u20130\u20138044\u20132957\u20133", "urn:isbn:9780804429573",
+      "ISBN-10: 0\u20108044\u20102957\u2010X", "isbn 0 8044 2957 x"]) expect(normalizeIsbn(pasted), pasted).toBe("9780804429573");
+    expect(normalizeIsbn("ISBN-13: 9780804429572")).toBeUndefined();
+    expect(normalizeIsbn("ISBN 1306406152")).toBeUndefined();
     expect(normalizeIsbn("9780804429572")).toBeUndefined();
     expect(normalizeIsbn("0000000000000")).toBeUndefined();
+    expect(sharesIdentifier({ isbn: "0-8044-2957-X" }, { isbn: "9780804429573" })).toBe(true);
+    expect(sharesIdentifier({ isbn: "not an isbn" }, { isbn: "not an isbn" })).toBe(true);
+    expect(sharesIdentifier({ isbn: "not an isbn" }, { isbn: "another" })).toBe(false);
+    expect(sharesIdentifier({ isbn: "" }, { isbn: "" })).toBe(false);
+    expect(sharesIdentifier({}, {})).toBe(false);
     expect(seriesContinuation([
       { id: "2", title: "Second", seriesName: "Example", seriesPosition: 2, status: "finished" },
       { id: "4", title: "Fourth", seriesName: "Example", seriesPosition: 4 },
@@ -254,9 +263,31 @@ describe("AI panels", () => {
     expect(onOpenBook).toHaveBeenCalledWith('b')
     fireEvent.click(screen.getByText('Search library'))
     const count = request.mock.calls.length
-    fireEvent.click(screen.getByRole('button',{name:/Second/}))
+    fireEvent.click(await screen.findByRole('button',{name:/Second/}))
     expect(onOpenBook).toHaveBeenLastCalledWith('a')
     expect(request.mock.calls.length).toBe(count)
+  })
+
+  it('offers the first matches of a large library, and none once the search is cleared', async () => {
+    const account = mockAccount({enabled:true})
+    const request = vi.fn<DiscoveryRequest>((path, init) => path === '/ai/v1/profile' ? Promise.resolve(response({
+      payload:{narrative:'A reader', language:'en', stats:{total_books:500,finished_count:0,in_progress_count:0,abandoned_count:0},
+        in_library_recommendations:[{title:'Relato'}]},
+      generated_at:result.generated_at,model_id:'test',
+    })) : account(path,init))
+    const books = Array.from({length:500}, (_, i) => ({id:'book-' + i, title:'Relato ' + i, author: i === 7 ? 'García' : 'B'}))
+    render(<ReaderProfilePanel request={request} library={{onOpenBook:vi.fn(),books}} />)
+    const summary = await screen.findByText('Search library')
+    const list = () => summary.closest('details')!.querySelectorAll('button')
+    expect(list()).toHaveLength(0)
+    fireEvent.click(summary)
+    await waitFor(() => expect(list()).toHaveLength(20))
+    const field = screen.getByRole('searchbox', {name:'Search library'})
+    fireEvent.change(field, {target:{value:''}})
+    expect(list()).toHaveLength(0)
+    expect(screen.queryByText('No matching books')).toBeNull()
+    fireEvent.change(field, {target:{value:'garcia'}})
+    expect([...list()].map(b => b.textContent)).toEqual([expect.stringContaining('García')])
   })
 
   it("requires confirmation for deleting a saved profile even when AI is opted out", async () => {

@@ -1,6 +1,7 @@
 package io.theficos.ereader.ui.catalog
 
 import io.theficos.ereader.data.opds.OpdsPublication
+import io.theficos.ereader.ui.alphabetical
 
 enum class CatalogSort { AUTHOR, TITLE, AS_SHOWN }
 
@@ -22,10 +23,7 @@ internal fun applyCatalogSort(
     list: List<OpdsPublication>,
     by: CatalogSort,
 ): List<OpdsPublication> = when (by) {
-    CatalogSort.AUTHOR -> list.sortedWith(
-        compareBy<OpdsPublication> { it.author?.lowercase() ?: "￿" }
-            .thenBy { it.title.lowercase() }
-    )
-    CatalogSort.TITLE -> list.sortedBy { it.title.lowercase() }
+    CatalogSort.AUTHOR -> list.alphabetical({ it.author }, { it.title })
+    CatalogSort.TITLE -> list.alphabetical({ it.title })
     CatalogSort.AS_SHOWN -> list
 }

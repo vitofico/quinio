@@ -3,4 +3,6 @@
     <string name="sideload_couldn_t_read_the_shared_file">"No se pudo leer el archivo compartido."</string>
     <string name="sideload_already_in_your_library">"Ya está en tu biblioteca: %1$s"</string>
     <string name="sideload_import_failed_try_again">"No se pudo importar. Inténtalo de nuevo."</string>
+    <string name="sideload_file_restored">Archivo añadido de nuevo a tu biblioteca: %1$s</string>
+    <string name="sideload_several_done">Importados: %1$d · Ya en tu biblioteca: %2$d · No importados: %3$d</string>
 </resources>

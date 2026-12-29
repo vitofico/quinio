@@ -19,7 +19,8 @@ import pytest
 from pydantic import ValidationError
 
 from quinio_server.config import Settings, get_settings
-from scripts.migrate import _backbone_head, _existing_branch_labels, main, read_modes
+from quinio_server.db.migration_state import backbone_head, existing_branch_labels
+from scripts.migrate import main, read_modes
 
 SERVER_DIR = Path(__file__).resolve().parents[2]
 
@@ -29,7 +30,7 @@ class _StubRevision:
         self.revision = revision
         # Mirror Alembic: public `branch_labels` propagates from descendants,
         # but `_orig_branch_labels` is the per-revision declared set. The
-        # migrate module reads `_orig_branch_labels`, so the stub matches.
+        # branch helpers read `_orig_branch_labels`, so the stub matches.
         self.branch_labels = set(branch_labels or ())
         self._orig_branch_labels = tuple(branch_labels or ())
 
@@ -53,7 +54,7 @@ def test_existing_branch_labels_empty_when_no_labels():
             _StubRevision("0001"),
         ]
     )
-    assert _existing_branch_labels(sd) == set()
+    assert existing_branch_labels(sd) == set()
 
 
 def test_existing_branch_labels_collects_all_labels():
@@ -65,7 +66,7 @@ def test_existing_branch_labels_collects_all_labels():
             _StubRevision("0003"),
         ]
     )
-    assert _existing_branch_labels(sd) == {"ai", "progress"}
+    assert existing_branch_labels(sd) == {"ai", "progress"}
 
 
 def test_backbone_head_returns_only_head_when_no_labels():
@@ -77,7 +78,7 @@ def test_backbone_head_returns_only_head_when_no_labels():
             _StubRevision("0001"),
         ]
     )
-    assert _backbone_head(sd) == "0004"
+    assert backbone_head(sd) == "0004"
 
 
 def test_backbone_head_returns_unlabeled_tip_when_branches_exist():
@@ -91,7 +92,7 @@ def test_backbone_head_returns_unlabeled_tip_when_branches_exist():
             _StubRevision("0001"),
         ]
     )
-    assert _backbone_head(sd) == "0004"
+    assert backbone_head(sd) == "0004"
 
 
 def test_backbone_head_stops_at_first_labeled_revision():
@@ -107,7 +108,7 @@ def test_backbone_head_stops_at_first_labeled_revision():
             _StubRevision("0001"),
         ]
     )
-    assert _backbone_head(sd) == "0004"
+    assert backbone_head(sd) == "0004"
 
 
 def test_backbone_head_raises_when_first_revision_is_labeled():
@@ -118,7 +119,7 @@ def test_backbone_head_raises_when_first_revision_is_labeled():
         ]
     )
     with pytest.raises(RuntimeError, match="no unlabeled backbone"):
-        _backbone_head(sd)
+        backbone_head(sd)
 
 
 # ---------------------------------------------------------------------------

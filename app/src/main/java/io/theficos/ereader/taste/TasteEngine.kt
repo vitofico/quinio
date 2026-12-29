@@ -52,11 +52,11 @@ internal data class TasteEstimate(
 private val genrePrefixes = listOf(
     TasteGenre.REFERENCE to "referenc dizionar diction enciclop encyclop worterbuch lexik atlas consultaz",
     TasteGenre.MANUAL to "manual handbook handbuch textbook guida guide guia ratgeber didatt",
-    TasteGenre.FICTION to "fiction narrativa roman novel fantasy thriller mystery giallo krimi policier cuento raccon",
+    TasteGenre.FICTION to "fiction narrativa novel stories tales fantasy thriller mystery giallo krimi policier cuento raccon",
     TasteGenre.BIOGRAPHY to "biogra memoir autobiogr memorie",
     TasteGenre.PHILOSOPHY to "philosof philosoph filosof",
     TasteGenre.SCIENCE to "scien cienc wissenschaft fisic physic math matemat biolog chem chimic informatic",
-    TasteGenre.HISTORY to "histor stori geschicht",
+    TasteGenre.HISTORY to "histor storia storic storiogr geschicht",
     TasteGenre.ESSAY to "essay sagg essai ensayo sachbuch nonfiction",
 ).map { (genre, stems) -> genre to stems.split(' ') }
 
@@ -64,11 +64,20 @@ private val marks = Regex("""\p{M}+""")
 private val separators = Regex("""[^\p{L}\p{N}]+""")
 private val nonfiction = Regex("""\bnon fiction\b""")
 
+private fun words(subject: String) = Normalizer.normalize(subject.lowercase(Locale.ROOT), Normalizer.Form.NFKD)
+    .replace(marks, "").replace(separators, " ").replace(nonfiction, "nonfiction").split(' ')
+
+/** "Roman policier" and "Romance" are fiction. "Roman law", "Romans -- History" and "Romania" are not. */
+private fun isNovel(subject: List<String>) =
+    subject.any { it.startsWith("roman") && !it.startsWith("romania") } &&
+        "empire" !in subject && "law" !in subject && !("romans" in subject && "history" in subject)
+
 private fun genreOf(subjects: List<String>): TasteGenre {
-    val tokens = Normalizer.normalize(subjects.joinToString(" ").lowercase(Locale.ROOT), Normalizer.Form.NFKD)
-        .replace(marks, "").replace(separators, " ").replace(nonfiction, "nonfiction").split(' ')
-    return genrePrefixes.firstOrNull { (_, prefixes) ->
-        tokens.any { token -> prefixes.any { token.startsWith(it) } }
+    val each = subjects.map(::words)
+    val tokens = each.flatten()
+    return genrePrefixes.firstOrNull { (genre, prefixes) ->
+        tokens.any { token -> prefixes.any { token.startsWith(it) } } ||
+            genre == TasteGenre.FICTION && each.any(::isNovel)
     }?.first ?: TasteGenre.OTHER
 }
 

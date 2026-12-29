@@ -2,6 +2,8 @@ package io.theficos.ereader.ui.reader
 
 import android.app.Application
 import android.webkit.ValueCallback
+import io.theficos.ereader.data.local.db.ProgressEntity
+import io.theficos.ereader.reader.ReaderPlace
 import io.theficos.ereader.reader.awaitReaderJavascript
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -21,12 +23,15 @@ import io.theficos.ereader.reader.HighlightNavigator
 import io.theficos.ereader.reader.ProgressTracker
 import io.theficos.ereader.reader.ReaderPreferencesStore
 import io.theficos.ereader.reader.ReadiumFactory
+import io.theficos.ereader.ui.uiText
+import io.theficos.quire.R
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -34,6 +39,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -45,6 +51,7 @@ import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Manifest
 import org.readium.r2.shared.publication.Metadata
 import org.readium.r2.shared.publication.Publication
+import org.readium.r2.shared.publication.services.PositionsService
 import org.readium.r2.shared.util.Url
 import org.readium.r2.shared.util.data.Container
 import org.readium.r2.shared.util.mediatype.MediaType
@@ -73,6 +80,10 @@ class ReaderNavigationInteropTest {
         locations = Locator.Locations(otherLocations = mapOf("cssSelector" to "#original")))
     private val rollbackGates = mutableListOf<CompletableDeferred<Unit>>()
     private var captureGate: CompletableDeferred<Unit>? = null
+    private lateinit var publication: Publication
+    private lateinit var progress: ProgressRepository
+    private var closed = 0
+    private var openFailure: Exception? = null
 
     @Before fun setup() {
         Dispatchers.setMain(dispatcher)
@@ -81,15 +92,20 @@ class ReaderNavigationInteropTest {
         runBlocking { db.documentDao().insert(DocumentEntity(id = 1, metadataId = null, contentHash = "book",
             title = "Book", author = null, downloadUrl = "local:", localPath = "unused", coverPath = null, downloadedAt = 0)) }
         highlights = HighlightRepository(db.highlightDao(), newId = { "saved-highlight" })
-        val publication = Publication(Manifest(metadata = Metadata(), readingOrder = listOf(origin, target, memoryPoint)
+        publication = Publication(Manifest(metadata = Metadata(), readingOrder = listOf(origin, target, memoryPoint)
             .map { Link(it.href, MediaType.XHTML) }), object : Container<Resource> {
             override val entries = emptySet<Url>()
             override fun get(url: Url): Resource? = null
-            override fun close() {}
-        })
-        vm = ReaderViewModel(1, DocumentRepository(db.documentDao()), ProgressRepository(db.progressDao()),
+            override fun close() { closed++ }
+        }, Publication.ServicesBuilder(positions = {
+            object : PositionsService {
+                override suspend fun positionsByReadingOrder() = listOf(listOf(origin), listOf(target), listOf(memoryPoint))
+            }
+        }))
+        progress = ProgressRepository(db.progressDao())
+        vm = ReaderViewModel(1, DocumentRepository(db.documentDao()), progress,
             ReadiumFactory(context), ReaderPreferencesStore(context), highlights,
-            readDomAnchor = { captureGate?.await(); dom }, openPublication = { publication },
+            readDomAnchor = { captureGate?.await(); dom }, openPublication = { openFailure?.let { throw it }; publication },
             bookmarks = db.memoryBookmarkDao(),
             restoreNavigator = { _, locator -> restored += locator; true }, verifyAnchor = { _, _, _ -> true },
             navigateExplicit = { _, locator -> explicit += locator; true })
@@ -223,5 +239,94 @@ class ReaderNavigationInteropTest {
         assertThat(explicit).isEmpty()
         assertThat(vm.highlightPositionUncertain.value).isTrue()
         assertThat(vm.currentLocator.value).isEqualTo(origin)
+    }
+
+    @Test fun `moving the slider can be undone until the reader reads on`() = runTest {
+        ready()
+        vm.bindNavigator(detachedNavigator(publication))
+        vm.positions.first { !it.isNullOrEmpty() }
+
+        vm.seek(1.0); testScheduler.runCurrent()
+        assertThat(explicit.last()).isEqualTo(memoryPoint)
+        assertThat(vm.seekOrigin.value?.href).isEqualTo(origin.href)
+        vm.seek(.5); testScheduler.runCurrent()
+        assertThat(explicit.last()).isEqualTo(target)
+        vm.undoSeek(); testScheduler.runCurrent()
+        assertThat(explicit.last().href).isEqualTo(origin.href)
+        assertThat(vm.currentLocator.value?.href).isEqualTo(origin.href)
+        assertThat(vm.seekOrigin.value).isNull()
+
+        vm.seek(1.0); testScheduler.runCurrent()
+        vm.recognizeReadingGesture()
+        assertThat(vm.seekOrigin.value).isNull()
+    }
+
+    @Test fun `a link in the book is a look elsewhere and leaves the reading position alone`() = runTest {
+        ready()
+        vm.bindNavigator(detachedNavigator(publication))
+        assertThat(vm.followsLink(Link(target.href, MediaType.XHTML))).isFalse()
+        testScheduler.runCurrent()
+        assertThat(explicit.single().href).isEqualTo(target.href)
+        assertThat(vm.exploring.value).isTrue()
+        vm.onNavigatorPosition(target)
+        testScheduler.advanceTimeBy(2_000); testScheduler.runCurrent()
+        assertThat(ProgressTracker.parseOrNull(progress.observe(1).first { it != null }!!.locator)?.href).isEqualTo(origin.href)
+
+        assertThat(vm.followsLink(Link(Url("elsewhere.xhtml")!!, MediaType.XHTML))).isTrue()
+        assertThat(vm.explorePlace(ReaderPlace("broken", "Broken", "not a position"))).isFalse()
+    }
+
+    @Test fun `a position replaced by another device stays on offer while the reader reads on`() = runTest {
+        db.progressDao().upsert(ProgressEntity(documentId = 1, ownerScope = progress.currentScope(),
+            locator = ProgressTracker.serialize(origin), percent = .2, updatedAt = 1, localUpdatedAt = 1, syncedAt = 1,
+            previousLocator = ProgressTracker.serialize(memoryPoint), previousPercent = .8, previousUntil = Long.MAX_VALUE))
+        vm.load(); vm.state.first { it is ReaderUiState.Open }
+        vm.bindNavigator(detachedNavigator(publication))
+        assertThat(vm.previousPosition.value?.percent).isEqualTo(.8)
+        assertThat(vm.chromeAutoHides.value).isFalse()
+
+        vm.recognizeReadingGesture()
+        vm.onNavigatorPosition(target)
+        assertThat(vm.previousPosition.value).isNotNull()
+
+        vm.resolvePreviousPosition(restore = true); testScheduler.runCurrent()
+        assertThat(explicit.last().href).isEqualTo(memoryPoint.href)
+        assertThat(vm.previousPosition.value).isNull()
+    }
+
+    @Test fun `a jump to the last page finishes the book only once the reader turns a page there`() = runTest {
+        ready()
+        val end = point("memory.xhtml", .995)
+        vm.goTo(end)
+        suspend fun saved() = progress.observe(1).first { it != null && it.percent > .99 }!!
+        testScheduler.advanceTimeBy(3_000)
+        assertThat(saved().finishedAt).isNull()
+        vm.recognizeReadingGesture()
+        testScheduler.advanceTimeBy(3_000)
+        assertThat(progress.observe(1).first { it?.finishedAt != null }).isNotNull()
+    }
+
+    @Test fun `a book that does not open says why without technical detail and can be tried again`() = runTest {
+        openFailure = IllegalStateException("AssetRetriever could not open /data/secret.epub")
+        suspend fun message() = (vm.state.first { it is ReaderUiState.Error } as ReaderUiState.Error).message
+        vm.load()
+        assertThat(message()).isEqualTo(uiText(R.string.reader_file_missing))
+
+        val file = java.io.File.createTempFile("book", ".epub", context.cacheDir)
+        db.documentDao().attachDownload(1, "unused", file.path)
+        vm.load()
+        vm.state.first { it is ReaderUiState.Error && it.message == uiText(R.string.common_failed_to_open_book) }
+
+        openFailure = null
+        vm.load()
+        vm.state.first { it is ReaderUiState.Open }
+    }
+
+    @Test fun `leaving the reader closes the book's file`() = runTest {
+        vm.load(); vm.state.first { it is ReaderUiState.Open }
+        assertThat(closed).isEqualTo(0)
+        store.clear()
+        withContext(Dispatchers.Default) { withTimeout(10_000) { while (closed == 0) delay(10) } }
+        assertThat(closed).isEqualTo(1)
     }
 }

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import shutil
 import time
 import traceback
 import uuid
@@ -18,7 +19,15 @@ from typing import Any
 from .context import ConvertContext
 from .job import Attempt, Job, atomic_write_bytes, sha256_file
 from .models import Issue, Outcome, SourceInventory, StageError
-from .report import Report, affected_pages, count_issues, decide_outcome, peak_memory, redact
+from .report import (
+    Report,
+    affected_pages,
+    count_issues,
+    decide_outcome,
+    epubcheck_ids,
+    peak_memory,
+    redact,
+)
 
 log = logging.getLogger(__name__)
 
@@ -41,6 +50,7 @@ class ConvertResult:
     epub_path: Path | None  # the published EPUB, only for Ready and Review
     job: Job
     attempt: Attempt
+    html_report: Path | None = None  # its index.html, when one was asked for and written
 
 
 def deterministic_modified(input_sha256: str, settings: dict[str, Any]) -> str:
@@ -90,6 +100,7 @@ class _Run:
     source: SourceInventory | None = None
     ctx: ConvertContext | None = None
     epub: Path | None = None
+    epubcheck: Any = None
     semantic: list[Issue] = field(default_factory=list)
 
     @contextmanager
@@ -165,9 +176,14 @@ def convert(
     }
     job.publish(attempt, outcome, artifacts, summary)
     log.info("job %s attempt %d published %s", job.id, attempt.number, outcome.value)
-    if html_report_dir is not None and run.ctx is not None:
-        _write_html_report(run.ctx, Path(html_report_dir))
-    return ConvertResult(outcome, outcome.exit_code, report, published_epub, job, attempt)
+    html_report = None
+    if html_report_dir is not None:
+        html_report = _write_html_report(run.ctx, Path(html_report_dir))
+    if not diagnostics:
+        _clear_work(attempt, keep_log=outcome is Outcome.FAILED)
+    return ConvertResult(
+        outcome, outcome.exit_code, report, published_epub, job, attempt, html_report
+    )
 
 
 def _stages(
@@ -231,9 +247,9 @@ def _stages(
     with run.stage_of("validate"):
         from .epub.validate import run_epubcheck, semantic_check
 
-        checked = run_epubcheck(epub, run.toolchain, timeout=timeouts["epubcheck"])
+        run.epubcheck = run_epubcheck(epub, run.toolchain, timeout=timeouts["epubcheck"])
         run.semantic = semantic_check(epub)
-    return decide_outcome(ctx.issues, checked, run.semantic, [])
+    return decide_outcome(ctx.issues, run.epubcheck, run.semantic, [])
 
 
 def _detect_and_repair(run: _Run, ctx: ConvertContext) -> None:
@@ -289,6 +305,7 @@ def _build_report(
         issue_counts=count_issues(issues),
         unsupported=list(run.source.unsupported) if run.source else [],
         failure=failure,
+        epubcheck=epubcheck_ids(run.epubcheck) if run.epubcheck else {},
         affected_pages=affected_pages(issues, run.source),
         issues=issues,
         repairs=list(ctx.repairs) if ctx else [],
@@ -309,15 +326,26 @@ def _block_pages(ctx: ConvertContext | None) -> dict[str, list[int]]:
     return pages
 
 
-def _write_html_report(ctx: ConvertContext, out_dir: Path) -> None:
+def _write_html_report(ctx: ConvertContext | None, out_dir: Path) -> Path | None:
     """Local review aid only: a failure here never changes the conversion outcome."""
+    if ctx is None:
+        log.warning("no review report: the conversion stopped before the book was built")
+        return None
     try:
         from .report_html import write_html_report
 
-        path = write_html_report(ctx, out_dir)
-        log.info("html report written to %s", path)
+        return write_html_report(ctx, out_dir)
     except Exception as exc:
-        log.warning("html report failed: %s", type(exc).__name__)
+        log.warning("no review report: writing it failed with %s", type(exc).__name__)
+        return None
+
+
+def _clear_work(attempt: Attempt, *, keep_log: bool) -> None:
+    """Drop the scratch space, hundreds of megabytes for a long book."""
+    calibre_log = attempt.work / "calibre.log"
+    if keep_log and calibre_log.is_file():
+        calibre_log.replace(attempt.path("calibre.log"))
+    shutil.rmtree(attempt.work, ignore_errors=True)
 
 
 def _json(data: Any) -> bytes:

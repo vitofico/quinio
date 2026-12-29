@@ -1,5 +1,6 @@
 import { md5 } from '@noble/hashes/legacy.js'
 import { unzip, unzipSync } from 'fflate'
+import { plainText } from './plainText'
 
 export const MAX_FILE = 128 * 1024 * 1024
 const MAX_EXPANDED = 256 * 1024 * 1024
@@ -94,6 +95,9 @@ export function resolveEpubHref(base: string, href: string): string | undefined 
   return segments.length ? segments.join('/') + fragment : undefined
 }
 
+/** What went wrong inside the file is for a developer; the reader learns that the file is at fault. */
+const damaged = (cause: unknown) => new Error('This EPUB is damaged and cannot be opened.', { cause })
+
 function decodeText(bytes: Uint8Array): string {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes)
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes)
@@ -103,9 +107,9 @@ function decodeText(bytes: Uint8Array): string {
 function xml(source: string, file: string): Document {
   // A legacy external doctype declaration is harmless after removal. Reject internal subsets.
   const cleaned = source.replace(/<!DOCTYPE\s+[^>[\]]*>/gi, '')
-  if (/<!DOCTYPE|<!ENTITY/i.test(cleaned)) throw new Error(`Unsupported XML declarations in ${file}`)
+  if (/<!DOCTYPE|<!ENTITY/i.test(cleaned)) throw damaged(`Unsupported XML declarations in ${file}`)
   const document = new DOMParser().parseFromString(cleaned, 'application/xml')
-  if (document.getElementsByTagNameNS('*', 'parsererror').length) throw new Error(`Invalid XML in ${file}`)
+  if (document.getElementsByTagNameNS('*', 'parsererror').length) throw damaged(`Invalid XML in ${file}`)
   return document
 }
 
@@ -138,7 +142,7 @@ function files(data: Uint8Array, paths: Set<string>, include: (name: string) => 
         paths.add(path)
         return !path.endsWith('/') && include(path)
       },
-    }, (error, result) => error ? reject(error) : resolve(result))
+    }, (error, result) => error ? reject(damaged(error)) : resolve(result))
   })
 }
 
@@ -189,7 +193,8 @@ export async function openEpub(blob: Blob): Promise<Epub> {
       cache.set(path, cached)
       return cached
     }
-    const asset = unzipSync(raw, {filter: file => file.name === path})[path]
+    let asset: Uint8Array | undefined
+    try { asset = unzipSync(raw, {filter: file => file.name === path})[path] } catch (cause) { throw damaged(cause) }
     // Oversized images belong only to the active chapter's blob URLs.
     if (asset && asset.length <= budget) {
       while (cache.size && retained + asset.length > budget) {
@@ -204,7 +209,7 @@ export async function openEpub(blob: Blob): Promise<Epub> {
   }
   const text = (href: string): string => {
     const data = bytes(href)
-    if (!data) throw new Error(`Missing EPUB resource ${href}`)
+    if (!data) throw damaged(`Missing EPUB resource ${href}`)
     return decodeText(data)
   }
 
@@ -306,7 +311,7 @@ export async function openEpub(blob: Blob): Promise<Epub> {
     subjects: dcValues('subject'),
     isbn: isbn?.toUpperCase() ?? null,
     publisher: dcValues('publisher')[0] ?? null,
-    description: dcValues('description')[0] ?? null,
+    description: plainText(dcValues('description')[0] ?? '') || null,
     coverHref: cover?.mediaType.startsWith('image/') ? cover.href : null,
   }
 

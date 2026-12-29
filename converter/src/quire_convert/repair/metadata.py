@@ -27,6 +27,7 @@ from ..models import Line, MetadataField, PageInventory, Severity, SourceInvento
 from ..source.language import primary
 from ..source.render import render_region
 from .paragraphs import hyphen_join, mid_line_vocabulary
+from .vocabulary import CONTENTS_TITLES, FRONT_MATTER_TITLES, INDEX_TITLES
 
 log = logging.getLogger(__name__)
 
@@ -73,25 +74,31 @@ _FILE_EXT = re.compile(r"\.(docx?|pdf|odt|rtf|txt|indd|pages|tex|qxd|ps|html?|ep
 _FILE_LIKE = re.compile(r"^(?:[\w-]*_[\w-]*|[a-z]+\d+)$", re.I)
 _VERSION = re.compile(r"^v?\d[\d.]*$|^cs\d*$|^\(.*\)$", re.I)
 
-_HEADINGS = {
-    "contents", "table of contents", "index", "preface", "foreword", "introduction",
-    "acknowledgements", "acknowledgments", "dedication", "prologue", "indice", "sommario",
-    "prefazione", "introduzione", "ringraziamenti", "premessa", "prologo",
-}  # fmt: skip
 _NAME_STOP = {
     "a", "an", "the", "of", "from", "and", "novel", "memoir", "stories", "poems", "book",
     "edition", "volume", "letters", "press", "books", "publishing", "romanzo", "racconti",
     "poesie", "edizioni", "editore", "il", "lo", "gli", "un", "una", "dei", "delle",
 }  # fmt: skip
 _PARTICLES = {"de", "di", "da", "del", "della", "van", "von", "der", "den", "du", "dos", "le", "la"}
+# "Le Guin, Ursula K.": a surname that opens with one of these is not a first name.
+_SURNAME_PREFIXES = _PARTICLES | {
+    "des", "dal", "dalla", "dello", "degli", "ten", "ter", "te", "el", "bin", "ibn", "san",
+    "saint", "st", "st.", "mac", "mc",
+}  # fmt: skip
 _SUFFIXES = {"jr", "jr.", "sr", "sr.", "ii", "iii", "iv"}
+_INITIAL = re.compile(r"^[^\W\d_]\.?$")
 
 _COPYRIGHT_MARKERS = re.compile(
     r"©|\(c\)\s*\d{4}|\bcopyright\b|\bisbn\b|published by|all rights reserved|first published"
     r"|prima edizione|tutti i diritti riservati|edito da|pubblicato da|finito di stampare",
     re.I,
 )
-_ISBN = re.compile(r"ISBN(?:[- ]?1[03])?[:\s]*([0-9][0-9\s-]{8,20}[0-9Xx])", re.I)
+_DASH = "\u2010-\u2015\u2212-"  # typographic hyphens and dashes, for a character class
+_ISBN = re.compile(
+    rf"ISBN(?:[ {_DASH}]?1[03](?!\d))?[:\s]*(?:\([^()\d]{{1,30}}\))?[:\s]*"
+    rf"([0-9][0-9\s{_DASH}]{{8,40}}[0-9Xx])",
+    re.I,
+)
 _DOI = re.compile(r"\b(10\.\d{4,9}/[^\s\"<>]+)")
 _YEAR = re.compile(r"\b(1[5-9]\d\d|20\d\d)\b")
 _COPYRIGHT_LINE = re.compile(r"©|\(c\)\s*\d{4}|\bcopyright\b", re.I)
@@ -160,12 +167,23 @@ def isbn10_to_13(digits: str) -> str:
 
 def normalize_isbn(raw: str) -> str | None:
     """A verified ISBN-13 for ``raw`` (ISBN-10 converted), or None when the check fails."""
-    digits = re.sub(r"[\s-]", "", re.sub(r"^(?:urn:)?isbn:?", "", raw.strip(), flags=re.I))
+    digits = re.sub(rf"[\s{_DASH}]", "", re.sub(r"^(?:urn:)?isbn:?", "", raw.strip(), flags=re.I))
     digits = digits.upper()
     if isbn13_valid(digits):
         return digits
     if isbn10_valid(digits):
         return isbn10_to_13(digits)
+    return None
+
+
+def _printed_isbn(run: str) -> str | None:
+    """The verified ISBN that opens a run of digits. The run may go on into the next number
+    on the line: a second ISBN, a year, the printer's key."""
+    digits = ""
+    for part in run.split():
+        digits += re.sub(rf"[{_DASH}]", "", part)
+        if len(digits) in (10, 13) and normalize_isbn(digits):
+            return digits
     return None
 
 
@@ -200,6 +218,9 @@ def _isbn_key(identifier: str) -> str:
 def _norm(text: str) -> str:
     text = unicodedata.normalize("NFKD", text).casefold()
     return " ".join(re.sub(r"[^\w]+", " ", text).split())
+
+
+_HEADINGS = {_norm(t) for t in CONTENTS_TITLES | INDEX_TITLES | FRONT_MATTER_TITLES}
 
 
 def _software(text: str) -> bool:
@@ -263,8 +284,27 @@ def sort_name(name: str) -> str:
     return f"{sort}, {' '.join(suffix)}" if suffix else sort
 
 
+def _comma_names(text: str) -> list[str]:
+    """'Jane Doe, John Smith' -> both names. 'Marsh, Elena' stays whole: commas separate
+    people only when every piece is a full name and none looks like an inverted surname."""
+    names: list[str] = []
+    for piece in (p.strip() for p in text.split(",")):
+        if names and piece.casefold() in _SUFFIXES:
+            names[-1] += f", {piece}"
+        elif piece:
+            names.append(piece)
+    if not all(_looks_like_name(n.partition(",")[0]) for n in names):
+        return [text]
+    if len(names) == 2:
+        surname, first = names[0].split()[0].casefold(), names[1].split()[-1]
+        if surname in _SURNAME_PREFIXES or _INITIAL.match(first):
+            return [text]
+    return names
+
+
 def _split_people(text: str) -> list[str]:
-    names = [_display_name(p) for p in _AUTHOR_SPLIT.split(text.strip()) if p.strip()]
+    parts = [n for p in _AUTHOR_SPLIT.split(text.strip()) if p.strip() for n in _comma_names(p)]
+    names = [_display_name(n) for n in parts]
     return [n for n in names if not junk_person(n)]
 
 
@@ -429,7 +469,8 @@ def _from_copyright(pages: list[PageInventory]) -> tuple[list[Candidate], set[in
         for bid, line in lines:
             text = " ".join(line.text.split())
             for match in _ISBN.finditer(text):
-                ident = _identifier(match.group(1), keep_other=False)
+                isbn = _printed_isbn(match.group(1))
+                ident = _identifier(isbn, keep_other=False) if isbn else None
                 if ident:
                     found.append(
                         Candidate("identifiers", ident[0], "copyright_page", f"{bid} {ident[1]}")
@@ -806,7 +847,8 @@ def _cover(ctx: ConvertContext) -> None:
         return
     png = ctx.workdir / "metadata" / "cover.png"
     try:
-        render_region(ctx.pdf_path, 0, None, COVER_DPI, png, ctx.toolchain)
+        size = ctx.source.pages[0].width_pt, ctx.source.pages[0].height_pt
+        render_region(ctx.pdf_path, 0, None, COVER_DPI, png, ctx.toolchain, page_size=size)
     except StageError as exc:
         log.warning("cover render failed: %s", exc.reason)
         ctx.issue("meta.cover_failed", Severity.MINOR, "first page could not be rendered")

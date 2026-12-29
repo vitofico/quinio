@@ -45,9 +45,25 @@ services:
       - quire_convert:/var/lib/quire-convert
       # Hosted books. Unused unless QUINIO_SERVER_BOOKS_DIR=/var/lib/quinio-books.
       - quinio_books:/var/lib/quinio-books
-    command: >
-      sh -c "python /app/scripts/migrate.py &&
-             uvicorn quinio_server.main:app --host 0.0.0.0 --port 8000"
+    # Root without the rest of its powers: these two let it read, chmod and clear
+    # what quire-convert (another user) leaves in the shared folder, and use
+    # bind mounts owned by someone else.
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE, FOWNER]
+    security_opt:
+      - no-new-privileges:true
+    # Longer than the 20 s the server gives open requests before it stops.
+    stop_grace_period: 30s
+    healthcheck:
+      # /readyz verifies DB connectivity + required-branch-head check.
+      # 200 means migrations applied and dependent services reachable.
+      # Uses Python's urllib so the slim base image needs no extra
+      # binary (curl/wget are not guaranteed on the quinio-server image).
+      test: ["CMD-SHELL", "python3 -c 'import urllib.request,sys; sys.exit(0) if urllib.request.urlopen(\"http://localhost:8000/readyz\", timeout=5).status == 200 else sys.exit(1)' || exit 1"]
+      interval: 10s
+      timeout: 7s
+      retries: 6
+      start_period: 60s
 
   # PDF to EPUB conversion (docs/configuration.md, "PDF conversion"). Off
   # unless started with `--profile convert` and QUINIO_SERVER_CONVERT_ENABLED=true

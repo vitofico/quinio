@@ -7,10 +7,9 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import re
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from sqlalchemy import Integer, and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,7 +23,14 @@ from quinio_server.api.ai_schemas import (
     ReaderStats,
     _LLMRec,
 )
-from quinio_server.core.library_stats import library_counts, picked_insight
+from quinio_server.core.ai.matching import (
+    _formats,
+    _match_form,
+    _same_author,
+    _title_candidates,
+    _volume_number,
+)
+from quinio_server.core.library_stats import library_counts, picked_insight, top_authors
 from quinio_server.db.models import (
     BookInsight,
     BookRating,
@@ -34,8 +40,43 @@ from quinio_server.db.models import (
     Progress,
 )
 
+if TYPE_CHECKING:
+    from quinio_server.core.ai.retrieval import BookRef
+
 logger = logging.getLogger(__name__)
-_NORM_WS_RE = re.compile(r"\s+")
+# What a title names: its match form, its volume and its format words.
+_TitleKey = tuple[str, float, frozenset[str]]
+
+# Discovery candidates offered to the model.
+_MAX_DISCOVERY = 25
+
+
+@dataclass(slots=True)
+class _OwnedTitles:
+    """The reader's own books by title, to keep them out of the suggestions.
+
+    ``whole`` holds full titles and ``main`` the part before a subtitle, each
+    with the authors credited. "Dune" and "Dune: A Novel" are one book, while
+    two subtitles under one name are not: owning "Mistborn: The Final Empire"
+    says nothing about "Mistborn: The Well of Ascension".
+    """
+
+    whole: dict[_TitleKey, list[str]] = field(default_factory=dict)
+    main: dict[_TitleKey, list[str]] = field(default_factory=dict)
+
+    @staticmethod
+    def _keys(title: str) -> list[_TitleKey]:
+        volume, formats = _volume_number(title) or 1.0, frozenset(_formats(title))
+        return [(_match_form(name), volume, formats) for name in _title_candidates(title)]
+
+    def add(self, title: str, authors: list[str]) -> None:
+        for index, key in zip((self.whole, self.main), self._keys(title), strict=False):
+            index.setdefault(key, []).extend(authors)
+
+    def has(self, title: str, author: str) -> bool:
+        keys = self._keys(title)
+        found = [self.whole.get(key) for key in keys] + [self.main.get(key) for key in keys[:1]]
+        return any(_same_author(author, credited) for credited in found if credited)
 
 
 @dataclass(slots=True)
@@ -91,7 +132,7 @@ class _ReaderStatsExtended:
     """Server-side companion to the public ``ReaderStats`` payload.
 
     Carries the data the orchestrator needs for owner exclusion (the
-    metadata_id + normalized (title, author) sets), the latest-progress
+    metadata_id set and the owned titles), the latest-progress
     timestamp used by the input_fingerprint, and the total library_items
     count — none of which are surfaced in the API but all of which the
     refresh path needs in-memory between stats compute and payload build.
@@ -100,9 +141,8 @@ class _ReaderStatsExtended:
     public: ReaderStats
     library_items_count: int
     latest_progress_updated_at: datetime | None
-    finished_metadata_ids: set[str] = field(default_factory=set)
     owned_metadata_ids: set[str] = field(default_factory=set)
-    owned_normalized_pairs: set[tuple[str, str]] = field(default_factory=set)
+    owned_titles: _OwnedTitles = field(default_factory=_OwnedTitles)
     top_author_names: list[str] = field(default_factory=list)
 
 
@@ -132,31 +172,7 @@ async def _compute_extended_stats(
     """
     public = await _compute_reader_stats(session, principal.subject)
 
-    # finished_metadata_ids — needed by owner-state in materialize.
-    finished_metadata_rows = (
-        await session.execute(
-            select(LibraryItem.metadata_id)
-            .select_from(LibraryItem)
-            .join(
-                Document,
-                and_(
-                    Document.user_id == LibraryItem.user_id,
-                    Document.content_hash == LibraryItem.content_hash,
-                ),
-            )
-            .join(Progress, Progress.document_pk == Document.pk)
-            .where(
-                LibraryItem.user_id == principal.subject,
-                LibraryItem.deleted_at.is_(None),
-                Progress.finished_at.is_not(None),
-                LibraryItem.metadata_id.is_not(None),
-            )
-        )
-    ).all()
-    finished_metadata_ids = {row[0] for row in finished_metadata_rows if row[0]}
-
-    # owned_metadata_ids + owned_normalized_pairs — covers
-    # owner-exclusion for discovery_recs.
+    # What the reader owns, kept out of the discovery and AI suggestions.
     owned_rows = (
         await session.execute(
             select(LibraryItem.metadata_id, LibraryItem.title, LibraryItem.authors).where(
@@ -165,15 +181,12 @@ async def _compute_extended_stats(
             )
         )
     ).all()
-    owned_metadata_ids: set[str] = set()
-    owned_normalized_pairs: set[tuple[str, str]] = set()
-    for mid, title, authors in owned_rows:
-        if mid:
-            owned_metadata_ids.add(mid)
-        if title and authors:
-            first_author = authors[0] if isinstance(authors, list) and authors else ""
-            if first_author:
-                owned_normalized_pairs.add((_norm_text(title), _norm_text(first_author)))
+    owned_metadata_ids = {row.metadata_id for row in owned_rows if row.metadata_id}
+    owned_titles = _OwnedTitles()
+    for row in owned_rows:
+        names = [a for a in row.authors or [] if isinstance(a, str) and a]
+        if row.title and names:
+            owned_titles.add(row.title, names)
 
     # The public total already applies the alive-library rule.
     library_items_count = public.total_books
@@ -186,14 +199,18 @@ async def _compute_extended_stats(
         .where(Document.user_id == principal.subject)
     )
 
+    # Discovery follows the authors the reader finishes. Owned books only fill
+    # the list up while there are fewer than five of those.
+    finished_authors = await top_authors(session, principal.subject, finished_only=True)
+    author_names = dict.fromkeys(a.name for a in [*finished_authors, *public.most_read_authors])
+
     return _ReaderStatsExtended(
         public=public,
         library_items_count=int(library_items_count),
         latest_progress_updated_at=latest_dt,
-        finished_metadata_ids=finished_metadata_ids,
         owned_metadata_ids=owned_metadata_ids,
-        owned_normalized_pairs=owned_normalized_pairs,
-        top_author_names=[a.name for a in public.most_read_authors],
+        owned_titles=owned_titles,
+        top_author_names=list(author_names)[:5],
     )
 
 
@@ -335,19 +352,19 @@ async def _list_in_progress(
     ]
 
 
-async def _themes_by_metadata(
+async def _themes_by_book(
     session: AsyncSession,
     principal: _PrincipalLike,
 ) -> dict[str, list[str]]:
-    """Map ``metadata_id`` → up to 5 themes (confidence >= 0.5).
+    """Map ``content_hash`` → up to 5 themes (confidence >= 0.5), surest first.
 
     Skips legacy v3-and-below BookInsight rows by filtering on
-    ``schema_version >= 4``. The metadata_id key lets the digest
-    helpers attach themes per book without a second DB hop.
+    ``schema_version >= 4``. Every library row has a content_hash, so the
+    digest helpers find the themes of books without a metadata_id too.
     """
     rows = (
         await session.execute(
-            select(LibraryItem.metadata_id, BookTheme.theme, BookTheme.confidence)
+            select(LibraryItem.content_hash, BookTheme.theme)
             .select_from(LibraryItem)
             .join(
                 BookInsight,
@@ -371,16 +388,14 @@ async def _themes_by_metadata(
             .where(
                 LibraryItem.user_id == principal.subject,
                 LibraryItem.deleted_at.is_(None),
-                LibraryItem.metadata_id.is_not(None),
                 BookTheme.confidence >= 0.5,
             )
+            .order_by(BookTheme.confidence.desc(), BookTheme.theme.asc())
         )
     ).all()
     out: dict[str, list[str]] = {}
-    for mid, theme, _conf in rows:
-        if mid is None:
-            continue
-        bucket = out.setdefault(mid, [])
+    for content_hash, theme in rows:
+        bucket = out.setdefault(content_hash, [])
         if theme not in bucket and len(bucket) < 5:
             bucket.append(theme)
     return out
@@ -391,9 +406,9 @@ async def _build_in_library_candidates(
     principal: _PrincipalLike,
     *,
     limit: int,
-    finished_metadata_ids: set[str],
 ) -> list[_LibCandidate]:
-    """Owned-but-not-finished library items, ordered for stable IDs.
+    """Owned library items the reader neither finished nor gave up on, ordered
+    for stable IDs.
 
     Deterministic tie-breaker (architect Finding #3): primary order by
     ``created_at DESC`` (a proxy for the spec's ``acquired_at`` — the
@@ -410,33 +425,36 @@ async def _build_in_library_candidates(
                 LibraryItem.authors,
             )
             .select_from(LibraryItem)
+            .join(
+                Document,
+                and_(
+                    Document.user_id == LibraryItem.user_id,
+                    Document.content_hash == LibraryItem.content_hash,
+                ),
+                isouter=True,
+            )
+            .join(Progress, Progress.document_pk == Document.pk, isouter=True)
             .where(
                 LibraryItem.user_id == principal.subject,
                 LibraryItem.deleted_at.is_(None),
+                Progress.finished_at.is_(None),
+                Progress.abandoned_at.is_(None),
             )
             .order_by(LibraryItem.created_at.desc(), LibraryItem.content_hash.asc())
+            .limit(limit)
         )
     ).all()
-    out: list[_LibCandidate] = []
-    idx = 1
-    for r in rows:
-        if r.metadata_id is not None and r.metadata_id in finished_metadata_ids:
-            continue
-        identity = DocumentIdentity(metadata_id=r.metadata_id, content_hash=r.content_hash)
-        out.append(
-            _LibCandidate(
-                candidate_id=f"lib-{idx:03d}",
-                metadata_id=r.metadata_id,
-                content_hash=r.content_hash,
-                title=r.title,
-                author=_first_author(r.authors),
-                identity=identity,
-            )
+    return [
+        _LibCandidate(
+            candidate_id=f"lib-{idx:03d}",
+            metadata_id=r.metadata_id,
+            content_hash=r.content_hash,
+            title=r.title,
+            author=_first_author(r.authors),
+            identity=DocumentIdentity(metadata_id=r.metadata_id, content_hash=r.content_hash),
         )
-        idx += 1
-        if len(out) >= limit:
-            break
-    return out
+        for idx, r in enumerate(rows, 1)
+    ]
 
 
 async def _build_discovery_seed(
@@ -446,23 +464,22 @@ async def _build_discovery_seed(
     retriever_factory,
     sources_enabled: tuple[str, ...],
     authors: list[str],
-    owned_metadata_ids: set[str],
-    owned_norm_pairs: set[tuple[str, str]],
+    owned: _OwnedTitles,
 ) -> list[_DiscoveryCandidate]:
     """Sequential per-author OpenLibrary fetches → up to 25 discovery candidates.
 
-    Sequential by design (architect Finding #4 closes OQ 11.3) — at
-    most 5 authors × ~8s comfortably fits under the 90s profile timeout
-    and avoids fan-out load on OpenLibrary's free tier. Skipped when
+    Every author gets an equal share of the list; what one author leaves free
+    goes to the others in order. Sequential by design (architect Finding #4
+    closes OQ 11.3): it avoids fan-out load on OpenLibrary's free tier, and
+    the retriever bounds the time of each lookup. Skipped when
     ``openlibrary`` is not among the enabled sources, the same switch that
     keeps card retrieval off Open Library.
     """
     if retriever_factory is None or "openlibrary" not in sources_enabled:
         return []
-    out: list[_DiscoveryCandidate] = []
     seen_work_keys: set[str] = set()
+    by_author: list[list[BookRef]] = []
     retriever = retriever_factory(session)
-    idx = 1
     for author in authors:
         if not author:
             continue
@@ -475,37 +492,37 @@ async def _build_discovery_seed(
                 type(exc).__name__,
             )
             continue
+        works = []
         for book in books:
             if book.work_key in seen_work_keys:
                 continue
             seen_work_keys.add(book.work_key)
-            norm_pair = (_norm_text(book.title), _norm_text(book.author))
-            # Cheap norm-pair owner exclusion at seed time so we don't
-            # waste a candidate slot on a book the user already owns.
-            # Materialize-time check stays as belt-and-suspenders.
-            if norm_pair in owned_norm_pairs:
-                continue
-            out.append(
-                _DiscoveryCandidate(
-                    candidate_id=f"dis-{idx:03d}",
-                    title=book.title,
-                    author=book.author,
-                    work_key=book.work_key,
-                    source_url=book.source_url,
-                    metadata_id=None,
-                )
-            )
-            idx += 1
-            if len(out) >= 25:
-                return out
-    return out
+            # A book the reader owns would waste a candidate slot. The check
+            # when the answer is materialized stays as belt-and-suspenders.
+            if not owned.has(book.title, book.author):
+                works.append(book)
+        by_author.append(works)
+    if not by_author:
+        return []
+    share = _MAX_DISCOVERY // len(by_author)
+    picked = [book for works in by_author for book in works[:share]]
+    picked += [book for works in by_author for book in works[share:]]
+    return [
+        _DiscoveryCandidate(
+            candidate_id=f"dis-{idx:03d}",
+            title=book.title,
+            author=book.author,
+            work_key=book.work_key,
+            source_url=book.source_url,
+            metadata_id=None,
+        )
+        for idx, book in enumerate(picked[:_MAX_DISCOVERY], 1)
+    ]
 
 
 def _materialize_lib_recs(
     llm_recs: list[_LLMRec],
     lib_map: dict[str, _LibCandidate],
-    *,
-    finished_metadata_ids: set[str],
 ) -> list[BookRec]:
     out: list[BookRec] = []
     for rec in llm_recs:
@@ -516,11 +533,6 @@ def _materialize_lib_recs(
                 rec.candidate_id,
             )
             continue
-        owned_state = (
-            "owned_read"
-            if cand.metadata_id is not None and cand.metadata_id in finished_metadata_ids
-            else "owned_unread"
-        )
         out.append(
             BookRec(
                 candidate_id=cand.candidate_id,
@@ -529,7 +541,7 @@ def _materialize_lib_recs(
                 identity=cand.identity,
                 source_type="in_library",
                 source_url=None,
-                owned_state=owned_state,
+                owned_state="owned_unread",
                 rationale=(rec.rationale or "").strip(),
                 sources=None,
             )
@@ -542,7 +554,7 @@ def _materialize_discovery_recs(
     dis_map: dict[str, _DiscoveryCandidate],
     *,
     owned_metadata_ids: set[str],
-    owned_norm_pairs: set[tuple[str, str]],
+    owned: _OwnedTitles,
 ) -> list[BookRec]:
     out: list[BookRec] = []
     for rec in llm_recs:
@@ -553,10 +565,9 @@ def _materialize_discovery_recs(
                 rec.candidate_id,
             )
             continue
-        norm_pair = (_norm_text(cand.title), _norm_text(cand.author))
-        if (
-            cand.metadata_id is not None and cand.metadata_id in owned_metadata_ids
-        ) or norm_pair in owned_norm_pairs:
+        if (cand.metadata_id is not None and cand.metadata_id in owned_metadata_ids) or owned.has(
+            cand.title, cand.author
+        ):
             logger.info(
                 "profile.refresh.dropped_owned_discovery cid=%s title=%s",
                 rec.candidate_id,
@@ -585,13 +596,17 @@ def _materialize_discovery_recs(
     return out
 
 
-def _materialize_ai_suggested(llm_recs: list[_LLMRec]) -> list[BookRec]:
+def _materialize_ai_suggested(llm_recs: list[_LLMRec], *, owned: _OwnedTitles) -> list[BookRec]:
     out: list[BookRec] = []
     for rec in llm_recs:
         title = (rec.title or "").strip()
         author = (rec.author or "").strip()
         if not title or not author:
             logger.info("profile.refresh.dropped_ai_suggested_missing_fields")
+            continue
+        # The model sees only part of a large library.
+        if owned.has(title, author):
+            logger.info("profile.refresh.dropped_owned_ai_suggested title=%s", title)
             continue
         out.append(
             BookRec(
@@ -661,7 +676,7 @@ async def _compute_reader_stats(session: AsyncSession, user_id: str) -> ReaderSt
             .join(Progress, Progress.document_pk == Document.pk, isouter=True)
             .where(BookTheme.confidence >= 1.0)
             .group_by(BookTheme.theme)
-            .order_by(BookTheme.theme.asc())
+            .order_by(count_total.desc(), BookTheme.theme.asc())
             .limit(10)
         )
     ).all()
@@ -723,13 +738,6 @@ async def _compute_reader_stats(session: AsyncSession, user_id: str) -> ReaderSt
     )
 
 
-def _norm_text(s: str) -> str:
-    """Lowercase + collapse whitespace + strip. For owner-exclusion compares."""
-    if not s:
-        return ""
-    return _NORM_WS_RE.sub(" ", s.strip().lower())
-
-
 def _first_author(authors) -> str:
     """Pick the first author name from a JSONB list. Empty string when absent."""
     if isinstance(authors, list) and authors:
@@ -776,8 +784,6 @@ def _compute_input_fingerprint(
 def _build_low_data_payload(
     stats: ReaderStats,
     extended: _ReaderStatsExtended,
-    *,
-    model_id: str,
 ) -> ReaderProfilePayload:
     """Stats-only payload for the low-data short-circuit (NTH #6).
 
@@ -785,7 +791,6 @@ def _build_low_data_payload(
     still computed so pr-γ's freshness compare works even from a low-data
     user's first refresh.
     """
-    _ = model_id  # informational; the row's model_id column is filled by _upsert
     return ReaderProfilePayload(
         schema_version=1,
         stats=stats,
@@ -826,23 +831,20 @@ def _build_reading_history_digest(
     finished: list[_ProgressRow],
     abandoned: list[_ProgressRow],
     in_progress: list[_ProgressRow],
-    themes_by_metadata: dict[str, list[str]],
+    themes_by_book: dict[str, list[str]],
     ratings: dict[str, int] | None = None,
 ) -> dict:
     """Flatten three pre-ordered progress lists into the prompt's digest shape.
 
-    Themes are attached from the ``metadata_id`` map (top 5 already capped
+    Themes are attached from the ``content_hash`` map (top 5 already capped
     upstream). Books with no themed insight surface ``themes=[]``.
     """
 
     def _row(p: _ProgressRow, status: str) -> dict:
-        themes: list[str] = []
-        if p.metadata_id is not None:
-            themes = themes_by_metadata.get(p.metadata_id, [])[:5]
         return {
             "title": p.title,
             "author": p.author,
-            "themes": themes,
+            "themes": themes_by_book.get(p.content_hash, [])[:5],
             "status": status,
             **(
                 {"manual_stars": ratings[p.content_hash]}

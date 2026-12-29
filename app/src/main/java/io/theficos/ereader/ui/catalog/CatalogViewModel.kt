@@ -13,13 +13,14 @@ import io.theficos.ereader.queue.QueueItem
 import io.theficos.ereader.queue.QueueSource
 import io.theficos.ereader.queue.QueueStore
 import io.theficos.ereader.queue.queueEdition
-import io.theficos.ereader.data.opds.cleartextBlockedMessage
 import io.theficos.ereader.ui.UiText
+import io.theficos.ereader.ui.failureMessage
 import io.theficos.ereader.ui.uiText
 import io.theficos.quire.R
 import java.io.File
 import java.util.ArrayDeque
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -29,6 +30,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
@@ -84,7 +86,7 @@ class CatalogViewModel(
         observation?.cancel()
         request?.cancel()
         _isRefreshing.value = false
-        if (_state.value == CatalogUiState.Loading) _state.value = CatalogUiState.Idle
+        if (_state.value is CatalogUiState.Loading && !back()) _state.value = CatalogUiState.Idle
     }
 
     private val _state = MutableStateFlow<CatalogUiState>(CatalogUiState.Idle)
@@ -97,7 +99,12 @@ class CatalogViewModel(
 
     fun setSort(next: CatalogSort) = catalogPreferencesStore.update(next)
 
-    private val backStack = ArrayDeque<Pair<String, OpdsFeed>>()
+    /** A failed refresh, told once while the page stays on screen. */
+    private val _messages = Channel<UiText>(Channel.CONFLATED)
+    val messages: Flow<UiText> = _messages.receiveAsFlow()
+
+    private val backStack = ArrayDeque<CatalogUiState.Loaded>()
+    private var visits = 0
     private var failedSearch: Pair<CatalogUiState.Loaded, String>? = null
 
     val downloadedHashes: StateFlow<Map<String, String>> = docs.observeLibrary()
@@ -147,7 +154,7 @@ class CatalogViewModel(
             )
             return
         }
-        _state.value = CatalogUiState.Loading
+        _state.value = CatalogUiState.Loading()
         // A saved catalog's address is the complete feed URL (Kavita's is `/api/opds/{api-key}`),
         // so it is used exactly as entered. Appending to it is what issue #101 was filed about.
         load(account.baseUrl)
@@ -162,54 +169,59 @@ class CatalogViewModel(
         request = viewModelScope.launch {
             val result = runCatching { client.fetch(current.url) }
             if (!isActive || catalog != credentialStore.catalogAccount()) return@launch
-            result.onSuccess { feed ->
-                    _state.value = CatalogUiState.Loaded(current.url, feed, canGoBack = backStack.isNotEmpty())
-                }
-                .onFailure { fail(it, current.url, current, uiText(R.string.common_fetch_failed)) }
+            result.onSuccess { feed -> _state.value = current.copy(feed = feed) }
+                .onFailure { _messages.trySend(failureMessage(it)) }
             _isRefreshing.value = false
         }
     }
 
     fun load(url: String) {
         failedSearch = null
-        val current = _state.value as? CatalogUiState.Loaded
-        _isRefreshing.value = false
-        _state.value = CatalogUiState.Loading
+        // The next page of a search still answers the same words, also when it is asked for again after a failure.
+        val query = (_state.value as? CatalogUiState.Loaded ?: backStack.peekFirst())
+            ?.takeIf { url == it.feed.nextHref || url == it.feed.previousHref }?.query.orEmpty()
+        startLoading()
         val catalog = credentialStore.catalogAccount()
         request?.cancel()
         request = viewModelScope.launch {
             val result = runCatching { client.fetch(url) }
             if (!isActive || catalog != credentialStore.catalogAccount()) return@launch
-            result.onSuccess { feed ->
-                    if (current != null) backStack.push(current.url to current.feed)
-                    _state.value = CatalogUiState.Loaded(url, feed, canGoBack = backStack.isNotEmpty())
-                }
-                .onFailure { fail(it, url, current, uiText(R.string.common_fetch_failed)) }
+            result.onSuccess { show(url, it, query) }.onFailure { fail(it, url) }
         }
     }
 
+    /** The page being left goes on the back stack now, so Back can stop the request and return to it. */
+    private fun startLoading() {
+        (_state.value as? CatalogUiState.Loaded)?.let(backStack::push)
+        _isRefreshing.value = false
+        _state.value = CatalogUiState.Loading(canGoBack = backStack.isNotEmpty())
+    }
+
+    private fun show(url: String, feed: OpdsFeed, query: String) {
+        _state.value = CatalogUiState.Loaded(url, feed, backStack.isNotEmpty(), query, visit = ++visits)
+    }
+
     fun back(): Boolean {
-        val (url, feed) = backStack.pollFirst() ?: return false
-        // Refresh leaves the current page navigable while its response is in flight.
+        val page = backStack.pollFirst() ?: return false
+        // Stops a page still loading, and a refresh, which leaves its page navigable.
         request?.cancel()
         _isRefreshing.value = false
         failedSearch = null
-        _state.value = CatalogUiState.Loaded(url, feed, canGoBack = backStack.isNotEmpty())
+        _state.value = page
         return true
     }
 
     fun retry() {
         val failed = _state.value as? CatalogUiState.Error ?: return
         failedSearch?.let { (parent, query) ->
-            search(parent, query, retainParent = false)
+            search(parent, query)
             return
         }
         failed.url?.let(::load) ?: loadRoot()
     }
 
-    private fun fail(t: Throwable, url: String, previous: CatalogUiState.Loaded?, fallback: UiText) {
-        if (previous != null) backStack.push(previous.url to previous.feed)
-        _state.value = CatalogUiState.Error(describeFailure(t, fallback), url, backStack.isNotEmpty())
+    private fun fail(t: Throwable, url: String) {
+        _state.value = CatalogUiState.Error(failureMessage(t), url, backStack.isNotEmpty())
     }
 
     internal fun languageFilter(feedUrl: String): CatalogLanguageFilter? =
@@ -222,15 +234,14 @@ class CatalogViewModel(
         if (filter != null) {
             load(filter.destination(filter.selected, query))
         } else {
-            search(current, query, retainParent = true)
+            search(current, query)
         }
     }
 
-    private fun search(current: CatalogUiState.Loaded, query: String, retainParent: Boolean) {
+    private fun search(current: CatalogUiState.Loaded, query: String) {
         val link = current.feed.searchLink ?: return
         if (query.isBlank()) return
-        _isRefreshing.value = false
-        _state.value = CatalogUiState.Loading
+        startLoading()
         val catalog = credentialStore.catalogAccount()
         request?.cancel()
         request = viewModelScope.launch {
@@ -243,35 +254,26 @@ class CatalogViewModel(
             if (!isActive || catalog != credentialStore.catalogAccount()) return@launch
             result.onSuccess { (feed, resolved) ->
                 failedSearch = null
-                if (retainParent) backStack.push(current.url to current.feed)
-                _state.value = CatalogUiState.Loaded(resolved, feed, canGoBack = backStack.isNotEmpty())
+                show(resolved, feed, query.trim())
             }.onFailure {
                 failedSearch = current to query
-                fail(it, retryUrl, current.takeIf { retainParent }, uiText(R.string.common_search_failed))
+                fail(it, retryUrl)
             }
         }
     }
-
-    /**
-     * Failure copy for the catalog screen.
-     *
-     * Exception text is the fallback, not the answer: the one failure a user can
-     * act on themselves is the platform refusing an `http://` request, and its
-     * raw form ("CLEARTEXT communication to … not permitted by network security
-     * policy") reads like a crash report (issue #101).
-     */
-    private fun describeFailure(t: Throwable, fallback: UiText): UiText =
-        if (cleartextBlockedMessage(t) != null) uiText(R.string.error_cleartext_blocked)
-        else t.message?.let(UiText::Dynamic) ?: fallback
 }
 
 sealed interface CatalogUiState {
     data object Idle : CatalogUiState
-    data object Loading : CatalogUiState
+    data class Loading(val canGoBack: Boolean = false) : CatalogUiState
     data class Error(val message: UiText, val url: String? = null, val canGoBack: Boolean = false) : CatalogUiState
     data class Loaded(
         val url: String,
         val feed: OpdsFeed,
         val canGoBack: Boolean = false,
+        /** The words searched for, when this page answers a search. */
+        val query: String = "",
+        /** Tells a page opened again from the same page on the back stack. */
+        val visit: Int = 0,
     ) : CatalogUiState
 }

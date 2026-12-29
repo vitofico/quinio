@@ -3,9 +3,11 @@
 Layout::
 
     <root>/<job_id>/manifest.json          written last, via temp file + fsync + os.replace
-    <root>/<job_id>/attempts/<n>/work/      private scratch space
+    <root>/<job_id>/attempts/<n>/work/      private scratch space, gone once published
+                                            unless the run keeps diagnostics
     <root>/<job_id>/attempts/<n>/book.epub
     <root>/<job_id>/attempts/<n>/report.json
+    <root>/<job_id>/attempts/<n>/calibre.log   of a failed attempt
     <root>/<job_id>/attempts/<n>/diagnostics/
 
 Consumers read only the manifest and follow its artifact paths. Every attempt publishes

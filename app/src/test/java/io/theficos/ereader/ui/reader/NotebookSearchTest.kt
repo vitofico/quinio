@@ -23,4 +23,14 @@ class NotebookSearchTest {
         val groups = notebookBooks(listOf(passage, other, renamed, legacy))
         assertThat(groups.values).containsExactly(listOf(passage, renamed), listOf(other), listOf(legacy)).inOrder()
     }
+
+    @Test fun `search finds accented words without accents and keeps a quoted phrase inside one field`() {
+        val accented = passage.copy(text = "La citt\u00e0 di C\u00e9sar", comment = "Perche\u0301 fuggire?")
+        listOf("citta", "CITT\u00c0", "cesar", "\"di cesar\"", "perch\u00e9").forEach { query ->
+            assertThat(searchNotebook(listOf(accented), query)).containsExactly(accented)
+        }
+        // The passage ends with "letter" and the note begins with "Why".
+        assertThat(searchNotebook(listOf(passage), "\"letter Why\"")).isEmpty()
+        assertThat(searchNotebook(listOf(passage), "letter Why")).containsExactly(passage)
+    }
 }

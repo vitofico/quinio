@@ -1,4 +1,21 @@
 {
+  "genres": {
+    "Short stories, English": "FICTION",
+    "Ghost stories": "FICTION",
+    "Folk tales": "FICTION",
+    "Roman policier": "FICTION",
+    "Historischer Roman": "FICTION",
+    "Romanzo storico": "FICTION",
+    "Romans historiques": "FICTION",
+    "Romance": "FICTION",
+    "Roman law": "OTHER",
+    "Romania -- Description and travel": "OTHER",
+    "Roman Empire -- History": "HISTORY",
+    "Romans -- England -- History": "HISTORY",
+    "Storia": "HISTORY",
+    "Storiografia": "HISTORY",
+    "Non-fiction": "ESSAY"
+  },
   "targets": [0, 13, 20, 53],
   "engagement": [43, 51, 34, 55],
   "confidence": [52, 78, 56, 79],

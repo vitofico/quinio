@@ -64,8 +64,6 @@
     <string name="common_sort">"Sort"</string>
     <string name="common_search_this_catalog">"Search this catalog"</string>
     <string name="common_clear">"Clear"</string>
-    <string name="common_fetch_failed">"Fetch failed"</string>
-    <string name="common_search_failed">"Search failed"</string>
     <string name="common_open_in_calibre_web">"Open in calibre-web"</string>
     <string name="common_continue_reading">"Continue reading"</string>
     <string name="common_reading_percent">"%1$s%%"</string>
@@ -174,7 +172,6 @@
     <string name="common_affinity">"Affinity"</string>
     <string name="common_enter_isbn">"Enter ISBN"</string>
     <string name="common_look_up">"Look up"</string>
-    <string name="common_affinity_request_failed">"Affinity request failed."</string>
     <string name="common_something_went_wrong_2">"Something went wrong."</string>
     <string name="common_open_source_licenses">"Open-source licenses"</string>
     <string name="common_auto">"Auto"</string>

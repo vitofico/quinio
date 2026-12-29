@@ -868,3 +868,48 @@ async def test_sync_rejects_invalid_catalog_id(app_under_test, unique_user):
             "/library/v1/sync", json={"items": [_entry(catalog_id="nope")]}, headers=headers
         )
         assert r.status_code == 422
+
+
+async def test_a_character_the_database_refuses_does_not_stop_the_library(
+    app_under_test, unique_user
+):
+    headers = _basic(*unique_user)
+    broken = _entry(
+        metadata_id="md\x00-1",
+        title="Found\x00ation",
+        authors=["Isaac\x00 Asimov"],
+        series_name="\x00Foundation",
+        subjects=["Science\x00 Fiction"],
+    )
+    async with AsyncClient(
+        transport=ASGITransport(app=app_under_test), base_url="http://test"
+    ) as client:
+        r = await client.post("/library/v1/sync", headers=headers, json={"items": [broken]})
+        assert r.status_code == 200, r.text
+        row = (await client.get("/library/v1/items", headers=headers)).json()["items"][0]
+    clean = _entry()
+    for field in ("metadata_id", "title", "authors", "series_name", "subjects"):
+        assert row[field] == clean[field]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"identity_hash_version": 2**31},
+        {"identity_hash": ""},
+        {"identity_hash": "x" * 1025},
+        {"identity_hash": "a\x00b"},
+        {"metadata_id": "x" * 10_000},
+    ],
+)
+async def test_an_identity_the_database_cannot_hold_is_refused(app_under_test, unique_user, change):
+    headers = _basic(*unique_user)
+    entry = _entry(**change)
+    item = {key: value for key, value in entry.items() if key not in {"identity_hash", "status"}}
+    item["content_hash"] = entry["identity_hash"]
+    async with AsyncClient(
+        transport=ASGITransport(app=app_under_test), base_url="http://test"
+    ) as client:
+        synced = await client.post("/library/v1/sync", headers=headers, json={"items": [entry]})
+        put = await client.put("/library/v1/items", headers=headers, json={"item": item})
+    assert (synced.status_code, put.status_code) == (422, 422)

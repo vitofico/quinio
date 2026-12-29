@@ -62,26 +62,27 @@ async def me(
 
     capabilities = dict(request.app.state.hosting_capabilities)
     if user.backend == "native":
+        proof = request.cookies.get(settings.cookie_name + "-delete")
+        authorized = None
         async with request.app.state.identity_factory() as session:
             linked = await session.scalar(
                 text("SELECT 1 FROM external_identities WHERE user_id=:id AND issuer=:issuer"),
                 {"id": int(user.user_id.split(":")[1]), "issuer": settings.oidc_issuer},
             )
+            if proof:
+                authorized = await session.scalar(
+                    text(
+                        "SELECT 1 FROM account_delete_authorizations "
+                        "WHERE proof_hash=:proof AND user_id=:id AND session_hash=:hash "
+                        "AND expires_at>now()"
+                    ),
+                    {
+                        "proof": hash_session_token(proof),
+                        "id": int(user.user_id.split(":")[1]),
+                        "hash": user.session_token_hash,
+                    },
+                )
         capabilities["delete_reauth"] = "oidc" if linked else "password"
-        proof = request.cookies.get(settings.cookie_name + "-delete", "")
-        async with request.app.state.identity_factory() as session:
-            authorized = await session.scalar(
-                text(
-                    "SELECT 1 FROM account_delete_authorizations "
-                    "WHERE proof_hash=:proof AND user_id=:id AND session_hash=:hash "
-                    "AND expires_at>now()"
-                ),
-                {
-                    "proof": hash_session_token(proof),
-                    "id": int(user.user_id.split(":")[1]),
-                    "hash": user.session_token_hash,
-                },
-            )
         capabilities["deletion_authorized"] = bool(authorized)
     identity = {"id": user.user_id, "backend": user.backend}
     if user.legacy_calibre_user_id is not None:

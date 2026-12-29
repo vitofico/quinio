@@ -36,5 +36,11 @@
     <string name="quire_pairing_failed">Couldn’t create a pairing code. Check your connection and try again.</string>
     <string name="quire_pairing_scan">Scan pairing code</string>
     <string name="quire_pairing_scan_help">On a device already signed in to Quinio, open Settings → Quinio account → Add another device, then point this camera at the code.</string>
+    <string name="quire_pairing_misread">That is not a Quinio pairing code. Point the camera at the one on your other device.</string>
     <string name="quire_pairing_camera_denied">Quinio needs the camera to read a pairing code. Allow it in system settings, or sign in with your email and password.</string>
+    <string name="onboarding_show_password">Show password</string>
+    <string name="onboarding_hide_password">Hide password</string>
+    <string name="quire_pairing_expires_in">Expires in %1$s</string>
+    <string name="quire_pairing_expired">This code has expired.</string>
+    <string name="quire_pairing_new_code">New code</string>
 </resources>

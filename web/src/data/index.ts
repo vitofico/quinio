@@ -75,6 +75,7 @@ const progressCursor = 'cursor:progress'
 const sharedCoverPrefix = 'sharedCover:'
 const coverPrefix = 'cover:'
 const coverRevision = 'cover-revision:'
+const sharedCoverImage = 'sharedCoverImage:'
 const sharedCoverRange = () => IDBKeyRange.bound(sharedCoverPrefix, sharedCoverPrefix + '\uffff')
 const readingRecordingKey = 'preference:reading-recording'
 const readingActivityCutoff = 'preference:reading-activity-cutoff'
@@ -107,14 +108,38 @@ function blockedEdition(entry: Queued | undefined): boolean {
   return Boolean(entry?.kind === 'library' && !entry.value.deleted && entry.value.editionConflict)
 }
 
+/** Cover images of books that left the library, here before removal took them along or on another device. */
+async function dropOrphanedCovers(store: GetStore) {
+  const settings = store('settings')
+  const [covers, shared] = await Promise.all([coverPrefix, sharedCoverImage]
+    .map(prefix => result(settings.getAllKeys(prefixRange(prefix)))))
+  if (!covers.length && !shared.length) return
+  const local = new Set(await result(store('books').getAllKeys()))
+  const orphaned = async (key: string) => {
+    if (local.has(key)) return false
+    const row = await result<LibraryRow | undefined>(store('library').get(key))
+    return !row || !!row.deleted_at
+  }
+  await Promise.all([
+    ...covers.map(async id => {
+      const key = String(id).slice(coverPrefix.length)
+      if (await orphaned(key)) await Promise.all([result(settings.delete(id)), result(settings.delete(coverRevision + key))])
+    }),
+    ...shared.map(async id => {
+      if (await orphaned(String(id).slice(sharedCoverImage.length))) await result(settings.delete(id))
+    }),
+  ])
+}
+
 export async function openReplica(
   namespace: string, transport?: SyncTransport, options: { syncEnabled?: boolean } = {},
 ): Promise<Replica> {
   if (!namespace) throw new Error('Storage namespace is required')
   const db = await openStorage(namespace)
   try {
-    await transaction(db, ['settings'], 'readwrite', async store => {
+    await transaction(db, ['settings', 'books', 'library'], 'readwrite', async store => {
       const settings = store('settings')
+      await dropOrphanedCovers(store)
       const range = prefixRange(previousPosition)
       const [old, keys] = await Promise.all([result<PreviousPosition[]>(settings.getAll(range)), result(settings.getAllKeys(range))])
       await Promise.all(keys.filter((_, i) => old[i].expires <= Date.now()).map(key => result(settings.delete(key))))
@@ -553,6 +578,9 @@ export class Replica {
         result(store('settings').delete(`bookmark:pause-sync:${key}`)), result(store('settings').delete(`details:${key}`)),
         result(store('settings').delete(`display-edits:${key}`)),
         result(store('settings').delete(`foundCover:${key}`)),
+        result(store('settings').delete(coverPrefix + key)), result(store('settings').delete(coverRevision + key)),
+        result(store('settings').delete(sharedCoverImage + key)),
+        result(store('settings').delete(`preference:reader-edition:${key}`)),
       ])
       const history = await result<DetailsHistoryEntry[] | undefined>(store('settings').get('details-history'))
       if (history) await result(store('settings').put(history.filter(entry => entry.key !== key), 'details-history'))
@@ -837,7 +865,7 @@ export class Replica {
   }
 
   async getSharedCover(key: string, url: string, fetch: (url: string, signal: AbortSignal) => Promise<Blob | undefined>) {
-    const cacheKey = `sharedCoverImage:${key}`
+    const cacheKey = sharedCoverImage + key
     const cached = await this.read(['settings'], async (store) => {
       const settings = store('settings')
       const image = await result<{ url: string; blob: StoredBlob } | undefined>(settings.get(cacheKey))

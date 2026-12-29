@@ -10,8 +10,11 @@ import io.theficos.ereader.ui.bookdetail.insightErrorMessage
 import io.theficos.ereader.ui.uiText
 import io.theficos.quire.R
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /**
@@ -34,15 +37,18 @@ class ScanResultViewModel(
     private val _insight = MutableStateFlow<InsightUiState>(InsightUiState.Hidden)
     val insight: StateFlow<InsightUiState> = _insight.asStateFlow()
 
-    /** True when AI is configured and the user hasn't opted out. */
-    fun insightAvailable(): Boolean {
-        val cfg = ai.config.value
-        val pref = ai.preferences.value
-        return cfg?.configured == true && pref?.aiEnabled == true
-    }
+    /** Whether the server writes insights for this reader; null until it has said. */
+    val insightAvailable: StateFlow<Boolean?> =
+        combine(ai.config, ai.configFailed, ai.preferences) { config, failed, preferences ->
+            when {
+                failed || config?.configured == false || preferences?.aiEnabled == false -> false
+                config != null && preferences != null -> true
+                else -> null
+            }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     fun loadInsight() {
-        if (!insightAvailable()) {
+        if (insightAvailable.value != true) {
             _insight.value = InsightUiState.Hidden
             return
         }

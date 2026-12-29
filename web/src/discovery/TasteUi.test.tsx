@@ -43,6 +43,22 @@ it('never saves a rating on skip or opt-out', () => {
   expect(state.rate).not.toHaveBeenCalled()
 })
 
+it('keeps the pressed star focused while its rating is saved, and sends it once', async () => {
+  let done!: () => void
+  const state = {...taste(), rate: vi.fn(() => new Promise<void>(resolve => { done = resolve }))}
+  render(<BookRating book={book} taste={state} lang="en" />)
+  const star = screen.getByRole('button', {name: tasteLabels('en')('score').replace('{n}', '4')})
+  star.focus()
+  fireEvent.click(star)
+  expect(star.getAttribute('aria-disabled')).toBe('true')
+  expect((star as HTMLButtonElement).disabled).toBe(false)
+  fireEvent.click(star)
+  expect(state.rate).toHaveBeenCalledOnce()
+  await act(async () => done())
+  expect(star.getAttribute('aria-disabled')).toBe('false')
+  expect(document.activeElement).toBe(star)
+})
+
 it('keeps the estimate distinct and lets the reader clear stars', async () => {
   const state = {...taste(), ratings: new Map([[book.key, 3]])}
   render(<BookRating book={book} taste={state} lang="en" />)

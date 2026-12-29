@@ -1,7 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Replica } from '../data'
 import type { PauseBookmark } from './preferences'
+import { parseLocator } from './anchors'
 import { pauseDecision, readPause, writePause, type PauseRequest, type PauseSharing, type PauseState } from './pauseSharing'
+
+/** What tells one side of a conflict from the other: its note, its passage and how far into the book it is. */
+function PauseVersion({bookmark, t}: {bookmark: PauseBookmark | null; t: (key: string) => string}) {
+  const position = parseLocator(bookmark?.locator)?.locations?.totalProgression
+  const passage = bookmark?.passage ?? ''
+  return <>
+    <p>{bookmark?.note || t('No pause note')}</p>
+    {passage && <blockquote>{passage.length > 150 ? passage.slice(0, 150) + '…' : passage}</blockquote>}
+    {typeof position === 'number' && <p>{t('Book position')} · {Math.round(position * 100)}%</p>}
+  </>
+}
 
 /** Sharing is per account/edition and off until the reader explicitly enables it. */
 export function PauseSync({storage, bookId, local, request, apply, t}: {
@@ -120,8 +132,8 @@ export function PauseSync({storage, bookId, local, request, apply, t}: {
     {sharing.enabled && <button type="button" disabled={busy || !request} onClick={() => setRefresh(value => value + 1)}>{t('Sync now')}</button>}
     {status && <p role="status">{t(status)}</p>}
     {conflict && <>
-      <h4>{t('Local pause note')}</h4><p>{local?.note ?? t('No pause note')}</p>
-      <h4>{t('Server pause note')}</h4><p>{conflict.bookmark?.note ?? t('No pause note')}</p>
+      <h4>{t('Local pause note')}</h4><PauseVersion bookmark={local} t={t} />
+      <h4>{t('Server pause note')}</h4><PauseVersion bookmark={conflict.bookmark} t={t} />
       <div className="qr-actions">
         <button type="button" disabled={busy} onClick={() => void resolve(false)}>{t('Keep local pause')}</button>
         <button type="button" disabled={busy} onClick={() => void resolve(true)}>{t('Use server pause')}</button>

@@ -3,11 +3,14 @@ from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field, field_serializer
-from sqlalchemy import func, select
+from pydantic import AfterValidator, BaseModel, Field, field_serializer
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload
 
 from quinio_server.api.edition_identity import check_bindings, lock_editions, reject_edition
+from quinio_server.api.text_fields import CleanText, ExactText
+from quinio_server.api.timestamps import UtcDatetime, parse_since
 from quinio_server.core.auth import current_user_id
 from quinio_server.db.models import Document, LibraryItem, Progress
 from quinio_server.db.session import get_session
@@ -27,16 +30,32 @@ class DocumentIdentity(BaseModel):
     identity_hash_version: int = Field(default=1, ge=1)
 
 
+class PushedDocument(DocumentIdentity):
+    """The identity a client sends. Limits stay off the shared model, so a row
+    stored before them can still be read back."""
+
+    metadata_id: CleanText | None = Field(default=None, max_length=1024)
+    content_hash: ExactText = Field(min_length=1, max_length=1024)
+    identity_hash_version: int = Field(default=1, ge=1, le=2**31 - 1)
+
+
+def _within_book(percent: float) -> float:
+    """A device can round to 1.0000001. The table refuses it, and refusing the
+    push would keep every other position in the device's queue waiting."""
+    return min(1.0, max(0.0, percent))
+
+
 class ProgressItem(BaseModel):
-    document: DocumentIdentity
-    locator: str
-    percent: float
-    client_updated_at: datetime
-    finished_at: datetime | None = None
+    document: PushedDocument
+    # JSON escapes U+0000, so a raw one means a broken position, not text to clean.
+    locator: ExactText
+    percent: Annotated[float, AfterValidator(_within_book)]
+    client_updated_at: UtcDatetime
+    finished_at: UtcDatetime | None = None
     # pr-α (Bundle 3) / coordinator §3.10: terminal-state invariant.
     # Mutually exclusive with `finished_at` on write — the handler
     # clears the opposite on a terminal-state flip.
-    abandoned_at: datetime | None = None
+    abandoned_at: UtcDatetime | None = None
 
 
 class ProgressPushBody(BaseModel):
@@ -96,48 +115,59 @@ class ProgressPullResponse(BaseModel):
     next_cursor: str | None = None
 
 
-async def _resolve_or_create_document(
-    session: AsyncSession, user_id: str, ident: DocumentIdentity
-) -> Document:
-    """Per spec §5.4: metadata_id first, then content_hash, else create."""
-    if ident.metadata_id:
-        existing = (
-            await session.execute(
-                select(Document).where(
-                    Document.user_id == user_id, Document.metadata_id == ident.metadata_id
-                )
-            )
-        ).scalar_one_or_none()
-        if existing:
-            # Phase 0, task F-1: downgrade protection. An old client (sending
-            # `1`) MUST NOT overwrite a row written by a newer client.
-            if ident.identity_hash_version > existing.identity_hash_version:
-                existing.identity_hash_version = ident.identity_hash_version
-            return existing
-    existing = (
-        await session.execute(
-            select(Document).where(
-                Document.user_id == user_id, Document.content_hash == ident.content_hash
+class _Documents:
+    """The reader's documents a push names, each with its position, read in one
+    query: one per item held the account's lock for hundreds of round trips."""
+
+    def __init__(self, session: AsyncSession, user_id: str) -> None:
+        self._session, self._user_id = session, user_id
+        self._by_metadata: dict[str, Document] = {}
+        self._by_hash: dict[str, Document] = {}
+
+    async def load(self, idents: list[PushedDocument]) -> None:
+        known = await self._session.scalars(
+            select(Document)
+            .options(joinedload(Document.progress))
+            .where(
+                Document.user_id == self._user_id,
+                or_(
+                    Document.metadata_id.in_({i.metadata_id for i in idents if i.metadata_id}),
+                    Document.content_hash.in_({i.content_hash for i in idents}),
+                ),
             )
         )
-    ).scalar_one_or_none()
-    if existing:
-        # Backfill metadata_id if we just learned it
-        if ident.metadata_id and existing.metadata_id is None:
-            existing.metadata_id = ident.metadata_id
-        # Phase 0, task F-1: downgrade protection (see above).
-        if ident.identity_hash_version > existing.identity_hash_version:
-            existing.identity_hash_version = ident.identity_hash_version
-        return existing
-    doc = Document(
-        user_id=user_id,
-        metadata_id=ident.metadata_id,
-        content_hash=ident.content_hash,
-        identity_hash_version=ident.identity_hash_version,
-    )
-    session.add(doc)
-    await session.flush()  # populate doc.pk
-    return doc
+        for doc in known:
+            self._add(doc)
+
+    def _add(self, doc: Document) -> None:
+        self._by_hash[doc.content_hash] = doc
+        if doc.metadata_id:
+            self._by_metadata[doc.metadata_id] = doc
+
+    def resolve_or_create(self, ident: PushedDocument) -> Document:
+        """Per spec §5.4: metadata_id first, then content_hash, else create."""
+        doc = self._by_metadata.get(ident.metadata_id) if ident.metadata_id else None
+        if doc is None:
+            doc = self._by_hash.get(ident.content_hash)
+            if doc is not None and ident.metadata_id and doc.metadata_id is None:
+                # Backfill metadata_id if we just learned it
+                doc.metadata_id = ident.metadata_id
+                self._add(doc)
+        if doc is None:
+            doc = Document(
+                user_id=self._user_id,
+                metadata_id=ident.metadata_id,
+                content_hash=ident.content_hash,
+                identity_hash_version=ident.identity_hash_version,
+                progress=None,
+            )
+            self._session.add(doc)
+            self._add(doc)
+        # Phase 0, task F-1: downgrade protection. An old client (sending
+        # `1`) MUST NOT overwrite a row written by a newer client.
+        elif ident.identity_hash_version > doc.identity_hash_version:
+            doc.identity_hash_version = ident.identity_hash_version
+        return doc
 
 
 @router.post("/progress", response_model=ProgressPushResponse)
@@ -163,20 +193,20 @@ async def push_progress(
         ident = item.document
         if ident.metadata_id and bindings[ident.metadata_id] != ident.content_hash:
             reject_edition(ident.metadata_id, bindings[ident.metadata_id], ident.content_hash)
+    documents = _Documents(session, user_id)
+    await documents.load([item.document for item in body.items])
     results: list[ProgressPushResult] = []
     for item in body.items:
-        doc = await _resolve_or_create_document(session, user_id, item.document)
+        doc = documents.resolve_or_create(item.document)
         # Phase 0, task F-1: the result echoes the persisted Document's
         # identity_hash_version (which may be >= the incoming one after the
-        # downgrade-protection logic in _resolve_or_create_document).
+        # downgrade-protection logic in resolve_or_create).
         persisted_identity = DocumentIdentity(
             metadata_id=doc.metadata_id,
             content_hash=doc.content_hash,
             identity_hash_version=doc.identity_hash_version,
         )
-        existing = (
-            await session.execute(select(Progress).where(Progress.document_pk == doc.pk))
-        ).scalar_one_or_none()
+        existing = doc.progress
         # Terminal-state invariant (coordinator §3.10 / Lock #6): a row may
         # be finished OR abandoned, never both. When the client sets one
         # terminal flag we explicitly clear the other so the row passes the
@@ -190,15 +220,12 @@ async def push_progress(
             abandoned_at = item.abandoned_at
 
         if existing is None:
-            session.add(
-                Progress(
-                    document_pk=doc.pk,
-                    locator=item.locator,
-                    percent=item.percent,
-                    client_updated_at=item.client_updated_at,
-                    finished_at=item.finished_at,
-                    abandoned_at=abandoned_at,
-                )
+            doc.progress = Progress(
+                locator=item.locator,
+                percent=item.percent,
+                client_updated_at=item.client_updated_at,
+                finished_at=item.finished_at,
+                abandoned_at=abandoned_at,
             )
             results.append(
                 ProgressPushResult(
@@ -240,12 +267,11 @@ async def pull_progress(
     session: Annotated[AsyncSession, Depends(get_session)],
     cursor: Annotated[str | None, Query(pattern=r"^(start|v1:[0-9]{1,19})$")] = None,
 ) -> ProgressPullResponse:
-    # Accept ISO-8601 with either +HH:MM or Z; httpx/browsers encode '+' as space in query strings
     # Preserve the existing required ISO timestamp parameter, but return a
     # snapshot. Offline writes can have client timestamps older than `since`,
     # and writes may commit after a previous pull's SELECT. Clients apply LWW
     # locally, so replaying unchanged progress is safe and cannot skip updates.
-    datetime.fromisoformat(since.replace(" ", "+"))
+    parse_since(since)
     statement = (
         select(Progress, Document)
         .join(Document, Document.pk == Progress.document_pk)

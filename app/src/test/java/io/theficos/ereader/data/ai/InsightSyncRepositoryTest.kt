@@ -1,8 +1,13 @@
 package io.theficos.ereader.data.ai
 
+import io.theficos.ereader.data.local.db.InsightEntity
 import io.theficos.ereader.testing.awaitRequest
 import com.google.common.truth.Truth.assertThat
+import io.theficos.ereader.data.local.db.SyncStateDao
+import io.theficos.ereader.data.local.db.SyncStateEntity
+import io.theficos.ereader.data.local.db.insightSyncKey
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -162,5 +167,52 @@ class InsightSyncRepositoryTest {
 
         assertThat(server.requestCount).isEqualTo(before + 1)
         assertThat(server.awaitRequest().path).contains("/ai/v1/insights/sync")
+    }
+
+    @Test fun `a sync that finds nothing new still counts, a failed one does not`() = runTest {
+        bootstrap()
+        val times = mutableMapOf<String, Long>()
+        val syncState = FakeSyncState(times)
+        val sync = InsightSyncRepository(client, dao, aiRepo, scope = this, clock = { 7_000L },
+            syncState = syncState, syncStateKey = { insightSyncKey("alice") })
+        server.enqueue(MockResponse().setResponseCode(503))
+        sync.syncNow()
+        assertThat(times).isEmpty()
+        server.enqueue(MockResponse().setBody("""{"items":[],"server_time":"2026-05-19T00:00:00Z","next_cursor":null}"""))
+        sync.syncNow()
+        assertThat(times).containsExactly(insightSyncKey("alice"), 7_000L)
+    }
+
+    @Test fun `a sync starts after what this account last received, whatever is stored here`() = runTest {
+        bootstrap()
+        var account = "alice"
+        val sync = InsightSyncRepository(client, dao, aiRepo, scope = this,
+            syncState = FakeSyncState(mutableMapOf()), syncStateKey = { insightSyncKey(account) })
+        suspend fun startOf(vararg items: String): Pair<String?, String?> {
+            server.enqueue(MockResponse().setBody(
+                """{"items":[${items.joinToString(",")}],"server_time":"2026-05-19T00:00:00Z","next_cursor":null}"""))
+            assertThat(sync.syncNow()).isInstanceOf(InsightSyncRepository.SyncResult.Synced::class.java)
+            val url = checkNotNull(server.awaitRequest().requestUrl)
+            return url.queryParameter("since_ts") to url.queryParameter("since_id")
+        }
+        // Opened on this device, so no sync delivered it.
+        dao.upsert(InsightEntity("opened", "opened", "o", "m", "4", "neutral", "auto", "{}", "[]", 4,
+            serverId = 0, generatedAt = 1_800_000_000_000L, syncedAt = 1_000L))
+
+        assertThat(startOf(syncItem(5, "2026-05-05T00:00:00.123456+00:00"))).isEqualTo(null to null)
+        assertThat(startOf()).isEqualTo("2026-05-05T00:00:00.123456Z" to "5")
+
+        account = "bob"
+        assertThat(startOf()).isEqualTo(null to null)
+        account = "alice"
+        assertThat(startOf()).isEqualTo("2026-05-05T00:00:00.123456Z" to "5")
+    }
+
+    private class FakeSyncState(private val values: MutableMap<String, Long>) : SyncStateDao {
+        override suspend fun lastPulled(tableName: String) = values[tableName]
+        override fun observeLastPulled(tableName: String) = flowOf(values[tableName])
+        override suspend fun clear(key: String) { values -= key }
+        override suspend fun set(state: SyncStateEntity) { values[state.tableName] = state.lastPulledAt }
+        override suspend fun clearAll() = values.clear()
     }
 }

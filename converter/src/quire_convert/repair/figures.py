@@ -20,7 +20,6 @@ image fallback never claims to supply equivalent text.
 
 from __future__ import annotations
 
-import io
 import logging
 import math
 import posixpath
@@ -33,13 +32,13 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from lxml import etree
-from PIL import Image
 
 from ..align import align
 from ..align.coverage import FIGURE_TEXT_SHARE, note_blocks, running_furniture, text_panels
 from ..epub.book import remove_keep_tail
 from ..epub.inline import merge, split_at, text_of
 from ..epub.package import XHTML_NS, local_name, relative_href, resolve_href
+from ..epub.validate import INK_SHARE, measure_image
 from ..models import (
     PAGE_ANCHOR_PREFIX,
     Box,
@@ -66,7 +65,6 @@ FULL_PAGE = 0.9  # a scan's embedded image covering this share of the page is a 
 CAPTION_GAP = 0.08  # farthest a caption sits from its figure, as a page share
 UNNUMBERED_GAP = 0.03  # an unlabelled caption must sit this close
 CAPTION_TIE = 0.015  # candidates closer than this to each other are equally plausible
-_INK_SHARE, _INK_DELTA = 0.0005, 24  # same blank test as epub.validate
 _CAPTION = re.compile(
     r"^(?P<label>(?:figure|figura|fig|tavola|tav|plate|illustration|table|tabella|tab)\b\.?)"
     r"\s*(?P<num>\d{1,3}[a-z]?\b|[ivxlc]{1,6}\b)?\s*(?P<sep>[.:)\-–—])?",
@@ -135,12 +133,13 @@ def xhtml(tag: str, **attrs: str) -> etree._Element:
     return etree.Element(f"{{{XHTML_NS}}}{tag}", attrs)
 
 
-def body_font_size(source: SourceInventory, furniture: set[str]) -> float | None:
+def body_font_size(source: SourceInventory, skip: set[str]) -> float | None:
+    """The most common word size outside the ``skip`` blocks."""
     sizes = Counter(
         w.font_size
         for page in source.pages
         for b in page.blocks
-        if b.id not in furniture
+        if b.id not in skip
         for line in b.lines
         for w in line.words
         if w.font_size
@@ -289,23 +288,8 @@ def _pinned(el: etree._Element, href: str, targets: set[str]) -> bool:
 
 def visible_size(data: bytes) -> tuple[int, int] | None:
     """Pixel size of an image that decodes and shows ink; None when broken or blank."""
-    try:
-        with Image.open(io.BytesIO(data)) as img:
-            img.load()
-            size = img.size
-            if img.mode in ("RGBA", "LA", "PA") or "transparency" in img.info:
-                rgba = img.convert("RGBA")
-                white = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
-                gray = Image.alpha_composite(white, rgba).convert("L")
-            else:
-                gray = img.convert("L")
-    except Exception:  # noqa: BLE001 - any decoder failure means the asset is unusable
-        return None
-    hist = gray.histogram()
-    total = sum(hist)
-    mode = max(range(256), key=hist.__getitem__)
-    near = sum(hist[max(0, mode - _INK_DELTA) : mode + _INK_DELTA + 1])
-    return size if total and (total - near) / total >= _INK_SHARE else None
+    size, ink = measure_image(data)
+    return size if ink >= INK_SHARE else None
 
 
 # --------------------------------------------------------------------------- figures
@@ -777,6 +761,7 @@ class _Figures:
                     out,
                     self.ctx.toolchain,
                     max_pixels=int(MAX_PIXELS * 1.05),
+                    page_size=(page.width_pt, page.height_pt),
                 )
                 data = out.read_bytes()
                 size = visible_size(data)

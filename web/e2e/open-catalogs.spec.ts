@@ -132,7 +132,7 @@ test('an open catalog is checked, added in one click and opens through the serve
 
   // It can be removed again: from the account, so from the reader's other devices too.
   await listed.getByRole('button', { name: 'Remove ' + libresName }).click()
-  await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click()
   await expect(page.getByRole('status').filter({ hasText: libresName + ' removed.' })).toBeVisible()
   expect(server.deletes).toEqual([server.puts[0].path.split('/').pop()])
   await page.reload()
@@ -178,7 +178,7 @@ test('a saved catalog that is not in the open list can be removed where it opens
   await page.goto('/quire/#/catalog')
   await expect(page.getByRole('heading', { name: 'Livres libres' })).toBeVisible()
   await page.getByRole('button', { name: 'Remove Old shelf' }).click()
-  await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click()
   await expect(page.getByRole('status').filter({ hasText: 'Old shelf removed.' })).toBeVisible()
   expect(server.deletes).toEqual(['shelf'])
   await page.reload()

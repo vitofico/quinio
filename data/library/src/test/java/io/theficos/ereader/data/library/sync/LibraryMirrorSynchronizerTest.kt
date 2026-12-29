@@ -14,9 +14,14 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -284,5 +289,49 @@ class LibraryMirrorSynchronizerTest {
         val removed = changes()
         dao.markRemoved("A", "hash")
         assertThat(changes()).isEqualTo(removed)
+    }
+
+    /** What the server stores of an uploaded entry. */
+    private fun row(entry: JsonElement, deletedAt: String? = null) = buildJsonObject {
+        entry.jsonObject.forEach { (key, value) ->
+            if (key == "identity_hash") put("content_hash", value)
+            else if (key !in setOf("allow_reactivate", "last_seen_at", "status")) put(key, value)
+        }
+        put("created_at", "2026-01-01T00:00:00Z")
+        put("updated_at", "2026-01-01T00:00:00Z")
+        put("deleted_at", deletedAt)
+    }
+
+    @Test fun `only books the server does not hold as they are now are uploaded`() = runTest {
+        val id = seed("h0")
+        repeat(2) { seed("h${it + 1}") }
+        val stored = linkedMapOf<String, JsonObject>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.method == "GET") return MockResponse().setBody("""{"items":${JsonArray(stored.values.toList())},"server_time":"2026-01-01T00:00:00Z"}""")
+                val body = request.body.readUtf8()
+                posted += body
+                for (entry in items(body)) stored[entry.jsonObject.getValue("identity_hash").jsonPrimitive.content] = row(entry)
+                return MockResponse().setBody(summary(items(body).size))
+            }
+        }
+        fun lastPosted() = items(posted.last()).map { it.jsonObject.getValue("identity_hash").jsonPrimitive.content }
+        val sync = synchronizer()
+        assertThat(sync.runOnce().succeeded).isEqualTo(3)
+        assertThat(sync.runOnce().attempted).isEqualTo(0)
+        assertThat(posted).hasSize(1)
+
+        db.documentDao().update(checkNotNull(db.documentDao().findById(id)).copy(title = "Renamed"))
+        sync.runOnce()
+        assertThat(posted).hasSize(2)
+        assertThat(lastPosted()).containsExactly("h0")
+
+        stored["h1"] = row(items(posted.first())[1], deletedAt = "2026-01-02T00:00:00Z")
+        sync.runOnce()
+        assertThat(posted).hasSize(2)
+        db.librarySyncStateDao().requestReadd("A", "h1")
+        sync.runOnce()
+        assertThat(lastPosted()).containsExactly("h1")
+        assertThat(db.librarySyncStateDao().find("A", "h1")?.readdPending).isFalse()
     }
 }

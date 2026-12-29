@@ -19,6 +19,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -41,8 +42,12 @@ fun FontSettingsSheet(
     onEditionOnly: (Boolean) -> Unit = {},
     guideControls: @Composable () -> Unit = {},
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+    // Opens at half height over an undimmed page, so each change shows in the book as it is made.
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(),
+        scrimColor = Color.Transparent,
+    ) {
         Column(
             // Scrollable + nav-bar inset so every control stays reachable — the sheet is
             // taller than the screen once all sliders are shown, and the last item

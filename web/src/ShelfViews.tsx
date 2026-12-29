@@ -1,10 +1,12 @@
-import { useState, useRef, useEffect, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import type { ShelfBook, Progress, Highlight, Replica } from './data'
 import { authors, Cover, type LoadCover, type shelfSortOrders } from './Shelf'
 import { namedAuthors, type Facets } from './shelfSearch'
 import { useTransfers } from './books/transfers'
 import { usePlanStorage, membership } from './ReadingLists'
 import { shelfLabel as l } from './shelfLabels'
+import { collator } from './locales'
+import { useModal } from './useModal'
 import './shelfViews.css'
 
 type T = (s: string) => string
@@ -53,7 +55,7 @@ export function FacetPanel({
       >
         <option value="">{l('Any')}</option>
         {Array.from(new Set(options.concat(facets[key] ?? '').filter(Boolean)))
-          .sort((a, b) => a.localeCompare(b))
+          .sort(collator().compare)
           .map((v) => (
             <option key={v}>{v}</option>
           ))}
@@ -249,7 +251,25 @@ export function BookTable({
 }) {
   const columns = ['Author', 'Year', 'Rating', 'Progress', 'Availability', 'Language', 'Imported', 'Words'] as const
   type Column = (typeof columns)[number] | 'Title'
-  const [hidden, hide] = useState<Column[]>(['Language','Imported','Words'])
+  const [hidden, setHidden] = useState<Column[]>(() => {
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem('quinio-shelf-hidden-columns')!)
+      if (Array.isArray(saved)) return columns.filter((k) => saved.includes(k))
+    } catch {
+      /* Start with the usual columns. */
+    }
+    return ['Language', 'Imported', 'Words']
+  })
+  function hide(next: Column[]) {
+    setHidden(next)
+    try {
+      localStorage.setItem('quinio-shelf-hidden-columns', JSON.stringify(next))
+    } catch {
+      /* Keep the in-memory choice. */
+    }
+  }
+  const language = document.documentElement.lang || 'en'
+  const percent = useMemo(() => new Intl.NumberFormat(language, { style: 'percent' }), [language])
   const name = (key: Column) =>
     key === 'Language' ? t(key) : key === 'Availability' ? l(key) : orderName(key, t)
   function head(key: Column) {
@@ -301,14 +321,19 @@ export function BookTable({
               const values = {
                 Author: authors(book),
                 Year: year(book),
-                Imported: book.importedAt && new Date(book.importedAt).toLocaleDateString(document.documentElement.lang || 'en'),
-                Words: book.wordCount?.toLocaleString(document.documentElement.lang || 'en'),
+                Imported: book.importedAt && new Date(book.importedAt).toLocaleDateString(language),
+                Words: book.wordCount?.toLocaleString(language),
                 Rating: ratings?.get(book.key),
                 Progress: p?.finished_at
                   ? t('Finished')
                   : p?.abandoned_at
                     ? t('Abandoned')
-                    : Math.round((p?.percent ?? 0) * 100) + '%',
+                    : p?.percent
+                      ? percent.format(p.percent)
+                      : <>
+                          <span aria-hidden="true">—</span>
+                          <span className="visually-hidden">{t('shelf.unread')}</span>
+                        </>,
                 Availability: availability(book, t),
                 Language: book.language,
               }
@@ -354,17 +379,11 @@ export function QuickBook({
   finish?: () => void
   download?: () => Promise<void>
 }) {
-  const dialog = useRef<HTMLDialogElement>(null)
+  const dialog = useModal()
   const { stored, save, failed } = usePlanStorage(replica)
   const { items, run } = useTransfers(replica)
   const id = 'local:' + book.key
   const { busy, error } = items[id] ?? {}
-  useEffect(() => {
-    const el = dialog.current!
-    if (typeof el.showModal === 'function') el.showModal()
-    else el.open = true
-    return () => el.close?.()
-  }, [])
   const plan = stored?.owner === replica ? stored.value : undefined
   const queued = plan?.queue.includes(book.key)
   return (
@@ -440,7 +459,7 @@ export function QuickBook({
         </fieldset>
       )}
       {failed && <p role="alert">{t('shelf.unavailable')}</p>}
-      {error && <p role="alert">{t('shelf.check')}</p>}
+      {error && <p role="alert">{t(error)} {t('shelf.check')}</p>}
       <button onClick={close}>{t('Close')}</button>
     </dialog>
   )

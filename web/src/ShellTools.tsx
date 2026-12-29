@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { fold } from './locales'
 import type { Highlight, Replica, ReplicaSnapshot, ShelfBook } from './data'
 import { withDetails } from './details'
 import { Icon } from './icons'
 import { searchName, type Lists, type ShelfShortcut } from './ReadingLists'
 import { authors } from './Shelf'
+import { useModal } from './useModal'
 
 type Route = { view: string; id: string }
 type Translate = (key: string) => string
@@ -117,26 +119,30 @@ type Tools = {
   details: (id: string) => void
   read: (id: string, h?: Highlight) => void
   choose: () => void
+  /** The server turns PDFs into EPUBs, so the picker takes both. */
+  pdf?: boolean
 }
-const normalize = (s: string) => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
 export function searchLibrary(data: ReplicaSnapshot, query: string) {
-  const terms = normalize(query).trim().split(/\s+/)
+  const wanted = fold(query).trim()
+  const terms = wanted.split(/\s+/)
   const matches = (value: string) => {
-    const text = normalize(value)
+    const text = fold(value)
     return terms.every((term) => text.includes(term))
   }
-  const books: ShelfBook[] = []
+  // The book meant comes first: its title, then titles that start alike, titles and authors with the words, the rest.
+  const ranked: ShelfBook[][] = [[], [], [], []]
   const notes: Highlight[] = []
   for (const raw of data.books) {
     const b = withDetails(raw)
-    if (matches([b.title, authors(b), b.series_name, b.isbn, ...(b.subjects || [])].join(' '))) books.push(b)
-    if (books.length === 8) break
+    if (!matches([b.title, authors(b), b.series_name, b.isbn, ...(b.subjects || [])].join(' '))) continue
+    const title = fold(b.title).trim()
+    ranked[title === wanted ? 0 : title.startsWith(wanted) ? 1 : matches(title + ' ' + authors(b)) ? 2 : 3].push(b)
   }
   for (const h of data.highlights) {
     if (!h.deleted_at && matches([h.text, h.comment, h.book_title, h.book_author].join(' '))) notes.push(h)
     if (notes.length === 6) break
   }
-  return { books, notes }
+  return { books: ranked.flat().slice(0, 8), notes }
 }
 export function ShellTools(props: Tools) {
   const { t, view, replica, lists, onShortcut, collapsed, toggle } = props
@@ -203,17 +209,11 @@ export function ShellTools(props: Tools) {
   )
 }
 
-function Palette({ t, data, choose, read, details, onCatalog, close }: Tools & { close: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null)
+function Palette({ t, data, choose, pdf, read, details, onCatalog, close }: Tools & { close: () => void }) {
+  const dialog = useModal()
   const [value, set] = useState('')
   const query = value.trim()
   const { books, notes } = query ? searchLibrary(data, query) : { books: [], notes: [] }
-  useEffect(() => {
-    const el = dialog.current!
-    el.showModal()
-    el.querySelector('input')?.focus()
-    return () => el.close()
-  }, [])
   const act = (fn: () => void) => {
     dialog.current?.close()
     close()
@@ -245,7 +245,7 @@ function Palette({ t, data, choose, read, details, onCatalog, close }: Tools & {
         if (event.key === 'Enter') {
           if (index === 0 && query) {
             event.preventDefault()
-            const command = links.find(([, label]) => normalize(t(label)) === normalize(query))
+            const command = links.find(([, label]) => fold(t(label)) === fold(query))
             if (command)
               act(() => {
                 location.hash = '#/' + command[0]
@@ -298,7 +298,7 @@ function Palette({ t, data, choose, read, details, onCatalog, close }: Tools & {
             >
               <Icon name="highlights" />
               <span>
-                {h.book_title}
+                {h.book_title || t('Untitled book')}
                 <small>{h.comment || h.text}</small>
               </span>
             </button>
@@ -307,11 +307,11 @@ function Palette({ t, data, choose, read, details, onCatalog, close }: Tools & {
           {!query && (
             <button onClick={() => act(choose)}>
               <Icon name="upload" />
-              {t('Import EPUB')}
+              {t(pdf ? 'Import EPUB or PDF' : 'Import EPUB')}
             </button>
           )}
           {links
-            .filter(([, label]) => normalize(t(label)).includes(normalize(query)))
+            .filter(([, label]) => fold(t(label)).includes(fold(query)))
             .map(([path, label]) => (
               <button
                 key={path}

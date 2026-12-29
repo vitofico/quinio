@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
-import { downloadHosted, joining, keepOnServer, keepsOnItsOwn, removeFromServer, size } from './hosted'
+import { downloadHosted, joining, keepOnServer, keepsOnItsOwn, removeFromServer } from './hosted'
 
 const epub = new Blob(['PK an epub'], { type: 'application/epub+zip' })
 const sha256 = createHash('sha256').update('PK an epub').digest('hex')
@@ -83,6 +83,20 @@ describe('the server copy', () => {
     await expect(downloadHosted(async () => new Response('x', { headers: { 'Content-Length': String(129 * 1024 * 1024) } }), 'b1'))
       .rejects.toThrow(message)
     await expect(downloadHosted(async () => { throw new TypeError('offline') }, 'b1')).rejects.toThrow(message)
+    const unannounced = new Response('x')
+    vi.spyOn(unannounced, 'blob').mockResolvedValue({ size: 129 * 1024 * 1024 } as Blob)
+    await expect(downloadHosted(async () => unannounced, 'b1')).rejects.toThrow(message)
+  })
+
+  it('says so in words when the connection breaks halfway through the file', async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array([80, 75]))
+        controller.error(new TypeError('network error'))
+      },
+    })
+    await expect(downloadHosted(async () => new Response(body), 'b1'))
+      .rejects.toThrow('Quinio could not download this book from your library. Try again later.')
   })
 
   it('removes it, and takes one already gone as removed', async () => {
@@ -126,12 +140,6 @@ describe('one upload per book', () => {
     void once('abc', task)
     expect(task).toHaveBeenCalledTimes(2)
   })
-})
-
-it('shows sizes in the units a reader expects', () => {
-  expect(size(820_000, 'en')).toBe('820 kB')
-  expect(size(12_500_000, 'en')).toBe('12.5 MB')
-  expect(size(1_073_741_824, 'en')).toBe('1.1 GB')
 })
 
 it('bounds simultaneous uploads before loading any files while joining duplicate keys', async () => {

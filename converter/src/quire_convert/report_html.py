@@ -31,6 +31,7 @@ MAX_RENDERS = 200  # issue crops first, then page images
 MAX_PAGE_EXCERPT_BLOCKS = 6  # blocks shown on an issue card without an output anchor
 CROP_MARGIN = 0.01
 
+_EVIDENCE = "evidence (pages count from 0)"
 _SEVERITY_ORDER = {s: n for n, s in enumerate(Severity)}
 _KEEP = frozenset(
     {"p", "h1", "h2", "h3", "h4", "h5", "h6", "b", "strong", "i", "em", "u", "s", "small"}
@@ -62,15 +63,22 @@ class _Renderer:
         self.wanted += 1
         rel = None
         if self.rendered < MAX_RENDERS:
+            inv = self.ctx.source.pages[page]
             try:
                 render_region(
-                    self.ctx.pdf_path, page, box, dpi, self.dir / name, self.ctx.toolchain
+                    self.ctx.pdf_path,
+                    page,
+                    box,
+                    dpi,
+                    self.dir / name,
+                    self.ctx.toolchain,
+                    page_size=(inv.width_pt, inv.height_pt),
                 )
                 self.rendered += 1
                 rel = f"crops/{name}"
             except (StageError, OSError) as exc:
                 self.failed += 1
-                log.warning("report crop of page %d failed: %s", page, type(exc).__name__)
+                log.warning("report crop of page %d failed: %s", page + 1, type(exc).__name__)
         self.done[key] = rel
         return rel
 
@@ -246,8 +254,6 @@ def _coverage(ctx: ConvertContext) -> str:
             f"{ill.get('accounted', 0)} of {ill.get('regions', 0)} regions",
         )
     )
-    ink = cov.get("unexplained_ink") or {}
-    rows.append(("unexplained ink", "", f"{ink.get('accounted', 0)} of {ink.get('regions', 0)}"))
     furn = cov.get("furniture") or {}
     rows.append(("page furniture", "", f"{furn.get('kept', 0)} of {furn.get('blocks', 0)} kept"))
     out = cov.get("output") or {}
@@ -261,7 +267,7 @@ def _coverage(ctx: ConvertContext) -> str:
     )
     low = [p for p, r in (cov.get("pages") or {}).items() if r is not None and r < 1]
     if low:
-        rows.append(("pages below 100%", "", ", ".join(low)))
+        rows.append(("pages below 100%", "", ", ".join(str(int(p) + 1) for p in low)))
     body = "".join(
         f"<tr><th>{escape(a)}</th><td>{escape(b)}</td><td>{escape(c)}</td></tr>" for a, b, c in rows
     )
@@ -278,7 +284,7 @@ def _metadata(ctx: ConvertContext) -> str:
     )
     return (
         "<h2>Metadata</h2><table><tr><th>field</th><th>value</th><th>source</th>"
-        f"<th>evidence</th></tr>{rows}</table>"
+        f"<th>{_EVIDENCE}</th></tr>{rows}</table>"
     )
 
 
@@ -306,7 +312,7 @@ def _issue_card(
     facts = [
         ("page", _page_name(ctx, issue.page)),
         ("anchor", issue.output_anchor or ""),
-        ("evidence", issue.evidence),
+        (_EVIDENCE, issue.evidence),
         ("action", issue.action),
         ("uncertainty", issue.uncertainty),
         ("material", "yes" if issue.material else "no"),
@@ -351,7 +357,7 @@ def _repair_card(n: int, repair) -> str:
     return (
         f'<article class="card repair" id="repair-{n}"><h3><code>{escape(repair.family)}.'
         f"{escape(repair.action)}</code></h3><dl><dt>target</dt><dd>{escape(repair.target)}</dd>"
-        f"<dt>evidence</dt><dd><code>{escape(evidence)}</code></dd></dl>"
+        f"<dt>{_EVIDENCE}</dt><dd><code>{escape(evidence)}</code></dd></dl>"
         f'<div class="pair"><div><h4>before</h4><pre>{escape(_value(repair.before))}</pre></div>'
         f"<div><h4>after</h4><pre>{escape(_value(repair.after))}</pre></div></div></article>"
     )
@@ -359,7 +365,7 @@ def _repair_card(n: int, repair) -> str:
 
 def _page_strip(ctx: ConvertContext, page_images: dict[int, str | None]) -> str:
     items = "".join(
-        f'<a href="#page-{i}">{_img(page_images.get(i), "page " + str(i))}'
+        f'<a href="#page-{i}">{_img(page_images.get(i), f"page {i + 1}")}'
         f"<span>{escape(_page_name(ctx, i))}</span></a>"
         for i in range(len(ctx.source.pages))
     )
@@ -428,13 +434,14 @@ def _padded(box: Box) -> Box:
 
 
 def _page_name(ctx: ConvertContext, page: int | None) -> str:
+    """The page as a PDF viewer counts it, from 1; ids and evidence keep the 0-based index."""
     if page is None:
         return "no page"
     label = None
     if 0 <= page < len(ctx.source.pages):
         inv = ctx.source.pages[page]
         label = inv.label or (inv.folio_candidates[0] if inv.folio_candidates else None)
-    return f"page {page}" + (f" (printed {label})" if label else "")
+    return f"page {page + 1}" + (f" (printed {label})" if label else "")
 
 
 def _page_key(page: int | None) -> int:

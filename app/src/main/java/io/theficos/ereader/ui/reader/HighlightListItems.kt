@@ -10,11 +10,10 @@ import org.readium.r2.shared.publication.Link
 
 internal fun highlightListItems(highlights: List<Highlight>, readingOrder: List<Link>): List<HighlightListItem> {
     data class Entry(val highlight: Highlight, val location: HighlightLocation?, val chapter: Int)
+    val chapters = readingOrder.withIndex().reversed().associate { (index, link) -> link.href.toString().substringBefore('#') to index }
     val entries = highlights.filter { it.deletedAt == null }.map { highlight ->
         val location = HighlightLocation.parse(highlight.locator)
-        val chapter = location?.let { saved -> readingOrder.indexOfFirst {
-            it.href.toString().substringBefore('#') == saved.locator.href.toString().substringBefore('#')
-        } } ?: -1
+        val chapter = location?.let { chapters[it.locator.href.toString().substringBefore('#')] } ?: -1
         Entry(highlight, location, chapter)
     }.sortedWith { a, b ->
         val chapterOrder = (if (a.chapter < 0) Int.MAX_VALUE else a.chapter)

@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.theficos.ereader.ui.components.QuireCard
+import io.theficos.ereader.ui.components.readableWidth
 import io.theficos.quire.R
 
 internal enum class SettingsPage(val title: Int, val hint: Int, val icon: ImageVector) {
@@ -55,7 +56,7 @@ internal fun SettingsPages(
     val page = selected
     if (page == null) {
         Column(
-            Modifier.fillMaxSize().verticalScroll(indexScroll).padding(16.dp),
+            Modifier.fillMaxSize().verticalScroll(indexScroll).readableWidth().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(stringResource(R.string.common_settings), modifier = Modifier.semantics { heading() },
@@ -95,7 +96,7 @@ internal fun SettingsPages(
                     modifier = Modifier.semantics { heading() })
             }
             Column(
-                Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
+                Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).readableWidth().padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 content(page)

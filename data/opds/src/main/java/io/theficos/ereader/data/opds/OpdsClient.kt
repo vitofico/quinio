@@ -8,6 +8,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.ResponseBody
 import org.readium.r2.opds.OPDS1Parser
 import org.readium.r2.shared.util.AbsoluteUrl
 import java.io.IOException
@@ -17,6 +18,17 @@ import org.w3c.dom.Element
 
 /** A catalog answered with a non-success HTTP status. */
 class OpdsHttpException(val code: Int, message: String) : IllegalArgumentException(message)
+
+/** An address answered with more than a page of a catalog can hold, such as a book or an endless stream. */
+class OpdsTooLargeException : IllegalArgumentException("Too large for a catalog page")
+
+private const val MAX_FEED_BYTES = 16L * 1024 * 1024
+private const val MAX_SEARCH_DESCRIPTION_BYTES = 1024L * 1024
+
+private fun ResponseBody.bytesUpTo(limit: Long): ByteArray {
+    if (contentLength() > limit || source().request(limit + 1)) throw OpdsTooLargeException()
+    return source().readByteArray()
+}
 
 class OpdsClient(
     private val okHttp: OkHttpClient,
@@ -35,94 +47,105 @@ class OpdsClient(
             return@withContext gutenbergFallback.feed(url)
                 ?: throw IllegalArgumentException("Invalid Gutenberg snapshot query")
         }
-        val response = okHttp.newCall(Request.Builder().url(url)
-            .header("Accept", OPDS_ACCEPT)
-            .get().build()).execute()
-        response.use {
-            if (!it.isSuccessful) {
-                val failure = OpdsHttpException(it.code, "OPDS fetch ${it.code} for ${redactUrl(absoluteUrl)}")
-                if (it.code == 504 && gutenbergFallback != null && it.request.header("Authorization") == null) {
-                    it.close()
-                    try {
-                        gutenbergFallback.feed(url)?.let { feed -> return@withContext feed }
-                    } catch (_: IOException) {
-                        // Surface the original upstream error if no snapshot is available.
-                    }
+        val request = Request.Builder().url(url).header("Accept", OPDS_ACCEPT).build()
+        var signed = false
+        val page = try {
+            okHttp.newCall(request).await { response ->
+                signed = response.request.header("Authorization") != null
+                if (!response.isSuccessful) {
+                    throw OpdsHttpException(response.code, "OPDS fetch ${response.code} for ${redactUrl(absoluteUrl)}")
                 }
-                throw failure
+                Page(response.request.url, response.header("Content-Type").orEmpty(), response.body!!.bytesUpTo(MAX_FEED_BYTES))
             }
-            val bytes = it.body!!.bytes()
-            val responseUrl = it.request.url.toString()
-            val mediaType = it.header("Content-Type").orEmpty().substringBefore(';').trim().lowercase()
-            if (mediaType in setOf("application/opds+json", "application/opds-publication+json", "application/json") ||
-                looksLikeJsonObject(bytes)
-            ) {
-                val jsonFeed = parseOpds2(bytes, it.request.url, locale())
-                return@withContext jsonFeed.copy(
-                    publications = dedupeByDownloadHref(jsonFeed.publications.map { book ->
-                        book.copy(webUrl = book.webUrl ?: deriveCalibreWebDetailUrl(book.epubDownloadHref),
-                            calibreBookId = extractCalibreBookId(book.epubDownloadHref))
-                    }),
-                    latestHref = jsonFeed.latestHref ?: jsonFeed.navigation.firstOrNull { link -> isLatestByAddress(link.href) }?.href,
-                )
+        } catch (failure: OpdsHttpException) {
+            if (failure.code == 504 && gutenbergFallback != null && !signed) {
+                try {
+                    gutenbergFallback.feed(url)?.let { feed -> return@withContext feed }
+                } catch (_: IOException) {
+                    // Surface the original upstream error if no snapshot is available.
+                }
             }
-            val baseUrl = AbsoluteUrl(responseUrl)
-                ?: error("Not an absolute URL: ${redactUrl(responseUrl)}")
-            val parsed = OPDS1Parser.parse(bytes, baseUrl)
-            val feed = parsed.feed ?: error("Parsed OPDS payload had no feed")
-            // Readium silently drops links whose href contains template chars like `{searchTerms}`,
-            // so we always look for rel="search" ourselves from the raw XML.
-            val supplemental = parseXmlOrNull(bytes)
-            val searchLink = parseSearchLink(supplemental, responseUrl)
-            val feedLinks = parseFeedLinks(supplemental, it.request.url)
-            val extras = supplementalEntries(supplemental, it.request.url)
-            OpdsFeed(
-                title = feed.metadata.title,
-                navigation = feed.navigation.map { link ->
-                    OpdsNavigationLink(
-                        title = link.title.orEmpty(),
-                        href = absolutize(responseUrl, link.href.toString()),
-                    )
-                },
-                publications = dedupeByDownloadHref(
-                    feed.publications.mapNotNull { pub ->
-                        val epubLink = pub.links.firstOrNull { link ->
-                            link.rels.any { isAcquisitionRel(it) } &&
-                                isEpubMediaType(link.mediaType.toString())
-                        } ?: return@mapNotNull null
-                        val absoluteEpubHref = absolutize(responseUrl, epubLink.href.toString())
-                        val fields = extras[absoluteEpubHref]
-                        OpdsPublication(
-                            title = cleanEntryTitle(pub.metadata.title.orEmpty()),
-                            author = pub.metadata.authors.firstOrNull()?.name,
-                            epubDownloadHref = absoluteEpubHref,
-                            coverUrl = fields?.cover,
-                            description = fields?.description,
-                            webUrl = fields?.web
-                                ?: deriveCalibreWebDetailUrl(absoluteEpubHref),
-                            opdsDcId = fields?.identifier,
-                            language = fields?.language,
-                            calibreBookId = extractCalibreBookId(absoluteEpubHref),
-                            entryId = pub.metadata.identifier?.takeIf { id -> id.isNotBlank() },
-                        )
-                    },
-                ),
-                searchLink = searchLink,
-                latestHref = parseLatestHref(supplemental, responseUrl),
-                facets = feedLinks.mapNotNull { (link, href) ->
-                    if (link.getAttribute("rel") != "http://opds-spec.org/facet") return@mapNotNull null
-                    val title = link.getAttribute("title").trim().ifEmpty { return@mapNotNull null }
-                    OpdsFacet(
-                        title = title,
-                        href = href,
-                        group = link.getAttributeNS(OPDS_NAMESPACE, "facetGroup").trim().ifEmpty { null },
-                        active = link.getAttributeNS(OPDS_NAMESPACE, "activeFacet") == "true",
-                    )
-                },
-                nextHref = feedLinks.firstOrNull { (link, _) -> link.getAttribute("rel") == "next" }?.second,
-                previousHref = feedLinks.firstOrNull { (link, _) -> link.getAttribute("rel") in setOf("previous", "prev") }?.second,
+            throw failure
+        }
+        parse(page)
+    }
+
+    private class Page(val url: HttpUrl, val contentType: String, val bytes: ByteArray)
+
+    private fun parse(page: Page): OpdsFeed {
+        val bytes = page.bytes
+        val responseUrl = page.url.toString()
+        val mediaType = page.contentType.substringBefore(';').trim().lowercase()
+        if (mediaType in setOf("application/opds+json", "application/opds-publication+json", "application/json") ||
+            looksLikeJsonObject(bytes)
+        ) {
+            val jsonFeed = parseOpds2(bytes, page.url, locale())
+            return jsonFeed.copy(
+                publications = dedupeByDownloadHref(jsonFeed.publications.map { book ->
+                    book.copy(webUrl = book.webUrl ?: deriveCalibreWebDetailUrl(book.epubDownloadHref),
+                        calibreBookId = extractCalibreBookId(book.epubDownloadHref))
+                }),
+                latestHref = jsonFeed.latestHref ?: jsonFeed.navigation.firstOrNull { link -> isLatestByAddress(link.href) }?.href,
             )
         }
+        val baseUrl = AbsoluteUrl(responseUrl)
+            ?: error("Not an absolute URL: ${redactUrl(responseUrl)}")
+        val parsed = OPDS1Parser.parse(bytes, baseUrl)
+        val feed = parsed.feed ?: error("Parsed OPDS payload had no feed")
+        // Readium silently drops links whose href contains template chars like `{searchTerms}`,
+        // so we always look for rel="search" ourselves from the raw XML.
+        val supplemental = parseXmlOrNull(bytes)
+        val searchLink = parseSearchLink(supplemental, responseUrl)
+        val feedLinks = parseFeedLinks(supplemental, page.url)
+        val extras = supplementalEntries(supplemental, page.url)
+        val books = feed.publications.mapNotNull { pub ->
+            val epubLink = pub.links.firstOrNull { link ->
+                link.rels.any { isAcquisitionRel(it) } &&
+                    isEpubMediaType(link.mediaType.toString())
+            } ?: return@mapNotNull null
+            val absoluteEpubHref = absolutize(responseUrl, epubLink.href.toString())
+            val fields = extras[absoluteEpubHref]
+            val authors = pub.metadata.authors.map { it.name }.filter(String::isNotBlank)
+            OpdsPublication(
+                title = cleanEntryTitle(pub.metadata.title.orEmpty()),
+                author = authors.firstOrNull(),
+                authors = authors,
+                epubDownloadHref = absoluteEpubHref,
+                coverUrl = fields?.cover,
+                description = fields?.description,
+                webUrl = fields?.web
+                    ?: deriveCalibreWebDetailUrl(absoluteEpubHref),
+                opdsDcId = fields?.identifier,
+                language = fields?.language,
+                calibreBookId = extractCalibreBookId(absoluteEpubHref),
+                entryId = pub.metadata.identifier?.takeIf { id -> id.isNotBlank() },
+            )
+        }
+        return OpdsFeed(
+            title = feed.metadata.title,
+            navigation = feed.navigation.map { link ->
+                OpdsNavigationLink(
+                    title = link.title.orEmpty(),
+                    href = absolutize(responseUrl, link.href.toString()),
+                )
+            },
+            publications = dedupeByDownloadHref(books),
+            withoutEpub = feed.publications.size - books.size,
+            searchLink = searchLink,
+            latestHref = parseLatestHref(supplemental, responseUrl),
+            facets = feedLinks.mapNotNull { (link, href) ->
+                if (link.getAttribute("rel") != "http://opds-spec.org/facet") return@mapNotNull null
+                val title = link.getAttribute("title").trim().ifEmpty { return@mapNotNull null }
+                OpdsFacet(
+                    title = title,
+                    href = href,
+                    group = link.getAttributeNS(OPDS_NAMESPACE, "facetGroup").trim().ifEmpty { null },
+                    active = link.getAttributeNS(OPDS_NAMESPACE, "activeFacet") == "true",
+                )
+            },
+            nextHref = feedLinks.firstOrNull { (link, _) -> link.getAttribute("rel") == "next" }?.second,
+            previousHref = feedLinks.firstOrNull { (link, _) -> link.getAttribute("rel") in setOf("previous", "prev") }?.second,
+        )
     }
 
     suspend fun resolveSearchUrl(link: OpdsSearchLink, query: String): String {
@@ -200,7 +223,7 @@ class OpdsClient(
             if (downloads.isEmpty()) continue
             val description = (firstNonBlankChildText(entry, ATOM_NAMESPACE, "summary")
                 ?: firstNonBlankChildText(entry, ATOM_NAMESPACE, "content"))
-                ?.replace(HTML_TAG, " ")?.replace(WHITESPACE_RUN, " ")?.trim()?.ifEmpty { null }
+                ?.let(::plainDescription)
             val identifier = firstNonBlankChildText(entry, DC_TERMS_NS, "identifier")
                 ?: firstNonBlankChildText(entry, DC_ELEMENTS_NS, "identifier")
             val language = firstNonBlankChildText(entry, DC_TERMS_NS, "language")
@@ -309,30 +332,29 @@ class OpdsClient(
     }
 
     private suspend fun fetchSearchTemplate(descriptionUrl: String): String = withContext(Dispatchers.IO) {
-        val response = okHttp.newCall(Request.Builder().url(descriptionUrl).get().build()).execute()
-        response.use {
-            require(it.isSuccessful) {
-                "OpenSearch description fetch ${it.code} for ${redactUrl(descriptionUrl)}"
+        val bytes = okHttp.newCall(Request.Builder().url(descriptionUrl).build()).await { response ->
+            require(response.isSuccessful) {
+                "OpenSearch description fetch ${response.code} for ${redactUrl(descriptionUrl)}"
             }
-            val bytes = it.body!!.bytes()
-            val doc = parseXmlOrNull(bytes)
-                ?: error("OpenSearch description is not valid XML")
-            val urls = doc.getElementsByTagNameNS("http://a9.com/-/spec/opensearch/1.1/", "Url")
-            var atomTemplate: String? = null
-            var fallbackTemplate: String? = null
-            for (i in 0 until urls.length) {
-                val el = urls.item(i) as org.w3c.dom.Element
-                val template = el.getAttribute("template").takeIf { t -> t.isNotBlank() } ?: continue
-                if (!template.contains("{searchTerms}")) continue
-                val type = el.getAttribute("type")
-                if (type.startsWith("application/atom+xml")) {
-                    atomTemplate = template; break
-                }
-                if (fallbackTemplate == null) fallbackTemplate = template
-            }
-            atomTemplate ?: fallbackTemplate
-                ?: error("OpenSearch description has no Url template with {searchTerms}")
+            response.body!!.bytesUpTo(MAX_SEARCH_DESCRIPTION_BYTES)
         }
+        val doc = parseXmlOrNull(bytes)
+            ?: error("OpenSearch description is not valid XML")
+        val urls = doc.getElementsByTagNameNS("http://a9.com/-/spec/opensearch/1.1/", "Url")
+        var atomTemplate: String? = null
+        var fallbackTemplate: String? = null
+        for (i in 0 until urls.length) {
+            val el = urls.item(i) as org.w3c.dom.Element
+            val template = el.getAttribute("template").takeIf { t -> t.isNotBlank() } ?: continue
+            if (!template.contains("{searchTerms}")) continue
+            val type = el.getAttribute("type")
+            if (type.startsWith("application/atom+xml")) {
+                atomTemplate = template; break
+            }
+            if (fallbackTemplate == null) fallbackTemplate = template
+        }
+        atomTemplate ?: fallbackTemplate
+            ?: error("OpenSearch description has no Url template with {searchTerms}")
     }
 
     private fun applyTemplate(template: String, query: String): String {
@@ -360,8 +382,6 @@ class OpdsClient(
         private const val XML_NAMESPACE = "http://www.w3.org/XML/1998/namespace"
         private val QUERY_TEMPLATE = Regex("""\{([?&])([^}]+)\}""")
         private val OPTIONAL_PARAM = Regex("""\{[^{}]+\?\}""")
-        private val HTML_TAG = Regex("""<[^>]+>""")
-        private val WHITESPACE_RUN = Regex("""\s+""")
         private val CALIBRE_DOWNLOAD_REGEX = Regex("""/opds/download/(\d+)/[^/?]+/?(?:\?.*)?$""")
         private const val DC_TERMS_NS = "http://purl.org/dc/terms/"
         private const val DC_ELEMENTS_NS = "http://purl.org/dc/elements/1.1/"

@@ -13,7 +13,7 @@ internal class TestCover(val mediaType: String, val bytes: ByteArray)
 
 /** Writes a minimal but structurally valid EPUB to [file], with [cover] when given. */
 internal fun writeTestEpub(
-    file: File, id: String, title: String, cover: TestCover? = null, withLicense: Boolean = false,
+    file: File, id: String, title: String, cover: TestCover? = null, withLicense: Boolean = false, metadata: String = "",
 ): File {
     val coverHref = cover?.let { "images/cover." + it.mediaType.substringAfter('/') }
     val coverItem = coverHref?.let {
@@ -41,6 +41,7 @@ internal fun writeTestEpub(
                 <dc:identifier id="bid">$id</dc:identifier>
                 <dc:title>$title</dc:title>
                 <dc:creator>Author</dc:creator>
+                $metadata
               </metadata>
               <manifest>$coverItem</manifest>
             </package>

@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import app.cash.turbine.test
 import com.google.common.truth.Truth.assertThat
+import io.theficos.ereader.auth.AccountCredentials
 import io.theficos.ereader.data.library.LibraryHttpException
 import io.theficos.ereader.data.library.LibraryStatsResponse
 import io.theficos.ereader.data.library.TopAuthor
@@ -14,12 +15,17 @@ import io.theficos.ereader.data.local.db.BookWordCountEntity
 import io.theficos.ereader.data.local.db.ReadingSessionDao
 import io.theficos.ereader.data.local.db.ReadingSessionEntity
 import io.theficos.ereader.ui.englishContext
+import io.theficos.ereader.ui.uiText
+import io.theficos.quire.R
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -75,8 +81,12 @@ class ReadingStatsViewModelTest {
 
     private fun viewModel(
         cache: LibraryStatsCache = LibraryStatsCache(),
+        legacySignIn: Boolean = false,
         fetch: suspend () -> LibraryStatsResponse,
-    ) = ReadingStatsViewModel(fixedReadingStatsRepository(), owner = { owner }, fetchLibrary = fetch, libraryCache = cache)
+    ) = ReadingStatsViewModel(
+        fixedReadingStatsRepository(), owner = { owner }, fetchLibrary = fetch, libraryCache = cache,
+        legacySignIn = { legacySignIn },
+    )
 
     private val fakeStats = LibraryStatsResponse(
         totalBooks = 3,
@@ -113,13 +123,35 @@ class ReadingStatsViewModelTest {
     }
 
     @Test
-    fun `unauthorized maps to specific message`() = runTest(dispatcher) {
-        val vm = viewModel(fetch = { throw LibraryHttpException(401, "nope") })
-        vm.library.test {
-            awaitItem() // Loading
+    fun `local and synced sessions merge off the main thread`() = runTest(dispatcher) {
+        val threads = CopyOnWriteArrayList<Thread>()
+        val account = AccountCredentials.Basic("https://books.example", "reader", "pw")
+        val repository = fixedReadingStatsRepository()
+        val sync = ReadingActivitySync(
+            repository,
+            ApplicationProvider.getApplicationContext<Application>().getSharedPreferences("merge", Context.MODE_PRIVATE),
+            MutableStateFlow(account), { threads += Thread.currentThread(); it.subject }, { error("unused") },
+            CoroutineScope(Job().apply { cancel() }),
+        )
+        val vm = ReadingStatsViewModel(repository, owner = { owner }, fetchLibrary = { fakeStats }, activitySync = sync)
+        threads.clear() // the merge is the next to ask for the owner
+
+        vm.state.first { it != null }
+
+        assertThat(threads).isNotEmpty()
+        assertThat(threads).doesNotContain(Thread.currentThread())
+    }
+
+    @Test
+    fun `unauthorized names the sign-in the account uses`() = runTest(dispatcher) {
+        for ((legacy, message) in listOf(
+            false to R.string.quire_account_expired,
+            true to R.string.library_sign_in_to_your_calibre_web_instance,
+        )) {
+            val vm = viewModel(legacySignIn = legacy, fetch = { throw LibraryHttpException(401, "nope") })
             vm.loadLibrary()
-            val err = awaitItem() as LibraryStatsUiState.Error
-            assertThat(err.message.asString(englishContext())).contains("Sign in")
+            advanceUntilIdle()
+            assertThat(vm.library.value).isEqualTo(LibraryStatsUiState.Error(uiText(message)))
         }
     }
 

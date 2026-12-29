@@ -13,7 +13,6 @@ import io.theficos.ereader.data.ai.InsightSyncRepository
 import io.theficos.ereader.data.library.LibraryUploader
 import io.theficos.ereader.data.local.DocumentRepository
 import io.theficos.ereader.data.local.db.DocumentDao
-import io.theficos.ereader.data.local.db.SyncStateDao
 import io.theficos.ereader.data.opds.BookDownloader
 import io.theficos.ereader.data.opds.OpdsHttpClient
 import io.theficos.ereader.data.sync.SyncEnqueuer
@@ -40,7 +39,7 @@ internal suspend fun downloadQueue(
     requested: () -> Boolean,
 ): Document = QueueDownload(
     container.credentialStore, container.opdsHttp, container.booksDir,
-    container.documentRepository, container.queueDocumentDao, container.syncStateDao,
+    container.documentRepository, container.queueDocumentDao,
     { SyncEnqueuer.enqueue(container.appContext, expedited = true, replaceExisting = true) },
     container.libraryUploader, container.catalogInsightStash, container.aiRepository, container.insightSyncRepository,
 ).fetch(item, requested, onProgress)
@@ -52,7 +51,6 @@ internal class QueueDownload(
     private val booksDir: File,
     private val docs: DocumentRepository,
     private val dao: DocumentDao,
-    private val syncState: SyncStateDao,
     private val enqueueSync: () -> Unit,
     private val uploader: LibraryUploader? = null,
     private val stash: CatalogInsightStash? = null,
@@ -125,7 +123,7 @@ internal class QueueDownload(
                                 identity = identity, title = edition.title, author = edition.author,
                                 downloadUrl = edition.url, localPath = target.path, coverPath = cover?.path,
                                 downloadedAt = System.currentTimeMillis(), seriesName = opf.seriesName,
-                                seriesIndex = opf.seriesPosition?.toDouble(), catalogId = edition.catalogId,
+                                seriesIndex = opf.seriesIndex, catalogId = edition.catalogId,
                             )
                         }
                         stored = true
@@ -156,7 +154,6 @@ internal class QueueDownload(
                 }
             }
             // Pull progress which might have arrived before this document existed.
-            if (current() && requested()) bestEffort { syncState.clearAll() }
             if (current() && requested()) bestEffort { enqueueSync() }
         }
         document

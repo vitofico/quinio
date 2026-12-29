@@ -212,6 +212,23 @@ def test_new_book_is_found_by_rendition_not_by_title(server, job, tmp_path):
     assert len(server.books) == 2
 
 
+def test_another_edition_is_downloaded_once_and_again_on_the_last_look(server, job, tmp_path):
+    other = make_epub(tmp_path / "other.epub", "urn:uuid:other-edition").read_bytes()
+    edition = server.add_book("The Bridge", epub=other)
+    server.drop_uploads = True
+    receipt = deliver(server, job, tmp_path)
+    assert receipt.state is State.SUBMITTED
+    assert server.downloads == [edition, edition]
+
+
+def test_download_cut_halfway_is_a_failed_read(server, job, tmp_path):
+    book = server.add_book("The Bridge", epub=job.artifact("epub").read_bytes())
+    server.cut_downloads = True
+    receipt = deliver(server, job, tmp_path, book)
+    assert receipt.state is State.FAILED and "IncompleteRead" in receipt.last_error
+    assert server.uploads == 0
+
+
 def test_record_formats_parsing():
     page = (
         '<div class="formats meta-chip"><span>File sizes</span><span class="meta-value">'

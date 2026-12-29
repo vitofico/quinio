@@ -61,3 +61,20 @@ it('polls covers only while visible on a cover-bearing route and refreshes on re
   await vi.advanceTimersByTimeAsync(120_000)
   expect(store.syncCovers).toHaveBeenCalledTimes(2)
 })
+
+it('tells the reader once that sync fails, in plain words, and takes it back when sync works again', async () => {
+  const report = vi.fn(), request = vi.fn(), store = database()
+  const offline = 'Quinio could not reach the server to sync. Your changes are kept in this browser.'
+  vi.mocked(store.sync).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    .mockRejectedValueOnce(new DOMException('Sync timed out', 'TimeoutError'))
+  vi.mocked(openReplica).mockResolvedValueOnce(store)
+  const {result} = renderHook(() => useReplica('account', request, report, true))
+  await waitFor(() => expect(result.current.syncStatus.failed).toBe(true))
+  for (const attempt of [2, 3]) {
+    await act(async () => { window.dispatchEvent(new Event('online')) })
+    await waitFor(() => expect(store.sync).toHaveBeenCalledTimes(attempt))
+    await waitFor(() => expect(result.current.busy).toBe(false))
+  }
+  expect(result.current.syncStatus.failed).toBe(false)
+  expect(report.mock.calls).toEqual([[offline], ['', offline]])
+})

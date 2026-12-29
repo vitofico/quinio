@@ -1,11 +1,13 @@
 import { useRef, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { fold } from './locales'
 import { Calendar, Picker, usePace, PlanDate, OfflineSize, isPaused } from './QueuePlanning'
 import { shelfLabel as l } from './shelfLabels'
-import { move, PortableLists, useReadingPlan, type CatalogPick } from './ReadingLists'
+import { insert, move, PortableLists, useReadingPlan, type CatalogPick, type Lists } from './ReadingLists'
 import { authors, Cover, indexProgress, type LoadCover } from './Shelf'
 import { withDetails } from './details'
-import type { Progress, Replica, ShelfBook } from './data'
+import type { Progress, ReadingSession, Replica, ShelfBook } from './data'
 import { normalizeIsbn } from './discovery/books'
+import { mergeReadingActivity } from './discovery/useReadingActivitySync'
 import { tasteLabels } from './discovery/tasteLabels'
 import { queueLabels } from './queueLabels'
 import { useTransfers } from './books/transfers'
@@ -14,6 +16,8 @@ import './readingQueue.css'
 
 type Props = {
   cutoff?: number
+  /** Reading done on the account's other devices. */
+  remote?: ReadingSession[]
   replica: Replica
   books: ShelfBook[]
   progress: Progress[]
@@ -26,6 +30,8 @@ type Props = {
   prepare?: (book: ShelfBook) => Promise<void>
   loadCover?: LoadCover
   choose?: (key?: string) => void
+  /** The server turns PDFs into EPUBs, so the picker takes both. */
+  pdf?: boolean
   canPrepare?: (book: ShelfBook) => boolean
   conversions?: ReactNode
   t: (key: string) => string
@@ -107,7 +113,7 @@ function QueueDownload({
       <button disabled={busy || checking} onClick={download}>
         {t(busy ? 'Downloading…' : 'Download EPUB')}
       </button>
-      {failed && <p role="alert">{t('shelf.check')}</p>}
+      {failed && <p role="alert">{t(failed)} {t('shelf.check')}</p>}
     </div>
   )
 }
@@ -117,6 +123,7 @@ const queuePageSize = 30
 
 export function ReadingQueue({
   cutoff,
+  remote,
   replica,
   books,
   progress,
@@ -130,12 +137,16 @@ export function ReadingQueue({
   canPrepare,
   loadCover,
   choose,
+  pdf,
   conversions,
   hosted,
   onReopen,
 }: Props) {
   const label = queueLabels(lang)
-  const { sessions, estimate } = usePace(replica, cutoff)
+  const { sessions: local, estimate } = usePace(replica, cutoff)
+  const sessions = useMemo(() => mergeReadingActivity(local, remote ?? [], cutoff ?? 0), [local, remote, cutoff])
+  // The last book taken off the queue, where it stood and how to put it back.
+  const [removed, setRemoved] = useState<{ id: string; title: string; at: number; restore: (lists: Lists) => Lists }>()
   const [planner, setPlanner] = useState<'pick' | 'calendar' | 'lists'>()
   const dragged = useRef<string | undefined>(undefined)
   const [query, setQuery] = useState('')
@@ -181,15 +192,46 @@ export function ReadingQueue({
   const add = (key: string) =>
     save((old) => (old.queue.includes(key) ? old : { ...old, queue: [...old.queue, key] }))
   const suggested = suggestions.filter((key) => !queued.has(key) && byKey.has(key)).slice(0, 5)
-  const terms = query.toLocaleLowerCase(lang).trim().split(/\s+/)
+  const terms = fold(query).trim().split(/\s+/)
   const matches = browsing
     ? rows.filter(({ book }) => {
         if (queued.has(book.key)) return false
         if (!terms[0]) return true
-        const text = (book.title + ' ' + authors(book)).toLocaleLowerCase(lang)
+        const text = fold(book.title + ' ' + authors(book))
         return terms.every((term) => text.includes(term))
       })
     : []
+  const removePick = async (pick: CatalogPick, at: number) => {
+    let restore: ((lists: Lists) => Lists) | undefined
+    await save((old) => {
+      const index = old.catalog?.findIndex((item) => item.id === pick.id) ?? -1
+      if (index < 0) return old
+      restore = (now) =>
+        now.catalog?.some((item) => item.id === pick.id)
+          ? now
+          : { ...now, catalog: insert(now.catalog ?? [], index, pick) }
+      return { ...old, catalog: old.catalog?.filter((item) => item.id !== pick.id) }
+    })
+    if (restore) setRemoved({ id: 'catalog:' + pick.id, title: pick.title, at, restore })
+  }
+  const removeEdition = async (key: string, title: string, at: number) => {
+    let restore: ((lists: Lists) => Lists) | undefined
+    await save((old) => {
+      const index = old.queue.indexOf(key)
+      if (index < 0) return old
+      const { [key]: date, ...dates } = old.dates ?? {}
+      restore = (now) =>
+        now.queue.includes(key)
+          ? now
+          : {
+              ...now,
+              queue: insert(now.queue, index, key),
+              ...(date ? { dates: { ...now.dates, [key]: date } } : {}),
+            }
+      return { ...old, queue: old.queue.filter((k) => k !== key), ...(old.dates ? { dates } : {}) }
+    })
+    if (restore) setRemoved({ id: key, title, at, restore })
+  }
   const candidate = (book: ShelfBook) => (
     <li key={book.key}>
       <BookLine {...{ book, details, loadCover }} />
@@ -198,6 +240,177 @@ export function ReadingQueue({
       </button>
     </li>
   )
+  const entries = [
+    ...catalog.slice(start, end).map((pick, offsetInPage) => (
+      <li key={'catalog:' + pick.id}>
+        <div className="queue-row">
+          <span>
+            <strong>{pick.title}</strong>
+            <small>{pick.author}</small>
+          </span>
+          {onReopen && (
+            <button className="primary" onClick={() => onReopen(pick)}>
+              {label('reopen')}
+            </button>
+          )}
+        </div>
+        <details>
+          <summary aria-label={t('More actions') + ' · ' + pick.title}>{t('More actions')}</summary>
+          <button onClick={() => removePick(pick, start + offsetInPage)}>{t('Remove')}</button>
+          <QueueStores lang={lang} initial={pick.title + ' ' + pick.author} />
+        </details>
+      </li>
+    )),
+    ...queue.slice(localStart, Math.max(0, end - catalog.length)).map((key, offsetInPage) => {
+      const index = localStart + offsetInPage
+      const row = byKey.get(key)
+      const downloadable =
+        row &&
+        prepare &&
+        (canPrepare ? canPrepare(row.book) : row.book.opds_href || (hosted && row.book.hosted_book_id))
+      const title = row?.book.title ?? t('shelf.missing') + ' · ' + key.slice(0, 8)
+      const date = dates?.[key]
+      const minutes =
+        row && !row.p?.finished_at && !row.p?.abandoned_at ? estimate(key, row.p, row.book.wordCount) : undefined
+      return (
+        <li
+          key={key}
+          onDragOver={(e) => {
+            if (dragged.current) e.preventDefault()
+          }}
+          onDrop={(e) => {
+            const from = dragged.current
+            if (!from || from === key) return
+            e.preventDefault()
+            dragged.current = undefined
+            void save((old) => ({
+              ...old,
+              queue: move(old.queue, from, old.queue.indexOf(key) - old.queue.indexOf(from)),
+            }))
+          }}
+        >
+          <div className="queue-row">
+            {queue.length > 1 && (
+              <span
+                className="queue-drag"
+                draggable
+                title={l('Drag')}
+                aria-hidden="true"
+                onDragStart={(e) => {
+                  dragged.current = key
+                  e.dataTransfer.setData('text/plain', '')
+                  e.dataTransfer.effectAllowed = 'move'
+                }}
+                onDragEnd={() => {
+                  dragged.current = undefined
+                }}
+              >
+                ⠿
+              </span>
+            )}
+            {row ? (
+              <BookLine book={row.book} details={details} loadCover={loadCover}>
+                <small className="queue-status">
+                  {row.p?.finished_at
+                    ? t('Finished')
+                    : row.p?.abandoned_at
+                      ? t('Abandoned')
+                      : row.book.hasDownload
+                        ? label('ready')
+                        : t('Needs file')}
+                </small>
+                {minutes && (
+                  <small>
+                    {l('Estimate')} · ≈ {minutes} min
+                  </small>
+                )}
+                {date && (
+                  <small>
+                    {date.paused ? l(isPaused(date) ? 'Pause' : 'Due') : l('Schedule')} ·{' '}
+                    {new Date(date.day + 'T12:00:00').toLocaleDateString(lang)}
+                  </small>
+                )}
+              </BookLine>
+            ) : (
+              <strong>{title}</strong>
+            )}
+            {row?.book.hasDownload ? (
+              <button className="primary" onClick={() => read(key)}>
+                {t('Read')}
+              </button>
+            ) : downloadable && row && prepare ? (
+              <QueueDownload
+                replica={replica}
+                book={row.book}
+                prepare={prepare}
+                checking={checking}
+                t={t}
+              />
+            ) : row ? (
+              <div className="actions">
+                <button onClick={() => details(key)}>{t('Open in library')}</button>
+                {choose && <button onClick={() => choose(key)}>{t('Open your copy')}</button>}
+              </div>
+            ) : (
+              choose && <button onClick={() => choose()}>{t(pdf ? 'Import EPUB or PDF' : 'Import EPUB')}</button>
+            )}
+          </div>
+          <details>
+            <summary aria-label={t('More actions') + ' · ' + title}>{t('More actions')}</summary>
+            <div className="actions">
+              {downloadable && choose && !row?.book.hasDownload && (
+                <button onClick={() => choose(key)}>{t('Open your copy')}</button>
+              )}
+              {index > 0 && (
+                <button
+                  onClick={() => {
+                    setPage(Math.floor(catalog.length / queuePageSize))
+                    void save((old) => ({ ...old, queue: move(old.queue, key, -old.queue.indexOf(key)) }))
+                  }}
+                >
+                  {label('first')}
+                </button>
+              )}
+              {[-1, 1].map((offset) => (
+                <button
+                  key={offset}
+                  disabled={!queue[index + offset]}
+                  onClick={() => save((old) => ({ ...old, queue: move(old.queue, key, offset) }))}
+                >
+                  {t(offset < 0 ? 'shelf.moveUp' : 'shelf.moveDown')}
+                </button>
+              ))}
+              <button onClick={() => removeEdition(key, title, catalog.length + index)}>{t('Remove')}</button>
+            </div>
+            {row && (
+              <PlanDate key={JSON.stringify(date)} initial={date} bookKey={key} save={save} t={t} />
+            )}
+            {row && !row.book.hasDownload && (
+              <QueueStores
+                lang={lang}
+                initial={title + ' ' + authors(row.book)}
+                bookLanguage={row.book.language}
+              />
+            )}
+          </details>
+        </li>
+      )
+    }),
+  ]
+  if (removed && !failed && removed.restore(stored.value) !== stored.value)
+    entries.splice(
+      Math.max(0, removed.at - start),
+      0,
+      <li key={'removed:' + removed.id}>
+        <button
+          // The button that removed the book is gone: carry on from here.
+          autoFocus
+          onClick={() => void save(removed.restore).then(() => setRemoved(undefined))}
+        >
+          {t('home.undo')} · {removed.title}
+        </button>
+      </li>,
+    )
   return (
     <section className="reading-queue" aria-label={label('title')}>
       <div className="queue-heading">
@@ -232,7 +445,7 @@ export function ReadingQueue({
                 <p className="hint">{label('none')}</p>
               ))}
             <div className="actions">
-              {choose && <button onClick={() => choose()}>{t('Import EPUB')}</button>}
+              {choose && <button onClick={() => choose()}>{t(pdf ? 'Import EPUB or PDF' : 'Import EPUB')}</button>}
               <a href="#/catalog">{label('catalog')}</a>
               {!!queue.length && (
                 <button disabled={checking} onClick={() => checkOffline(queue)}>
@@ -297,6 +510,7 @@ export function ReadingQueue({
                   <ol>
                     {list.keys.map((key, i) => {
                       const row = byKey.get(key)
+                      const title = row?.book.title ?? t('shelf.missing')
                       return (
                         <li key={key}>
                           <div className="actions">
@@ -305,14 +519,15 @@ export function ReadingQueue({
                                 className="link"
                                 onClick={() => (row.book.hasDownload ? read : details)(key)}
                               >
-                                {row.book.title}
+                                {title}
                               </button>
                             ) : (
-                              t('shelf.missing')
+                              title
                             )}
                             {[-1, 1].map((offset) => (
                               <button
                                 key={offset}
+                                aria-label={t(offset < 0 ? 'shelf.moveUp' : 'shelf.moveDown') + ' · ' + title}
                                 disabled={!list.keys[i + offset]}
                                 onClick={() =>
                                   save((old) => ({
@@ -327,7 +542,9 @@ export function ReadingQueue({
                               </button>
                             ))}
                             {row && !queued.has(key) && (
-                              <button onClick={() => add(key)}>{t('shelf.enqueue')}</button>
+                              <button aria-label={t('shelf.enqueue') + ' · ' + title} onClick={() => add(key)}>
+                                {t('shelf.enqueue')}
+                              </button>
                             )}
                           </div>
                         </li>
@@ -384,180 +601,7 @@ export function ReadingQueue({
         </div>
       )}
       <ol className="queue-books" start={start + 1}>
-        {catalog.slice(start, end).map((pick) => (
-          <li key={'catalog:' + pick.id}>
-            <div className="queue-row">
-              <span>
-                <strong>{pick.title}</strong>
-                <small>{pick.author}</small>
-              </span>
-              {onReopen && (
-                <button className="primary" onClick={() => onReopen(pick)}>
-                  {label('reopen')}
-                </button>
-              )}
-            </div>
-            <details>
-              <summary aria-label={t('More actions') + ' · ' + pick.title}>{t('More actions')}</summary>
-              <button
-                onClick={() =>
-                  save((old) => ({ ...old, catalog: old.catalog?.filter((item) => item.id !== pick.id) }))
-                }
-              >
-                {t('Remove')}
-              </button>
-              <QueueStores lang={lang} initial={pick.title + ' ' + pick.author} />
-            </details>
-          </li>
-        ))}
-        {queue.slice(localStart, Math.max(0, end - catalog.length)).map((key, offsetInPage) => {
-          const index = localStart + offsetInPage
-          const row = byKey.get(key)
-          const downloadable =
-            row &&
-            prepare &&
-            (canPrepare ? canPrepare(row.book) : row.book.opds_href || (hosted && row.book.hosted_book_id))
-          const title = row?.book.title ?? t('shelf.missing') + ' · ' + key.slice(0, 8)
-          const date = dates?.[key]
-          const minutes =
-            row && !row.p?.finished_at && !row.p?.abandoned_at ? estimate(key, row.p, row.book.wordCount) : undefined
-          return (
-            <li
-              key={key}
-              onDragOver={(e) => {
-                if (dragged.current) e.preventDefault()
-              }}
-              onDrop={(e) => {
-                const from = dragged.current
-                if (!from || from === key) return
-                e.preventDefault()
-                dragged.current = undefined
-                void save((old) => ({
-                  ...old,
-                  queue: move(old.queue, from, old.queue.indexOf(key) - old.queue.indexOf(from)),
-                }))
-              }}
-            >
-              <div className="queue-row">
-                {queue.length > 1 && (
-                  <span
-                    className="queue-drag"
-                    draggable
-                    title={l('Drag')}
-                    aria-hidden="true"
-                    onDragStart={(e) => {
-                      dragged.current = key
-                      e.dataTransfer.setData('text/plain', '')
-                      e.dataTransfer.effectAllowed = 'move'
-                    }}
-                    onDragEnd={() => {
-                      dragged.current = undefined
-                    }}
-                  >
-                    ⠿
-                  </span>
-                )}
-                {row ? (
-                  <BookLine book={row.book} details={details} loadCover={loadCover}>
-                    <small className="queue-status">
-                      {row.p?.finished_at
-                        ? t('Finished')
-                        : row.p?.abandoned_at
-                          ? t('Abandoned')
-                          : row.book.hasDownload
-                            ? label('ready')
-                            : t('Needs file')}
-                    </small>
-                    {minutes && (
-                      <small>
-                        {l('Estimate')} · ≈ {minutes} min
-                      </small>
-                    )}
-                    {date && (
-                      <small>
-                        {date.paused ? l(isPaused(date) ? 'Pause' : 'Due') : l('Schedule')} ·{' '}
-                        {new Date(date.day + 'T12:00:00').toLocaleDateString(lang)}
-                      </small>
-                    )}
-                  </BookLine>
-                ) : (
-                  <strong>{title}</strong>
-                )}
-                {row?.book.hasDownload ? (
-                  <button className="primary" onClick={() => read(key)}>
-                    {t('Read')}
-                  </button>
-                ) : downloadable && row && prepare ? (
-                  <QueueDownload
-                    replica={replica}
-                    book={row.book}
-                    prepare={prepare}
-                    checking={checking}
-                    t={t}
-                  />
-                ) : row ? (
-                  <div className="actions">
-                    <button onClick={() => details(key)}>{t('Open in library')}</button>
-                    {choose && <button onClick={() => choose(key)}>{t('Open your copy')}</button>}
-                  </div>
-                ) : (
-                  choose && <button onClick={() => choose()}>{t('Import EPUB')}</button>
-                )}
-              </div>
-              <details>
-                <summary aria-label={t('More actions') + ' · ' + title}>{t('More actions')}</summary>
-                <div className="actions">
-                  {downloadable && choose && !row?.book.hasDownload && (
-                    <button onClick={() => choose(key)}>{t('Open your copy')}</button>
-                  )}
-                  {index > 0 && (
-                    <button
-                      onClick={() => {
-                        setPage(Math.floor(catalog.length / queuePageSize))
-                        void save((old) => ({ ...old, queue: move(old.queue, key, -old.queue.indexOf(key)) }))
-                      }}
-                    >
-                      {label('first')}
-                    </button>
-                  )}
-                  {[-1, 1].map((offset) => (
-                    <button
-                      key={offset}
-                      disabled={!queue[index + offset]}
-                      onClick={() => save((old) => ({ ...old, queue: move(old.queue, key, offset) }))}
-                    >
-                      {t(offset < 0 ? 'shelf.moveUp' : 'shelf.moveDown')}
-                    </button>
-                  ))}
-                  <button
-                    onClick={() =>
-                      save((old) => {
-                        const next = { ...old, queue: old.queue.filter((k) => k !== key) }
-                        if (old.dates) {
-                          next.dates = { ...old.dates }
-                          delete next.dates[key]
-                        }
-                        return next
-                      })
-                    }
-                  >
-                    {t('Remove')}
-                  </button>
-                </div>
-                {row && (
-                  <PlanDate key={JSON.stringify(date)} initial={date} bookKey={key} save={save} t={t} />
-                )}
-                {row && !row.book.hasDownload && (
-                  <QueueStores
-                    lang={lang}
-                    initial={title + ' ' + authors(row.book)}
-                    bookLanguage={row.book.language}
-                  />
-                )}
-              </details>
-            </li>
-          )
-        })}
+        {entries}
       </ol>
       {!!suggested.length && (
         <>

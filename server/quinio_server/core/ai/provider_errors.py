@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from quinio_server.core.ai.client import (
     ProviderError,
     ProviderParseError,
+    ProviderRefused,
     ProviderRejected,
     ProviderTimeout,
     ProviderUnreachable,
@@ -94,6 +95,12 @@ def describe(
             pull = f"ollama pull {model}" if model else "ollama pull <model>"
             message = "The AI provider does not know the configured model."
             hint = f"Check QUINIO_SERVER_AI_MODEL; for a local Ollama, run: {pull}"
+        elif status == 402:
+            message = "The AI provider account has no credit left."
+            hint = "Check the billing page of the provider account."
+        elif status == 429:
+            message = "The AI provider is limiting requests. Try again in a minute."
+            hint = "Lower QUINIO_SERVER_AI_RATE_PER_MIN, or raise the limit at the provider."
         else:
             message = f"The AI provider rejected the request (HTTP {status})."
             hint = (
@@ -108,7 +115,17 @@ def describe(
             provider_status=status,
         )
     if isinstance(exc, ProviderParseError):
-        if model == _KNOWN_GOOD_MODEL:
+        if isinstance(exc, ProviderRefused):
+            hint = (
+                "The model or the provider's content filter declined this request. "
+                "Another model may answer it."
+            )
+        elif exc.cut_off:
+            hint = (
+                "The answer was cut off at the provider's output limit. Raise the limit "
+                "there, or pick a model that writes longer answers."
+            )
+        elif model == _KNOWN_GOOD_MODEL:
             # Recommending the model that just failed would send the operator
             # in a circle; the log has the facts instead.
             hint = (

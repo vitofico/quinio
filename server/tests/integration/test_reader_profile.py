@@ -24,19 +24,32 @@ import json
 import logging
 import uuid
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from typing import Any, cast
 
 import httpx
 import pytest
 from sqlalchemy import inspect, select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from quinio_server.api.ai_schemas import (
     AuthorCount,
     ReaderProfilePayload,
     ReaderStats,
 )
-from quinio_server.core.ai.client import AIClient
-from quinio_server.core.ai.service import _compute_reader_stats
+from quinio_server.core.ai.client import AIClient, ProviderUnreachable
+from quinio_server.core.ai.health_state import AiHealthState
+from quinio_server.core.ai.profile import (
+    _build_in_library_candidates,
+    _compute_extended_stats,
+    _themes_by_book,
+)
+from quinio_server.core.ai.service import (
+    InsightOrchestrator,
+    ProfileGenerationError,
+    _compute_reader_stats,
+)
 from quinio_server.db.models import (
     AIUsageDaily,
     BookInsight,
@@ -284,6 +297,196 @@ async def test_compute_reader_stats_pick_priority_regression(session):
     assert "alpha" not in stats.finish_rate_by_theme
 
 
+async def test_the_most_common_themes_are_reported(session):
+    themes = [[t] for t in "abcdefghijkl"] + [["war"]] * 5
+    for i, names in enumerate(themes):
+        await _seed_library_item(
+            session, user_id="alice", metadata_id=f"m{i}", content_hash=f"h{i}"
+        )
+        await _seed_insight(
+            session,
+            metadata_id=f"m{i}",
+            content_hash=f"h{i}",
+            themes=[(name, 1.0) for name in names],
+        )
+    stats = await _compute_reader_stats(session, "alice")
+    assert sorted(stats.finish_rate_by_theme) == [*"abcdefghi", "war"]
+
+
+# ---------------------------------------------------------------------------
+# What the profile prompt is built from
+# ---------------------------------------------------------------------------
+
+ALICE = SimpleNamespace(subject="alice", tenant_id="local", auth_mode="basic")
+
+
+async def _seed_book(session, key: str, *, metadata_id=None, author="Someone", **progress) -> None:
+    await _seed_library_item(
+        session,
+        user_id="alice",
+        metadata_id=metadata_id,
+        content_hash=key,
+        title=f"Title {key}",
+        authors=[author],
+    )
+    if progress:
+        doc = await _seed_document(
+            session, user_id="alice", metadata_id=metadata_id, content_hash=key
+        )
+        await _seed_progress(session, document_pk=doc.pk, **progress)
+
+
+async def test_only_books_still_to_be_read_are_offered_from_the_library(session):
+    await _seed_book(session, "unread")
+    await _seed_book(session, "begun", metadata_id="m-begun", percent=0.4)
+    await _seed_book(session, "finished", percent=1.0, finished=True)
+    await _seed_book(session, "given-up", percent=0.2, abandoned=True)
+    await _seed_book(session, "read", metadata_id="m-read", percent=1.0, finished=True)
+    offered = await _build_in_library_candidates(session, ALICE, limit=30)
+    assert {c.content_hash for c in offered} == {"unread", "begun"}
+    assert len(await _build_in_library_candidates(session, ALICE, limit=1)) == 1
+
+
+async def test_a_book_without_an_identifier_keeps_its_themes(session):
+    await _seed_book(session, "h1")
+    themes = [("war", 1.0), ("art", 0.6), ("aging", 1.0), ("doubt", 0.4), ("exile", 1.0)]
+    await _seed_insight(session, metadata_id=None, content_hash="h1", themes=themes)
+    assert await _themes_by_book(session, ALICE) == {"h1": ["aging", "exile", "war", "art"]}
+
+
+async def test_discovery_starts_from_the_authors_the_reader_finishes(session):
+    for i in range(5):
+        await _seed_book(session, f"unread{i}", author="Unread Author")
+    for i in range(2):
+        await _seed_book(session, f"read{i}", author="Read Author", percent=1.0, finished=True)
+    stats = await _compute_extended_stats(session, ALICE)
+    assert stats.top_author_names == ["Read Author", "Unread Author"]
+    assert [a.name for a in stats.public.most_read_authors] == ["Unread Author", "Read Author"]
+
+
+# ---------------------------------------------------------------------------
+# A refresh among the other model calls
+# ---------------------------------------------------------------------------
+
+
+class _Profiler:
+    """A model that counts the connections in use while it writes."""
+
+    def __init__(self, engine) -> None:
+        self.engine = engine
+        self.held: list[int] = []
+        self.fails: Exception | None = None
+
+    async def chat_structured(self, *, system, user, schema, timeout_s):
+        self.held.append(self.engine.pool.checkedout())
+        if self.fails:
+            raise self.fails
+        return schema.model_validate({"narrative": "n", "confidence": "low"})
+
+
+class _Month:
+    def __init__(self) -> None:
+        self.used = 0
+
+    async def reserve(self, user_id):
+        self.used += 1
+        return datetime.now(UTC).date().replace(day=1)
+
+    async def release(self, user_id, month):
+        self.used -= 1
+
+
+@pytest.fixture
+def refresh(engine):
+    """An orchestrator with one model slot, and a refresh of Alice's profile on it."""
+
+    async def permitted(session, user_id, task):
+        await session.execute(text("SELECT 1"))
+
+    orch = InsightOrchestrator(
+        ai=_Profiler(engine),
+        retriever_factory=lambda s: cast(Any, None),
+        sources_enabled=("openlibrary",),
+        model_id="m",
+        prompt_version="t1",
+        max_concurrency=1,
+        ai_timeout_s=5.0,
+        health_state=AiHealthState(),
+        monthly_policy=_Month(),
+        permission_check=permitted,
+    )
+    tokens = []
+
+    async def acquire():
+        tokens.append(1)
+
+    orch._bucket.acquire = acquire
+
+    async def run():
+        async with async_sessionmaker(engine, expire_on_commit=False)() as own:
+            return await orch.refresh_profile(principal=ALICE, session=own)
+
+    return SimpleNamespace(orch=orch, run=run, tokens=tokens)
+
+
+async def test_a_refresh_counts_in_the_rate_limit_and_holds_no_connection(session, refresh):
+    await session.commit()
+    assert (await refresh.run()).stats.finished_count == 0
+    assert refresh.tokens == []
+
+    await _seed_book(session, "h1", percent=1.0, finished=True)
+    await session.commit()
+    assert (await refresh.run()).narrative == "n"
+    assert refresh.tokens == [1]
+    assert refresh.orch.ai.held == [0]
+    assert refresh.orch._monthly_policy.used == 1
+    assert (await refresh.orch._health.snapshot()).provider_reachable is True
+
+
+async def test_a_refresh_the_provider_fails_shows_on_the_status_page(session, refresh, caplog):
+    await _seed_book(session, "h1", percent=1.0, finished=True)
+    await session.commit()
+    refresh.orch.ai.fails = ProviderUnreachable("down")
+    with pytest.raises(ProfileGenerationError):
+        await refresh.run()
+    health = await refresh.orch._health.snapshot()
+    assert health.provider_reachable is False
+    assert health.last_failure_class == "ProviderUnreachable"
+    assert refresh.orch._monthly_policy.used == 0
+
+
+@pytest.mark.parametrize("step", ["_list_finished", "_build_reading_history_digest"])
+async def test_a_refresh_that_breaks_on_the_server_is_given_back(
+    session, refresh, monkeypatch, step
+):
+    await _seed_book(session, "h1", percent=1.0, finished=True)
+    await session.commit()
+
+    def broken(*args, **kwargs):
+        raise RuntimeError(step)
+
+    monkeypatch.setattr(f"quinio_server.core.ai.service.{step}", broken)
+    with pytest.raises(RuntimeError, match=step):
+        await refresh.run()
+    assert refresh.orch._monthly_policy.used == 0
+    assert refresh.orch.ai.held == []
+
+
+async def test_discovery_leaves_the_model_slot_to_other_readers(session, refresh):
+    await _seed_book(session, "h1", percent=1.0, finished=True)
+    await session.commit()
+    slots = []
+
+    class Bibliography:
+        async def author_bibliography(self, name):
+            slots.append(refresh.orch._sem.locked())
+            return []
+
+    refresh.orch._profile_retriever_factory = lambda s: Bibliography()
+    await refresh.run()
+    assert slots == [False]
+
+
 # ---------------------------------------------------------------------------
 # GET /ai/v1/profile
 # ---------------------------------------------------------------------------
@@ -509,7 +712,7 @@ def _answer_profile_with_discovery(app) -> list[httpx.Request]:
     def openlibrary(req: httpx.Request) -> httpx.Response:
         seen.append(req)
         if req.url.path == "/search/authors.json":
-            return httpx.Response(200, json={"docs": [{"key": "OL1A"}]})
+            return httpx.Response(200, json={"docs": [{"key": "OL1A", "name": "Ann Author"}]})
         if req.url.path == "/authors/OL1A/works.json":
             # The first work is the one the reader owns, so it must not be offered.
             entries = [

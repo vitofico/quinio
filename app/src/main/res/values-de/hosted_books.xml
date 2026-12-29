@@ -6,10 +6,12 @@
     <string name="hosted_load_failed">Die Serverbücher konnten nicht geladen werden. Prüfe die Verbindung und versuche es erneut.</string>
     <string name="hosted_download_failed">Das Buch konnte nicht gespeichert werden. Prüfe die Verbindung und den freien Speicher und versuche es erneut.</string>
     <string name="hosted_refresh">Aktualisieren</string>
-    <string name="hosted_quota">Serverspeicher: %1$d von %2$d MiB belegt</string>
+    <string name="hosted_quota">Serverspeicher: %1$s von %2$s belegt</string>
     <string name="hosted_unnamed_book">EPUB auf dem Server</string>
     <string name="hosted_keep">Auf Gerät speichern</string>
     <string name="hosted_downloading">Wird geladen…</string>
     <string name="hosted_more">Weitere Bücher</string>
     <string name="hosted_empty">Es sind noch keine EPUBs auf dem Server bereit.</string>
+    <string name="hosted_on_device">Auf diesem Gerät</string>
+    <string name="hosted_open">Öffnen</string>
 </resources>

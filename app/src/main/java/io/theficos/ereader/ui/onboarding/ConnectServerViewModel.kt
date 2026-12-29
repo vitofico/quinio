@@ -5,18 +5,18 @@ import androidx.lifecycle.viewModelScope
 import io.theficos.ereader.auth.AccountCredentials
 import io.theficos.ereader.auth.CalibreCredentialStore
 import io.theficos.ereader.auth.SavedCatalog
+import io.theficos.ereader.core.model.parseServerTime
 import io.theficos.ereader.data.opds.CatalogResult
 import io.theficos.ereader.data.opds.CatalogSyncRepository
 import io.theficos.ereader.data.opds.ProbeError
 import io.theficos.ereader.data.opds.ServerProbe
 import io.theficos.ereader.data.opds.ServerProbeResult
-import io.theficos.ereader.data.opds.cleartextBlockedMessage
 import io.theficos.ereader.data.opds.normalizeCatalogUrl
 import io.theficos.ereader.ui.UiText
+import io.theficos.ereader.ui.failureMessage
 import io.theficos.ereader.ui.uiText
 import io.theficos.quire.R
 import java.io.IOException
-import java.time.OffsetDateTime
 import java.util.Base64
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineDispatcher
@@ -355,10 +355,7 @@ class ConnectServerViewModel(
                 }
             }
         } catch (e: IOException) {
-            VerificationOutcome.Failure(
-                if (cleartextBlockedMessage(e) != null) uiText(R.string.error_cleartext_blocked)
-                else e.localizedMessage?.let(UiText::Dynamic) ?: uiText(R.string.common_network_error),
-            )
+            VerificationOutcome.Failure(failureMessage(e))
         }
     }
 
@@ -426,7 +423,7 @@ class ConnectServerViewModel(
         val parsed = Json.parseToJsonElement(body) as? JsonObject ?: return null
         val token = (parsed["token"] as? JsonPrimitive)?.contentOrNull ?: return null
         val expiresAt = (parsed["expires_at"] as? JsonPrimitive)?.contentOrNull
-            ?.let { raw -> runCatching { OffsetDateTime.parse(raw).toInstant().toEpochMilli() }.getOrNull() }
+            ?.let { raw -> runCatching { parseServerTime(raw).toEpochMilli() }.getOrNull() }
         val accountId = (parsed["account_id"] as? JsonPrimitive)?.contentOrNull
             ?.takeIf(::isNativeAccountId)
         val accountSubject = (parsed["account_subject"] as? JsonPrimitive)?.contentOrNull

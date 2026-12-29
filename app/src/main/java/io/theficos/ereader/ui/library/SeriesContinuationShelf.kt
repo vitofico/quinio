@@ -88,6 +88,7 @@ private fun SeriesShelfItem(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f),
+            contentDescription = null,
         )
         Text(
             text = book.title,

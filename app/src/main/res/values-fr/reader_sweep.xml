@@ -53,4 +53,19 @@
     <string name="reader_speech_interrupted">Lecture en pause après une interruption. Appuyez sur Lire pour reprendre cette phrase.</string>
     <string name="reader_speech_offline_voice">Choisir une voix hors ligne installée</string>
     <string name="reader_speech_voice_choice">%1$s · Voix %2$d</string>
+    <string name="common_discard">Abandonner</string>
+    <string name="reader_discard_title">Abandonner ce que vous avez écrit ?</string>
+    <string name="reader_keep_editing">Continuer la modification</string>
+    <string name="discuss_close_title">Abandonner cette conversation ?</string>
+    <string name="discuss_keep">Conserver</string>
+    <string name="reader_place_removed">Signet supprimé</string>
+    <string name="reader_highlight_removed">Surlignage supprimé</string>
+    <string name="reader_position_in_book">Position dans le livre</string>
+    <string name="reader_seek_moved">Vous êtes à un autre endroit du livre.</string>
+    <string name="reader_jump_failed">Impossible d’ouvrir ce passage. Réessayez.</string>
+    <string name="reader_search_range">Passages %1$d à %2$d</string>
+    <string name="reader_link_title">Lien dans ce livre</string>
+    <string name="reader_link_failed">Aucune application de cet appareil n’a pu ouvrir ce lien.</string>
+    <string name="reader_text_send_failed">Impossible d’envoyer ce texte à une autre application. Réessayez.</string>
+    <string name="reader_file_missing">Le fichier de ce livre n’est plus sur cet appareil. Supprimez le livre, puis téléchargez-le ou importez-le à nouveau.</string>
 </resources>

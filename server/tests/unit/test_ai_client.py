@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 
@@ -5,17 +6,26 @@ import httpx
 import pytest
 
 from quinio_server.api.ai_schemas import BookInsightPayload
-from quinio_server.core.ai.client import AIClient, ProviderParseError, ProviderTimeout
+from quinio_server.core.ai.client import (
+    AIClient,
+    ProviderError,
+    ProviderParseError,
+    ProviderRefused,
+    ProviderRejected,
+    ProviderTimeout,
+)
+
+ALIAS = {"id": "low", "upstream_model": "haiku-v1"}
 
 
-def _make_chat_response(content: str) -> dict:
+def _make_chat_response(content: str | None, finish: str = "stop", **message) -> dict:
     return {
         "id": "x",
         "choices": [
             {
                 "index": 0,
-                "message": {"role": "assistant", "content": content},
-                "finish_reason": "stop",
+                "message": {"role": "assistant", "content": content, **message},
+                "finish_reason": finish,
             }
         ],
         "model": "test-model",
@@ -610,3 +620,167 @@ async def test_chat_structured_sends_optional_temperature(kwargs, expected):
         assert "temperature" not in body
     else:
         assert body["temperature"] == expected
+
+
+async def test_the_alias_target_is_read_once_a_minute_and_shared(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr("quinio_server.core.ai.client.monotonic", lambda: now[0])
+    answers = [httpx.Response(503), httpx.Response(200, json={"data": [ALIAS]})]
+    seen = []
+
+    async def router(request):
+        seen.append(request)
+        await asyncio.sleep(0)
+        return answers[len(seen) - 1]
+
+    client = AIClient(
+        base_url="http://router/v1",
+        api_key=None,
+        model="low",
+        transport=httpx.MockTransport(router),
+    )
+    # A failed read counts too, or a router that is down delays every screen.
+    assert await asyncio.gather(*(client.resolve_upstream_model() for _ in range(3))) == [None] * 3
+    now[0] += 59
+    assert await client.resolve_upstream_model() is None
+    assert len(seen) == 1
+    now[0] += 2
+    assert await client.resolve_upstream_model() == "haiku-v1"
+    assert len(seen) == 2
+
+
+GOOD = json.dumps({"schema_version": 2, "intro": "ok", "confidence": "low"})
+
+
+def _client(handler) -> AIClient:
+    return AIClient(
+        base_url="http://fake/v1",
+        api_key=None,
+        model="m",
+        transport=httpx.MockTransport(handler),
+    )
+
+
+def _ask(client: AIClient, timeout_s: float = 5.0):
+    return client.chat_structured(
+        system="s", user="u", schema=BookInsightPayload, timeout_s=timeout_s
+    )
+
+
+async def test_two_calls_refused_at_once_step_down_only_once():
+    both_waiting = asyncio.Event()
+    refused = 0
+
+    async def handler(req):
+        nonlocal refused
+        if json.loads(req.content)["response_format"]["type"] == "json_schema":
+            refused += 1
+            if refused == 2:
+                both_waiting.set()
+            await both_waiting.wait()
+            return httpx.Response(400, json={"error": "unknown parameter: response_format"})
+        return httpx.Response(200, json=_make_chat_response(GOOD))
+
+    client = _client(handler)
+    await asyncio.gather(_ask(client), _ask(client))
+    assert client._format == "json_object"
+
+
+async def test_a_rejection_in_every_shape_is_not_remembered():
+    client = _client(lambda req: httpx.Response(400, json={"error": "invalid parameter"}))
+    with pytest.raises(ProviderRejected):
+        await _ask(client)
+    assert (client._format, client._schema_in_prompt) == ("json_schema", False)
+
+
+async def test_a_provider_that_trickles_its_answer_is_cut_off_in_time():
+    class Trickle(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            while True:
+                await asyncio.sleep(0.01)
+                yield b" "
+
+    client = _client(lambda req: httpx.Response(200, stream=Trickle()))
+    async with asyncio.timeout(0.5):
+        with pytest.raises(ProviderTimeout):
+            await _ask(client, timeout_s=0.1)
+
+
+@pytest.mark.parametrize("status", [429, 529])
+async def test_a_short_wait_the_provider_asks_for_is_waited_once(status, monkeypatch):
+    waits = []
+
+    async def no_wait(seconds):
+        waits.append(seconds)
+
+    answers = [
+        httpx.Response(status, headers={"Retry-After": "1"}),
+        httpx.Response(200, json=_make_chat_response(GOOD)),
+        httpx.Response(status),
+    ]
+    monkeypatch.setattr("quinio_server.core.ai.client.asyncio.sleep", no_wait)
+    client = _client(lambda req: answers.pop(0))
+    assert (await _ask(client)).intro == "ok"
+    # Without a named wait, asking again would only add to the load.
+    with pytest.raises(ProviderError):
+        await _ask(client)
+    assert waits == [1]
+    assert answers == []
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        _make_chat_response(None, refusal="I will not discuss the private quote"),
+        _make_chat_response("the private quote", "content_filter"),
+    ],
+)
+async def test_a_refusal_is_reported_without_asking_again(answer, caplog):
+    seen = []
+
+    def handler(req):
+        seen.append(req)
+        return httpx.Response(200, json=answer)
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(ProviderRefused) as refused:
+        await _ask(_client(handler))
+    assert len(seen) == 1
+    assert "private quote" not in caplog.text + str(refused.value)
+
+
+async def test_an_answer_cut_off_twice_says_so(caplog):
+    seen = []
+
+    def handler(req):
+        seen.append(req)
+        return httpx.Response(200, json=_make_chat_response(GOOD[:20], "length"))
+
+    with caplog.at_level(logging.INFO), pytest.raises(ProviderParseError) as failed:
+        await _ask(_client(handler))
+    assert len(seen) == 2
+    assert failed.value.cut_off
+    assert "cut off at the output limit" in str(failed.value)
+    assert caplog.text.count("finish_reason=length") == 2
+
+
+@pytest.mark.parametrize("wrapped", ["```json\n{}\n```", "```\r\n{}\n```\n", "{}"])
+async def test_an_answer_in_a_code_fence_needs_no_second_call(wrapped):
+    # The text holds a fence of its own, which must stay.
+    answer = json.dumps({"schema_version": 2, "intro": "a\n```\nb", "confidence": "low"}, indent=1)
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(200, json=_make_chat_response(wrapped.replace("{}", answer)))
+
+    client = AIClient(
+        base_url="http://fake/v1",
+        api_key=None,
+        model="test-model",
+        transport=httpx.MockTransport(handler),
+    )
+    result = await client.chat_structured(
+        system="s", user="u", schema=BookInsightPayload, timeout_s=5.0
+    )
+    assert result.intro == "a\n```\nb"
+    assert len(calls) == 1

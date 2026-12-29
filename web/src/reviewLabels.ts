@@ -36,6 +36,7 @@ export const reviewLabels: Record<string, [string, string, string, string]> = {
   "Saved passage text and reading locations": ["Pasajes y ubicaciones", "Brani e posizioni", "Extraits et positions", "Textstellen und Lesepositionen"],
   "Your comments on saved passages": ["Comentarios de pasajes", "Commenti ai brani", "Commentaires sur les extraits", "Kommentare zu Textstellen"],
   "Could not load assistant sharing choices.": ["No se pudieron cargar los permisos.", "Impossibile caricare i permessi.", "Échec du chargement des autorisations.", "Freigaben konnten nicht geladen werden."],
+  "Preview these choices before saving.": ["Previsualiza estas opciones antes de guardarlas.", "Visualizza l’anteprima di queste scelte prima di salvarle.", "Prévisualisez ces choix avant de les enregistrer.", "Sieh dir vor dem Speichern eine Vorschau dieser Auswahl an."],
   "Assistant sharing choices saved.": ["Permisos guardados.", "Permessi salvati.", "Autorisations enregistrées.", "Freigaben gespeichert."],
   "Could not update assistant sharing choices.": ["No se pudieron actualizar los permisos.", "Impossibile aggiornare i permessi.", "Échec de la mise à jour des autorisations.", "Freigaben konnten nicht aktualisiert werden."],
   "Checking…": ["Comprobando…", "Verifica…", "Vérification…", "Prüfung…"],

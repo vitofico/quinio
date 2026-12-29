@@ -36,6 +36,8 @@ from pydantic import (
     model_validator,
 )
 
+from quinio_server.api.text_fields import CleanText, ExactText
+
 # Client-chosen UUID of the saved catalog an item came from, stored in
 # canonical lowercase form so two clients spelling it differently agree.
 CatalogId = Annotated[str, StringConstraints(max_length=64), AfterValidator(lambda v: str(UUID(v)))]
@@ -44,24 +46,24 @@ CatalogId = Annotated[str, StringConstraints(max_length=64), AfterValidator(lamb
 class LibraryItemRequest(BaseModel):
     """Body of `PUT /library/v1/items` (inside the `item` wrapper)."""
 
-    metadata_id: str | None = None
-    content_hash: str
+    metadata_id: CleanText | None = Field(default=None, max_length=1024)
+    content_hash: ExactText = Field(min_length=1, max_length=1024)
     # Phase 0, task F-1: identity-hash algorithm version. Default `1`
     # accepts pre-versioning clients; the server's PUT path applies
     # `max(existing, incoming)` so an old client cannot downgrade a row
     # written by a newer client.
-    identity_hash_version: int = Field(default=1, ge=1)
-    title: str
-    authors: list[str] = Field(default_factory=list)
-    series_name: str | None = None
+    identity_hash_version: int = Field(default=1, ge=1, le=2**31 - 1)
+    title: CleanText
+    authors: list[CleanText] = Field(default_factory=list)
+    series_name: CleanText | None = None
     # Wire-side `Decimal | float | None`: pydantic coerces JSON numbers to
     # `Decimal` if the column is `Numeric`, which preserves exactness for the
     # rare fractional series positions (`1.5`).
     series_index: Decimal | None = None
-    isbn: str | None = None
-    language: str | None = None
-    subjects: list[str] = Field(default_factory=list)
-    opds_href: str | None = None
+    isbn: CleanText | None = None
+    language: CleanText | None = None
+    subjects: list[CleanText] = Field(default_factory=list)
+    opds_href: CleanText | None = None
     catalog_id: CatalogId | None = None
 
 
@@ -70,9 +72,12 @@ class LibraryItemPutBody(BaseModel):
 
 
 class LibraryItemIdentity(BaseModel):
-    """The identity sub-object inside a DELETE body."""
+    """The identity sub-object inside a DELETE body.
 
-    content_hash: str
+    An empty hash is accepted: older servers stored rows under one.
+    """
+
+    content_hash: ExactText
     # Phase 0, task F-1: optional on DELETE. The current matcher keys
     # exclusively on `content_hash` so the field is accepted but not used
     # for row selection — clients can already locate a row by hash alone.
@@ -249,13 +254,13 @@ class LibrarySyncEntry(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     # Identity (the only required field across both statuses).
-    identity_hash: str = Field(min_length=1)
+    identity_hash: ExactText = Field(min_length=1, max_length=1024)
 
     # Phase 0, task F-1: identity-hash algorithm version. Defaults to 1 so
     # pre-versioning clients round-trip. The sync handler applies
     # `max(existing, incoming)` on upsert — an old client can never
     # downgrade a row written by a newer client.
-    identity_hash_version: int = Field(default=1, ge=1)
+    identity_hash_version: int = Field(default=1, ge=1, le=2**31 - 1)
 
     # Lifecycle status — defaults to `present` so a minimal payload
     # `{"content_hash": "..."}` is interpreted as "this book exists,
@@ -275,15 +280,15 @@ class LibrarySyncEntry(BaseModel):
 
     # Metadata block — optional on the wire but `title` becomes required
     # for `present` entries via the model validator below.
-    metadata_id: str | None = None
-    title: str | None = None
-    authors: list[str] = Field(default_factory=list)
-    series_name: str | None = None
+    metadata_id: CleanText | None = Field(default=None, max_length=1024)
+    title: CleanText | None = None
+    authors: list[CleanText] = Field(default_factory=list)
+    series_name: CleanText | None = None
     series_index: Decimal | None = None
-    isbn: str | None = None
-    language: str | None = None
-    subjects: list[str] = Field(default_factory=list)
-    opds_href: str | None = None
+    isbn: CleanText | None = None
+    language: CleanText | None = None
+    subjects: list[CleanText] = Field(default_factory=list)
+    opds_href: CleanText | None = None
     catalog_id: CatalogId | None = None
 
     @field_validator("last_seen_at")

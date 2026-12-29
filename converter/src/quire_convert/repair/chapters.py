@@ -34,6 +34,8 @@ from ..epub.inline import insert_at, merge, split_at, text_of
 from ..epub.package import XHTML_NS, local_name, relative_href
 from ..models import Severity, SourceInventory, TextBlock
 from ..source import layout
+from . import vocabulary
+from .figures import body_font_size
 
 if TYPE_CHECKING:
     from ..context import ConvertContext
@@ -64,20 +66,7 @@ _ENTRY = re.compile(
     rf"^(?P<title>.*?[^\s.·…_])(?:(?P<leader>{_LEADER})|\s+)(?P<num>\d{{1,4}}|[ivxlcdm]{{1,7}})$",
     re.I,
 )
-_LABEL_WORDS = frozenset(
-    {"chapter", "part", "book", "section", "capitolo", "parte", "libro", "chapitre", "kapitel"}
-)
-_PART_WORDS = frozenset({"part", "book", "parte", "libro", "teil"})
-_NUMBER_WORDS = frozenset(
-    "one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
-    "fifteen sixteen seventeen eighteen nineteen twenty first second third fourth fifth "
-    "sixth seventh eighth ninth tenth".split()
-)
 _SECTION = re.compile(r"^(\d+(?:\.\d+)+)\.?(?:\s|$)")
-_CONTENTS_TITLES = frozenset(
-    {"contents", "table of contents", "sommario", "indice", "inhalt", "table des matières"}
-)
-_INDEX_TITLES = frozenset({"index", "general index", "subject index", "indice analitico"})
 
 
 def apply(ctx: ConvertContext) -> None:
@@ -142,14 +131,30 @@ def norms_of(text: str) -> list[str]:
 
 
 def _is_numeral(word: str) -> bool:
-    return word.isdigit() or word in _NUMBER_WORDS or bool(layout.folio_text(word))
+    return word.isdigit() or word in vocabulary.NUMBER_WORDS or bool(layout.folio_text(word))
+
+
+def _numbered_label(norms: list[str]) -> tuple[str, int]:
+    """The label word a title opens with and how many words it takes with its number:
+    "chapter 3 the river" -> ("chapter", 2), "erster teil" -> ("teil", 2). A label without
+    a number takes one word; no label, none."""
+    if not norms:
+        return "", 0
+    if len(norms) > 1 and norms[0] in vocabulary.ORDINALS and norms[1] in vocabulary.LABEL_WORDS:
+        return norms[1], 2
+    if norms[0] not in vocabulary.LABEL_WORDS:
+        return "", 0
+    if len(norms) == 1 or not (_is_numeral(norms[1]) or norms[1] in vocabulary.LABELLED_NUMBERS):
+        return norms[0], 1
+    compound = norms[1] == "dix" and len(norms) > 2 and norms[2] in vocabulary.AFTER_DIX
+    return norms[0], 3 if compound else 2
 
 
 def _core(norms: list[str]) -> list[str]:
     """The title without a leading label and number ("chapter 3 the river" -> "the river")."""
-    k = 1 if norms and norms[0] in _LABEL_WORDS else 0
-    if k < len(norms) and _is_numeral(norms[k]):
-        k += 1
+    _, k = _numbered_label(norms)
+    if k == 0 and norms and _is_numeral(norms[0]):
+        k = 1
     return norms[k:]
 
 
@@ -177,28 +182,12 @@ def parse_entry(text: str) -> tuple[str, str] | None:
 
 def _kind(title: str) -> tuple[str, int]:
     """("part" | "chapter" | "section" | "", depth) from the title's numbering."""
-    words = norms_of(title)
-    if len(words) >= 2 and _is_numeral(words[1]):
-        if words[0] in _PART_WORDS:
-            return "part", 1
-        if words[0] in _LABEL_WORDS:
-            return "chapter", 1
+    label, taken = _numbered_label(norms_of(title))
+    if taken >= 2:
+        return ("part" if label in vocabulary.PART_WORDS else "chapter"), 1
     if m := _SECTION.match(title.strip()):
         return "section", m.group(1).count(".") + 1
     return "", 1
-
-
-def _body_size(source: SourceInventory, skip: set[str]) -> float | None:
-    sizes = Counter(
-        w.font_size
-        for page in source.pages
-        for b in page.blocks
-        if b.id not in skip
-        for line in b.lines
-        for w in line.words
-        if w.font_size
-    )
-    return sizes.most_common(1)[0][0] if sizes else None
 
 
 def _label_map(source: SourceInventory) -> tuple[dict[str, list[int]], int | None]:
@@ -227,7 +216,7 @@ class _Chapters:
         self.al = ctx.alignment
         self.furniture = running_furniture(ctx.source)
         self.skip = self.furniture | note_blocks(ctx.source, self.furniture)
-        self.body_size = _body_size(ctx.source, self.skip)
+        self.body_size = body_font_size(ctx.source, self.skip)
         self.labels, self.offset = _label_map(ctx.source)
         self.body: list[TextBlock] = [
             b for page in ctx.source.pages for b in reading_order(page) if b.id not in self.skip
@@ -732,9 +721,12 @@ class _Chapters:
 
         last_contents = max(self.contents_pages, default=-1)
         toc = next((h for h in heads if h.cand.page in self.contents_pages), None) or next(
-            (h for h in heads if titled(h, _CONTENTS_TITLES)), None
+            (h for h in heads if titled(h, vocabulary.CONTENTS_TITLES)), None
         )
-        index = next((h for h in heads if titled(h, _INDEX_TITLES)), None)
+        # "Indice" is the contents list first; one that comes later is the index.
+        index = next(
+            (h for h in heads if h is not toc and titled(h, vocabulary.INDEX_TITLES)), None
+        )
         body = next(
             (
                 h
@@ -742,7 +734,7 @@ class _Chapters:
                 if h.cand.page > last_contents
                 and h is not index
                 and h is not toc
-                and not titled(h, _CONTENTS_TITLES)
+                and not titled(h, vocabulary.CONTENTS_TITLES)
             ),
             None,
         )

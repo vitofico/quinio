@@ -23,4 +23,26 @@
     <string name="settings_last_attempt_failed_sentence">"Dernière tentative échouée : %1$s"</string>
     <string name="settings_tidy_book_details">"Mettre en ordre les détails des livres"</string>
     <string name="settings_tidy_book_details_description">"Complète les couvertures, auteurs et descriptions manquants avec Open Library. L’IA met en ordre les titres qui ressemblent à des noms de fichier, même quand Open Library connaît le livre, crée une couverture simple quand aucune vraie n’est trouvée et écrit une courte description là où il n’y en a pas. Chaque mise en ordre compte dans votre quota d’IA. Les livres ne sont vérifiés qu’en Wi-Fi, 25 au plus par jour. Chaque livre garde ses propres détails, et vous pouvez y revenir depuis le menu du livre."</string>
+    <string name="settings_font_size">Taille du texte</string>
+    <string name="settings_line_spacing">Interligne</string>
+    <string name="settings_ai_signed_out">Connectez-vous à Quinio pour utiliser les fonctions d’IA.</string>
+    <string name="settings_ai_save_failed">Impossible d’enregistrer ce réglage d’IA. Réessayez.</string>
+    <string name="settings_delete_profile_confirm">Votre profil généré par l’IA sera supprimé du serveur. En créer un nouveau demande une autre exécution de l’IA.</string>
+    <string name="settings_version">Version %1$s</string>
+    <string name="guest_imported">Ajouté à votre compte : %1$s.</string>
+    <plurals name="guest_imported_positions">
+        <item quantity="one">%1$d position</item>
+        <item quantity="other">%1$d positions</item>
+        <item quantity="many">%1$d positions</item>
+    </plurals>
+    <plurals name="guest_imported_highlights">
+        <item quantity="one">%1$d surlignage</item>
+        <item quantity="other">%1$d surlignages</item>
+        <item quantity="many">%1$d surlignages</item>
+    </plurals>
+    <plurals name="guest_imported_sessions">
+        <item quantity="one">%1$d session de lecture</item>
+        <item quantity="other">%1$d sessions de lecture</item>
+        <item quantity="many">%1$d sessions de lecture</item>
+    </plurals>
 </resources>

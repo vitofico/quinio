@@ -83,6 +83,9 @@ export type ConversionDeps = {
   /** Whether the page is hidden: polling waits until it is shown. */
   hidden?: () => boolean
   onVisibility?: (listener: () => void) => () => void
+  /** Whether the device has no network: polling waits until it is back. */
+  offline?: () => boolean
+  onOnline?: (listener: () => void) => () => void
   /**
    * Shared by the account's tabs: each conversion is driven by one tab, under a
    * Web Lock named after it, and the others show it. Without Web Locks every
@@ -95,6 +98,8 @@ export type ConversionDeps = {
 }
 
 export const pollInterval = 5_000
+/** The longest wait between polls while the server does not answer. */
+const slowestPoll = 60_000
 const storeKey = 'conversions'
 const chunk = 4 << 20
 const uploadBackoff = 30_000
@@ -157,13 +162,17 @@ export class Conversions {
   private releases = new Map<string, () => void>()
   private timer: ReturnType<typeof setTimeout> | undefined
   private lastContact = -Infinity
+  /** Polls in a row that the server did not answer, for each conversion. */
+  private misses = new Map<string, number>()
   private ticking = false
   private disposed = false
   private stopVisibility?: () => void
+  private stopOnline?: () => void
   readonly loaded: Promise<void>
 
   constructor(private deps: ConversionDeps) {
     this.stopVisibility = deps.onVisibility?.(() => this.schedule())
+    this.stopOnline = deps.onOnline?.(() => this.reconnect())
     deps.channel?.addEventListener('message', () => void this.reload())
     this.loaded = this.read().then((saved) => {
       // Something chosen before the saved list arrived goes after it.
@@ -182,6 +191,7 @@ export class Conversions {
     this.disposed = true
     clearTimeout(this.timer)
     this.stopVisibility?.()
+    this.stopOnline?.()
     this.deps.channel?.close()
     for (const upload of this.uploads.values()) upload.abort()
     for (const release of this.releases.values()) release()
@@ -536,6 +546,7 @@ export class Conversions {
 
   /** Moves the conversion to where the server's job is. */
   private async adopt(id: string, job: ConvertJob) {
+    this.misses.delete(id)
     const item = this.find(id)
     if (!item) return
     switch (job.state) {
@@ -674,8 +685,9 @@ export class Conversions {
       await this.call(`/convert/v1/jobs/${item.job}/acknowledge`, { method: 'POST' })
     } catch (error) {
       // Any refusal means there is nothing left to acknowledge.
-      if (!(error instanceof DiscoveryHttpError) || error.status >= 500) return
+      if (!(error instanceof DiscoveryHttpError) || error.status >= 500) return this.update(id, { retryAt: this.nextPoll(id) })
     }
+    this.misses.delete(id)
     const after = this.find(id)
     if (after?.dismissed) return this.drop(id)
     if (after?.unacknowledged) await this.update(id, { unacknowledged: false })
@@ -683,6 +695,21 @@ export class Conversions {
 
   private async fail(id: string, problem: string, retryable: boolean) {
     await this.update(id, { stage: 'failed', problem, retryable, detail: null, retryAt: undefined })
+  }
+
+  /** When to ask again after a poll with no answer: twice as long after each one in a row. */
+  private nextPoll(id: string) {
+    const missed = this.misses.get(id) ?? 0
+    this.misses.set(id, missed + 1)
+    return Date.now() + Math.min(pollInterval * 2 ** missed, slowestPoll)
+  }
+
+  /** The network is back: what waited only for an answer asks at once. */
+  private reconnect() {
+    this.items = this.items.map((item) => this.misses.has(item.id) ? { ...item, retryAt: undefined } : item)
+    this.misses.clear()
+    this.lastContact = -Infinity
+    this.schedule()
   }
 
   /** What an error means for the conversion: wait and try again, or stop. */
@@ -694,8 +721,10 @@ export class Conversions {
     // Only the converter's own 503 means it is not running; any other is a passing fault.
     if (!(error instanceof DiscoveryHttpError) || (error.status >= 500 && detail !== 'converter_unavailable')) {
       // Offline or a passing fault: the same step is tried on the next poll.
-      return this.update(id, { problem: 'network', retryAt: Date.now() + pollInterval })
+      return this.update(id, { problem: 'network', retryAt: this.nextPoll(id) })
     }
+    // The server answered: a wait it asks for is its own, not one for the network.
+    this.misses.delete(id)
     if (error.status === 429 || error.status === 503) {
       return this.update(id, { stage: 'waiting', problem: detail || 'too_many_active_jobs',
         retryAt: Date.now() + (error.retryAfter ?? 60) * 1000 })
@@ -734,11 +763,11 @@ export class Conversions {
     }
   }
 
-  /** Sets the one timer for the next poll, or none when nothing waits or the page is hidden. */
+  /** Sets the one timer for the next poll, or none when nothing waits, the page is hidden or the device is offline. */
   private schedule() {
     clearTimeout(this.timer)
     this.timer = undefined
-    if (this.disposed || this.ticking || this.deps.hidden?.()) return
+    if (this.disposed || this.ticking || this.deps.hidden?.() || this.deps.offline?.()) return
     const waiting = this.items.filter((item) => this.due(item) && !this.uploads.has(item.id) && !this.busy.has(item.id))
     if (!waiting.length) return
     const soonest = Math.min(...waiting.map((item) => item.retryAt ?? 0))

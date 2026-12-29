@@ -25,4 +25,5 @@
     <string name="queue_ui_check_again">Search again</string>
     <string name="queue_ui_mismatch">The file was imported, but it does not match the edition in the list.</string>
     <string name="queue_ui_from_book">Recommended from “%1$s”</string>
+    <string name="queue_removed">Removed from the reading queue</string>
 </resources>

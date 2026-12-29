@@ -1,14 +1,17 @@
 package io.theficos.ereader.ui.library
 
-import android.content.ActivityNotFoundException
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.theficos.ereader.queue.*
+import io.theficos.ereader.ui.components.StatusText
+import io.theficos.ereader.ui.components.loadingLabel
+import io.theficos.ereader.ui.openWebLink
 import io.theficos.quire.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -47,20 +50,15 @@ internal fun EbooksLookup(
             },
         ) { Text(stringResource(R.string.ebooks_check)) }
     }
-    if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-    if (failed) Text(stringResource(R.string.ebooks_failed), color = MaterialTheme.colorScheme.error)
-    if (results?.isEmpty() == true) Text(stringResource(R.string.ebooks_empty))
+    if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().loadingLabel())
+    if (failed) StatusText(stringResource(R.string.ebooks_failed))
+    if (results?.isEmpty() == true) StatusText(stringResource(R.string.ebooks_empty), color = LocalContentColor.current)
     results?.forEach { offer ->
         OutlinedCard(
             modifier = Modifier.fillMaxWidth(),
             onClick = {
-                openFailed = try {
-                    browser.openUri(offer.url)
-                    onOpened(offer.isbns)
-                    false
-                } catch (_: ActivityNotFoundException) { true }
-                catch (_: IllegalArgumentException) { true }
-                catch (_: SecurityException) { true }
+                openFailed = !browser.openWebLink(offer.url)
+                if (!openFailed) onOpened(offer.isbns)
             },
         ) {
             Column(Modifier.padding(12.dp)) {
@@ -81,5 +79,5 @@ internal fun EbooksLookup(
             }
         }
     }
-    if (openFailed) Text(stringResource(R.string.book_stores_browser), color = MaterialTheme.colorScheme.error)
+    if (openFailed) StatusText(stringResource(R.string.book_stores_browser))
 }

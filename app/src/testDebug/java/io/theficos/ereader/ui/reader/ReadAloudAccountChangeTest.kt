@@ -1,14 +1,22 @@
 package io.theficos.ereader.ui.reader
 
+import android.speech.tts.TextToSpeech
+import android.speech.tts.Voice
+import android.view.View
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import com.google.common.truth.Truth.assertThat
+import java.util.Locale
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Rule
 import org.junit.Test
@@ -34,7 +42,7 @@ class ReadAloudAccountChangeTest {
             MaterialTheme {
                 ReadAloudSheet(
                     chapterKey = "same-section", accountScope = account,
-                    load = { loaded += account; "Text belonging to $account." to "en-US" },
+                    load = { loaded += account; ChapterSpeech("Text belonging to $account.", "en-US") },
                     moveSection = {
                         started.set(true)
                         try { lateMove.await() } finally { cancelled.set(true) }
@@ -69,17 +77,38 @@ class ReadAloudAccountChangeTest {
             MaterialTheme {
                 ReadAloudSheet(
                     chapterKey = chapter.value,
-                    load = { loads++; "Sentence $loads." to "en-US" },
+                    load = { loads++; ChapterSpeech("Sentence $loads.", "en-US") },
                     moveSection = { false },
                     onDismiss = {},
                 )
             }
         }
+        // The chapter is split in the background; a move before it is ready does load it again.
+        compose.waitUntil { compose.onAllNodesWithText("Sentence 1.").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Next section").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         compose.runOnIdle {
             assertThat(loads).isEqualTo(1)
             chapter.value = "two"
         }
         compose.runOnIdle { assertThat(loads).isEqualTo(2) }
+    }
+
+    @Test @Config(shadows = [ControlledSpeechShadow::class])
+    fun `the screen stays on while speech plays and only then`() {
+        ShadowTextToSpeech.addVoice(Voice("local-us", Locale.US, Voice.QUALITY_NORMAL, Voice.LATENCY_NORMAL, false, emptySet()))
+        lateinit var view: View
+        compose.setContent {
+            view = LocalView.current
+            MaterialTheme { ReadAloudSheet("one", load = { ChapterSpeech("A sentence.", "en-US") }, onDismiss = {}) }
+        }
+        compose.runOnIdle {
+            Shadow.extract<ShadowTextToSpeech>(ShadowTextToSpeech.getLastTextToSpeechInstance()).onInitListener.onInit(TextToSpeech.SUCCESS)
+        }
+        compose.waitUntil { compose.onAllNodes(hasText("Play / resume sentence") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        assertThat(view.keepScreenOn).isFalse()
+        compose.onNodeWithText("Play / resume sentence").performSemanticsAction(SemanticsActions.OnClick)
+        compose.runOnIdle { assertThat(view.keepScreenOn).isTrue() }
+        compose.onNodeWithText("Pause").performSemanticsAction(SemanticsActions.OnClick)
+        compose.runOnIdle { assertThat(view.keepScreenOn).isFalse() }
     }
 }

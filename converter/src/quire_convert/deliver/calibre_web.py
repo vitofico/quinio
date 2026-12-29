@@ -27,6 +27,7 @@ deliveries of one key are serialized, and the PDF and metadata are never touched
 from __future__ import annotations
 
 import html
+import http.client
 import http.cookiejar
 import json
 import logging
@@ -92,7 +93,11 @@ class Http:
     """A cookie-keeping HTTP session. Tests replace ``request`` to inject faults."""
 
     def __init__(self, base_url: str, *, timeout: float = 120.0):
-        parts = urllib.parse.urlsplit(base_url)
+        try:
+            parts = urllib.parse.urlsplit(base_url)
+            parts.port  # noqa: B018 - reading it checks it
+        except ValueError as exc:
+            raise DeliveryError("the catalog URL has an invalid host or port") from exc
         if parts.scheme not in ("http", "https") or not parts.netloc:
             raise DeliveryError("the catalog URL must be http:// or https://")
         if parts.username or parts.password:
@@ -137,7 +142,7 @@ class Http:
                 if len(data) > _PAGE_LIMIT:
                     raise CatalogError("the catalog sent an oversized page")
                 return Response(status, resp.geturl(), data)
-        except (urllib.error.URLError, OSError) as exc:
+        except (http.client.HTTPException, OSError) as exc:
             raise TransportError(f"{method} {path.split('?')[0]}: {type(exc).__name__}") from exc
 
 
@@ -329,7 +334,11 @@ class Located:
 
 class Destination(Protocol):
     def open(self) -> None: ...
-    def locate(self) -> Located: ...
+    def locate(self, *, recheck: bool = False) -> Located:
+        """What the catalog holds now. A record read before and found to be another edition
+        is not downloaded again unless ``recheck``."""
+        ...
+
     def write(self) -> None: ...
 
 
@@ -356,7 +365,7 @@ class RecordDestination:
     def open(self) -> None:
         self.client.login()
 
-    def locate(self) -> Located:
+    def locate(self, *, recheck: bool = False) -> Located:
         record = self._record = self.client.record(self.book_id)
         if "EPUB" not in record.formats:
             return Located("absent", self.book_id)
@@ -380,22 +389,28 @@ class NewBookDestination:
 
     def __init__(self, client: CalibreWeb, deliverable: Deliverable):
         self.client, self.deliverable = client, deliverable
+        self._different: set[int] = set()  # records whose EPUB is another edition
 
     def open(self) -> None:
         self.client.login()
 
-    def locate(self) -> Located:
-        ids = find_rendition(self.client, self.deliverable)
+    def locate(self, *, recheck: bool = False) -> Located:
+        if recheck:  # a catalog can be set to replace an old edition with the new upload
+            self._different.clear()
+        ids = find_rendition(self.client, self.deliverable, self._different)
         return Located("found", ids[0]) if ids else Located("absent")
 
     def write(self) -> None:
         self.client.upload_new(self.deliverable.epub, upload_name(self.deliverable))
 
 
-def find_rendition(client: CalibreWeb, deliverable: Deliverable) -> list[int]:
-    """Records holding this rendition, among the newest matching its title."""
+def find_rendition(client: CalibreWeb, deliverable: Deliverable, different: set[int]) -> list[int]:
+    """Records holding this rendition, among the newest matching its title. Skips the
+    records in ``different`` and adds the ones whose EPUB turns out to be another."""
     matches = []
     for book_id in client.search(deliverable.title):
+        if book_id in different:
+            continue
         try:
             if "EPUB" not in client.record(book_id).formats:
                 continue
@@ -404,6 +419,8 @@ def find_rendition(client: CalibreWeb, deliverable: Deliverable) -> list[int]:
             continue
         if deliverable.matches(identity, digest):
             matches.append(book_id)
+        else:
+            different.add(book_id)
     return sorted(matches)
 
 
@@ -473,7 +490,7 @@ def _poll(dest: Destination, wait: float) -> Located:
     while True:
         last = time.monotonic() >= deadline
         try:
-            seen = dest.locate()
+            seen = dest.locate(recheck=last)
         except (CatalogError, TransportError):
             if last:
                 raise

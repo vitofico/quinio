@@ -114,18 +114,13 @@ class InsightAuditViewModelTest {
     }
 
     @Test
-    fun `invalidate success transitions to Done and emits Invalidated event`() = runTest {
+    fun `invalidate success transitions to Done`() = runTest {
         source.cached = sampleResponse
 
         val vm = InsightAuditViewModel(documentId = 1L, source = source)
         vm.awaitLoaded()
 
-        vm.events.test {
-            vm.invalidate()
-            val event = awaitItem()
-            assertThat(event).isEqualTo(InsightAuditViewModel.Event.Invalidated)
-            cancelAndIgnoreRemainingEvents()
-        }
+        vm.invalidate()
 
         assertThat(vm.state.value).isEqualTo(InsightAuditViewModel.State.Done)
         assertThat(source.invalidateCalls).containsExactly(identity)

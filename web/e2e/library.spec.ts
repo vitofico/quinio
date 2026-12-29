@@ -15,7 +15,7 @@ test('the library keeps its status filter, sort order and view after navigation 
   const finished = filters.getByRole('button', { name: 'Finished', exact: true })
   const inProgress = filters.getByRole('button', { name: 'In progress', exact: true })
   const grid = page.locator('.library-grid')
-  const entry = grid.getByRole('button', { name: /Reader Pause Fixture/ })
+  const entry = grid.locator('.book-entry', { hasText: 'Reader Pause Fixture' })
   const sort = page.getByRole('combobox', { name: 'Sort by' })
   const compact = page.getByRole('button', { name: 'Compact list', exact: true })
   const covers = page.getByRole('button', { name: 'Cover view', exact: true })
@@ -49,6 +49,27 @@ test('the library keeps its status filter, sort order and view after navigation 
   await expect(sort).toHaveValue('Title')
   await expect(covers).toHaveAttribute('aria-pressed', 'true')
   await expect(grid).toHaveClass('library-grid')
+})
+
+test('the small controls of the library are large enough for a finger', async ({ browser, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Only Chromium emulates a coarse pointer.')
+  const context = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
+  try {
+    const page = await context.newPage()
+    await page.goto('/quire/#/library')
+    await expect(page.getByRole('button', { name: 'Import EPUB', exact: true })).toBeEnabled()
+    await page.locator('input[type=file]').setInputFiles(readerFixture)
+    await page.getByRole('link', { name: 'Back to library' }).click()
+    const action = page.locator('.shelf-action').first()
+    const height = async (target: typeof action) => (await target.boundingBox())!.height
+    await expect(action).toBeVisible()
+    for (const control of [action, page.locator('.segmented button').first(), page.locator('.chip').first()]) {
+      expect(await height(control)).toBeGreaterThanOrEqual(44)
+    }
+    await page.locator('.book-entry').first().click()
+    await page.getByRole('button', { name: 'More actions' }).click()
+    expect(await height(page.locator('.menu-items button').first())).toBeGreaterThanOrEqual(44)
+  } finally { await context.close() }
 })
 
 test('wide libraries gain cover columns and other pages center beside the rail', async ({ page }) => {
@@ -119,8 +140,8 @@ test('import from disk, read, change language, remove the download, and reopen a
     .click()
   await page.getByRole('button', { name: 'More actions' }).click()
   await page.getByRole('button', { name: 'Remove download' }).click()
-  await expect(page.getByRole('dialog')).toContainText('Quinio has no known way to download it again')
-  await page.getByRole('dialog').getByRole('button', { name: 'Remove download', exact: true }).click()
+  await expect(page.getByRole('alertdialog')).toContainText('Quinio has no known way to download it again')
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Remove download', exact: true }).click()
   await expect(
     page.getByRole('button', { name: 'Open your copy' }),
   ).toBeVisible()
@@ -139,4 +160,24 @@ test('import from disk, read, change language, remove the download, and reopen a
   await expect(
     page.getByRole('heading', { name: 'La tua biblioteca' }),
   ).toBeVisible()
+})
+
+test('closing the quick view of a book gives focus back to its button', async ({ page }) => {
+  await page.goto('/quire/#/library')
+  await expect(page.getByRole('button', { name: 'Import EPUB', exact: true })).toBeEnabled()
+  await page.locator('input[type=file]').setInputFiles(readerFixture)
+  await page.getByRole('link', { name: 'Back to library' }).click()
+  const opener = page.getByRole('button', { name: 'More actions · Reader Pause Fixture' })
+  const dialog = page.getByRole('dialog')
+  for (const leave of [
+    () => page.keyboard.press('Escape'),
+    () => dialog.getByRole('button', { name: 'Close', exact: true }).click(),
+  ]) {
+    await opener.focus()
+    await page.keyboard.press('Enter')
+    await expect(dialog).toBeVisible()
+    await leave()
+    await expect(dialog).toHaveCount(0)
+    await expect(opener).toBeFocused()
+  }
 })

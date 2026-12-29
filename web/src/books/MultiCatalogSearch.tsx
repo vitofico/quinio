@@ -5,24 +5,35 @@ import { withDetails } from '../details'
 import type { Replica, ReplicaSnapshot, ShelfBook } from '../data'
 import { CameraScan, supportsCameraScanning } from '../discovery/CameraScan'
 import { QueueStores } from '../QueueStores'
-import { isbn, words, matchesFilters, ownership, work } from './catalogDiscovery'
+import { normalizeIsbn } from '../discovery/books'
+import { words, matchesFilters, ownership, work } from './catalogDiscovery'
 import { discoveryLabels } from './discoveryLabels'
 import { FilterBar, useDiscoveryFilters } from './DiscoveryFilters'
 import './discoverySearch.css'
 import { catalogPick, enqueuePublication } from './catalogQueue'
-import { useTransfers } from './transfers'
+import { progressText, useTransfers } from './transfers'
 import { usePlanStorage } from '../ReadingLists'
 import { queueLabels } from '../queueLabels'
-import { makeCatalogClient, type OpdsPublication } from './opds'
+import { CATALOG_TIMEOUT_MS, makeCatalogClient, type OpdsPublication, type OpdsSearch } from './opds'
 
 export type SearchCatalog = {id: string; name: string; url?: string; client: ReturnType<typeof makeCatalogClient>}
 type Result = {source: SearchCatalog; books?: OpdsPublication[]; next?: string | null; seen?: string[]; error?: string; busy?: boolean}
 
-export async function searchCatalog(source: SearchCatalog, query: string, signal: AbortSignal) {
+/** `known` keeps where each catalog searches: its home page is loaded again only when that stops working. */
+export async function searchCatalog(source: SearchCatalog, query: string, signal: AbortSignal, known: Map<string, OpdsSearch>) {
+  const key = sourceKey(source), kept = known.get(key)
+  if (kept) {
+    try { return await source.client.search(kept, query, signal) } catch {
+      signal.throwIfAborted()
+      known.delete(key)
+    }
+  }
   const home = await source.client.feed(undefined, signal)
   signal.throwIfAborted()
   if (!home.search) throw new Error('This catalog does not advertise search')
-  return source.client.search(home.search, query, signal)
+  const page = await source.client.search(home.search, query, signal)
+  known.set(key, home.search)
+  return page
 }
 
 const sourceKey = (source: SearchCatalog) => JSON.stringify([source.id, source.url ?? source.name])
@@ -37,7 +48,7 @@ export function MultiCatalogSearch({sources, onAcquire, onRead, t, locale = 'en'
   locale?: string; data?: ReplicaSnapshot; onDetails?: (key: string) => void; replica?: Replica;
   canPrepare?: (book: ShelfBook) => boolean; onChoose?: (key: string) => void;
   hosting?: boolean; onPrepare?: (book: ShelfBook) => Promise<void>; conversions?: ReactNode; initialQuery?: string;
-  sources: SearchCatalog[]; onAcquire: (blob: Blob, publication: OpdsPublication, source: SearchCatalog) => Promise<string>;
+  sources: SearchCatalog[]; onAcquire: (blob: Blob, publication: OpdsPublication, source: SearchCatalog, cover?: Blob) => Promise<string>;
   onRead: (key: string) => void; t: (key: string) => string;
 }) {
   const queue = queueLabels(locale)
@@ -60,9 +71,10 @@ export function MultiCatalogSearch({sources, onAcquire, onRead, t, locale = 'en'
   }, [initialQuery])
   const [submitted, setSubmitted] = useState('')
   const [results, setResults] = useState<Result[]>([])
-  const {items: imports, run, dismiss} = useTransfers(replica)
+  const {items: imports, run, dismiss, cancel} = useTransfers(replica)
   const {stored, save, failed} = usePlanStorage(replica)
   const plan = stored && stored.owner === replica ? stored.value : undefined
+  const searches = useRef(new Map<string, OpdsSearch>()).current
   const operations = useRef(new Map<string, AbortController>()).current
   useEffect(() => () => { operations.forEach(controller => controller.abort()); operations.clear() }, [operations])
   async function search(source: SearchCatalog, terms: string, previous?: Result) {
@@ -70,10 +82,10 @@ export function MultiCatalogSearch({sources, onAcquire, onRead, t, locale = 'en'
     const controller = new AbortController()
     operations.set(source.id, controller)
     setResults(current => previous ? current.map(r => r.source.id === source.id ? {...previous, busy: true, error: undefined} : r) : [...current.filter(result => result.source.id !== source.id), {source, busy: true}])
-    const timeout = window.setTimeout(() => controller.abort(), 12_000)
+    const timeout = window.setTimeout(() => controller.abort(), CATALOG_TIMEOUT_MS)
     try {
       const page = previous?.next ? await source.client.feed(previous.next, controller.signal) :
-        await searchCatalog(source, terms, controller.signal)
+        await searchCatalog(source, terms, controller.signal, searches)
       const seen = [...(previous?.seen ?? []), page.url]
       if (previous?.next) seen.push(previous.next)
       const next = page.next && !seen.includes(page.next) ? page.next : null
@@ -94,10 +106,18 @@ export function MultiCatalogSearch({sources, onAcquire, onRead, t, locale = 'en'
     for (const source of sources.filter(source => selected.has(sourceKey(source)))) void search(source, query.trim())
   }
   function acquire({id, title, remote, owned}: Edition) {
-    return run(id, title, async () => {
+    return run(id, title, async ({signal, progress}) => {
       if (remote) {
         const {book, source} = remote
-        const key = await onAcquire(await source.client.acquire(book.epubHref), book, source)
+        progress(0)
+        const blob = await source.client.acquire(book.epubHref, signal, progress)
+        // The catalog's cover stands in for books that carry none inside the EPUB.
+        const cover = book.coverHref
+          ? await source.client.cover(book.coverHref, signal).catch(() => undefined)
+          : undefined
+        signal.throwIfAborted()
+        progress()
+        const key = await onAcquire(blob, book, source, cover)
         if (replica && source.url) {
           const pick = catalogPick(source.id, source.url, book)
           await save(old => old.catalog?.some(item => item.id === pick.id) ? enqueuePublication(old, pick, key) : old)
@@ -114,10 +134,10 @@ export function MultiCatalogSearch({sources, onAcquire, onRead, t, locale = 'en'
   const library = useMemo(() => {
     if (!expanded || !data) return []
     const terms = words(submitted).split(' ').filter(Boolean)
-    const identifier = isbn(submitted)
+    const identifier = normalizeIsbn(submitted)
     return data.books.map(withDetails).filter(book => {
       if (!submitted) return true
-      if (identifier) return isbn(book.isbn) === identifier || isbn(book.metadata_id) === identifier
+      if (identifier) return normalizeIsbn(book.isbn) === identifier || normalizeIsbn(book.metadata_id) === identifier
       const value = words([book.title, authors(book), book.series_name, book.isbn, ...book.subjects ?? []].join(' '))
       return terms.length && terms.every(part => value.includes(part))
     })
@@ -181,7 +201,7 @@ export function MultiCatalogSearch({sources, onAcquire, onRead, t, locale = 'en'
     const queued = (exact && plan?.queue.includes(exact.key)) || plan?.catalog?.some(pick => pick.id === id)
     const p = owned && progress(owned)
     const source = remote?.source.name ?? t(owned?.hosted_book_id ? 'Books on your server' : 'Library')
-    const info = [source, edition.language, edition.year, remote && isbn(remote.book.metadataId), remote?.book.group,
+    const info = [source, edition.language, edition.year, remote && normalizeIsbn(remote.book.metadataId), remote?.book.group,
       remote && label('epub'), owned && t('In your library'), p?.finished_at && t('Finished'),
       owned?.hasDownload && t('Available offline')].filter(Boolean)
     const fromServer = owned?.hosted_book_id && hosting
@@ -200,7 +220,7 @@ export function MultiCatalogSearch({sources, onAcquire, onRead, t, locale = 'en'
         {!remote && !open && !canDownload && owned && onChoose &&
           <button onClick={() => onChoose(owned.key)}>{t('Open your copy')}</button>}
         {canDownload && <button disabled={transfer?.busy || adding} onClick={() => void acquire(edition)}>
-          {t(transfer?.busy ? 'Downloading…' : remote ? 'Download EPUB' : fromServer ? 'Download from your library' : 'Download from catalog')}
+          {transfer?.busy ? t('Downloading…') + progressText(transfer, locale) : t(remote ? 'Download EPUB' : fromServer ? 'Download from your library' : 'Download from catalog')}
         </button>}
       </div>
     </article>
@@ -273,6 +293,10 @@ export function MultiCatalogSearch({sources, onAcquire, onRead, t, locale = 'en'
       <h2 className="eyebrow">{label('transfers')}</h2>
       <ul aria-live="polite">{Object.entries(imports).map(([id, item]) => <li key={id}>
         <span>{item.title} · {t(item.busy ? 'Downloading…' : item.error || 'Download complete')}</span>
+        {item.progress && <>
+          <span aria-live="off">{progressText(item, locale)}</span>
+          <button className="link" aria-label={t('Cancel') + ' · ' + item.title} onClick={() => cancel(id)}>{t('Cancel')}</button>
+        </>}
         {item.key && data?.books.some(b => b.key === item.key && b.hasDownload) &&
           <button aria-label={t('Read now') + ' · ' + item.title} onClick={() => onRead(item.key!)}>{t('Read now')}</button>}
         {!item.busy && <button className="link" onClick={() => dismiss(id)}>{t('Dismiss')}</button>}

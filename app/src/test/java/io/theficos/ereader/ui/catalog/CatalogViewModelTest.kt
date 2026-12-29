@@ -5,7 +5,6 @@ import android.content.Context
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
-import coil.request.CachePolicy
 import com.google.common.truth.Truth.assertThat
 import io.theficos.ereader.auth.AccountCredentials
 import io.theficos.ereader.auth.CalibreCredentialStore
@@ -25,14 +24,15 @@ import io.theficos.ereader.queue.QueueSource
 import io.theficos.ereader.queue.QueueStore
 import io.theficos.ereader.data.opds.CLEARTEXT_BLOCKED_MESSAGE
 import io.theficos.ereader.data.opds.OpdsClient
-import io.theficos.ereader.ui.components.uncachedCatalogCover
 import io.theficos.ereader.ui.englishContext
+import io.theficos.ereader.ui.uiText
 import io.theficos.ereader.sideload.writeTestEpub
 import io.theficos.quire.R
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -168,7 +168,7 @@ class CatalogViewModelTest {
     private fun worker(uploader: LibraryUploader? = null, stash: CatalogInsightStash? = null) =
         QueueDownload(
             credentialStore, OpdsHttpClient(credentialStore), booksDir, docs,
-            db.documentDao(), db.syncStateDao(), { enqueueCount++ }, uploader, stash,
+            db.documentDao(), { enqueueCount++ }, uploader, stash,
         )
 
     private suspend fun queuedPublication(vm: CatalogViewModel = newViewModel()): QueueItem {
@@ -179,28 +179,18 @@ class CatalogViewModelTest {
         return store.state.value.items.single()
     }
 
-    @Test fun `remote catalog covers cannot reuse another catalog account's cached image`() {
-        val url = "https://books.example/cover/1"
-        val request = uncachedCatalogCover(ApplicationProvider.getApplicationContext(), url)
-        assertThat(request.data).isEqualTo(url)
-        assertThat(request.memoryCachePolicy).isEqualTo(CachePolicy.DISABLED)
-        assertThat(request.diskCachePolicy).isEqualTo(CachePolicy.DISABLED)
-    }
-
-    @Test fun `successful download clears progress sync cursor and enqueues sync`() = runTest {
+    @Test fun `successful download enqueues sync and keeps the cursors`() = runTest {
         // Only a Quinio login has a server to sync with.
         credentialStore.saveBearerAccount("https://quire.example", "a@b.c", "tok")
-        // Prime the cursor; it must be wiped after the download completes.
-        db.syncStateDao().set(SyncStateEntity(tableName = "progress", lastPulledAt = 12345L))
-        assertThat(db.syncStateDao().lastPulled("progress")).isEqualTo(12345L)
+        db.syncStateDao().set(SyncStateEntity(tableName = "highlights", lastPulledAt = 12345L))
 
         serveCatalogAndLibrary()
         credentialStore.useCatalog(AccountCredentials.OpdsOnly(server.url("/opds").toString()))
         val item = queuedPublication()
         assertThat(worker().fetch(item) { _, _ -> }.title).isEqualTo(item.title)
 
-        // Phase 7 invariants: cursor wiped and sync enqueued exactly once.
-        assertThat(db.syncStateDao().lastPulled("progress")).isNull()
+        // The sync itself pulls progress from the start for a new book. Highlights need no second download.
+        assertThat(db.syncStateDao().lastPulled("highlights")).isEqualTo(12345L)
         assertThat(enqueueCount).isEqualTo(1)
     }
 
@@ -652,6 +642,94 @@ class CatalogViewModelTest {
         assertThat(server.awaitRequest().requestUrl?.queryParameter("q")).isEqualTo("two words")
         assertThat(vm.back()).isTrue()
         assertThat(vm.back()).isFalse() // retry did not add the parent twice
+    }
+
+    /** The feed with a search link, and paging links when [more]. */
+    private fun searchableFeed(more: Boolean = false): String {
+        val links = "<link rel=\"search\" href=\"/search?q={searchTerms}\" type=\"application/atom+xml\"/>" +
+            if (more) "<link rel=\"next\" href=\"/search?page=2\" type=\"application/atom+xml\"/>" else ""
+        return feedXml(server.url("/book.epub").toString()).replaceFirst("<link rel=\"self\"", "$links<link rel=\"self\"")
+    }
+
+    @Test fun `back while a page loads stops it and returns to the page before`() = runTest {
+        val release = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(req: RecordedRequest): MockResponse {
+                if (req.path == "/slow") release.await(10, TimeUnit.SECONDS)
+                return MockResponse().setBody(feedXml(server.url("/book.epub").toString()))
+            }
+        }
+        val vm = newViewModel()
+        vm.load(server.url("/root").toString())
+        val root = awaitLoaded(vm)
+        try {
+            vm.load(server.url("/slow").toString())
+            assertThat(vm.state.value).isEqualTo(CatalogUiState.Loading(canGoBack = true))
+            assertThat(vm.back()).isTrue()
+        } finally {
+            release.countDown()
+        }
+        vm.viewModelScope.coroutineContext[Job]?.children?.filter { it.isCancelled }?.forEach { it.join() }
+        assertThat(vm.state.value).isEqualTo(root)
+        assertThat(vm.back()).isFalse()
+    }
+
+    @Test fun `a failed refresh keeps the page and says why once`() = runTest {
+        val vm = newViewModel()
+        server.enqueue(MockResponse().setBody(feedXml(server.url("/book.epub").toString())))
+        vm.load(server.url("/root").toString())
+        val page = awaitLoaded(vm)
+        server.enqueue(MockResponse().setResponseCode(503))
+
+        vm.refresh()
+
+        assertThat(vm.messages.first()).isEqualTo(uiText(R.string.onboarding_server_error_try_again_later, 503))
+        vm.isRefreshing.first { !it }
+        assertThat(vm.state.value).isEqualTo(page)
+    }
+
+    @Test fun `retrying a page of results that failed keeps its search words`() = runTest {
+        val down = AtomicBoolean(true)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(req: RecordedRequest): MockResponse =
+                if (req.path == "/search?page=2" && down.get()) MockResponse().setResponseCode(503)
+                else MockResponse().setBody(searchableFeed(more = req.path?.startsWith("/search") == true))
+        }
+        val vm = newViewModel()
+        vm.load(server.url("/root").toString())
+        awaitLoaded(vm)
+        vm.search("two words")
+        val results = awaitLoaded(vm)
+        vm.load(checkNotNull(results.feed.nextHref))
+        vm.state.first { it is CatalogUiState.Error }
+        down.set(false)
+
+        vm.retry()
+
+        assertThat(awaitLoaded(vm).query).isEqualTo("two words")
+        assertThat(vm.back()).isTrue()
+        assertThat(vm.state.value).isEqualTo(results)
+    }
+
+    @Test fun `search words stay with their results, the next page and the way back`() = runTest {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(req: RecordedRequest): MockResponse =
+                MockResponse().setBody(searchableFeed(more = req.path?.startsWith("/search") == true))
+        }
+        val vm = newViewModel()
+        vm.load(server.url("/root").toString())
+        assertThat(awaitLoaded(vm).query).isEmpty()
+        vm.search("two words")
+        val results = awaitLoaded(vm)
+        assertThat(results.query).isEqualTo("two words")
+        vm.load(checkNotNull(results.feed.nextHref))
+        val next = awaitLoaded(vm)
+        assertThat(next.query).isEqualTo("two words")
+        assertThat(next.visit).isNotEqualTo(results.visit)
+        assertThat(vm.back()).isTrue()
+        assertThat(vm.state.value).isEqualTo(results)
+        vm.load(server.url("/section").toString())
+        assertThat(awaitLoaded(vm).query).isEmpty()
     }
 
     // ---------- issue #101: reader-only accounts ----------

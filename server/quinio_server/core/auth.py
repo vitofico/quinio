@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import hmac
 import logging
@@ -19,7 +20,7 @@ CALIBRE_WEB_GUEST = "guest"
 class _CacheEntry:
     __slots__ = ("user_id", "is_valid", "expires_at")
 
-    def __init__(self, user_id: str | None, is_valid: bool, expires_at: float) -> None:
+    def __init__(self, user_id: str, is_valid: bool, expires_at: float) -> None:
         self.user_id = user_id
         self.is_valid = is_valid
         self.expires_at = expires_at
@@ -45,6 +46,7 @@ class CalibreAuthValidator:
         self._neg_ttl = negative_ttl_s
         self._max = max_entries
         self._cache: OrderedDict[bytes, _CacheEntry] = OrderedDict()
+        self._probes: dict[bytes, asyncio.Task[_CacheEntry | None]] = {}
         self._clock = clock
         self._guest_refused = False
         # Cache keys are keyed per process, so they are useless outside it.
@@ -74,16 +76,35 @@ class CalibreAuthValidator:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "calibre_web_guest_login")
         key = hmac.digest(self._cache_secret, b64.encode("ascii"), "sha256")
         now = self._clock()
-
         cached = self._cache.get(key)
         if cached and cached.expires_at > now:
             self._cache.move_to_end(key)
-            if cached.is_valid:
-                return cached.user_id  # type: ignore[return-value]
+            entry = cached
+        else:
+            entry = await self._shared_probe(key, user_id, auth_header)
+        if entry is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="upstream auth unavailable"
+            )
+        if not entry.is_valid:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid credentials"
             )
+        return entry.user_id
 
+    async def _shared_probe(self, key: bytes, user_id: str, auth_header: str) -> _CacheEntry | None:
+        """One probe per login at a time: requests that arrive meanwhile get its
+        answer. Shielded, so a request that goes away does not fail the others."""
+        probe = self._probes.get(key)
+        if probe is None:
+            probe = asyncio.create_task(self._probe(key, user_id, auth_header))
+            self._probes[key] = probe
+            probe.add_done_callback(lambda _: self._probes.pop(key, None))
+        return await asyncio.shield(probe)
+
+    async def _probe(self, key: bytes, user_id: str, auth_header: str) -> _CacheEntry | None:
+        """Ask Calibre-Web; ``None`` when it gave no usable answer, which is not cached."""
+        now = self._clock()
         try:
             resp = await self._client.get(
                 f"{self._cwa}{self._probe_path}",
@@ -92,28 +113,21 @@ class CalibreAuthValidator:
             )
         except httpx.RequestError as e:
             logger.warning("upstream auth unavailable: %s", e)
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="upstream auth unavailable"
-            ) from e
+            return None
 
         if resp.status_code == 200:
-            self._put(key, _CacheEntry(user_id, True, now + self._pos_ttl))
-            return user_id
+            return self._put(key, _CacheEntry(user_id, True, now + self._pos_ttl))
         if resp.status_code == 401:
-            self._put(key, _CacheEntry(None, False, now + self._neg_ttl))
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid credentials"
-            )
+            return self._put(key, _CacheEntry(user_id, False, now + self._neg_ttl))
         logger.warning("CWA returned %s on auth probe", resp.status_code)
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="upstream auth unavailable"
-        )
+        return None
 
-    def _put(self, key: bytes, entry: _CacheEntry) -> None:
+    def _put(self, key: bytes, entry: _CacheEntry) -> _CacheEntry:
         self._cache[key] = entry
         self._cache.move_to_end(key)
         while len(self._cache) > self._max:
             self._cache.popitem(last=False)
+        return entry
 
     @staticmethod
     def _extract_username(b64_value: str) -> str:

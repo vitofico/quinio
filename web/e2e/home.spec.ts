@@ -31,6 +31,8 @@ test('global search is local until a catalog is chosen and typing never puts ter
   await page.keyboard.press('Enter')
   await expect(page.getByRole('heading', { name: 'Reader Pause Fixture' })).toBeVisible()
   await expect(dialog).toHaveCount(0)
+  // Moving to the book page closes a search that is opened before it.
+  await expect(page.locator('.home-hero')).toHaveCount(0)
   await page.keyboard.press('Control+k')
   await dialog.getByRole('searchbox').fill('Settings')
   await page.keyboard.press('Enter')

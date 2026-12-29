@@ -1,5 +1,6 @@
 package io.theficos.ereader.ui.settings
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -49,6 +51,7 @@ import io.theficos.ereader.auth.SavedCatalog
 import io.theficos.ereader.data.opds.CatalogSyncStatus
 import io.theficos.ereader.ui.catalog.OpenCatalogsSection
 import io.theficos.ereader.ui.components.QuireCard
+import io.theficos.ereader.ui.components.StatusText
 import io.theficos.quire.R
 
 /** Settings → Catalogs: where the list lives, one row per catalog, and the add or edit form. */
@@ -73,7 +76,7 @@ internal fun CatalogsSettings(viewModel: CatalogsViewModel) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            message?.let { Text(it.asString(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+            message?.let { StatusText(it.asString(), style = MaterialTheme.typography.bodySmall) }
             val current = form
             if (current != null) {
                 CatalogFormContent(
@@ -154,6 +157,7 @@ private fun CatalogFormContent(form: CatalogForm, existing: SavedCatalog?, synce
     var revealAddress by rememberSaveable(form.id) { mutableStateOf(false) }
     var confirmRemove by remember(form.id) { mutableStateOf(false) }
     val enabled = !form.busy
+    BackHandler(onBack = viewModel::dismissForm)
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
             stringResource(if (form.isNew) R.string.catalogs_add else R.string.catalogs_edit),
@@ -207,7 +211,7 @@ private fun CatalogFormContent(form: CatalogForm, existing: SavedCatalog?, synce
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-        form.error?.let { Text(it.asString(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+        form.error?.let { StatusText(it.asString(), style = MaterialTheme.typography.bodyMedium) }
         if (form.busy) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(20.dp))
@@ -217,7 +221,7 @@ private fun CatalogFormContent(form: CatalogForm, existing: SavedCatalog?, synce
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
                 onClick = { viewModel.saveForm() },
-                enabled = enabled && form.address.isNotBlank() && form.username.isBlank() == form.password.isBlank(),
+                enabled = enabled && form.address.isNotBlank(),
             ) { Text(stringResource(R.string.common_save)) }
             TextButton(onClick = viewModel::dismissForm) { Text(stringResource(R.string.common_cancel)) }
         }
@@ -279,8 +283,8 @@ internal fun CatalogUploadQuestion(viewModel: CatalogsViewModel) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable(role = Role.Checkbox) {
-                                declined = if (ticked) declined + catalog.id else declined - catalog.id
+                            .toggleable(value = ticked, role = Role.Checkbox) { accept ->
+                                declined = if (accept) declined - catalog.id else declined + catalog.id
                             },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {

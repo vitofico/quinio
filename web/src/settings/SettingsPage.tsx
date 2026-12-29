@@ -52,6 +52,10 @@ export default function SettingsPage({ t, lang, focus, children }: {
   useEffect(() => {
     if (active) section.current?.focus()
   }, [active])
+  const title = [active && titles[active], t('Settings')].filter(Boolean).join(' · ')
+  useEffect(() => {
+    document.title = 'Quinio · ' + title
+  }, [title])
 
   if (active) return <div className="settings">
     <section key={active} id={'settings-' + active} className="settings-section" ref={section}

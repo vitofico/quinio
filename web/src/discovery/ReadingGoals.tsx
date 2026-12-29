@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { Replica } from '../data'
-import type { Translate } from './translation'
+import { interpolate, type Translate } from './translation'
 
 /** A local active-time target. No reminders, streak penalty or account upload. */
 export function ReadingGoals({storage, seconds: today, weekSeconds = 0, recording, t}: {weekSeconds?: number; storage: Replica; seconds: number; recording: boolean; t: Translate}) {
@@ -34,16 +34,21 @@ export function ReadingGoals({storage, seconds: today, weekSeconds = 0, recordin
     catch { setFailed(true); setRevision(value => value + 1) }
     finally { setBusy(false) }
   }
+  async function choose(next: boolean) {
+    if (busy || next === weekly) return
+    setBusy(true); setFailed(false)
+    try { await storage.setPreference('weekly-reading', next); setWeekly(next) }
+    catch { setFailed(true) }
+    finally { setBusy(false) }
+  }
   return <details>
     <summary>{t('Reading goal')}</summary>
-    <label><input type="checkbox" checked={weekly} disabled={busy} onChange={event => {
-      const next = event.target.checked
-      setBusy(true)
-      void storage.setPreference('weekly-reading', next).then(() => setWeekly(next))
-        .catch(() => setFailed(true)).finally(() => setBusy(false))
-    }} />{t('Last 7 days')}</label>
+    <div className="segmented" role="group" aria-label={t('Reading goal')}>
+      <button type="button" aria-pressed={!weekly} onClick={() => void choose(false)}>{t('Daily')}</button>
+      <button type="button" aria-pressed={weekly} onClick={() => void choose(true)}>{t('Weekly')}</button>
+    </div>
     <label><input type="checkbox" checked={minutes > 0} disabled={busy || goal?.storage !== storage}
-      onChange={event => void save(event.target.checked ? 15 : 0)} />{t('Use a local minutes target')}</label>
+      onChange={event => void save(event.target.checked ? weekly ? 105 : 15 : 0)} />{t('Use a local minutes target')}</label>
     {minutes > 0 && <>
       <label>{t(weekly ? 'Minutes per week' : 'Minutes per day')}<input type="number" min="1" max="1440" key={key + minutes + ":" + revision} defaultValue={minutes}
         disabled={busy} onBlur={event => {
@@ -52,7 +57,7 @@ export function ReadingGoals({storage, seconds: today, weekSeconds = 0, recordin
           else event.target.value = String(minutes)
         }} /></label>
       {recording ? <><progress value={Math.min(seconds, minutes * 60)} max={minutes * 60} aria-label={t(weekly ? 'Last 7 days' : 'Today’s reading goal')} />
-        <p>{Math.floor(seconds / 60)} / {minutes} {t(weekly ? 'Minutes per week' : 'minutes today')}</p></> : <p>{t('Recording is paused. Your goal waits without marking a missed day.')}</p>}
+        <p>{interpolate(t, '{done} of {goal} minutes', {done: Math.floor(seconds / 60), goal: minutes})}</p></> : <p>{t('Recording is paused. Your goal waits without marking a missed day.')}</p>}
       <p>{t(weekly ? 'Rolling seven days including today. Local only, no reminders.' : 'Uses active reading time today. No reminders or penalties; the target stays in this browser.')}</p>
     </>}
     {failed && <p role="alert">{t('Could not save the reading goal. Try again.')}</p>}

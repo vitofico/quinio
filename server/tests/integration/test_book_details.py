@@ -10,6 +10,7 @@ import pytest
 from PIL import Image
 from sqlalchemy import select
 
+from quinio_server.api.details import CoverCache
 from quinio_server.core.ai.client import AIClient
 from quinio_server.core.ai.retrieval import OpenLibraryBook, Retriever
 from quinio_server.core.ai.service import InsightOrchestrator
@@ -383,6 +384,9 @@ async def test_the_cover_is_cached_rate_limited_and_marked_generated(client_fact
         not_modified = await client.get(
             url, headers={**creds("alice"), "If-None-Match": r.headers["ETag"]}
         )
+        # A second device asks without an ETag: the drawn cover is still in memory.
+        again = await client.get(url, headers=creds("alice"))
+        app.state.details_covers = CoverCache()
         limited = await client.get(url, headers=creds("alice"))
         missing = await client.get("/details/v1/covers/" + "0" * 64, headers=creds("alice"))
         anonymous = await client.get(url)
@@ -394,6 +398,7 @@ async def test_the_cover_is_cached_rate_limited_and_marked_generated(client_fact
     assert url.endswith("?v=" + r.headers["ETag"].strip('"'))
     assert Image.open(io.BytesIO(r.content)).size == (600, 900)
     assert not_modified.status_code == 304
+    assert again.status_code == 200 and again.content == r.content
     assert limited.status_code == 429 and int(limited.headers["Retry-After"]) >= 1
     assert missing.status_code == 404 and missing.json()["detail"] == "cover_not_found"
     assert anonymous.status_code == 401

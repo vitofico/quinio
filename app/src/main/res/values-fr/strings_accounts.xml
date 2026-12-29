@@ -36,5 +36,11 @@
     <string name="quire_pairing_failed">Impossible de créer un code d’association. Vérifiez la connexion et réessayez.</string>
     <string name="quire_pairing_scan">Scanner un code d’association</string>
     <string name="quire_pairing_scan_help">Sur un appareil déjà connecté à Quinio, ouvrez Réglages → Compte Quinio → Ajouter un autre appareil, puis visez le code avec cet appareil photo.</string>
+    <string name="quire_pairing_misread">Ce n’est pas un code d’association Quinio. Visez celui affiché sur l’autre appareil.</string>
     <string name="quire_pairing_camera_denied">Quinio a besoin de l’appareil photo pour lire un code d’association. Autorisez-le dans les réglages système, ou connectez-vous avec votre e-mail et votre mot de passe.</string>
+    <string name="onboarding_show_password">Afficher le mot de passe</string>
+    <string name="onboarding_hide_password">Masquer le mot de passe</string>
+    <string name="quire_pairing_expires_in">Expire dans %1$s</string>
+    <string name="quire_pairing_expired">Ce code a expiré.</string>
+    <string name="quire_pairing_new_code">Nouveau code</string>
 </resources>

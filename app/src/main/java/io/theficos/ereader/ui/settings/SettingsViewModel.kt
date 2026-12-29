@@ -1,6 +1,8 @@
 package io.theficos.ereader.ui.settings
 
 import android.content.Context
+import android.os.SystemClock
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.theficos.ereader.auth.AccountCredentials
@@ -11,6 +13,7 @@ import io.theficos.ereader.data.ai.AiPreferences
 import io.theficos.ereader.data.ai.AiRepository
 import io.theficos.ereader.data.ai.InsightSyncRepository
 import io.theficos.ereader.data.local.db.InsightDao
+import io.theficos.ereader.data.local.db.insightSyncKey
 import io.theficos.ereader.data.local.db.progressSyncKey
 import io.theficos.ereader.di.detailsOwner
 import io.theficos.ereader.di.highlightScope
@@ -19,13 +22,16 @@ import kotlinx.coroutines.flow.collectLatest
 import io.theficos.ereader.data.local.db.SyncStateDao
 import io.theficos.ereader.data.opds.normalizeCatalogUrl
 import io.theficos.ereader.data.sync.SyncEnqueuer
+import io.theficos.ereader.data.sync.SyncWork
 import io.theficos.ereader.domain.restore.RestoreProgress
 import io.theficos.ereader.domain.restore.RestoreSummary
 import io.theficos.ereader.reader.ReaderFontFamily
 import io.theficos.ereader.reader.ReaderPreferences
 import io.theficos.ereader.reader.ReaderPreferencesStore
 import io.theficos.ereader.reader.ReaderTheme
+import io.theficos.ereader.sideload.EpubExport
 import io.theficos.ereader.ui.UiText
+import io.theficos.ereader.ui.failureMessage
 import io.theficos.ereader.ui.library.LibraryPreferencesStore
 import io.theficos.ereader.ui.stats.ReadingStatsRepository
 import io.theficos.ereader.ui.onboarding.ConnectServerViewModel
@@ -39,18 +45,20 @@ import io.theficos.ereader.ui.theme.ThemeMode
 import io.theficos.ereader.ui.uiText
 import io.theficos.quire.R
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -64,9 +72,12 @@ data class SyncUiState(
 data class AiState(
     val config: AiConfig? = null,
     val preferences: AiPreferences? = null,
+    /** An AI switch, tone or language change is on its way to the server. */
     val toggling: Boolean = false,
     val health: AiHealthResponse? = null,
-    /** Wall-clock millis of the last successful local insight upsert; null if never synced. */
+    /** The server did not answer when asked for its AI settings, and none are known. */
+    val configFailed: Boolean = false,
+    /** Wall-clock millis of the last completed insight sync; null if never synced. */
     val lastInsightSyncMs: Long? = null,
     val syncStatus: InsightSyncStatus = InsightSyncStatus.Idle,
     val selectingProvider: Boolean = false,
@@ -88,7 +99,9 @@ sealed interface SettingsEvent {
     data object ProfileDeleted : SettingsEvent
     data class ProfileDeleteFailed(val message: UiText) : SettingsEvent
     data class RestoreFinished(val summary: RestoreSummary) : SettingsEvent
-    data class RestoreFailed(val message: String) : SettingsEvent
+    data class RestoreFailed(val message: UiText) : SettingsEvent
+    data object AiSaveFailed : SettingsEvent
+    data class GuestImported(val positions: Int, val highlights: Int, val sessions: Int) : SettingsEvent
 }
 
 class SettingsViewModel(
@@ -110,6 +123,11 @@ class SettingsViewModel(
     private val restoreDownload: suspend (Long) -> Boolean = { false },
     private val loadGuestPreview: suspend () -> GuestImportPreview? = { null },
     private val importGuestData: suspend (GuestImportPreview, GuestImportChoices) -> Unit = { _, _ -> },
+    syncWork: Flow<SyncWork> = flowOf(SyncWork.IDLE),
+    private val requestPairing: suspend (AccountCredentials.Bearer) -> PairingCode? = { account ->
+        withContext(Dispatchers.IO) { requestPairingCode(ConnectServerViewModel.defaultOnboardingClient(), account) }
+    },
+    private val elapsedMs: () -> Long = SystemClock::elapsedRealtime,
 ) : ViewModel() {
     val account = store.accountFlow
     private val _storageBudget = MutableStateFlow(StorageBudgetUiState())
@@ -159,22 +177,24 @@ class SettingsViewModel(
     }
     fun exportStorageBook(id: Long, uri: android.net.Uri, resolver: android.content.ContentResolver) {
         val before = _storageBudget.value
-        val book = before.preview?.books?.find { it.id == id } ?: return
         if (before.busy) return
         viewModelScope.launch {
             _storageBudget.value = before.copy(busy = true)
-            try {
+            val source = try {
+                // The app may have been restarted while the file picker was open, so the list can be gone.
+                val preview = before.preview ?: storageBudget?.preview()
+                val file = File(checkNotNull(preview?.books?.find { it.id == id }).path)
                 withContext(Dispatchers.IO) {
-                    val source = File(book.path)
-                    check(source.canonicalFile.parentFile == booksDir.canonicalFile)
-                    check(!java.nio.file.Files.isSymbolicLink(source.toPath()))
-                    source.inputStream().use { input -> checkNotNull(resolver.openOutputStream(uri)).use { input.copyTo(it) } }
+                    check(file.canonicalFile.parentFile == booksDir.canonicalFile)
+                    check(!java.nio.file.Files.isSymbolicLink(file.toPath()))
                 }
-                _storageBudget.value = before
+                file
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
-                _storageBudget.value = before.copy(failed = true)
+                null
             }
+            val saved = EpubExport.copyTo(resolver, source, uri)
+            _storageBudget.value = before.copy(reclaimed = null, failed = !saved, exported = saved)
         }
     }
 
@@ -204,6 +224,13 @@ class SettingsViewModel(
             try {
                 importGuestData(preview, choices)
                 _guestImport.value = GuestImportUiState()
+                _events.trySend(
+                    SettingsEvent.GuestImported(
+                        positions = if (choices.progress) preview.progressDocumentIds.size else 0,
+                        highlights = if (choices.highlights) preview.highlightIds.size else 0,
+                        sessions = if (choices.history) preview.sessionIds.size else 0,
+                    ),
+                )
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
                 _guestImport.value = GuestImportUiState(preview, failed = true)
@@ -248,20 +275,35 @@ class SettingsViewModel(
     /** The "Add another device" QR code: a short-lived ticket for this Quinio account. */
     val pairing: StateFlow<PairingState> = _pairing.asStateFlow()
 
+    private var pairingJob: Job? = null
+
     fun showPairingCode() {
         val native = account.value as? AccountCredentials.Bearer ?: return
+        pairingJob?.cancel()
         _pairing.value = PairingState.Loading
-        viewModelScope.launch {
-            val code = withContext(Dispatchers.IO) {
-                requestPairingCode(ConnectServerViewModel.defaultOnboardingClient(), native)
+        pairingJob = viewModelScope.launch {
+            // Counted from before the request, so the code never outlives its ticket on screen.
+            val asked = elapsedMs()
+            val code = requestPairing(native)
+            if (code == null) {
+                _pairing.value = PairingState.Failed
+                return@launch
             }
-            if (_pairing.value == PairingState.Loading) {
-                _pairing.value = code?.let(PairingState::Ready) ?: PairingState.Failed
+            while (true) {
+                val left = asked + code.validForMs - elapsedMs()
+                if (left <= 0) break
+                _pairing.value = PairingState.Ready(code, secondsLeft = (left + 999) / 1000)
+                delay(left.coerceAtMost(1_000))
             }
+            _pairing.value = PairingState.Expired
         }
     }
 
-    fun hidePairingCode() { _pairing.value = PairingState.Hidden }
+    fun hidePairingCode() {
+        pairingJob?.cancel()
+        _pairing.value = PairingState.Hidden
+    }
+
     private val initialAccount = account.value
     val needsReauth = store.needsReauth
 
@@ -284,6 +326,9 @@ class SettingsViewModel(
     )
     val sync: StateFlow<SyncUiState> = _sync.asStateFlow()
 
+    /** Whether a sync is waiting for a connection or running now. */
+    val syncWork: StateFlow<SyncWork> = syncWork.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SyncWork.IDLE)
+
     private val _aiHealth = MutableStateFlow<AiHealthResponse?>(null)
     private val _lastInsightSync = MutableStateFlow<Long?>(null)
     private val _syncStatus = MutableStateFlow<InsightSyncStatus>(InsightSyncStatus.Idle)
@@ -291,8 +336,9 @@ class SettingsViewModel(
     private val _deleteProfileInFlight = MutableStateFlow(false)
     val deleteProfileInFlight: StateFlow<Boolean> = _deleteProfileInFlight.asStateFlow()
 
-    private val _events = MutableSharedFlow<SettingsEvent>(extraBufferCapacity = 4)
-    val events: SharedFlow<SettingsEvent> = _events.asSharedFlow()
+    // Buffered, so a result that arrives while another tab is open is shown on return.
+    private val _events = Channel<SettingsEvent>(Channel.BUFFERED)
+    val events: Flow<SettingsEvent> = _events.receiveAsFlow()
 
     /**
      * True when a SERVER-BACKED account is configured, gating the restore action.
@@ -320,20 +366,19 @@ class SettingsViewModel(
 
     private val _selectingProvider = MutableStateFlow(false)
     private val _providerChangeFailed = MutableStateFlow(false)
+    private val _savingAi = MutableStateFlow(false)
 
     val ai: StateFlow<AiState> = combine(
-        combine(aiRepository.config, aiRepository.preferences, _aiHealth) { c, p, h ->
-            Triple(c, p, h)
+        combine(aiRepository.config, aiRepository.configFailed, aiRepository.preferences, _aiHealth) { c, failed, p, h ->
+            AiState(config = c, configFailed = failed, preferences = p, health = h)
         },
         _lastInsightSync,
         _syncStatus,
-        _selectingProvider,
-        _providerChangeFailed,
-    ) { (c, p, h), lastSync, syncStatus, selecting, failed ->
-        AiState(
-            config = c,
-            preferences = p,
-            health = h,
+        _savingAi,
+        combine(_selectingProvider, _providerChangeFailed, ::Pair),
+    ) { state, lastSync, syncStatus, saving, (selecting, failed) ->
+        state.copy(
+            toggling = saving,
             lastInsightSyncMs = lastSync,
             syncStatus = syncStatus,
             selectingProvider = selecting,
@@ -359,6 +404,14 @@ class SettingsViewModel(
             }
         }
         viewModelScope.launch {
+            account.collectLatest { current ->
+                syncStateDao.observeLastPulled(insightSyncKey(current.highlightScope())).collect { at ->
+                    // Before the first recorded sync, the newest stored insight is the best guess.
+                    _lastInsightSync.value = at ?: insightDao?.latestSyncedAt()
+                }
+            }
+        }
+        viewModelScope.launch {
             var previous = initialAccount
             account.collect { current ->
                 if (current == previous) return@collect
@@ -370,14 +423,13 @@ class SettingsViewModel(
                 val session = current?.quireSession()
                 if (session != previousSession) {
                     _aiHealth.value = null
-                    if (session != null) refreshAiHealth()
+                    if (session != null) refreshAi()
                 }
             }
         }
         viewModelScope.launch {
             aiRepository.refresh()
             _aiHealth.value = aiRepository.fetchHealth()
-            _lastInsightSync.value = insightDao?.latestSyncedAt()
         }
     }
 
@@ -387,7 +439,8 @@ class SettingsViewModel(
         is AccountCredentials.OpdsOnly -> null
     }
 
-    private fun refreshAiHealth() {
+    /** Ask the server again for its AI settings and their health. */
+    fun refreshAi() {
         viewModelScope.launch {
             val session = account.value?.quireSession()
             aiRepository.refresh()
@@ -478,21 +531,26 @@ class SettingsViewModel(
         }
     }
 
-    fun toggleAi(enabled: Boolean) {
-        viewModelScope.launch {
-            runCatching { aiRepository.setEnabled(enabled) }
-        }
-    }
+    fun toggleAi(enabled: Boolean) = saveAi { aiRepository.setEnabled(enabled) }
 
-    fun setStyleTone(tone: String) {
-        viewModelScope.launch {
-            runCatching { aiRepository.setStyleTone(tone) }
-        }
-    }
+    fun setStyleTone(tone: String) = saveAi { aiRepository.setStyleTone(tone) }
 
-    fun setStyleLanguage(language: String) {
+    fun setStyleLanguage(language: String) = saveAi { aiRepository.setStyleLanguage(language) }
+
+    private fun saveAi(change: suspend () -> Unit) {
+        if (_savingAi.value) return
+        _savingAi.value = true
         viewModelScope.launch {
-            runCatching { aiRepository.setStyleLanguage(language) }
+            try {
+                change()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w("SettingsViewModel", "saving an AI setting failed", error)
+                _events.trySend(SettingsEvent.AiSaveFailed)
+            } finally {
+                _savingAi.value = false
+            }
         }
     }
 
@@ -507,11 +565,9 @@ class SettingsViewModel(
         viewModelScope.launch {
             try {
                 aiRepository.deleteProfile()
-                _events.tryEmit(SettingsEvent.ProfileDeleted)
+                _events.trySend(SettingsEvent.ProfileDeleted)
             } catch (t: Throwable) {
-                _events.tryEmit(
-                    SettingsEvent.ProfileDeleteFailed(t.message?.let(UiText::Dynamic) ?: uiText(R.string.common_unknown_error)),
-                )
+                _events.trySend(SettingsEvent.ProfileDeleteFailed(failureMessage(t)))
             } finally {
                 _deleteProfileInFlight.value = false
             }
@@ -532,9 +588,8 @@ class SettingsViewModel(
                 is InsightSyncRepository.SyncResult.Synced,
                 is InsightSyncRepository.SyncResult.Skipped -> InsightSyncStatus.Idle
                 is InsightSyncRepository.SyncResult.Failed ->
-                    InsightSyncStatus.Error(result.error.message?.let(UiText::Dynamic) ?: uiText(R.string.common_sync_failed))
+                    InsightSyncStatus.Error(failureMessage(result.error))
             }
-            _lastInsightSync.value = insightDao?.latestSyncedAt() ?: _lastInsightSync.value
         }
     }
 
@@ -551,15 +606,15 @@ class SettingsViewModel(
         _restoreRunning.value = true
         viewModelScope.launch {
             try {
-                _events.tryEmit(
+                _events.trySend(
                     SettingsEvent.RestoreFinished(
                         restore { done, total -> _restoreProgress.value = RestoreProgress(done, total) },
                     ),
                 )
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (t: Throwable) {
-                _events.tryEmit(SettingsEvent.RestoreFailed(t.message ?: t.javaClass.simpleName))
+                _events.trySend(SettingsEvent.RestoreFailed(failureMessage(t)))
             } finally {
                 _restoreRunning.value = false
                 _restoreProgress.value = null
@@ -572,7 +627,8 @@ sealed interface PairingState {
     data object Hidden : PairingState
     data object Loading : PairingState
     data object Failed : PairingState
-    data class Ready(val code: PairingCode) : PairingState
+    data object Expired : PairingState
+    data class Ready(val code: PairingCode, val secondsLeft: Long) : PairingState
 }
 
 data class CalibreUiState(

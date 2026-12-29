@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Reflection, JournalArchive } from './Reflection'
-import type { Highlight, Replica } from '../data'
+import type { Highlight, ReadingSession, Replica } from '../data'
 import type { DiscoveryBook } from './books'
 import { bookGenre, type TasteEstimate, type TasteGenre } from './taste'
 import { tasteLabels } from './tasteLabels'
@@ -12,12 +12,13 @@ type Props = {
   highlights?: readonly Highlight[]
   estimates?: ReadonlyMap<string, TasteEstimate>
   storage?: Replica
+  sessions?: readonly ReadingSession[]
   open?: (key: string) => void
   lang: string
   t: Translate
 }
 
-export function YearReview({books, highlights = [], estimates, storage, open, lang, t}: Props) {
+export function YearReview({books, highlights = [], estimates, storage, sessions, open, lang, t}: Props) {
   const copy = profileLabels(lang)
   const [picked, setPicked] = useState<number>()
   const finished = books.flatMap(book => {
@@ -26,7 +27,7 @@ export function YearReview({books, highlights = [], estimates, storage, open, la
     return Number.isFinite(date.getTime()) ? [{book, date}] : []
   }).sort((a,b) => +b.date - +a.date)
   const years = [...new Set(finished.map(row => row.date.getFullYear()))]
-  const archive = storage && <JournalArchive books={books} storage={storage} lang={lang} />
+  const archive = storage && <JournalArchive books={books} storage={storage} shared={sessions} lang={lang} />
   if (!years.length) return <>{archive}<p className="notice">{copy('empty')}</p></>
   const year = picked && years.includes(picked) ? picked : years[0]
   const rows = finished.filter(({date}) => date.getFullYear() === year)

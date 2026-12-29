@@ -55,7 +55,7 @@ it('groups title/author matches and keeps a translation independently downloadab
   expect(screen.getByText(/EPUB · DRM-free files only/)).toBeTruthy()
   fireEvent.click(download)
   await screen.findByText(/Download complete/)
-  expect(props.onAcquire).toHaveBeenCalledWith(expect.any(Blob), publication, a)
+  expect(props.onAcquire).toHaveBeenCalledWith(expect.any(Blob), publication, a, undefined)
   expect(props.onRead).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('checkbox', {name:'Books'}))
   expect(screen.queryByText(/Editions · 2/)).toBeNull()

@@ -16,21 +16,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.SheetValue
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
@@ -45,7 +40,7 @@ import io.theficos.ereader.reader.highlightTint
 import io.theficos.ereader.ui.UiText
 import io.theficos.quire.R
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun HighlightEditorSheet(
     editor: HighlightEditor,
@@ -60,14 +55,7 @@ internal fun HighlightEditorSheet(
     val tooLong = comment.codePointCount(0, comment.length) > MAX_HIGHLIGHT_COMMENT_LENGTH
     val canSave = !busy && !tooLong
     val save: (HighlightColour) -> Unit = { colour -> onSave(colour, comment.takeUnless { it.isBlank() }) }
-    val currentBusy by rememberUpdatedState(busy)
-    ModalBottomSheet(
-        onDismissRequest = { if (!busy) onDismiss() },
-        sheetState = rememberModalBottomSheetState(
-            skipPartiallyExpanded = true,
-            confirmValueChange = { !currentBusy || it != SheetValue.Hidden },
-        ),
-    ) {
+    DraftSheet(unsaved = comment.trim() != highlight?.comment.orEmpty().trim(), onDismiss = onDismiss, locked = busy) {
         Column(
             Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),

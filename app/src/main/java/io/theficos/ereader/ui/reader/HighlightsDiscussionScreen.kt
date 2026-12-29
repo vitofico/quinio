@@ -1,10 +1,7 @@
 package io.theficos.ereader.ui.reader
 
 import android.content.ActivityNotFoundException
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
-import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -81,6 +78,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import io.theficos.ereader.data.ai.DiscussLimits
 import io.theficos.ereader.data.ai.DiscussPassage
 import io.theficos.ereader.data.ai.ShortenedField
@@ -88,12 +87,35 @@ import io.theficos.ereader.data.ai.discussDraft
 import io.theficos.ereader.data.ai.clipCodePoints
 import io.theficos.ereader.data.ai.excerpt
 import io.theficos.ereader.ui.UiText
+import io.theficos.ereader.ui.copyText
 import io.theficos.ereader.ui.uiText
 import io.theficos.quire.R
 import kotlinx.coroutines.launch
 
+/** The open conversation over the whole screen. Closing asks first once there is an answer to lose. */
 @Composable
-internal fun HighlightsDiscussionScreen(viewModel: HighlightsDiscussionViewModel) {
+internal fun HighlightsDiscussionDialog(viewModel: HighlightsDiscussionViewModel) {
+    val state by viewModel.state.collectAsState()
+    if (!state.open) return
+    var asking by rememberSaveable { mutableStateOf(false) }
+    val close = { if (state.exchanges.isEmpty()) viewModel.close() else asking = true }
+    Dialog(
+        onDismissRequest = close,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        HighlightsDiscussionScreen(viewModel, close)
+        if (asking) DiscardDialog(
+            title = stringResource(R.string.discuss_close_title),
+            text = stringResource(R.string.discuss_nothing_saved),
+            keep = stringResource(R.string.discuss_keep),
+            onDiscard = viewModel::close,
+            onKeep = { asking = false },
+        )
+    }
+}
+
+@Composable
+internal fun HighlightsDiscussionScreen(viewModel: HighlightsDiscussionViewModel, onClose: () -> Unit = viewModel::close) {
     val state by viewModel.state.collectAsState()
     val limits by viewModel.limits.collectAsState()
     val context = LocalContext.current
@@ -106,7 +128,7 @@ internal fun HighlightsDiscussionScreen(viewModel: HighlightsDiscussionViewModel
         state = state,
         limits = limits,
         notice = notice,
-        onClose = viewModel::close,
+        onClose = onClose,
         onDraft = viewModel::setDraft,
         onAsk = { notice = null; viewModel.ask(it) },
         onIncludeNotes = viewModel::setIncludeNotes,
@@ -127,12 +149,7 @@ internal fun HighlightsDiscussionScreen(viewModel: HighlightsDiscussionViewModel
         },
         onCopy = {
             val note = viewModel.shareNote(heading, all, uncited) ?: return@HighlightsDiscussionContent
-            val clipboard = context.getSystemService(ClipboardManager::class.java)
-            notice = if (clipboard == null) uiText(R.string.discuss_share_failed) else {
-                clipboard.setPrimaryClip(ClipData.newPlainText(title, note))
-                // Android 13 and later confirm a copy themselves.
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) uiText(R.string.discuss_copied) else null
-            }
+            notice = if (context.copyText(title, note)) uiText(R.string.discuss_copied) else null
         },
     )
 }

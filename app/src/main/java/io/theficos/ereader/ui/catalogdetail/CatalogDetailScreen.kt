@@ -1,7 +1,5 @@
 package io.theficos.ereader.ui.catalogdetail
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -26,7 +24,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.theficos.ereader.ui.bookdetail.InsightSection
 import io.theficos.ereader.ui.bookdetail.InsightUiState
@@ -40,12 +37,13 @@ import io.theficos.ereader.ui.components.CoverImage
 import io.theficos.ereader.ui.bookdetail.InsightOrigin
 import io.theficos.ereader.queue.QueueStore
 import io.theficos.ereader.ui.library.recommendationQueue
+import io.theficos.ereader.ui.rememberWebLinkOpener
 import io.theficos.quire.R
 
 /**
  * Pre-download book detail. Shows cover + title + author, the catalog entry's
  * own description, the same `InsightSection` the book-detail screen uses, and
- * an stringResource(R.string.common_open_in_calibre_web) footer when the OPDS entry exposed a web URL.
+ * a link to the catalog's own page when the OPDS entry exposed a web URL.
  *
  * Acquisition of this specific edition stays on the catalog tile. Related books
  * can be added to the reading queue from the insights below.
@@ -56,10 +54,12 @@ internal fun CatalogDetailScreen(
     onOpenQueue: () -> Unit,
     viewModel: CatalogDetailViewModel,
     onBack: () -> Unit,
+    /** Whose covers may come from memory, see [catalogCoverRequest]. */
+    coverScope: String?,
     contentPadding: PaddingValues = PaddingValues(0.dp),
 ) {
     val state by viewModel.state.collectAsState()
-    val context = LocalContext.current
+    val openLink = rememberWebLinkOpener()
     val pub = state.publication
 
     Box(modifier = Modifier.fillMaxSize().padding(contentPadding)) {
@@ -83,7 +83,7 @@ internal fun CatalogDetailScreen(
             }
 
             BookHeader(
-                coverSource = catalogCoverRequest(pub.coverUrl),
+                coverSource = catalogCoverRequest(pub.coverUrl, coverScope),
                 title = pub.title,
                 author = pub.byline,
                 series = null,
@@ -98,7 +98,7 @@ internal fun CatalogDetailScreen(
             }
 
             if (state.insight !is InsightUiState.Hidden) {
-                SectionLabel("AI insights")
+                SectionLabel(stringResource(R.string.common_ai_insights))
                 Spacer(Modifier.height(8.dp))
                 InsightSection(
                     state = state.insight,
@@ -119,20 +119,18 @@ internal fun CatalogDetailScreen(
 
             Spacer(Modifier.height(16.dp))
 
-            // Footer: open in calibre-web.
+            // Footer: the book on the catalog's own site.
             pub.webUrl?.let { web ->
                 HorizontalDivider()
                 Spacer(Modifier.height(8.dp))
                 TextButton(
-                    onClick = {
-                        context.startActivity(
-                            Intent(Intent.ACTION_VIEW, Uri.parse(web))
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                        )
-                    },
+                    onClick = { openLink(web) },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(stringResource(R.string.common_open_in_calibre_web))
+                    Text(stringResource(
+                        if (pub.calibreBookId != null) R.string.common_open_in_calibre_web
+                        else R.string.catalogdetail_open_on_the_catalog_s_website,
+                    ))
                 }
             }
             Spacer(Modifier.height(24.dp))

@@ -1,5 +1,8 @@
 import os
+import signal
 import stat
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -66,10 +69,50 @@ def test_calibre_failure_and_timeout(tmp_path):
     with pytest.raises(StageError) as err:
         run_calibre(pdf, tmp_path / "a.epub", tmp_path / "w1", failing)
     assert err.value.stage == "calibre" and not err.value.retryable
+    assert err.value.reason == "ebook-convert exited with 3; see calibre.log"
     slow = Toolchain(_script(tmp_path / "slow", "sleep 30"))
     with pytest.raises(StageError) as err:
         run_calibre(pdf, tmp_path / "b.epub", tmp_path / "w2", slow, timeout=0.5)
     assert err.value.retryable
+
+
+def test_an_interrupted_conversion_stops_calibre_and_its_children(tmp_path):
+    pdf = tmp_path / "in.pdf"
+    pdf.write_bytes(b"%PDF-1.4")
+    pids = tmp_path / "pids"
+    script = f"sleep 30 & echo $$ $! > {pids}.tmp; mv {pids}.tmp {pids}; wait"
+    slow = Toolchain(_script(tmp_path / "slow", script))
+
+    class Stop(BaseException):
+        pass
+
+    def stop(signum, frame):
+        raise Stop
+
+    def alive(pid: int) -> bool:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
+
+    def when_started():
+        while not pids.exists():
+            time.sleep(0.01)
+        os.kill(os.getpid(), signal.SIGUSR1)
+
+    previous = signal.signal(signal.SIGUSR1, stop)
+    try:
+        threading.Thread(target=when_started, daemon=True).start()
+        with pytest.raises(Stop):
+            run_calibre(pdf, tmp_path / "a.epub", tmp_path / "work", slow, timeout=20)
+    finally:
+        signal.signal(signal.SIGUSR1, previous)
+    started = [int(pid) for pid in pids.read_text().split()]
+    deadline = time.monotonic() + 5
+    while any(map(alive, started)) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert not any(map(alive, started))
 
 
 def _two_chapter_pdf(path: Path) -> Path:

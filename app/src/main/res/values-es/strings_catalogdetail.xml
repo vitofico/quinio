@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="catalogdetail_this_catalog_didn_t_include_a_description">"Este catálogo no incluye una descripción de este libro."</string>
+    <string name="catalogdetail_open_on_the_catalog_s_website">Abrir en el sitio web del catálogo</string>
 </resources>

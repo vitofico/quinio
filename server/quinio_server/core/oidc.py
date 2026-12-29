@@ -22,9 +22,17 @@ import httpx
 import jwt
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 
+_DISCOVERY_TTL_S = 600
+# How far the provider's clock and this server's may differ.
+_CLOCK_SKEW_S = 5
+
 
 class OIDCError(Exception):
     """An authentication attempt failed; the message contains no provider secrets."""
+
+
+class OIDCExpired(OIDCError):
+    """The attempt is unknown to this server: too old, already used or never started."""
 
 
 @dataclass(frozen=True)
@@ -128,6 +136,7 @@ class OIDCClient:
         self._clock = clock
         self._transactions = transaction_store or MemoryTransactionStore(clock)
         self._http = http_client
+        self._metadata: tuple[float, dict[str, Any]] | None = None
 
     async def begin(
         self,
@@ -186,17 +195,20 @@ class OIDCClient:
     async def complete(self, code: str, state: str, browser_binding: str) -> OIDCIdentity:
         """Consume the transaction before any network request, including failed attempts."""
         if not state or len(state) > 512:
-            raise OIDCError("The sign-in attempt is invalid or expired.")
+            raise OIDCExpired("The sign-in attempt is invalid or expired.")
         transaction = await self._transactions.take(_digest(state))
         if (
             transaction is None
             or transaction.expires_at <= self._clock()
             or not hmac.compare_digest(transaction.browser_hash, _digest(browser_binding))
         ):
-            raise OIDCError("The sign-in attempt is invalid or expired.")
+            raise OIDCExpired("The sign-in attempt is invalid or expired.")
         if not code or len(code) > 8192:
             raise OIDCError("The authorization code is invalid.")
-        metadata = await self._discovery()
+        # Starting a sign-in asks the provider afresh, so one that is down is
+        # noticed before the reader is sent there. Finishing one reuses that answer.
+        kept = self._metadata
+        metadata = kept[1] if kept and self._clock() < kept[0] else await self._discovery()
         form = {
             "grant_type": "authorization_code",
             "code": code,
@@ -220,7 +232,9 @@ class OIDCClient:
         if transaction.requested_at is not None:
             if (
                 identity.auth_time is None
-                or not transaction.requested_at - 5 <= identity.auth_time <= self._clock() + 5
+                or not transaction.requested_at - _CLOCK_SKEW_S
+                <= identity.auth_time
+                <= self._clock() + _CLOCK_SKEW_S
             ):
                 raise OIDCError("The identity provider did not verify a fresh sign-in.")
         return replace(
@@ -259,6 +273,7 @@ class OIDCClient:
             )
         ):
             raise OIDCError("The identity provider does not support the pinned signing algorithm.")
+        self._metadata = (self._clock() + _DISCOVERY_TTL_S, metadata)
         return metadata
 
     async def _json(self, method: str, url: str, **kwargs: Any) -> dict[str, Any]:
@@ -320,7 +335,7 @@ class OIDCClient:
                 audience=self.settings.client_id,
                 issuer=self.settings.issuer,
                 options={"require": ["iss", "sub", "aud", "exp", "iat", "nonce"]},
-                leeway=0,
+                leeway=_CLOCK_SKEW_S,
             )
             subject = claims["sub"]
             if not isinstance(subject, str) or not subject or len(subject) > 255:

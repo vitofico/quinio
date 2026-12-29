@@ -13,6 +13,7 @@ import json
 import shutil
 import zipfile
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -67,13 +68,12 @@ async def recovery_databases(postgres_url):
 def recovery_tools(postgres_container, monkeypatch, tmp_path):
     container = postgres_container.get_wrapped_container()
     snapshot = tmp_path / "snapshot"
-    archive = snapshot / "database" / "core.dump"
     container_archive = f"/tmp/quire-recovery-{uuid4().hex}.dump"
 
     def invoke(arguments, env):
-        command = [
-            container_archive if argument == str(archive) else argument for argument in arguments
-        ]
+        # A backup is written under a temporary name until it is complete.
+        archive = next((Path(arg) for arg in arguments if arg.endswith("core.dump")), None)
+        command = [container_archive if arg == str(archive) else arg for arg in arguments]
         result = container.exec_run(
             command,
             environment={
@@ -87,7 +87,7 @@ def recovery_tools(postgres_container, monkeypatch, tmp_path):
         if result.exit_code:
             # Never include environment, credentials, dump bytes or fixture plaintext in errors.
             raise ValueError(f"{arguments[0]} failed in disposable recovery test")
-        if command[0] == "pg_dump" and "--file" in command:
+        if command[0] == "pg_dump" and archive is not None:
             copied = container.exec_run(["cat", container_archive])
             assert copied.exit_code == 0
             archive.write_bytes(copied.output)
@@ -172,11 +172,12 @@ async def test_quiesced_set_restores_books_catalog_and_honors_recent_account_pur
         source_factory = async_sessionmaker(source, expire_on_commit=False)
         async with source_factory() as session, session.begin():
             active = NativeUser(
-                email="recovery-active@example.invalid", password_hash="inert-fixture"
+                email="recovery-active@example.invalid",
+                password_hash="inert-fixture",  # pragma: allowlist secret
             )
             removed = NativeUser(
                 email="recovery-removed@example.invalid",
-                password_hash="inert-fixture",
+                password_hash="inert-fixture",  # pragma: allowlist secret
                 closed_at=stamp,
             )
             session.add_all([active, removed])
@@ -200,7 +201,7 @@ async def test_quiesced_set_restores_books_catalog_and_honors_recent_account_pur
             fixture_login = {
                 "url": "https://catalog.example.invalid/opds",
                 "username": "fixture-reader",
-                "password": "synthetic-not-a-real-password",
+                "password": "synthetic-not-a-real-password",  # pragma: allowlist secret
             }  # pragma: allowlist secret
             session.add(
                 AccountCatalog(

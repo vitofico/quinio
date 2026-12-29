@@ -65,4 +65,10 @@ class ReaderChromeTest {
         vm.toggleChrome()
         assertThat(vm.chromeAutoHides.value).isFalse()
     }
+
+    @Test fun `opening a menu in the bar keeps the opening controls from hiding under it`() {
+        vm.keepChrome()
+        assertThat(vm.chromeVisible.value).isTrue()
+        assertThat(vm.chromeAutoHides.value).isFalse()
+    }
 }

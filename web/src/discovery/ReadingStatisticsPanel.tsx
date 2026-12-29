@@ -4,19 +4,10 @@ import { ReadingHistoryRemoval } from './ReadingHistoryRemoval'
 import { useEffect, useId, useMemo, useState } from 'react'
 import type { ReadingRecording, ReadingSession, Replica } from '../data'
 import { ask } from '../ask'
+import { formatDuration } from '../duration'
 import { readingStatistics, type ReadingPeriod } from './readingStatistics'
 import { interpolate, type Translate } from './translation'
 import { mergeReadingActivity, type ReadingActivitySync } from './useReadingActivitySync'
-
-function formatDuration(seconds: number, locale: string) {
-  const unit = (value: number, name: string) => new Intl.NumberFormat(locale, {
-    style: 'unit', unit: name,
-  }).format(value)
-  const hours = Math.floor(seconds / 3600)
-  const minutes = Math.floor(seconds / 60) % 60
-  if (hours) return [unit(hours, 'hour'), minutes ? unit(minutes, 'minute') : ''].filter(Boolean).join(' ')
-  return minutes ? unit(minutes, 'minute') : unit(seconds, 'second')
-}
 
 type Bucket = {label: string; seconds: number}
 
@@ -57,6 +48,7 @@ export function ReadingStatisticsPanel({storage, sync, t, ids, open}: {ids?: Set
   const [recording, setRecording] = useState<ReadingRecording>()
   const [local, setLocal] = useState<ReadingSession[]>([])
   const [period, setPeriod] = useState<ReadingPeriod>('month')
+  const [allBooks, setAllBooks] = useState(false)
   const [failed, setFailed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [syncFailed, setSyncFailed] = useState(false)
@@ -187,11 +179,14 @@ export function ReadingStatisticsPanel({storage, sync, t, ids, open}: {ids?: Set
         <details open>
           <summary>{t('Time by book')}</summary>
           <dl className="reading-chart-values">
-            {stats.books.map(([key, book]) => <div key={key}>
+            {(allBooks ? stats.books : stats.books.slice(0, 10)).map(([key, book]) => <div key={key}>
               <dt>{open && ids?.has(key) ? <button className="link" onClick={() => open(key)}>{book.title}</button> : book.title}</dt>
               <dd>{duration(book.seconds)} · {interpolate(t, book.sessions === 1 ? '{count} session' : '{count} sessions', {count: book.sessions.toLocaleString(locale)})}</dd>
             </div>)}
           </dl>
+          {stats.books.length > 10 && <button aria-expanded={allBooks} onClick={() => setAllBooks(!allBooks)}>
+            {allBooks ? t('Show less') : interpolate(t, 'Show all {count}', {count: stats.books.length.toLocaleString(locale)})}
+          </button>}
         </details>
       </>}
     </> : recording?.enabled && <p>{t('Open a book and read for at least 30 seconds to start seeing your activity.')}</p>}

@@ -9,10 +9,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.readium.r2.shared.publication.Link
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Publication
 import org.readium.r2.shared.publication.services.search.search
+import org.readium.r2.shared.util.getOrElse
 
 /** Bound the Find field without breaking a supplementary-plane character at the edge. */
 internal fun String.limitBookQuery(): String =
@@ -29,16 +31,50 @@ internal fun readerChapters(publication: Publication): List<ReaderChapter> = bui
     visit(publication.tableOfContents.ifEmpty { publication.readingOrder }, 0)
 }
 
-internal fun currentChapterIndex(chapters: List<ReaderChapter>, current: Locator?): Int {
-    current ?: return -1
+private fun fragments(locator: Locator): List<String> = locator.locations.fragments +
+    listOfNotNull(locator.href.toString().substringAfter('#', "").takeIf { it.isNotBlank() })
+
+private fun entriesInFile(chapters: List<ReaderChapter>, current: Locator): List<Int> {
     val resource = current.href.toString().substringBefore('#')
-    val candidates = chapters.indices.filter { chapters[it].locator.href.toString().substringBefore('#') == resource }
-    fun fragments(locator: Locator): List<String> = locator.locations.fragments +
-        listOfNotNull(locator.href.toString().substringAfter('#', "").takeIf { it.isNotBlank() })
+    return chapters.indices.filter { chapters[it].locator.href.toString().substringBefore('#') == resource }
+}
+
+/** The ids to look up on the page when several contents entries share its file; see [reachedFragmentScript]. */
+internal fun sharedFragments(chapters: List<ReaderChapter>, current: Locator?): List<String> {
+    val entries = entriesInFile(chapters, current ?: return emptyList())
+    return if (entries.size < 2) emptyList() else entries.flatMap { fragments(chapters[it].locator) }.distinct()
+}
+
+/** [reached] is the last of [sharedFragments] that begins on or before the page, null while that is unknown. */
+internal fun currentChapterIndex(chapters: List<ReaderChapter>, current: Locator?, reached: String? = null): Int {
+    current ?: return -1
+    val candidates = entriesInFile(chapters, current)
     val known = fragments(current)
     return candidates.firstOrNull { index -> fragments(chapters[index].locator).any { it in known } }
+        ?: candidates.lastOrNull { reached != null && reached in fragments(chapters[it].locator) }
         ?: candidates.singleOrNull { fragments(chapters[it].locator).isEmpty() } ?: -1
 }
+
+/**
+ * The position a page turn reports carries no fragment, so the page itself has to say which of
+ * [ids] it has reached. One that begins on the page counts: a tap in the contents lands there.
+ */
+internal fun reachedFragmentScript(ids: List<String>): String = """
+    (function () {
+      var ids = ${JSONArray(ids)};
+      var page = document.scrollingElement || document.documentElement;
+      var scrolled = page.scrollHeight > page.clientHeight;
+      var rtl = getComputedStyle(document.documentElement).direction === 'rtl';
+      var reached = null;
+      for (var i = 0; i < ids.length; i++) {
+        var node = document.getElementById(ids[i]);
+        if (!node || !node.getClientRects().length) continue;
+        var r = node.getBoundingClientRect();
+        if (scrolled ? r.top < window.innerHeight : rtl ? r.right > 0 : r.left < window.innerWidth) reached = ids[i];
+      }
+      return reached;
+    })()
+""".trimIndent()
 
 internal data class BookSearchState(
     val query: String = "", val results: List<Locator> = emptyList(),
@@ -96,8 +132,8 @@ internal suspend fun findBookMatches(
     val iterator = publication.search(query) ?: error("Search unavailable")
     try {
         return collectMatches(offset, chapter) {
-            val page = iterator.next() ?: return@collectMatches null
-            page.getOrNull()?.locators ?: error("Search failed")
+            // The end of the book is a page without anything in it, not a failure.
+            iterator.next().getOrElse { error("Search failed") }?.locators
         }
     } finally { iterator.close() }
 }

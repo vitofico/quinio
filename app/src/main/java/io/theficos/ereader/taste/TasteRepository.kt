@@ -1,7 +1,6 @@
 package io.theficos.ereader.taste
 
 import io.theficos.ereader.core.metadata.LocalSpine
-import io.theficos.ereader.core.metadata.readOpfBundle
 import io.theficos.ereader.core.model.Document
 import io.theficos.ereader.data.ai.BookDetails
 import io.theficos.ereader.data.local.db.BookProgressRow
@@ -13,7 +12,6 @@ import java.util.zip.ZipFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.withContext
@@ -42,21 +40,13 @@ private fun Double.compareBand(low: Double, high: Double) = when {
     else -> 0
 }
 
-private fun sample(file: File): String? = ZipFile(file).use { zip ->
+internal fun sample(file: File): String? = ZipFile(file).use { zip ->
     val spine = LocalSpine(zip)
     if (spine.size == 0) return@use null
     val text = listOf(spine.size / 3, spine.size / 2).distinct().joinToString(" ") {
         spine.bodyText(it)?.take(6000).orEmpty()
     }
     sampledDifficulty(text)
-}
-
-private data class LocalInfo(val subjects: List<String>, val language: String?, val difficulty: String?, val sampled: Boolean)
-
-private fun inspect(file: File, read: Boolean): LocalInfo {
-    val metadata = runCatching { readOpfBundle(file, "") }.getOrNull()
-    val difficulty = if (read) runCatching { sample(file) }.getOrNull() else null
-    return LocalInfo(metadata?.subjects.orEmpty().take(32), metadata?.language, difficulty, read)
 }
 
 internal data class TastePick(val book: Document, val basedOn: Document, val sameAuthor: Boolean)
@@ -79,10 +69,10 @@ internal class TasteRepository(
     notes: (String) -> Flow<Map<String, Int>>,
     progress: (String) -> Flow<List<BookProgressRow>>,
     owners: Flow<Pair<String?, String>>,
+    books: LocalInfoCache,
 ) {
-    // Collected only from a relevant screen. Memoize metadata, never book text, by immutable content.
-    private val cache = mutableMapOf<String, LocalInfo>()
     private val sessions = combine(stats.sessions, sync.state, sync::merged)
+    // Collected only from a relevant screen.
     private val sharing = SharingStarted.WhileSubscribed(stopTimeoutMillis = 0, replayExpirationMillis = 0)
     private val profile = owners.distinctUntilChanged().flatMapLatest { (owner, progressScope) ->
         val activity = combine(sessions, progress(progressScope), stats.wordCounts, notes(progressScope)) { rows, state, counts, marks ->
@@ -94,21 +84,27 @@ internal class TasteRepository(
             if (rows.isEmpty() && votes.isEmpty()) return@combine Profile()
             val byHash = docs.mapNotNull { doc -> doc.identity.contentHash?.let { it to doc } }.toMap()
             val read = rows.mapTo(mutableSetOf()) { it.bookKey }
-            cache.keys.retainAll(byHash.keys)
+            val local = withContext(Dispatchers.IO) {
+                books.retain(byHash.keys)
+                try {
+                    byHash.mapValues { (hash, doc) ->
+                        ensureActive()
+                        books.get(hash, File(doc.localPath), hash in read)
+                    }
+                } finally {
+                    books.save()
+                }
+            }
             val inputs = byHash.map { (hash, doc) ->
-                currentCoroutineContext().ensureActive()
                 val progress = history.progress[hash]
                 val known = info[doc.id]?.takeUnless { it.useOriginal }?.response?.book
-                val local = cache[hash]?.takeIf { it.sampled || hash !in read } ?: withContext(Dispatchers.IO) {
-                    val file = File(doc.localPath)
-                    if (file.isFile) inspect(file, hash in read).also { cache[hash] = it } else null
-                }
+                val own = local[hash]
                 TasteBook(
-                    bookKey = hash, subjects = (known?.subjects.orEmpty() + local?.subjects.orEmpty()).distinct(),
-                    language = known?.language ?: local?.language, words = history.counts[hash],
+                    bookKey = hash, subjects = (known?.subjects.orEmpty() + own?.subjects.orEmpty()).distinct(),
+                    language = known?.language ?: own?.language, words = history.counts[hash],
                     progress = progress?.percent ?: 0.0, finished = progress?.finishedAt != null,
                     abandoned = progress?.abandonedAt != null, notes = history.notes[hash] ?: 0,
-                    difficulty = local?.difficulty,
+                    difficulty = own?.difficulty,
                 )
             }
             val recorded = rows.map {
@@ -116,9 +112,10 @@ internal class TasteRepository(
             }
             val estimates = estimateTaste(inputs, recorded, votes)
             Profile(estimates, tastePicks(byHash, inputs, estimates, votes, read))
-        }.onStart { emit(Profile()) }
-    }.flowOn(Dispatchers.Default).stateIn(scope, sharing, Profile())
+        }.onStart<Profile?> { emit(null) }
+    }.flowOn(Dispatchers.Default).stateIn(scope, sharing, null)
 
-    val estimates = profile.map { it.estimates }.stateIn(scope, sharing, emptyMap())
-    val picks = profile.map { it.picks }.stateIn(scope, sharing, emptyList())
+    /** By book key; null until the first computation for this reader is done. */
+    val estimates = profile.map { it?.estimates }.stateIn(scope, sharing, null)
+    val picks = profile.map { it?.picks.orEmpty() }.stateIn(scope, sharing, emptyList())
 }

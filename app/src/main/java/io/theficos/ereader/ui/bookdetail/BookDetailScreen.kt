@@ -28,6 +28,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
@@ -45,7 +46,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,6 +55,8 @@ import io.theficos.ereader.ui.components.BookDescription
 import io.theficos.ereader.ui.components.BookHeader
 import io.theficos.ereader.ui.components.QuireCard
 import io.theficos.ereader.ui.components.SectionLabel
+import io.theficos.ereader.ui.components.StatusText
+import io.theficos.ereader.ui.rememberWebLinkOpener
 import io.theficos.ereader.ui.stats.formatDuration
 import io.theficos.ereader.ui.stats.statsKey
 import io.theficos.ereader.ui.taste.BookTaste
@@ -212,7 +214,7 @@ internal fun BookDetailContent(
             author = document.author?.takeIf { it.isNotBlank() } ?: metadata?.author,
             series = seriesLine(
                 document.seriesName?.takeIf { it.isNotBlank() } ?: metadata?.seriesName,
-                document.seriesIndex ?: metadata?.seriesPosition?.toDouble(),
+                document.seriesIndex ?: metadata?.seriesIndex,
             )?.asString(),
             notes = found?.let { headerNotes(own, it) }.orEmpty().map { stringResource(it) },
         )
@@ -237,12 +239,12 @@ internal fun BookDetailContent(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.details_improving), style = MaterialTheme.typography.bodySmall)
+                StatusText(stringResource(R.string.details_improving), style = MaterialTheme.typography.bodySmall, color = LocalContentColor.current)
             }
         }
         if (state.details.outcome.isNotEmpty()) {
             Spacer(Modifier.height(12.dp))
-            Text(
+            StatusText(
                 text = state.details.outcome.map { it.asString() }.joinToString(" "),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -313,9 +315,9 @@ internal fun BookDetailContent(
         }
 
         found?.let(::openLibraryLink)?.let { link ->
-            val uriHandler = LocalUriHandler.current
+            val openLink = rememberWebLinkOpener()
             Spacer(Modifier.height(8.dp))
-            TextButton(onClick = { uriHandler.openUri(link) }) {
+            TextButton(onClick = { openLink(link) }) {
                 Text(stringResource(R.string.details_view_on_open_library))
             }
         }

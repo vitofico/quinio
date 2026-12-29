@@ -2,7 +2,11 @@ package io.theficos.ereader.data.ai
 
 import io.theficos.ereader.testing.awaitRequest
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -59,6 +63,49 @@ class AiRepositoryRefreshTest {
         repo.refreshProfile()
 
         assertThat(order).containsExactly("sync", "library", "POST /ai/v1/profile/refresh").inOrder()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun `a server that fails at sign-in is asked again while online`() = runTest {
+        var asked = 0
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when {
+                // At once, on finding the network, and after the first wait.
+                request.path == "/ai/v1/config" && ++asked < 3 -> MockResponse().setResponseCode(503)
+                request.path == "/ai/v1/config" -> MockResponse().setBody("""{"configured":true}""")
+                else -> MockResponse().setBody("""{"ai_enabled":true}""")
+            }
+        }
+        val repo = AiRepository(client = client, insightDao = insightDao, appLanguage = { "en" })
+
+        repo.load(flowOf(true))
+
+        assertThat(repo.config.value).isNotNull()
+        assertThat(asked).isEqualTo(3)
+        assertThat(currentTime).isEqualTo(30_000)
+    }
+
+    @Test fun `a config the server did not give is reported until it answers or the account changes`() = runTest {
+        var up = false
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (up) MockResponse().setBody("""{"configured":false,"ai_enabled":false}""") else MockResponse().setResponseCode(503)
+        }
+        val repo = AiRepository(client = client, insightDao = insightDao, appLanguage = { "en" })
+        assertThat(repo.configFailed.value).isFalse()
+        repo.refresh()
+        assertThat(repo.configFailed.value).isTrue()
+        repo.forget()
+        assertThat(repo.configFailed.value).isFalse()
+        repo.refresh()
+        up = true
+        repo.refresh()
+        assertThat(repo.configFailed.value).isFalse()
+        assertThat(repo.config.value?.configured).isFalse()
+        // A known config stays in use when a later refresh fails.
+        up = false
+        repo.refresh()
+        assertThat(repo.configFailed.value).isFalse()
     }
 
     @Test fun `refreshProfile fires network even when preflight throws`() = runBlocking {

@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="error_cleartext_blocked">"Android blocks unencrypted http:// connections, so Quinio can\'t reach this server. Use its https:// address instead — a private certificate works as long as its CA is installed on this device."</string>
+    <string name="error_tls">The server’s certificate could not be verified.</string>
+    <string name="error_server_answer">The server gave an unexpected answer (%1$s).</string>
+    <string name="error_catalog_login">The catalog refused your username and password (%1$s). Check them in Settings.</string>
+    <string name="error_catalog_not_found">The catalog no longer has this page.</string>
+    <string name="error_open_link">Couldn’t open this link. Check that a browser is installed.</string>
+    <string name="error_catalog_too_large">This address holds more than a catalog page can. It may lead to a file.</string>
 </resources>

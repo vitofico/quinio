@@ -2,9 +2,18 @@ package io.theficos.ereader.ui.reader
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -12,6 +21,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.text.withStyle
+import io.theficos.ereader.ui.components.StatusText
+import io.theficos.ereader.ui.components.loadingLabel
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import androidx.compose.foundation.layout.Arrangement
@@ -50,9 +62,10 @@ import io.theficos.quire.R
 internal fun ReaderNavigationSheet(
     chapters: List<ReaderChapter>, current: Locator?, search: BookSearchState,
     onSearch: (String, Int) -> Unit, onCancelSearch: () -> Unit,
-    onJump: (Locator) -> Unit, onDismiss: () -> Unit,
+    onJump: (Locator) -> Boolean, onDismiss: () -> Unit,
     edition: String, currentReference: suspend () -> String?, openReference: (ReaderReference) -> Boolean,
     map: ReaderMap? = null,
+    reachedFragment: suspend (List<String>) -> String? = { null },
 ) {
     var tab by rememberSaveable { mutableStateOf(0) }
     var query by rememberSaveable { mutableStateOf(search.query) }
@@ -69,6 +82,13 @@ internal fun ReaderNavigationSheet(
     LaunchedEffect(tab, map?.places, map?.highlights) {
         if (tab == 3 && map != null) marks = withContext(Dispatchers.Default) { mapMarks(map) }
     }
+    var reached by remember(chapters, current) { mutableStateOf<String?>(null) }
+    LaunchedEffect(chapters, current) {
+        val shared = sharedFragments(chapters, current)
+        if (shared.isNotEmpty()) reached = reachedFragment(shared)
+    }
+    var jumpFailed by remember(tab) { mutableStateOf(false) }
+    fun jump(to: Locator) { jumpFailed = !onJump(to) }
     fun switch(to: Int) {
         onCancelSearch()
         previous.cancel()
@@ -84,79 +104,119 @@ internal fun ReaderNavigationSheet(
                 withContext(Dispatchers.Main.immediate) { map.past(text, start) }
             } else onSearch(query, offset)
         }
-        key(tab, visible.offset) {
-            LazyColumn(
-                Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                item {
-                    Text(stringResource(R.string.reader_navigate), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = tab == 0, onClick = { switch(0) }, label = { Text(stringResource(R.string.reader_contents)) })
-                        FilterChip(selected = tab == 1, onClick = { switch(1) }, label = { Text(stringResource(R.string.reader_search_book)) })
-                    }
-                    if (edition.length == 12) FilterChip(selected = tab == 2, onClick = {
-                        switch(2)
-                    }, label = { Text(stringResource(R.string.reader_reference)) })
-                    if (map != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = tab == 3, onClick = { switch(3) }, label = { Text(stringResource(R.string.reader_map)) })
-                        FilterChip(selected = tab == 4, onClick = { switch(4) }, label = { Text(stringResource(R.string.reader_past)) })
-                    }
+        val tabs: @Composable () -> Unit = {
+            Text(stringResource(R.string.reader_navigate), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = tab == 0, onClick = { switch(0) }, label = { Text(stringResource(R.string.reader_contents)) })
+                FilterChip(selected = tab == 1, onClick = { switch(1) }, label = { Text(stringResource(R.string.reader_search_book)) })
+            }
+            if (edition.length == 12) FilterChip(selected = tab == 2, onClick = {
+                switch(2)
+            }, label = { Text(stringResource(R.string.reader_reference)) })
+            if (map != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = tab == 3, onClick = { switch(3) }, label = { Text(stringResource(R.string.reader_map)) })
+                FilterChip(selected = tab == 4, onClick = { switch(4) }, label = { Text(stringResource(R.string.reader_past)) })
+            }
+        }
+        // Contents and map open further down, at the current chapter, so the tabs stay above them
+        // unless a phone on its side has no room for that. Elsewhere the keyboard needs the room.
+        val opensAtChapter = tab == 0 || tab == 3
+        val tabsStay = opensAtChapter && LocalConfiguration.current.screenHeightDp >= 480
+        val currentChapter = remember(tab, sections, chapters, current, reached) {
+            currentChapterIndex(if (tab == 3) sections else chapters, current, reached)
+        }
+        // The map starts with a hint. No row before the current chapter is known means the top.
+        val openAt = if (!opensAtChapter || currentChapter < 0) 0
+            else (currentChapter + (if (tab == 3) 1 else 0) + (if (tabsStay) 0 else 1) - ROWS_ABOVE_CURRENT).coerceAtLeast(0)
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (tabsStay) Column { tabs() }
+            key(tab, visible.offset) {
+                val list = rememberLazyListState()
+                var openedAt by remember { mutableStateOf(0) }
+                LaunchedEffect(openAt) {
+                    // The place inside a long chapter file arrives late, when the reader may have scrolled.
+                    if (list.firstVisibleItemIndex != openedAt) return@LaunchedEffect
+                    list.scrollToItem(openAt)
+                    openedAt = list.firstVisibleItemIndex
                 }
-                if (tab == 3 && map != null) {
-                    bookMapRows(map, sections, marks, selectedSection, { selectedSection = if (selectedSection == it) null else it }, onJump)
-                } else if (tab == 2) {
-                    item { Column { ReferenceControls(edition, current, currentReference, openReference) } }
-                } else if (tab == 0) {
-                    val currentChapter = currentChapterIndex(chapters, current)
-                    itemsIndexed(chapters) { index, chapter ->
-                        val active = index == currentChapter
-                        Text(chapter.title.ifBlank { stringResource(R.string.reader_section_number, index + 1) },
-                            Modifier.fillMaxWidth().clickable { onJump(chapter.locator) }
-                                .semantics { selected = active }.padding(start = (chapter.depth * 16).dp, top = 14.dp, bottom = 14.dp),
-                            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-                    }
-                } else {
-                    item {
-                        if (tab == 4) Text(stringResource(R.string.reader_past_hint))
-                        OutlinedTextField(
-                            value = query, onValueChange = { onCancelSearch(); previous.cancel(); query = it.limitBookQuery() },
-                            label = { Text(stringResource(R.string.reader_search_book)) },
-                            singleLine = true, modifier = Modifier.fillMaxWidth(),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = { submit() }),
-                        )
-                        Row {
-                            TextButton(onClick = { submit() }, enabled = query.isNotBlank() && !visible.busy) { Text(stringResource(R.string.common_search)) }
-                            if (visible.busy) TextButton(onClick = { onCancelSearch(); previous.cancel() }) { Text(stringResource(R.string.common_cancel)) }
+                LazyColumn(
+                    Modifier.weight(1f, fill = false).fillMaxWidth(), state = list,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (!tabsStay) item { tabs() }
+                    if (tab == 3 && map != null) {
+                        bookMapRows(map, sections, marks, selectedSection, { selectedSection = if (selectedSection == it) null else it }, ::jump)
+                    } else if (tab == 2) {
+                        item { Column { ReferenceControls(edition, current, currentReference, openReference) } }
+                    } else if (tab == 0) {
+                        itemsIndexed(chapters) { index, chapter ->
+                            val active = index == currentChapter
+                            Text(chapter.title.ifBlank { stringResource(R.string.reader_section_number, index + 1) },
+                                Modifier.fillMaxWidth().clickable { jump(chapter.locator) }
+                                    .semantics { selected = active }.padding(start = (chapter.depth * 16).dp, top = 14.dp, bottom = 14.dp),
+                                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
                         }
-                    }
-                    if (query.trim() == visible.query && visible.query.isNotEmpty()) {
+                    } else {
                         item {
-                            when {
-                                visible.busy -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                                visible.cancelled -> Text(stringResource(R.string.reader_search_cancelled))
-                                visible.failed -> Text(stringResource(R.string.reader_search_failed), color = MaterialTheme.colorScheme.error)
-                                visible.results.isEmpty() -> Text(stringResource(R.string.reader_search_empty))
-                                visible.offset > 0 -> TextButton(onClick = { submit(visible.offset - ReaderBookSearch.MAX_RESULTS) }) {
-                                    Text(stringResource(R.string.reader_matches_previous))
+                            if (tab == 4) Text(stringResource(R.string.reader_past_hint))
+                            OutlinedTextField(
+                                value = query, onValueChange = { onCancelSearch(); previous.cancel(); query = it.limitBookQuery() },
+                                label = { Text(stringResource(R.string.reader_search_book)) },
+                                singleLine = true, modifier = Modifier.fillMaxWidth(),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = { submit() }),
+                            )
+                            Row {
+                                TextButton(onClick = { submit() }, enabled = query.isNotBlank() && !visible.busy) { Text(stringResource(R.string.common_search)) }
+                                if (visible.busy) TextButton(onClick = { onCancelSearch(); previous.cancel() }) { Text(stringResource(R.string.common_cancel)) }
+                            }
+                        }
+                        if (query.trim() == visible.query && visible.query.isNotEmpty()) {
+                            item {
+                                when {
+                                    visible.busy -> LinearProgressIndicator(Modifier.fillMaxWidth().loadingLabel())
+                                    visible.cancelled -> StatusText(stringResource(R.string.reader_search_cancelled), color = LocalContentColor.current)
+                                    visible.failed -> StatusText(stringResource(R.string.reader_search_failed))
+                                    visible.results.isEmpty() -> StatusText(stringResource(R.string.reader_search_empty), color = LocalContentColor.current)
+                                    else -> Column {
+                                        val count = visible.results.size
+                                        StatusText(
+                                            if (visible.offset == 0 && !visible.truncated) pluralStringResource(R.plurals.notebook_passages, count, count)
+                                            else stringResource(R.string.reader_search_range, visible.offset + 1, visible.offset + count),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        if (visible.offset > 0) TextButton(onClick = { submit(visible.offset - ReaderBookSearch.MAX_RESULTS) }) {
+                                            Text(stringResource(R.string.reader_matches_previous))
+                                        }
+                                    }
                                 }
                             }
-                        }
-                        itemsIndexed(visible.results) { _, locator ->
-                            Column(Modifier.fillMaxWidth().clickable { onJump(locator) }.padding(vertical = 12.dp)) {
-                                locator.title?.let { Text(it, style = MaterialTheme.typography.labelLarge) }
-                                Text(listOfNotNull(locator.text.before, locator.text.highlight, locator.text.after).joinToString(""))
+                            itemsIndexed(visible.results) { _, locator ->
+                                Column(Modifier.fillMaxWidth().clickable { jump(locator) }.padding(vertical = 12.dp)) {
+                                    locator.title?.let { Text(it, style = MaterialTheme.typography.labelLarge) }
+                                    Text(passageText(locator, MaterialTheme.colorScheme.primary))
+                                }
                             }
-                        }
-                        if (visible.truncated) item {
-                            TextButton(onClick = { submit(visible.offset + ReaderBookSearch.MAX_RESULTS) }) {
-                                Text(stringResource(R.string.reader_matches_next))
+                            if (visible.truncated) item {
+                                TextButton(onClick = { submit(visible.offset + ReaderBookSearch.MAX_RESULTS) }) {
+                                    Text(stringResource(R.string.reader_matches_next))
+                                }
                             }
                         }
                     }
                 }
             }
+            if (jumpFailed) StatusText(stringResource(R.string.reader_jump_failed), Modifier.padding(bottom = 12.dp))
         }
     }
+}
+
+private const val ROWS_ABOVE_CURRENT = 2
+
+/** A passage with the words that were searched for standing out, by weight as well as by colour. */
+internal fun passageText(locator: Locator, highlight: Color): AnnotatedString = buildAnnotatedString {
+    append(locator.text.before.orEmpty())
+    withStyle(SpanStyle(color = highlight, fontWeight = FontWeight.Bold)) { append(locator.text.highlight.orEmpty()) }
+    append(locator.text.after.orEmpty())
 }

@@ -392,6 +392,40 @@ class CatalogDetailViewModelTest {
         assertThat(stash.peek("new-catalog", publication.epubDownloadHref)).isNull()
     }
 
+    @Test
+    fun `settings that arrive after the page opened still bring the insight`() = runTest {
+        fakeAi.lookupResult = response
+        val vm = CatalogDetailViewModel(publication, fakeAi)
+        assertThat(vm.state.value.insight).isEqualTo(InsightUiState.Hidden)
+
+        fakeAi.configFlow.value = AiConfig(configured = true)
+        fakeAi.prefsFlow.value = AiPreferences(aiEnabled = true, style = AiStyle())
+
+        assertThat(vm.state.value.insight).isInstanceOf(InsightUiState.Loaded::class.java)
+        assertThat(fakeAi.lookupCallCount).isEqualTo(1)
+    }
+
+    @Test
+    fun `tapping retry twice asks once`() = runTest {
+        fakeAi.configFlow.value = AiConfig(configured = true)
+        fakeAi.prefsFlow.value = AiPreferences(aiEnabled = true, style = AiStyle())
+        fakeAi.lookupError = java.io.IOException("offline")
+        val vm = CatalogDetailViewModel(publication, fakeAi)
+        assertThat(vm.state.value.insight).isInstanceOf(InsightUiState.Error::class.java)
+        val pending = CompletableDeferred<Unit>()
+        fakeAi.beforeLookup = { pending.await() }
+        fakeAi.lookupError = null
+        fakeAi.lookupResult = response
+
+        vm.retry()
+        vm.retry()
+        assertThat(vm.state.value.insight).isEqualTo(InsightUiState.Loading)
+        pending.complete(Unit)
+
+        assertThat(vm.state.value.insight).isInstanceOf(InsightUiState.Loaded::class.java)
+        assertThat(fakeAi.lookupCallCount).isEqualTo(2)
+    }
+
     private class FakeAi : CatalogAiPort {
         override val configFlow = MutableStateFlow<AiConfig?>(null)
         override val prefsFlow = MutableStateFlow<AiPreferences?>(null)

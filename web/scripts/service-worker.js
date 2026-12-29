@@ -6,6 +6,10 @@ const PUBLIC = new Set(PUBLIC_PATHS);
 const INDEX = "/quire/index.html";
 // "/" when this host serves the reader at its root, otherwise "/quire/".
 const HOME = new URL(self.registration.scope).pathname;
+// How long a page load waits for the network before the cached shell opens.
+const STALL_MS = 4000;
+// The build puts a content hash in these names, so the same name is the same file.
+const HASHED = /^\/quire\/assets\/.+-[\w-]{8}\.\w+$/;
 
 function cached(path) {
   return caches.open(CACHE).then((cache) => cache.match(path)).catch(() => undefined);
@@ -14,7 +18,18 @@ function cached(path) {
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE);
+    const earlier = await Promise.all((await caches.keys())
+      .filter((key) => key.startsWith(PREFIX) && key !== CACHE).map((key) => caches.open(key)));
+    async function unchanged(path) {
+      if (!HASHED.test(path)) return undefined;
+      for (const build of earlier) {
+        const response = await build.match(path);
+        if (response?.headers.get("X-Quire-Public-Asset") === "1") return response;
+      }
+    }
     const responses = await Promise.all(PUBLIC_PATHS.map(async (path) => {
+      const kept = await unchanged(path);
+      if (kept) return [path, kept];
       const request = new Request(path, { credentials: "omit", cache: "reload", redirect: "error" });
       const response = await fetch(request);
       if (!response.ok || response.headers.get("X-Quire-Public-Asset") !== "1") {
@@ -48,8 +63,8 @@ self.addEventListener("fetch", (event) => {
       !url.pathname.startsWith("/quire/assets/") &&
       !/^\/quire\/v\d+(?:\/|$)/i.test(url.pathname) &&
       !url.pathname.split("/").some((segment) => segment.includes("."))) {
-    event.respondWith((async () => {
-      const shell = cached(INDEX);
+    const shell = cached(INDEX);
+    const answer = (async () => {
       try {
         const response = await fetch(request);
         // Respect an operator disabling the Web mount while preserving this
@@ -59,8 +74,14 @@ self.addEventListener("fetch", (event) => {
       } catch {
         return (await shell) ?? Response.error();
       }
-    })());
-  } else if (!url.search && PUBLIC.has(url.pathname) && url.pathname.startsWith("/quire/assets/")) {
+    })();
+    // A connection that is up but silent opens the cached shell; without one, keep waiting.
+    const stalled = new Promise((resolve) => setTimeout(resolve, STALL_MS))
+      .then(() => shell).then((kept) => kept ?? answer);
+    event.respondWith(Promise.race([answer, stalled]));
+  } else if (!url.search && PUBLIC.has(url.pathname) &&
+      // The version shown is the one of the build that is running, not the one the server has now.
+      (url.pathname.startsWith("/quire/assets/") || url.pathname === "/quire/version.json")) {
     event.respondWith((async () => {
       return (await cached(url.pathname)) ?? fetch(request);
     })());

@@ -44,7 +44,6 @@ class SyncWorkerOutcomeTest {
                     server.start()
                     val url = server.url("/").toString()
                     val client = SyncClient(
-                        { url },
                         OkHttpClient.Builder()
                             .callTimeout(5, TimeUnit.SECONDS)
                             .retryOnConnectionFailure(false)

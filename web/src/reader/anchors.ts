@@ -49,12 +49,16 @@ function children(node: Node): Node[] {
     characterData(child) || (child.nodeType === 1 && !ignored(child)))
 }
 
+/** On a stand-in the renderer puts in place of an element: the name of that element. */
+export const standInAttribute = 'data-quire-stand-in'
+
 type ContentTree = [number, string] | [1, string | null, string, ContentTree[]]
 
 function tree(node: Node): ContentTree {
   if (characterData(node)) return [node.nodeType, node.data]
   const element = node as Element
-  return [1, element.namespaceURI, element.localName, children(element).map(tree)]
+  // An element shown as its fallback text still counts as itself, so saved passages keep their place.
+  return [1, element.namespaceURI, element.getAttribute(standInAttribute) ?? element.localName, children(element).map(tree)]
 }
 
 const hashes = new WeakMap<HTMLElement, Promise<string>>()

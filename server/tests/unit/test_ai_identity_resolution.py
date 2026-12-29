@@ -29,7 +29,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from quinio_server.api.ai_schemas import DocumentIdentity, MetadataBundle
+from quinio_server.api.ai_schemas import AiStyle, DocumentIdentity, MetadataBundle
 from quinio_server.core.ai.identity import (
     CanonicalIdentity,
     register_alias,
@@ -296,6 +296,36 @@ async def test_web_preview_then_download_moves_the_link_alias(
     await again.generate(session, preview, bundle, user_id="alice")
     assert again.ai.calls == []
     assert [row.metadata_id for row in await _live(session)] == ["real-meta"]
+
+
+@pytest.mark.requires_ai
+async def test_a_catalog_entry_with_a_new_link_keeps_its_insight(session, make_orch) -> None:
+    """A catalog that moved gives an entry a new download link, and so a new
+    preview key, while the entry id still names the old one."""
+    bundle = MetadataBundle(title="Armi, acciaio e malattie")
+    orch = make_orch()
+    before = DocumentIdentity(metadata_id="opds-href:old", opds_dc_id="entry-1")
+    after = DocumentIdentity(metadata_id="opds-href:new", opds_dc_id="entry-1")
+    await orch.generate(session, before, bundle, user_id="alice")
+
+    # The stored insight is reused.
+    await orch.generate(session, after, bundle, user_id="alice")
+    assert len(orch.ai.calls) == 1
+
+    # Another language has none yet: it is generated and kept under the new
+    # key, although the entry id goes on naming the old one.
+    italian = AiStyle(language="it")
+    for _ in range(2):
+        await orch.generate(session, after, bundle, user_id="alice", style=italian)
+    assert len(orch.ai.calls) == 2
+    assert {(r.metadata_id, r.language) for r in await _live(session)} == {
+        ("opds-href:old", "auto"),
+        ("opds-href:new", "it"),
+    }
+    alias = await session.scalar(
+        select(InsightIdentityAlias).where(InsightIdentityAlias.alias_scheme == "opds_dc_id")
+    )
+    assert alias.canonical_value == "opds-href:old"
 
 
 @pytest.mark.requires_ai

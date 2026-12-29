@@ -2,7 +2,6 @@ package io.theficos.ereader.auth
 
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
-import kotlinx.coroutines.test.runTest
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -13,49 +12,6 @@ import org.robolectric.annotation.Config
 @Config(sdk = [33])
 class CalibreCredentialStoreTest {
     @Before fun setUp() { FakeAndroidKeyStore.setup() }
-
-    @Test fun `round trip credentials`() = runTest {
-        val store = CalibreCredentialStore(ApplicationProvider.getApplicationContext())
-        assertThat(store.get()).isNull()
-        store.put(CalibreCredentials(baseUrl = "https://lib.example", username = "u", password = "p"))
-        val got = store.get()
-        assertThat(got?.baseUrl).isEqualTo("https://lib.example")
-        assertThat(got?.username).isEqualTo("u")
-        assertThat(got?.password).isEqualTo("p")
-    }
-
-    @Test fun `clear removes credentials`() = runTest {
-        val store = CalibreCredentialStore(ApplicationProvider.getApplicationContext())
-        store.put(CalibreCredentials("u", "u", "p"))
-        store.clear()
-        assertThat(store.get()).isNull()
-    }
-
-    @Test fun `flow emits null when nothing stored`() {
-        val store = CalibreCredentialStore(ApplicationProvider.getApplicationContext())
-        store.clear()
-        assertThat(store.flow.value).isNull()
-    }
-
-    @Test fun `put updates flow synchronously`() {
-        val store = CalibreCredentialStore(ApplicationProvider.getApplicationContext())
-        store.clear()
-        store.put(CalibreCredentials("https://example", "u", "p"))
-        assertThat(store.flow.value).isEqualTo(CalibreCredentials("https://example", "u", "p"))
-    }
-
-    @Test fun `clear emits null`() {
-        val store = CalibreCredentialStore(ApplicationProvider.getApplicationContext())
-        store.put(CalibreCredentials("https://example", "u", "p"))
-        store.clear()
-        assertThat(store.flow.value).isNull()
-    }
-
-    @Test fun `flow value matches get`() {
-        val store = CalibreCredentialStore(ApplicationProvider.getApplicationContext())
-        store.put(CalibreCredentials("https://example", "u", "p"))
-        assertThat(store.flow.value).isEqualTo(store.get())
-    }
 
     // ---------- A-1: scheme-aware account API ----------
 
@@ -85,31 +41,11 @@ class CalibreCredentialStoreTest {
         assertThat(store.accountFlow.value).isEqualTo(bearer)
     }
 
-    @Test fun `legacy get returns null for bearer accounts`() {
-        val store = CalibreCredentialStore(ApplicationProvider.getApplicationContext())
-        store.clear()
-        store.saveBearerAccount("https://cloud.quinio.app", "alice@example.com", "tok_xyz")
-        // The legacy CalibreCredentials view doesn't apply to bearer accounts;
-        // unconverted callers see "no credentials" rather than fabricated ones.
-        assertThat(store.get()).isNull()
-        assertThat(store.flow.value).isNull()
-    }
-
-    @Test fun `legacy get returns the basic view for basic accounts`() {
-        val store = CalibreCredentialStore(ApplicationProvider.getApplicationContext())
-        store.clear()
-        store.saveBasicAccount("https://lib.example", "alice", "s3cret")
-        assertThat(store.get())
-            .isEqualTo(CalibreCredentials("https://lib.example", "alice", "s3cret"))
-    }
-
     @Test fun `scheme switch removes inverse keys`() {
         val store = CalibreCredentialStore(ApplicationProvider.getApplicationContext())
         store.clear()
         store.saveBasicAccount("https://lib.example", "alice", "s3cret")
         store.saveBearerAccount("https://cloud.quinio.app", "alice@example.com", "tok_abc")
-        // After switch: legacy view is null, account is bearer, no residue.
-        assertThat(store.get()).isNull()
         assertThat(store.getAccount()).isInstanceOf(AccountCredentials.Bearer::class.java)
         // And back again.
         store.saveBasicAccount("https://lib.example", "alice", "new-pw")
@@ -122,11 +58,11 @@ class CalibreCredentialStoreTest {
 
     @Test fun `pre-migration record without scheme key is read as basic`() {
         // Simulate a pre-A-1 record by writing the legacy keys directly via
-        // the older put() entry-point and then constructing a fresh store.
+        // saveBasicAccount and then constructing a fresh store.
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val seed = CalibreCredentialStore(ctx)
         seed.clear()
-        seed.put(CalibreCredentials("https://lib.example", "alice", "s3cret"))
+        seed.saveBasicAccount("https://lib.example", "alice", "s3cret")
         // Strip the scheme key out-of-band to simulate a pre-A-1 install.
         val prefs = androidx.security.crypto.EncryptedSharedPreferences.create(
             ctx,
@@ -429,7 +365,6 @@ class CalibreCredentialStoreTest {
         assertThat(reread.activeCatalog.value?.id).isEqualTo(kavita.id)
         // A catalog is not an account.
         assertThat(reread.getAccount()).isNull()
-        assertThat(reread.get()).isNull()
         reread.notifyUnauthorized()
         assertThat(reread.needsReauth.value).isFalse()
     }
@@ -680,6 +615,23 @@ class CalibreCredentialStoreTest {
     }
 
     // ---------- Restored from a backup without its Keystore key ----------
+
+    @Test fun `one failure to decrypt keeps the stored logins, two in a row start over`() {
+        for ((failures, expected) in listOf(1 to listOf("open", "pause", "open"), 2 to listOf("open", "pause", "open", "delete", "open"))) {
+            val steps = mutableListOf<String>()
+            val opened = openOrStartOver(
+                open = {
+                    steps += "open"
+                    if (steps.count { it == "open" } <= failures) throw java.security.KeyStoreException("not ready")
+                    "prefs"
+                },
+                startOver = { steps += "delete" },
+                pause = { steps += "pause" },
+            )
+            assertThat(opened).isEqualTo("prefs")
+            assertThat(steps).isEqualTo(expected)
+        }
+    }
 
     @Test fun `a store that can't be decrypted starts over signed out instead of crashing`() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()

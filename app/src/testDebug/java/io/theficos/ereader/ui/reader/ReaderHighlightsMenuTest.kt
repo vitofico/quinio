@@ -38,13 +38,15 @@ class ReaderHighlightsMenuTest {
     private fun label(id: Int) = ApplicationProvider.getApplicationContext<Context>().getString(id)
 
     @Test fun `large text narrow More menu retains Pause Highlights and Book details as separate actions`() {
+        var opened = 0
         val chosen = mutableListOf<String>()
         compose.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, 1.8f)) {
                 MaterialTheme { Box(Modifier.width(320.dp)) {
                     ReaderTopBar(true, "Long book title", {}, { chosen += "details" }, {}, false, {},
-                        onHighlights = { chosen += "highlights" }, onReadingPause = { chosen += "pause" }, hasMemory = true)
+                        onHighlights = { chosen += "highlights" }, onReadingPause = { chosen += "pause" }, hasMemory = true,
+                        onMore = { opened++ })
                 } }
             }
         }
@@ -58,6 +60,7 @@ class ReaderHighlightsMenuTest {
         compose.onNodeWithContentDescription(label(R.string.common_more)).performClick()
         compose.onNodeWithText("Book details").assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick) { it() }
         compose.runOnIdle { assertThat(chosen).containsExactly("pause", "highlights", "details") }
+        assertThat(opened).isEqualTo(3)
     }
 
     @Test fun `a narrow reader retains direct highlight and type controls and routes Highlights from More`() {

@@ -9,9 +9,9 @@ import kotlin.math.roundToInt
  *
  * Returns null when the list is empty. The percent is clamped to [0, 1].
  */
-fun locatorAtPercent(positions: List<Locator>, percent: Double): Locator? {
-    if (positions.isEmpty()) return null
-    val clamped = percent.coerceIn(0.0, 1.0)
-    val idx = (clamped * (positions.size - 1)).roundToInt()
-    return positions[idx]
-}
+fun locatorAtPercent(positions: List<Locator>, percent: Double): Locator? =
+    positionIndexAtPercent(positions.size, percent)?.let(positions::get)
+
+/** The index [locatorAtPercent] picks among [total] positions, null when there are none. */
+fun positionIndexAtPercent(total: Int, percent: Double): Int? =
+    if (total <= 0) null else (percent.coerceIn(0.0, 1.0) * (total - 1)).roundToInt()

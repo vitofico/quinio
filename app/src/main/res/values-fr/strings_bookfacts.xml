@@ -34,4 +34,5 @@
         <item quantity="other">"Le filtre masque vos %1$d livres."</item>
         <item quantity="many">"Le filtre masque vos %1$d livres."</item>
     </plurals>
+    <string name="library_show_hidden">Les afficher</string>
 </resources>

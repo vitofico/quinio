@@ -60,14 +60,24 @@ class HighlightSyncer(
             }
 
             var pushedAny = false
-            var batchSize = 500
-            while (isCurrent(session)) {
-                val dirty = dao.dirty(session.scope, supportsComments, batchSize)
+            var batchSize = MAX_BATCH
+            val refused = mutableSetOf<String>()
+            var refusal: SyncResult.HttpFailure? = null
+            while (isCurrent(session) && refused.size < MAX_REFUSED) {
+                val dirty = dao.dirty(session.scope, supportsComments, batchSize + refused.size)
+                    .filter { it.id !in refused }.take(batchSize)
                 if (dirty.isEmpty()) break
                 val pushed = client.pushHighlights(session, dirty)
-                if (pushed is SyncResult.HttpFailure && pushed.code == 413 && dirty.size > 1) {
-                    // The server and its proxy can impose a byte limit below the row-count limit.
-                    batchSize = dirty.size / 2
+                if (pushed is SyncResult.HttpFailure && pushed.code in listOf(413, 422)) {
+                    // Either one highlight is refused, or the server and its proxy impose a byte limit
+                    // below the row-count limit: send less, and leave out a highlight refused on its own.
+                    if (dirty.size > 1) {
+                        batchSize = dirty.size / 2
+                    } else {
+                        refused += dirty.single().id
+                        refusal = pushed
+                        batchSize = MAX_BATCH
+                    }
                     continue
                 }
                 if (pushed !is SyncResult.Success) return@withLock pushed.asUnit()
@@ -102,7 +112,7 @@ class HighlightSyncer(
                     if (!pulled.value.hasMore) break
                 }
             }
-            SyncResult.Success(Unit)
+            refusal ?: SyncResult.Success(Unit)
         } catch (_: IllegalArgumentException) {
             SyncResult.HttpFailure(0, "Invalid highlight sync response")
         }
@@ -114,8 +124,15 @@ class HighlightSyncer(
         page.items.map { it.toEntity(scope) }.also {
             val next = page.nextCursor.toLongOrNull()
             require(next != null && next >= previous && (!page.hasMore || next > previous))
-            require(page.items.size <= 500 && page.items.map { row -> row.id }.toSet().size == page.items.size)
+            require(page.items.size <= MAX_BATCH && page.items.map { row -> row.id }.toSet().size == page.items.size)
         }
+
+    private companion object {
+        const val MAX_BATCH = 500
+
+        /** Refused one by one, each at the cost of about ten requests: past this many, the whole upload is at fault. */
+        const val MAX_REFUSED = 20
+    }
 }
 
 private fun <T> SyncResult<T>.asUnit(): SyncResult<Unit> = when (this) {

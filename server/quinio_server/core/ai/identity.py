@@ -29,10 +29,11 @@ user_id)`.
 
 `register_alias` uses INSERT ... ON CONFLICT DO NOTHING for
 concurrency safety: a parallel writer racing the same alias loses
-silently. Disagreement on the canonical raises `AliasConflict` — the
-caller decides whether to log+skip or escalate (the orchestrator's
-collision-handling path catches it and merges the two existing
-insight rows; see service.py `_resolve_canonical`).
+silently. Disagreement on the canonical raises `AliasConflict`;
+`reconcile_aliases` can keep the existing alias instead, which is what
+the orchestrator asks for when it stores a generated insight. Two
+existing insights found to be one book are merged earlier, in
+service.py `_resolve_canonical`.
 """
 
 from __future__ import annotations
@@ -41,7 +42,7 @@ import logging
 from dataclasses import dataclass
 from typing import Literal
 
-from sqlalchemy import and_, or_, select, text, update
+from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -80,8 +81,8 @@ SCOPE_BY_SCHEME: dict[str, bool] = {
 
 class AliasConflict(Exception):
     """A register/reconcile call would overwrite an existing alias row with
-    a different canonical. The caller decides whether to log+skip or
-    escalate (the orchestrator escalates to the collision-handling path).
+    a different canonical. ``reconcile_aliases(keep_existing=True)`` skips
+    such a hint; every other caller must roll back.
     """
 
     def __init__(
@@ -297,6 +298,7 @@ async def reconcile_aliases(
     canonical: CanonicalIdentity,
     source: str,
     user_id: str | None = None,
+    keep_existing: bool = False,
 ) -> None:
     """Write aliases for every hint that is NOT already the canonical.
 
@@ -306,8 +308,9 @@ async def reconcile_aliases(
         user-scoped hint, the hint is SKIPPED with a log line.
 
     Atomicity is the caller's responsibility: wrap this call in the same
-    transaction as the insight row write. `AliasConflict` propagates;
-    caller must roll back.
+    transaction as the insight row write. `AliasConflict` propagates and
+    the caller must roll back, unless `keep_existing` is set: a hint that
+    already maps to another canonical is then left as it is.
     """
     for scheme, value in hints.items():
         if value is None:
@@ -320,14 +323,19 @@ async def reconcile_aliases(
         if scheme not in ALIAS_SCHEMES:
             logger.warning("alias.skip scheme=%s reason=unknown_scheme", scheme)
             continue
-        await register_alias(
-            session,
-            alias_scheme=scheme,
-            alias_value=value,
-            canonical=canonical,
-            source=source,
-            user_id=user_id,
-        )
+        try:
+            await register_alias(
+                session,
+                alias_scheme=scheme,
+                alias_value=value,
+                canonical=canonical,
+                source=source,
+                user_id=user_id,
+            )
+        except AliasConflict:
+            if not keep_existing:
+                raise
+            logger.info("alias.kept_existing scheme=%s", scheme)
 
 
 async def load_live_insight_ids_for_canonicals(
@@ -386,6 +394,3 @@ __all__ = [
     "register_alias",
     "resolve_identity",
 ]
-
-# Stub uses to keep linters happy:
-_ = and_, or_

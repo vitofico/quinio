@@ -38,4 +38,7 @@
         <item quantity="one">%1$d new book in your saved catalogs.</item>
         <item quantity="other">%1$d new books in your saved catalogs.</item>
     </plurals>
+    <string name="notify_channel_blocked">Blocked in Android settings, so nothing appears.</string>
+    <string name="library_sync_channel">Library sync</string>
+    <string name="library_sync_notification">Syncing your library</string>
 </resources>

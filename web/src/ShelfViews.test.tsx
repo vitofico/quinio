@@ -1,15 +1,21 @@
 import 'fake-indexeddb/auto'
 import { useState } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, expect, it, vi } from 'vitest'
 import { openReplica, type Replica, type ShelfBook } from './data'
 import { Shelf, shelfFilters, shelfSortOrders } from './Shelf'
+import { BookTable } from './ShelfViews'
 import { shelfQuery } from './shelfSearch'
 import { parseLists, portablePlan, usePlanStorage } from './ReadingLists'
 import { ReadingQueue } from './ReadingQueue'
 import { Calendar, isDeferred, isPaused, dateKey } from './QueuePlanning'
 import { translator } from './language'
 
+beforeAll(() => {
+  // jsdom has no modal dialogs.
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  HTMLDialogElement.prototype.close = function () { this.open = false }
+})
 const t = translator('en')
 const books: ShelfBook[] = ['La città', 'Le isole', 'The sea'].map((title, i) => ({
   key: String(i).repeat(32),
@@ -32,6 +38,7 @@ async function setup() {
 afterEach(() => {
   cleanup()
   replicas.splice(0).forEach((r) => r.close())
+  localStorage.clear()
 })
 it('matches normalized words out of order and transpositions without fuzzy numeric IDs', () => {
   expect(shelfQuery('luca elisa citta')(books[0])).toBe(true)
@@ -58,16 +65,19 @@ it('portable smart searches keep combined filters, never private reading plans',
   expect(parseLists(transfer).searches).toEqual(plan.searches)
   expect(() => parseLists(transfer.replace('"it"', '{}'))).toThrow()
 })
-function TestShelf({ storage }: { storage: Replica }) {
-  const [sort, onSortChange] = useState<(typeof shelfSortOrders)[number]>('Title')
+function TestShelf({ storage, library = books, ratings, order = 'Title' }: {
+  storage: Replica; library?: ShelfBook[]; ratings?: ReadonlyMap<string, number>; order?: (typeof shelfSortOrders)[number]
+}) {
+  const [sort, onSortChange] = useState(order)
   const [filter, onFilterChange] = useState<(typeof shelfFilters)[number]>('All books')
   const [view, onViewChange] = useState<'cover' | 'table' | 'list'>('cover')
   return (
     <Shelf
       {...{ t, sort, onSortChange, filter, onFilterChange, view, onViewChange }}
       replica={storage}
+      ratings={ratings}
       ready
-      data={{ books, progress: [], highlights: [], pending: 0, readyToSync: false }}
+      data={{ books: library, progress: [], highlights: [], pending: 0, readyToSync: false }}
       details={vi.fn()}
       read={vi.fn()}
       choose={vi.fn()}
@@ -117,7 +127,7 @@ it('expands series in reading order and updates peer queue views through quick a
       books[1].key,
     ),
   )
-  fireEvent.click(screen.getAllByRole('button', { name: 'More actions' })[0])
+  fireEvent.click(screen.getByRole('button', { name: 'More actions · Le isole' }))
   const action = await within(screen.getByRole('dialog')).findByRole('button', { name: t('shelf.enqueue') })
   await waitFor(() => expect((action as HTMLButtonElement).disabled).toBe(false))
   fireEvent.click(action)
@@ -197,7 +207,7 @@ it('assigns a midnight session to both recorded local dates, even across a month
       details={vi.fn()}
     />,
   )
-  const month = screen.getByLabelText('Reading calendar')
+  const month = screen.getByLabelText<HTMLInputElement>('Reading calendar')
   for (const [value, expected] of [
     ['2026-06', 'Jun 30'],
     ['2026-07', 'Jul 1'],
@@ -206,6 +216,10 @@ it('assigns a midnight session to both recorded local dates, even across a month
     expect(screen.getByRole('article').textContent).toContain(expected)
     expect(screen.getByRole('button').textContent).toContain(books[0].title)
   }
+  fireEvent.change(month, { target: { value: '2001-01' } })
+  expect(screen.getByText('Nothing planned or read in this month')).toBeTruthy()
+  fireEvent.change(month, { target: { value: '' } })
+  expect(month.value).toBe(dateKey().slice(0, 7))
 })
 it('waits for future read dates as well as pauses, and includes today in Next and the picker', async () => {
   const replica = await setup()
@@ -271,4 +285,58 @@ it('uses an exact local edition when the saved source is unavailable, including 
   fireEvent.click(screen.getByText(t('shelf.prepare')))
   await screen.findByText(book.title + ' · ' + t('Needs file'))
   expect(prepare).not.toHaveBeenCalled()
+})
+
+it('says how many books match and brings the library back from an empty result', async () => {
+  render(<TestShelf storage={await setup()} />)
+  const count = screen.getByText('3 books')
+  expect(count.getAttribute('aria-live')).toBe('polite')
+  fireEvent.click(screen.getByRole('button', { name: 'Downloaded' }))
+  expect(count.textContent).toBe('Showing 2 of 3')
+  fireEvent.change(screen.getByLabelText('Search books'), { target: { value: 'missing' } })
+  expect(count.textContent).toBe('Showing 0 of 3')
+  fireEvent.click(screen.getByRole('button', { name: 'Clear search and filters' }))
+  expect(count.textContent).toBe('3 books')
+  expect(document.activeElement).toBe(document.querySelector('.book-entry'))
+})
+it('orders volumes by number', async () => {
+  const library = ['Volume 10', 'Volume 2'].map((title, i) => ({ ...books[i], title }))
+  render(<TestShelf storage={await setup()} library={library} />)
+  expect(Array.from(document.querySelectorAll('.book-entry strong'), (e) => e.textContent)).toEqual(['Volume 2', 'Volume 10'])
+})
+it('prepares each book once for search and does not sort again for the cover size', async () => {
+  const library = Array.from({ length: 500 }, (_, i) => ({ ...books[0], key: i.toString(16).padStart(32, '0'), title: 'Book ' + i }))
+  const normalize = vi.spyOn(String.prototype, 'normalize')
+  try {
+    for (const book of library) shelfQuery('first')(book)
+    normalize.mockClear()
+    const query = shelfQuery('second')
+    for (const book of library) query(book)
+    expect(normalize).toHaveBeenCalledTimes(1)
+  } finally { normalize.mockRestore() }
+  const ratings = new Map<string, number>(), get = vi.spyOn(ratings, 'get')
+  render(<TestShelf storage={await setup()} ratings={ratings} order="Rating" />)
+  await screen.findByText(t('shelf.lists'))
+  expect(get).toHaveBeenCalled()
+  get.mockClear()
+  fireEvent.change(screen.getByLabelText('Cover size'), { target: { value: '12' } })
+  expect(get).not.toHaveBeenCalled()
+})
+it('keeps the chosen columns and tells an unread book from a started one', () => {
+  document.documentElement.lang = 'fr'
+  const props = { t: translator('fr'), sort: 'Title' as const, reverse: false, order: vi.fn(), details: vi.fn(), actions: () => null }
+  const p = { percent: 0.42, locator: '', client_updated_at: '', document: { content_hash: books[0].key } }
+  const rows = books.slice(0, 2).map((book, i) => ({ book, own: book, p: i ? undefined : p }))
+  try {
+    const first = render(<BookTable {...props} rows={rows} />)
+    const [, started, unread] = screen.getAllByRole('row')
+    expect(started.textContent).toMatch(/42[\u202f\u00a0]%/)
+    expect(unread.textContent).not.toContain('%')
+    expect(within(unread).getByText('Non lus')).toBeTruthy()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Année de publication', hidden: true }))
+    first.unmount()
+    render(<BookTable {...props} rows={rows} />)
+    expect(screen.queryByRole('columnheader', { name: 'Année de publication' })).toBeNull()
+    expect(screen.getByRole('columnheader', { name: 'Auteur' })).toBeTruthy()
+  } finally { document.documentElement.lang = '' }
 })

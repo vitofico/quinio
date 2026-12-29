@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.ClickableText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -37,21 +36,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import io.theficos.ereader.data.ai.AiStyle
 import io.theficos.ereader.data.ai.BookInsightResponse
 import io.theficos.ereader.data.ai.Citation
+import io.theficos.ereader.ui.appendWebLink
 import io.theficos.ereader.ui.components.QuireCard
+import io.theficos.ereader.ui.isWebLink
+import io.theficos.ereader.ui.localServerTime
+import io.theficos.ereader.ui.relativeServerTime
+import io.theficos.ereader.ui.rememberWebLinkOpener
 import io.theficos.quire.R
-import java.time.Instant
-import java.time.format.DateTimeParseException
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -65,14 +63,13 @@ fun InsightAuditScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var confirmOpen by rememberSaveable { mutableStateOf(false) }
 
-    // Surface invalidate failures as snackbars; on success let the navigation
-    // layer pop back via [onInvalidated].
+    // Surface invalidate failures as snackbars; on success the Done state lets the
+    // navigation layer pop back via [onInvalidated].
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
             when (event) {
                 is InsightAuditViewModel.Event.InvalidateFailed ->
                     snackbarHostState.showSnackbar(event.message.asString(context))
-                InsightAuditViewModel.Event.Invalidated -> Unit
             }
         }
     }
@@ -104,7 +101,6 @@ fun InsightAuditScreen(
                 is InsightAuditViewModel.State.Loaded -> LoadedView(
                     response = s.response,
                     currentStyle = s.currentStyle,
-                    invalidating = false,
                     onInvalidate = { confirmOpen = true },
                 )
                 InsightAuditViewModel.State.Invalidating -> {
@@ -177,7 +173,6 @@ private fun NotCachedView() {
 private fun LoadedView(
     response: BookInsightResponse,
     currentStyle: AiStyle?,
-    invalidating: Boolean,
     onInvalidate: () -> Unit,
 ) {
     Column(
@@ -197,7 +192,6 @@ private fun LoadedView(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp),
-            enabled = !invalidating,
             onClick = onInvalidate,
         ) { Text(stringResource(R.string.bookdetail_invalidate_cached_insight)) }
         Spacer(Modifier.height(24.dp))
@@ -235,12 +229,12 @@ private fun GeneratedCard(generatedAt: String) {
         Column {
             Text(stringResource(R.string.common_generated), style = MaterialTheme.typography.titleSmall)
             Spacer(Modifier.height(8.dp))
-            val rel = formatRelative(generatedAt)
+            val rel = relativeServerTime(generatedAt)
             if (rel != null) {
                 Text(rel, style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    "($generatedAt)",
+                    "(${localServerTime(generatedAt)})",
                     style = MaterialTheme.typography.bodySmall,
                     fontFamily = FontFamily.Monospace,
                 )
@@ -257,7 +251,7 @@ private fun GeneratedCard(generatedAt: String) {
 
 @Composable
 private fun SourcesCard(sources: List<Citation>) {
-    val uriHandler = LocalUriHandler.current
+    val openLink = rememberWebLinkOpener()
     QuireCard(modifier = Modifier.fillMaxWidth()) {
         Column {
             Text(stringResource(R.string.common_sources, sources.size), style = MaterialTheme.typography.titleSmall)
@@ -270,7 +264,7 @@ private fun SourcesCard(sources: List<Citation>) {
             } else {
                 sources.forEach { citation ->
                     Spacer(Modifier.height(4.dp))
-                    SourceRow(citation, onOpen = { uriHandler.openUri(it) })
+                    SourceRow(citation, openLink)
                 }
             }
         }
@@ -284,22 +278,11 @@ private fun SourceRow(citation: Citation, onOpen: (String) -> Unit) {
     Column {
         Text("· $label", style = MaterialTheme.typography.bodyMedium)
         if (url != null) {
-            val annotated = buildAnnotatedString {
-                pushStringAnnotation("URL", url)
-                withStyle(SpanStyle(textDecoration = TextDecoration.Underline)) {
-                    append(url)
-                }
-                pop()
-            }
-            ClickableText(
-                text = annotated,
-                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+            Text(
+                buildAnnotatedString { appendWebLink(url, url, onOpen) },
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = FontFamily.Monospace,
                 modifier = Modifier.padding(start = 12.dp, top = 2.dp),
-                onClick = { offset ->
-                    annotated.getStringAnnotations("URL", offset, offset).firstOrNull()?.let {
-                        onOpen(it.item)
-                    }
-                },
             )
         }
     }
@@ -333,11 +316,7 @@ private fun InvalidateConfirmDialog(onDismiss: () -> Unit, onConfirm: () -> Unit
     )
 }
 
-/**
- * Citation kind → human-readable label. Mirrors [InsightSection]'s
- * `SourcesFooter` mapping (keep the two in sync; the audit screen renders
- * sources as a list rather than inline text).
- */
+/** Citation kind → human-readable label. */
 @Composable
 internal fun citationLabel(c: Citation): String = when (c.kind) {
     "wikipedia" -> "Wikipedia"
@@ -347,32 +326,8 @@ internal fun citationLabel(c: Citation): String = when (c.kind) {
     else -> c.title
 }
 
-/** URL exposed in the source row, or null if the citation kind has no URL. */
+/** The web address of a source, or null when it has none to open. */
 internal fun citationUrl(c: Citation): String? = when (c.kind) {
     "model", "opf" -> null
-    else -> c.url
-}
-
-/**
- * Render an ISO-8601 timestamp as a human-friendly relative string ("3h
- * ago"). Returns null when the input cannot be parsed; callers fall back
- * to displaying the raw value.
- */
-@Composable
-internal fun formatRelative(iso: String, nowMs: Long = System.currentTimeMillis()): String? {
-    val epoch = parseIsoOrNull(iso) ?: return null
-    val deltaSec = (nowMs - epoch) / 1000
-    return when {
-        deltaSec < 0 -> stringResource(R.string.common_just_now)
-        deltaSec < 60 -> stringResource(R.string.common_just_now)
-        deltaSec < 3600 -> stringResource(R.string.common_m_ago, deltaSec / 60)
-        deltaSec < 86_400 -> stringResource(R.string.common_h_ago, deltaSec / 3600)
-        else -> stringResource(R.string.common_d_ago, deltaSec / 86_400)
-    }
-}
-
-private fun parseIsoOrNull(iso: String): Long? = try {
-    Instant.parse(iso).toEpochMilli()
-} catch (_: DateTimeParseException) {
-    null
+    else -> c.url?.takeIf(::isWebLink)
 }

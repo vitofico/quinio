@@ -346,10 +346,11 @@ What happens when the app asks for a card the server has not generated yet
 (`generate` in `server/quinio_server/core/ai/service.py`):
 
 1. The reader's [daily budget](#quinio_server_ai_daily_budget) is checked.
-2. The request waits for the [rate limit](#quinio_server_ai_rate_per_min) and
-   a [free generation slot](#quinio_server_ai_max_concurrency).
+2. The request waits for the [rate limit](#quinio_server_ai_rate_per_min).
 3. Retrieval runs, Wikipedia and Open Library at the same time.
-4. One call to the model, limited by
+4. The request waits for a
+   [free generation slot](#quinio_server_ai_max_concurrency), then makes one
+   call to the model, limited by
    [`QUINIO_SERVER_AI_TIMEOUT_S`](#quinio_server_ai_timeout_s). If the answer
    does not fit the card's structure, one more call with the error attached.
 5. The card is stored. Later requests for the same book, model and style
@@ -406,8 +407,8 @@ budget. Very small models sometimes cannot produce the card's structure
 
 Set this to `true` when the default model is an alias on a router such as
 Svincolo. Quinio reads the alias's current `upstream_model` from the router's
-`/models` catalog and shows it beside **Server default**. Requests use the
-alias configured in `QUINIO_SERVER_AI_MODEL`.
+`/models` catalog, at most once a minute, and shows it beside
+**Server default**. Requests use the alias configured in `QUINIO_SERVER_AI_MODEL`.
 
 #### `QUINIO_SERVER_AI_TEMPERATURE`
 
@@ -489,14 +490,14 @@ Which public sites the server looks a book up on before asking the model.
 What they return goes into the prompt, which makes the card more accurate
 and the prompt longer. These lookups send the book's title, author, series
 and ISBN to those sites, and nothing about the reader. Results are cached in
-the database.
+the database for 30 days, and a daily pass deletes the ones older than 90.
 
 `openlibrary` also feeds the Reader Profile. When a reader refreshes it, the
-server asks Open Library for the works of up to five of the authors that
-appear most in that reader's library, and offers the ones the reader does not
-own as discovery picks. Each request carries only an author's name, but
-together the names reflect what the reader keeps. Results are cached for 30
-days. Without `openlibrary`, the profile has no discovery picks.
+server asks Open Library for the works of up to five authors, the ones the
+reader finished most books by and then those that appear most in the library,
+and offers the works the reader does not own as discovery picks. Each request
+carries only an author's name, but together the names reflect what the reader
+reads and keeps. Results are cached for 30 days. Without `openlibrary`, the profile has no discovery picks.
 
 An empty value, `QUINIO_SERVER_AI_SOURCES=`, turns retrieval off. The prompt
 then holds only the book's own details, which makes it much shorter and
@@ -548,7 +549,10 @@ served again costs nothing.
 - Example: `QUINIO_SERVER_AI_MAX_CONCURRENCY=1`
 
 How many cards the server generates at the same time; further requests wait
-their turn. `0` makes every generation wait forever.
+their turn. `0` makes every generation wait forever. With Quinio accounts
+(`QUINIO_SERVER_AUTH_BACKEND` `native` or `transition`), the server works on at
+most two requests that wait for a model at once, so that they never hold up
+reading sync.
 
 When to change it: `1` on a CPU-only machine, so two books opened at once do
 not split the CPU between them and both run out of time.
@@ -559,8 +563,8 @@ not split the CPU between them and both run out of time.
 - Default: `10`
 - Example: `QUINIO_SERVER_AI_RATE_PER_MIN=30`
 
-A ceiling on card generations per minute for the whole server, across all
-readers. Up to this many can start at once; after that, one more is allowed
+A ceiling on generations per minute for the whole server, cards and Reader
+Profiles alike, across all readers. Up to this many can start at once; after that, one more is allowed
 every 60/N seconds. A request over the ceiling waits instead of failing, and
 the wait counts against the app's patience. `0` does not turn it off:
 anything below 1 behaves as 1 per minute.
@@ -686,10 +690,11 @@ calls on book details.
 - Default: `30`
 - Example: `QUINIO_SERVER_DETAILS_COVER_RATE_PER_MIN=120`
 
-How many drawn covers each reader may fetch per minute. Drawing one takes
-the server a fraction of a second, and the apps keep every cover they get,
-so a reader only reaches this when a whole library without covers loads at
-once. Over it, the server answers 429 with a `Retry-After` header.
+How many covers the server draws for each reader per minute. Drawing one
+takes a fraction of a second, a cover still in memory does not count, and the
+apps keep every cover they get, so a reader only reaches this when a whole
+library without covers loads at once. Over it, the server answers 429 with a
+`Retry-After` header.
 
 When to change it: raise it if the apps show missing covers on a first
 sync of a large library.
@@ -1086,19 +1091,33 @@ writable `/tmp` (a 512 MB tmpfs is enough). It needs no network at all:
 `network_mode: none` in compose. It converts one book and exits; give it
 2 CPUs and 3 GB of memory (the compose files do), more for very long books.
 For more throughput, run more worker containers on the same folder: each
-job is claimed by exactly one of them. Docker waits a little longer before
+job is claimed by exactly one of them. When a book kills the worker (out of
+memory, say), the container restarts and the worker fails that job at once
+with `worker_error`, which the reader can retry; if the container does not
+come back with the same host name, the server notices after the time limit
+instead. Docker waits a little longer before
 each restart when containers stop within ten seconds of starting, so a run
 of quick failures (encrypted PDFs, say) is picked up seconds to a minute
 apart.
+
+**What the worker logs.** One `event=convert.published` line per book has the
+page count (`pages`), the slowest stage and its seconds (`slowest`) and the
+largest process in megabytes (`peak_mb`): choose the memory and
+`QUINIO_SERVER_CONVERT_TIME_LIMIT_S` from your own books. A failed book also
+has `event=convert.failed` with the stage and the reason, or
+`event=convert.child_failed` with the signal or exit code (`exit=SIGKILL`
+usually means the container ran out of memory). No line holds a title or text
+of a book.
 
 **Folder ownership and size.** The server creates the layout on start. The
 three subfolders the worker writes to (`running`, `done`, `workers`) are
 open to every user and sticky, so the worker can run as any user id and
 nobody removes another's entries; the uploads and finished books
 (`incoming`, `store`) are readable by the server's user only. The server
-image runs as root, so it can always clear what the worker leaves. If you
-run the server as another user, give it and the worker the same group (the
-worker makes its files group-writable). Mount the folder into these two
+image runs as root, so it can always clear what the worker leaves; if you
+drop its capabilities, keep `DAC_OVERRIDE` and `FOWNER`, as the compose
+files do. If you run the server as another user, give it and the worker the
+same group (the worker makes its files group-writable). Mount the folder into these two
 containers only, and prefer a volume with a size limit, so a worker that
 fills `done/` cannot fill the server's disk.
 
@@ -2135,9 +2154,11 @@ with an `error_class`.
 ### The log line
 
 ```text
-WARNING:quinio_server.core.ai.service:event=ai.generate.error tenant_id=local subject=alice model=llama3.2:1b prompt_version=8 latency_ms=120011 error_class=ProviderTimeout prompt_chars=3412 hint=Raise QUINIO_SERVER_AI_TIMEOUT_S for slow local models, or pick a faster model.
+2026-05-07 09:14:32,518 WARNING quinio_server.core.ai.service [6f1c2a9e] event=ai.generate.error tenant_id=local subject=alice model=llama3.2:1b prompt_version=8 latency_ms=120011 error_class=ProviderTimeout prompt_chars=3412 hint=Raise QUINIO_SERVER_AI_TIMEOUT_S for slow local models, or pick a faster model.
 ```
 
+- The line begins with the time, and the id in brackets is the request's, the
+  same as in the answer's `X-Request-ID` header.
 - `subject`: the reader, by calibre-web username. `tenant_id` is always
   `local` on a self-hosted server.
 - `latency_ms`: how long the server waited, in milliseconds.
@@ -2151,7 +2172,8 @@ WARNING:quinio_server.core.ai.service:event=ai.generate.error tenant_id=local su
 | `ProviderTimeout` | 504 `provider_timeout` | Connected, but the model did not answer within `QUINIO_SERVER_AI_TIMEOUT_S`. |
 | `ProviderUnreachable` | 502 `provider_unreachable` | No connection within 10 seconds, connection refused, unknown host name, or the provider answered with a server error (HTTP 5xx). |
 | `ProviderRejected` | 502 `provider_rejected` | The provider refused the request; `provider_status` says why. |
-| `ProviderParseError` | 502 `provider_invalid_output` | The model answered, twice, but not in the card's structure; or something other than the provider answered, such as a web page from a proxy. |
+| `ProviderParseError` | 502 `provider_invalid_output` | The model answered, twice, but not in the card's structure; or something other than the provider answered, such as a web page from a proxy. `finish_reason=length` on the lines before it means the answers were cut off at the provider's output limit. |
+| `ProviderRefused` | 502 `provider_invalid_output` | The model or the provider's content filter declined to answer. The server does not ask again. |
 | anything else | 500 | An unexpected error; a traceback follows in the log. |
 
 What to do about each:
@@ -2378,8 +2400,9 @@ power-loss drill remains necessary for each supported storage setup.
 The admin status page and JSON include aggregate file-feature health: worker
 presence, pending count/age, latest successful local sweep and free disk bytes.
 Failures degrade feature status without blocking reading readiness. Sweep history
-is per process and resets on restart. Conversion logs include lock wait,
-reconciliation and cleanup durations without titles or accounts.
+is per process and resets on restart. Conversion logs include reconciliation and
+cleanup durations, for passes that had work to do or were slow, and lock waits over
+0.1 s, without titles or accounts. Set the log level to DEBUG to see every pass.
 
 Hosted `GET /books/v1/books?limit=100` optionally returns `next_cursor`. Repeat with
 that cursor and limit; a null cursor finishes the list. Requests without limit

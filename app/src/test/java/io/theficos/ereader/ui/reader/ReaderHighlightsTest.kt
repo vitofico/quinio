@@ -235,6 +235,50 @@ class ReaderHighlightsTest {
         assertThat(state.busy.value).isFalse()
     }
 
+    @Test fun `a highlight can be edited and removed from the list, where a tap on the page would not`() = runTest {
+        val saved = repository.create(book, "a position no page has", "Passage", HighlightColour.GREEN, "Note")
+        val state = ReaderHighlights(repository, backgroundScope)
+        state.attach(book)
+        runCurrent()
+        assertThat(state.editOnPage(saved.id)).isFalse()
+        assertThat(state.editor.value).isNull()
+        assertThat(state.edit(saved.id)).isTrue()
+        state.save(HighlightColour.GREEN, "Better note")
+        runCurrent()
+        assertThat(state.items.value.single().comment).isEqualTo("Better note")
+        state.edit(saved.id)
+        state.remove()
+        runCurrent()
+        assertThat(state.items.value).isEmpty()
+        state.enterMode()
+        assertThat(state.mode.value).isTrue()
+    }
+
+    @Test fun `undoing a removal saves the passage again with its note and colour`() = runTest {
+        val saved = repository.create(book, selected.toJSON().toString(), "Passage", HighlightColour.PINK, "Note")
+        val state = ReaderHighlights(repository, backgroundScope)
+        state.attach(book)
+        runCurrent()
+        state.edit(saved.id)
+        state.remove()
+        runCurrent()
+        assertThat(state.items.value).isEmpty()
+        state.undoRemove()
+        state.undoRemove() // a second tap adds no second copy
+        runCurrent()
+        val back = state.items.value.single()
+        assertThat(back).isEqualTo(saved.copy(id = back.id))
+        // The removal may already have synced, so the old id stays removed.
+        assertThat(back.id).isNotEqualTo(saved.id)
+        assertThat(dao.rows.value.single { it.id == saved.id }.deletedAt).isNotNull()
+
+        state.edit(back.id)
+        state.remove()
+        runCurrent()
+        state.attach(book.copy(id = 2, identity = DocumentIdentity(contentHash = "other")))
+        assertThat(state.removed.value).isNull()
+    }
+
     private class EditingDao : HighlightDao {
         val rows = MutableStateFlow<List<HighlightEntity>>(emptyList())
         var failWrites = false

@@ -107,7 +107,7 @@ export function chapterStyles(prefs: ReaderPreferences) {
     ${prefs.font !== 'publisher' ? `${prose} body, ${prose} body :where(p, span, div, h1, h2, h3, h4, h5, h6, blockquote, li, table, td, em, strong, a) { font-family: ${fonts[prefs.font]} !important; }` : ''}
     ${prefs.paragraphSpacing !== undefined ? `${paragraphs} { margin-block: ${prefs.paragraphSpacing}em !important; }` : ''}
     ${prefs.paragraphIndent !== undefined ? `${paragraphs} { text-indent: ${prefs.paragraphIndent}em !important; }` : ''}
-    ${prose} :is(img, svg, video) { max-width: 100%; max-height: var(--qr-column, calc(100vh - 3rem)); break-inside: avoid; }
+    ${prose} :is(img, svg, audio, video) { max-width: 100%; max-height: var(--qr-column, calc(100vh - 3rem)); break-inside: avoid; }
     ${prose} img { object-fit: contain; }
     pre { overflow: auto; }
     a { color: ${palette.link}; }

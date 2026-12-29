@@ -23,6 +23,7 @@ import {
 } from './ReadingLists'
 import { Icon } from './icons'
 import { foundCover, originLabel, withDetails } from './details'
+import { collator } from './locales'
 const Recap = lazy(() => import('./Recap').then((m) => ({ default: m.Recap })))
 export const authors = (book: ShelfBook) => book.authors?.join(', ') || book.author || ''
 export function findProgress(book: ShelfBook, rows: Progress[], isolated?: ReadonlySet<string>) {
@@ -283,64 +284,69 @@ export function Shelf({
     clearShortcut?.()
   }, [shortcut, replica])
   const active = quick ? rows.find((row) => row.book.key === quick) : undefined
-  const query = shelfQuery(search)
-
   const members = useMemo(() => collection && new Set(collection.keys), [collection])
   const conflicts = data.books.filter((book) => book.editionConflict)
-  const matches = rows
-    .filter(({ book, p }) => {
-      if (
-        (facets.downloaded && !book.hasDownload) ||
-        (facets.language && book.language !== facets.language) ||
-        (facets.subject && !book.subjects?.includes(facets.subject)) ||
-        (facets.series && book.series_name !== facets.series) ||
-        (facets.author && !namedAuthors(book).includes(facets.author))
-      )
-        return false
-      if (members && !members.has(book.key)) return false
-      if (
-        (filter === 'Unread' && (p?.finished_at || p?.abandoned_at || p?.percent)) ||
-        (filter === 'Downloaded' && !book.hasDownload) ||
-        (filter === 'Finished' && !p?.finished_at) ||
-        (filter === 'Abandoned' && !p?.abandoned_at) ||
-        (filter === 'In progress' && (!p || p.finished_at || p.abandoned_at || !p.percent))
-      )
-        return false
-      return query(book)
-    })
-    .sort((a, b) => {
-      let difference = 0
-      switch (sort) {
-        case 'Author':
-          difference = authors(a.book).localeCompare(authors(b.book))
-          break
-        case 'Recently read':
-          difference = (b.p?.client_updated_at ?? '').localeCompare(a.p?.client_updated_at ?? '')
-          break
-        case 'Imported':
-        case 'Words': {
-          const field = sort === 'Imported' ? 'importedAt' : 'wordCount'
-          const left = a.book[field], right = b.book[field]
-          if ((left == null) !== (right == null)) return left == null ? 1 : -1
-          difference = (right ?? 0) - (left ?? 0)
-          break
+  const matches = useMemo(() => {
+    const query = shelfQuery(search)
+    const byName = collator(language).compare
+    return rows
+      .filter(({ book, p }) => {
+        if (
+          (facets.downloaded && !book.hasDownload) ||
+          (facets.language && book.language !== facets.language) ||
+          (facets.subject && !book.subjects?.includes(facets.subject)) ||
+          (facets.series && book.series_name !== facets.series) ||
+          (facets.author && !namedAuthors(book).includes(facets.author))
+        )
+          return false
+        if (members && !members.has(book.key)) return false
+        if (
+          (filter === 'Unread' && (p?.finished_at || p?.abandoned_at || p?.percent)) ||
+          (filter === 'Downloaded' && !book.hasDownload) ||
+          (filter === 'Finished' && !p?.finished_at) ||
+          (filter === 'Abandoned' && !p?.abandoned_at) ||
+          (filter === 'In progress' && (!p || p.finished_at || p.abandoned_at || !p.percent))
+        )
+          return false
+        return query(book)
+      })
+      .sort((a, b) => {
+        let difference = 0
+        switch (sort) {
+          case 'Author':
+            difference = byName(authors(a.book), authors(b.book))
+            break
+          case 'Recently read':
+            difference = (b.p?.client_updated_at ?? '').localeCompare(a.p?.client_updated_at ?? '')
+            break
+          case 'Imported':
+          case 'Words': {
+            const field = sort === 'Imported' ? 'importedAt' : 'wordCount'
+            const left = a.book[field], right = b.book[field]
+            if ((left == null) !== (right == null)) return left == null ? 1 : -1
+            difference = (right ?? 0) - (left ?? 0)
+            break
+          }
+          case 'Rating':
+            difference = (ratings?.get(b.book.key) ?? 0) - (ratings?.get(a.book.key) ?? 0)
+            break
+          case 'Year':
+            difference = (year(b.book) ?? 0) - (year(a.book) ?? 0)
+            break
+          case 'Progress':
+            difference =
+              (b.p?.finished_at ? 1 : (b.p?.percent ?? 0)) - (a.p?.finished_at ? 1 : (a.p?.percent ?? 0))
+            break
         }
-        case 'Rating':
-          difference = (ratings?.get(b.book.key) ?? 0) - (ratings?.get(a.book.key) ?? 0)
-          break
-        case 'Year':
-          difference = (year(b.book) ?? 0) - (year(a.book) ?? 0)
-          break
-        case 'Progress':
-          difference =
-            (b.p?.finished_at ? 1 : (b.p?.percent ?? 0)) - (a.p?.finished_at ? 1 : (a.p?.percent ?? 0))
-          break
-      }
-      return (reverse ? -1 : 1) * (difference || a.book.title.localeCompare(b.book.title))
-    })
+        return (reverse ? -1 : 1) * (difference || byName(a.book.title, b.book.title))
+      })
+  }, [rows, search, facets, members, filter, sort, reverse, ratings, language])
+  const filtered =
+    !!search.trim() || filter !== 'All books' || !!collection || Object.values(facets).some(Boolean)
   // Keep the entire match set available to search and bulk actions. For
   // large collections, mount covers and their listeners only for this page.
-  const { leaders, members: series } = groupShelf(matches, grouped && view !== 'table')
+  const inSeries = grouped && view !== 'table'
+  const { leaders, members: series } = useMemo(() => groupShelf(matches, inSeries), [matches, inSeries])
   const paged = leaders.length > 1500 && !windowStart.all
   const pageSize = 250
   const anchor =
@@ -362,8 +368,7 @@ export function Shelf({
     replica && (
       <button
         className="shelf-action"
-        aria-label={t('More actions')}
-        aria-description={book.title}
+        aria-label={t('More actions') + ' · ' + book.title}
         title={book.title}
         onClick={() => setQuick(book.key)}
       >
@@ -439,11 +444,10 @@ export function Shelf({
             {t('Notebook')}
           </a>
           {rows.length > 0 && (
-            <p className="muted">
-              {t(rows.length === 1 ? '{count} book' : '{count} books').replace(
-                '{count}',
-                String(rows.length),
-              )}
+            <p className="muted" aria-live="polite">
+              {t(filtered ? 'shelf.shown' : rows.length === 1 ? '{count} book' : '{count} books')
+                .replace('{shown}', String(matches.length))
+                .replace('{count}', String(rows.length))}
             </p>
           )}
         </div>
@@ -749,7 +753,23 @@ export function Shelf({
             )}
           </div>
           {pager}
-          {!matches.length && <p className="muted">{t('No matching books')}</p>}
+          {!matches.length && (
+            <>
+              <p className="muted">{t('No matching books')}</p>
+              {filtered && (
+                <button
+                  onClick={() => {
+                    // This button goes away with the filters: carry on from the first book.
+                    focusFirst.current = true
+                    setCollection(undefined)
+                    restore({ search: '', filter: 'All books', sort, reverse })
+                  }}
+                >
+                  {t('shelf.clearFilters')}
+                </button>
+              )}
+            </>
+          )}
         </>
       )}
     </>

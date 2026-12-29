@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { makeCatalogClient, OpdsFeed } from './opds'
+import { CATALOG_TIMEOUT_MS, type makeCatalogClient, type OpdsFeed } from './opds'
 
 export function catalogCapabilities(feed: OpdsFeed) {
   return {browse: Boolean(feed.navigation.length || feed.publications.length), acquisition: feed.publications.length > 0,
@@ -15,7 +15,7 @@ export function CatalogDiagnostics({client, t}: {client: ReturnType<typeof makeC
   async function check() {
     setBusy(true); setError(''); setResult(undefined)
     const controller = new AbortController()
-    const timeout = window.setTimeout(() => controller.abort(), 12_000)
+    const timeout = window.setTimeout(() => controller.abort(), CATALOG_TIMEOUT_MS)
     try { setResult(catalogCapabilities(await client.feed(undefined, controller.signal))) }
     catch (error) { setError(error instanceof Error ? error.message : String(error)) }
     finally { clearTimeout(timeout); setBusy(false) }

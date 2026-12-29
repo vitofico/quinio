@@ -154,3 +154,21 @@ def test_rewrite_links_and_assets(sample_epub):
     book.remove_asset("OEBPS/Images/new.png")
     assert book.metadata.cover_href is None
     assert isinstance(book.doc(CH2), ContentDoc)
+
+
+def test_content_documents_carry_the_book_language(sample_epub, tmp_path):
+    lang, xml_lang = "lang", "{http://www.w3.org/XML/1998/namespace}lang"
+
+    def saved(language):
+        book = Book.load(sample_epub)
+        for doc in book.docs:
+            for name in (lang, xml_lang):
+                doc.tree.attrib.pop(name, None)
+        book.docs[1].tree.set(xml_lang, "la")  # a document that names its own
+        book.metadata.language = language
+        book.save(tmp_path / "a.epub", modified=MODIFIED)
+        trees = [doc.tree for doc in Book.load(tmp_path / "a.epub").docs]
+        return [(tree.get(lang), tree.get(xml_lang)) for tree in trees]
+
+    assert saved("it") == [("it", "it"), (None, "la")]
+    assert saved(None) == [(None, None), (None, "la")]

@@ -24,9 +24,11 @@ import { profileLabels } from '../discovery/profileLabels'
 import { FormattedNote } from '../FormattedNote'
 import { pageTap, PastTerms, readingTime, readTools, SelectionLookup, useChapterLengths, type ReadingTools } from './ReadingTools'
 import { scrollsInside, wheelGesture, wheelPixels } from './wheelGesture'
+import { useStayAwake } from './stayAwake'
 import { useReadingSession, wordsInView } from './useReadingSession'
 import { Icon, type IconName } from '../icons'
 import { ask } from '../ask'
+import { formatDuration } from '../duration'
 import './reader.css'
 
 const colours = ['YELLOW', 'PINK', 'GREEN'] as const
@@ -77,6 +79,7 @@ type HighlightWindow = Window & {
   CSS?: { highlights?: Map<string, object> }
 }
 
+const colourOf = (item: ReaderHighlight) => colours.find(value => value === item.colour) ?? 'YELLOW'
 const emptyHighlights: ReaderHighlight[] = []
 const clamp = (value: number) => Math.min(1, Math.max(0, Number.isFinite(value) ? value : 0))
 
@@ -139,6 +142,8 @@ export default function Reader({
     }
   }
 
+  const chapterName = (index: number) => navigationIndex.sections.get(index)?.[0]?.title || t('Chapter') + ' ' + (index + 1)
+
   const passages = useMemo(() => indexPassages(resource, highlights), [resource, highlights])
   const oversized = useMemo(() => new Set(highlights.filter(item => !canSyncHighlight(item)).map(item => item.id)), [highlights])
   const [relinking, setRelinking] = useState<ReaderHighlight | null>(null)
@@ -167,7 +172,10 @@ export default function Reader({
   const [external, setExternal] = useState<string | null>(null)
   // `low`: the selection leaves more room above it than below, so the bars are drawn over the top.
   const [selected, setSelected] = useState<{ range: Range; quote: string; low: boolean } | null>(null)
-  const [editComment, setEditComment] = useState('')
+  // Typed but unsaved comments by passage, so closing the panel does not lose them.
+  const [drafts, setDrafts] = useState<Record<string, string>>({})
+  const selectedRef = useRef(selected)
+  selectedRef.current = selected
   const [comment, setComment] = useState('')
   const [colour, setColour] = useState<ReaderColour>('YELLOW')
   const [editing, setEditing] = useState<string | null>(null)
@@ -178,6 +186,7 @@ export default function Reader({
   const [toolsSettings, setToolsSettings] = useState(() => readTools())
   const taps = useRef(toolsSettings.taps)
   taps.current = toolsSettings.taps
+  useStayAwake(toolsSettings.awake)
   const [finished, setFinished] = useState(false)
   const [tocSearch, setTocSearch] = useState('')
   const [mapOpen, setMapOpen] = useState(false)
@@ -207,6 +216,12 @@ export default function Reader({
   useEffect(() => {
     if (panel) (panel === 'find' ? findInput.current : panelHeading.current)?.focus()
   }, [panel])
+  useEffect(() => {
+    if (panel === 'contents' && !mapOpen) reader.current?.querySelector('.qr-toc [aria-current]')?.scrollIntoView?.({block: 'center'})
+  }, [panel, mapOpen])
+  useEffect(() => {
+    if (result >= 0) reader.current?.querySelector('.qr-search-results [aria-current]')?.scrollIntoView?.({block: 'nearest'})
+  }, [result])
   const style = useRef<HTMLStyleElement | null>(null)
   const readerFonts = useRef('')
   const warm = useRef<Range | undefined>(undefined)
@@ -220,6 +235,8 @@ export default function Reader({
   const [loaded, setLoaded] = useState(false)
   const [active, setActive] = useState<ChapterDoc | null>(null)
   const [mountFailure, setMountFailure] = useState(false)
+  // Counts the times the pages were laid out anew, for the page number and the time left in the footer.
+  const [, setLayout] = useState(0)
   const [retry, setRetry] = useState(0)
   const [destination, setDestination] = useState<Destination>(() => {
     const saved = parseLocator(locator)
@@ -277,11 +294,37 @@ export default function Reader({
     }
   }, [toolsSettings.autoHide, quiet, panel, selected, external, mountFailure, active, finished])
 
+  // A slider sends dozens of values on its way: store the first, so a single choice
+  // survives an immediate reload, and then the one it stops at.
+  const preferenceWrites = useMemo(() => {
+    const recent = new Set<string>()
+    const waiting = new Map<string, unknown>()
+    const delay = positionCapture(300)
+    const store = (key: string, value: unknown) => void readerStorage.setPreference(key, value)
+      .catch(() => setNotice(callbacks.current.t('Could not save reading preferences')))
+    return {
+      set(key: string, value: unknown) {
+        if (recent.has(key)) waiting.set(key, value)
+        else store(key, value)
+        recent.add(key)
+        delay.schedule(() => {
+          waiting.forEach((latest, name) => store(name, latest))
+          waiting.clear()
+          recent.clear()
+        })
+      },
+      flush: delay.flush,
+    }
+  }, [readerStorage])
+  useEffect(() => {
+    window.addEventListener('pagehide', preferenceWrites.flush)
+    return () => { window.removeEventListener('pagehide', preferenceWrites.flush); preferenceWrites.flush() }
+  }, [preferenceWrites])
+
   function updateTools(patch: Partial<ReadingTools>) {
     const next = {...toolsSettings, ...patch}
     setToolsSettings(next)
-    void readerStorage.setPreference('reader-tools', next)
-      .catch(() => setNotice(t('Could not save reading preferences')))
+    preferenceWrites.set('reader-tools', next)
   }
 
   function dismissExternal() {
@@ -418,7 +461,10 @@ export default function Reader({
   }
 
   function explore(target: Destination) {
-    if (target.index < 0 || target.index >= epub.spine.length) return
+    if (target.index < 0 || target.index >= epub.spine.length) {
+      setNotice(t('Passage location unavailable'))
+      return
+    }
     if (active && !pendingNavigation.current) {
       // Preserve the original point across successive search results.
       if (!(target.find && destination.find && history.current.length)) {
@@ -613,6 +659,7 @@ export default function Reader({
       return
     }
     record()
+    setNotice('')
     intentional.current = true
     showPage(doc, current + direction)
     remember(doc)
@@ -626,10 +673,19 @@ export default function Reader({
     page(rtl ? -direction : direction)
   }
 
+  function dropSelection() {
+    active?.doc.getSelection()?.removeAllRanges()
+    setSelected(null)
+  }
+
+  function dismissSelection() {
+    dropSelection()
+    frame.current?.focus()
+  }
+
   function clickGutter(direction: number) {
     if (selected) {
-      active?.doc.getSelection()?.removeAllRanges()
-      setSelected(null)
+      dropSelection()
       return
     }
     turnFromEdge(direction)
@@ -664,6 +720,11 @@ export default function Reader({
       setOpenedPassage(null)
       return
     }
+    if (event.key === 'Escape' && selected) {
+      event.preventDefault()
+      dismissSelection()
+      return
+    }
     if (event.key === 'Escape' && finished) {
       event.preventDefault()
       setFinished(false)
@@ -678,7 +739,7 @@ export default function Reader({
     }
     if (target?.closest?.('input,textarea,select,a,summary,audio,video,[contenteditable]')) return
     if (!external && !selected && !panel && !event.repeat) {
-      const shortcut = ({'?':'help', c:'contents', a:'type', b:'pause', '/':'find'} as Record<string, Panel>)[event.key]
+      const shortcut = ({'?':'help', c:'contents', a:'type', b:'pause', '/':'find'} as Record<string, Panel>)[event.shiftKey ? event.key : event.key.toLowerCase()]
       if (shortcut) {
         event.preventDefault()
         setQuiet(false)
@@ -697,7 +758,9 @@ export default function Reader({
       toggleQuiet()
       return
     }
-    if (external || target?.closest?.('button')) return
+    const button = target?.closest?.('button')
+    // A focused button answers to Space itself; in a panel the other keys scroll.
+    if (external || (button && (event.key === ' ' || button.closest('.qr-panel, .qr-overlay')))) return
     if (event.shiftKey && event.key !== ' ') return
     const keys: Record<string, number> = {PageDown: 1, PageUp: -1, ArrowRight: rtl ? -1 : 1, ArrowLeft: rtl ? 1 : -1, ArrowDown: 1, ArrowUp: -1, ' ': event.shiftKey ? -1 : 1}
     if (event.key in keys) {
@@ -732,11 +795,16 @@ export default function Reader({
         recordTurn()
       }
       const token = captureSequence.current
+      // Measured now: a reader who leaves mid-scroll takes the page away before the refinement.
+      const reached = scrolling(doc) ? baseLocator(doc) : undefined
+      const end = !!reached && index === navigationIndex.last && chapterProgress(doc) >= 1
       capture.schedule(() => {
         if (!intentional.current || token !== captureSequence.current) return
         intentional.current = false
         void report(doc)
-      })
+      }, reached && (() => {
+        void saveLocation(reached, end).catch(() => setNotice(callbacks.current.t('Could not save reading position')))
+      }))
     }
     // A font swap can repaginate the iframe without resizing its viewport.
     // Wait for the new layout and use the latest passage if a user turned meanwhile.
@@ -745,6 +813,7 @@ export default function Reader({
       resizeFrame = requestAnimationFrame(() => {
         const range = warm.current
         if (!pendingNavigation.current && range && doc.body.contains(range.startContainer)) displayRange(doc, range)
+        setLayout(count => count + 1)
       })
     }
     const resize = () => {
@@ -765,8 +834,9 @@ export default function Reader({
         const range = selection.getRangeAt(0).cloneRange()
         const box = range.getBoundingClientRect()
         const low = box.top > doc.documentElement.clientHeight - box.bottom
+        // Adjusting a selection keeps the comment being written about it.
+        if (!selectedRef.current) setComment('')
         setSelected({ range, quote, low })
-        setComment('')
       } else {
         // Keep the captured range when the toolbar takes focus away from the iframe.
         if (doc.hasFocus()) setSelected(null)
@@ -812,7 +882,10 @@ export default function Reader({
         return
       }
       const target = resource(href)
-      if (target < 0) return
+      if (target < 0) {
+        setNotice(callbacks.current.t('Reference unavailable'))
+        return
+      }
       const base = baseLocator(doc)
       const range = viewportRange(doc)
       const fragment = href.includes('#') ? href.substring(href.indexOf('#') + 1) : undefined
@@ -916,6 +989,8 @@ export default function Reader({
     let chapter = 0
     let skipped = 0
     let scheduled: number
+    let shown = 0
+    let shownAt = -Infinity
     function scan() {
       const item = epub.spine[chapter]
       if (!item || (boundary && chapter > boundary.index) || results.length > searchLimit) {
@@ -928,6 +1003,14 @@ export default function Reader({
       try {
         results.push(...search.chapter(chapter, query, 1 + searchLimit - results.length, boundary))
       } catch { skipped++ }
+      if (results.length > shown && performance.now() - shownAt >= 250) {
+        shown = results.length
+        shownAt = performance.now()
+        const partial = {query, boundary, results: results.slice(0, searchLimit)}
+        // Continuing past the limit scans again from the start: keep the longer list meanwhile.
+        setBatch(previous => previous.query === query && previous.boundary === boundary
+          && previous.results.length >= partial.results.length ? previous : partial)
+      }
       chapter++
       scheduled = window.setTimeout(scan, 0)
     }
@@ -936,7 +1019,7 @@ export default function Reader({
   }, [epub, query, search, searchLimit, boundary])
 
   function openResult(next: number) {
-    if (searchPending || !matchingBatch || !searchResults[next]) return
+    if (!searchResults[next]) return
     setResult(next)
     setResultPage(Math.floor(next / 50))
     const hit = searchResults[next]
@@ -962,9 +1045,8 @@ export default function Reader({
 
   function saveAppearance(local: boolean) {
     refreshAppearance()
-    void readerStorage.setPreference(local ? 'reader-edition:' + bookId : 'reader',
+    preferenceWrites.set(local ? 'reader-edition:' + bookId : 'reader',
       local ? editionOverride.current : globalPreferences.current)
-      .catch(() => setNotice(t('Could not save reading preferences')))
   }
 
   function changePreferences(patch: Partial<ReaderPreferences>) {
@@ -1036,6 +1118,11 @@ export default function Reader({
     finally { setBusy(false) }
   }
 
+  function endEdit(id: string) {
+    setDrafts(previous => { const next = {...previous}; delete next[id]; return next })
+    setEditing(null)
+  }
+
   async function updatePassage(item: ReaderHighlight, remove = false) {
     if (busy) return
     setBusy(true)
@@ -1047,10 +1134,23 @@ export default function Reader({
         setCommentVersions(previous => { const next = {...previous}; delete next[item.id]; return next })
         setRelinkUndo(previous => { const next = {...previous}; delete next[item.id]; return next })
         if (openedPassage?.id === item.id) setOpenedPassage(null)
-      } else await onEditHighlight?.(item.id, { colour, comment: editComment.trim() || null })
-      setEditing(null)
+        setEditing(null)
+      } else {
+        await onEditHighlight?.(item.id, { colour, comment: (drafts[item.id] ?? item.comment ?? '').trim() || null })
+        endEdit(item.id)
+      }
     } catch { setNotice(t('Could not save passage')) }
     finally { setBusy(false) }
+  }
+
+  async function loadComments(id: string) {
+    try {
+      const versions = await readerStorage.commentHistory(id)
+      setCommentVersions(rows => ({...rows, [id]: versions}))
+    } catch {
+      setCommentVersions(previous => { const next = {...previous}; delete next[id]; return next })
+      setNotice(t('Could not load comment history'))
+    }
   }
 
   async function bookmarkPosition() {
@@ -1159,29 +1259,30 @@ export default function Reader({
   const toc = (items: Epub['toc']): React.ReactNode => <ol className="qr-toc">
     {items.filter(matchesToc).map((item, position) => {
       const target = resource(item.href)
+      const nested = item.children.filter(matchesToc)
       return <li key={position}>
         <button type="button" aria-current={item === chapterSection ? 'location' : undefined} disabled={target < 0}
           onClick={() => { explore({index: target, fragment: item.href.split('#')[1]}); closePanel() }}>{item.title}</button>
-        {item.children.length ? <details key={searchTerm} open>
-          <summary>{t('Subsections')} · {item.children.length}</summary>{toc(item.children)}
+        {nested.length ? <details key={searchTerm} open>
+          <summary>{t('Subsections')} · {nested.length}</summary>{toc(nested)}
         </details> : null}
       </li>
     })}
   </ol>
+  const colourName = (item: ReaderColour) => option(item) + (legend[item] ? ' · ' + legend[item] : '')
   const colourSelect = <select aria-label={t('Colour')} value={colour} onChange={event => setColour(event.target.value as ReaderColour)}>
-    {colours.map(item => <option key={item} value={item}>{option(item)}{legend[item] && ' · ' + legend[item]}</option>)}
+    {colours.map(item => <option key={item} value={item}>{colourName(item)}</option>)}
   </select>
   const tools: [Panel, IconName, string][] = [
     ['contents', 'contents', 'Contents'], ['find', 'search', 'Find'], ['type', 'type', 'Appearance'],
     ['pause', 'pause', 'Pause & return'], ['passages', 'passages', 'Passages'],
   ]
-  const chapterTitle = navigationIndex.sections.get(index)?.[0]?.title || t('Chapter') + ' ' + (index + 1)
   const time = toolsSettings.footer === 'Time remaining'
     ? readingTime(lengths, index, finished ? 1 : active ? currentPage(active.doc) / pageCount(active.doc) : 0, toolsSettings.pace, navigationIndex.isLinear) : undefined
-  const footerText = toolsSettings.footer === 'Chapter' ? chapterTitle
+  const footerText = toolsSettings.footer === 'Chapter' ? chapterName(index)
     : toolsSettings.footer === 'Page in chapter' && active ? (Math.floor(currentPage(active.doc)) + 1) + ' / ' + pageCount(active.doc)
-    : toolsSettings.footer === 'None' ? '' : time ? t('Chapter') + ' ≈' + time.chapter + ' min' +
-      (time.total != null ? ' · ' + t('Book') + ' ≈' + time.total + ' min' : '') : undefined
+    : toolsSettings.footer === 'None' ? '' : time ? t('Chapter') + ' ≈' + formatDuration(time.chapter * 60, lang) +
+      (time.total != null ? ' · ' + t('Book') + ' ≈' + formatDuration(time.total * 60, lang) : '') : undefined
   const panelName = panel === 'help' ? 'More actions' : panel === 'contents' ? 'Contents' : panel === 'find' ? 'Find' : panel === 'type' ? 'Appearance'
     : panel === 'pause' ? 'Pause & return' : 'Passages'
   const fixed = active?.doc.documentElement.hasAttribute('data-quire-fixed')
@@ -1251,10 +1352,10 @@ export default function Reader({
           </div>
           <h3>{t('Keyboard shortcuts')}</h3>
           <dl className="qr-shortcuts">
-          {[['← →', 'Book position'], ['PageUp', 'Previous page'], ['PageDown', 'Next page'], ['C','Contents'], ['/','Find'],
-            ['A','Appearance'], ['B','Pause & return'], ['F','Hide controls'], ...(document.fullscreenEnabled ? [['Shift + F','Fullscreen']] : []),
-            ['?', 'Keyboard shortcuts'], ['Esc','Close panel']].map(([key,label]) =>
-              <div key={key}><dt><kbd>{key}</kbd></dt><dd>{t(label)}</dd></div>)}
+          {[['Previous page', rtl ? '→' : '←', '↑', 'PageUp', 'Shift + ' + t('Space')], ['Next page', rtl ? '←' : '→', '↓', 'PageDown', t('Space')],
+            ['Contents','C'], ['Find','/'], ['Appearance','A'], ['Pause & return','B'], ['Hide controls','F'],
+            ...(document.fullscreenEnabled ? [['Fullscreen','Shift + F']] : []), ['Keyboard shortcuts','?'], ['Close panel','Esc']].map(([label, ...keys]) =>
+              <div key={label}><dt>{keys.map(key => <kbd key={key}>{key}</kbd>)}</dt><dd>{t(label)}</dd></div>)}
         </dl></>}
         {panel === 'contents' && <>
           <Reference epub={epub} t={t}
@@ -1300,8 +1401,8 @@ export default function Reader({
           <ol className="qr-search-results" start={resultPage * 50 + 1}>
             {searchResults.slice(resultPage * 50, (resultPage + 1) * 50).map((hit, offset) => <li key={`${hit.index}:${hit.occurrence}`}>
               {(offset === 0 || searchResults[resultPage * 50 + offset - 1].index !== hit.index) &&
-                <h3>{t('Chapter')} {hit.index + 1} · {searchResults.filter(row => row.index === hit.index).length}</h3>}
-              <button type="button" disabled={searchPending} aria-current={result === resultPage * 50 + offset ? 'location' : undefined} onClick={() => openResult(resultPage * 50 + offset)}>
+                <h3>{chapterName(hit.index)} · {searchResults.filter(row => row.index === hit.index).length}</h3>}
+              <button type="button" aria-current={result === resultPage * 50 + offset ? 'location' : undefined} onClick={() => openResult(resultPage * 50 + offset)}>
                 {hit.context}
               </button>
             </li>)}
@@ -1336,29 +1437,35 @@ export default function Reader({
             {pause && <>
               <button type="button" onClick={returnToPause}>{t('Return to saved passage')}</button>
               <button type="button" disabled={busy} onClick={() => void updatePause('note')}>{t('Save note')}</button>
-              <button type="button" disabled={busy} onClick={() => void updatePause('remove')}>{t('Remove bookmark')}</button>
+              <button type="button" disabled={busy} onClick={async () => {
+                if (!(pause.note || note.trim()) || await ask(t('Remove this bookmark and its note?'),
+                  {confirm: t('Remove bookmark'), cancel: t('Cancel'), destructive: true})) void updatePause('remove')
+              }}>{t('Remove bookmark')}</button>
             </>}
           </div>
           <PauseSync storage={readerStorage} bookId={bookId} local={pause ?? null} request={pauseRequest} t={t}
             apply={async mark => { await readerStorage.setBookmark(bookId, mark); setPause(mark ?? undefined); setNote(current => current === (pause?.note ?? '') ? mark?.note ?? '' : current) }} />
-          <ReadingBreak key={index} epub={epub} replica={readerStorage} bookId={bookId} locator={active ? baseLocator(active.doc) : undefined} t={t} />
+          <ReadingBreak key={index} lang={lang} epub={epub} replica={readerStorage} bookId={bookId} locator={active ? baseLocator(active.doc) : undefined} t={t} />
           <NamedBookmarks storage={readerStorage} bookId={bookId} t={t} capture={active ? bookmarkPosition : undefined}
-            jump={raw => { const target = parseLocator(raw); if (target) explore({index: resource(target.href), locator: target}); closePanel() }} />
+            jump={raw => { const target = parseLocator(raw); explore({index: target ? resource(target.href) : -1, locator: target}); closePanel() }} />
         </div>}
         {panel === 'passages'  && <div className="qr-passages">
           {openedPassage && <blockquote>{openedPassage.text}</blockquote>}
           {!highlights.length && <><p>{t('No saved passages')}</p>
             <p>{t('On pages with selectable text, select a passage and choose Save highlight.')}</p></>}
-          {passages.sorted.map((item, i) => <article key={item.id} aria-label={targetName(t('Passages'), item.text, i)}>
+          {passages.sorted.map((item, i) => {
+            const mark = colourOf(item), chapter = passages.chapterOf.get(item.id)
+            return <article key={item.id} aria-label={targetName(t('Passages'), item.text, i)}>
             {oversized.has(item.id) && <p>{t('Saved locally. This passage is too large to sync.')}</p>}
             <blockquote>{item.text}</blockquote>
+            <p className="qr-passage-mark" data-colour={mark}>{colourName(mark)}{chapter !== undefined && ' · ' + chapterName(chapter)}</p>
             {item.comment && <FormattedNote text={item.comment} />}
             {editing === item.id ? <div className="qr-fields">
               <label>{t('Colour')} {colourSelect}</label>
-              <label>{t('Comment')} <textarea value={editComment} onChange={event => setEditComment(event.target.value)} maxLength={4000} /></label>
+              <label>{t('Comment')} <textarea value={drafts[item.id] ?? item.comment ?? ''} onChange={event => setDrafts({...drafts, [item.id]: event.target.value})} maxLength={4000} /></label>
               <div className="qr-actions">
                 <button type="button" disabled={busy} onClick={() => void updatePassage(item)}>{t('Save')}</button>
-                <button type="button" onClick={() => setEditing(null)}>{t('Cancel')}</button>
+                <button type="button" onClick={() => endEdit(item.id)}>{t('Cancel')}</button>
               </div>
             </div> : <div className="qr-actions">
               <button type="button" aria-label={passages.sorted.length > 1 ? targetName(t('Go to passage'), item.text, i) : undefined} onClick={() => void openHighlight(item)}>{t('Go to passage')}</button>
@@ -1367,13 +1474,9 @@ export default function Reader({
               {onEditHighlight && relinkUndo[item.id] && <button type="button" disabled={busy} aria-label={passages.sorted.length > 1 ? targetName(t('Undo relink'), item.text, i) : undefined} onClick={() => void undoRelink(item)}>{t('Undo relink')}</button>}
               {onEditHighlight && <button type="button" aria-label={passages.sorted.length > 1 ? targetName(t('Edit'), item.text, i) : undefined} onClick={() => {
                 setEditing(item.id)
-                setEditComment(item.comment ?? '')
-                setColour(colours.find(value => value === item.colour) ?? 'YELLOW')
+                setColour(colourOf(item))
               }}>{t('Edit')}</button>}
-              {onEditHighlight && <button type="button" aria-label={passages.sorted.length > 1 ? targetName(t('Previous comments (30 days)'), item.text, i) : undefined} onClick={async () => {
-                try { setCommentVersions(rows => ({...rows, [item.id]: []})); const versions = await readerStorage.commentHistory(item.id); setCommentVersions(rows => ({...rows, [item.id]: versions})) }
-                catch { setNotice(t('Could not load comment history')) }
-              }}>{t('Previous comments (30 days)')}</button>}
+              {onEditHighlight && <button type="button" aria-label={passages.sorted.length > 1 ? targetName(t('Previous comments (30 days)'), item.text, i) : undefined} onClick={() => void loadComments(item.id)}>{t('Previous comments (30 days)')}</button>}
               {onDeleteHighlight && <button type="button" className="danger" disabled={busy} aria-label={passages.sorted.length > 1 ? targetName(t('Delete'), item.text, i) : undefined} onClick={async () => {
                 if (await ask(t('Delete this passage?'), {confirm: t('Delete'), cancel: t('Cancel'), destructive: true})) void updatePassage(item, true)
               }}>{t('Delete')}</button>}
@@ -1384,17 +1487,19 @@ export default function Reader({
                 <p>{version.comment}</p>
                 <button type="button" disabled={busy} onClick={async () => {
                   setBusy(true)
-                  try { await onEditHighlight?.(item.id, {comment: version.comment}); setCommentVersions(rows => ({...rows, [item.id]: []})) }
+                  try { await onEditHighlight?.(item.id, {comment: version.comment}); await loadComments(item.id) }
                   catch { setNotice(t('Could not save passage')) }
                   finally { setBusy(false) }
                 }}>{t('Restore comment')}</button>
               </div>)}
-              <button type="button" onClick={async () => {
+              {commentVersions[item.id].length > 0 && <button type="button" onClick={async () => {
+                if (!await ask(t('Clear the earlier comments on this passage?'),
+                  {confirm: t('Clear comment history'), cancel: t('Cancel'), destructive: true})) return
                 try { await readerStorage.clearCommentHistory(item.id); setCommentVersions(rows => ({...rows, [item.id]: []})) }
                 catch { setNotice(t('Could not clear comment history')) }
-              }}>{t('Clear comment history')}</button>
+              }}>{t('Clear comment history')}</button>}
             </div>}
-          </article>)}
+          </article>})}
         </div>}
       </aside>}
     </div>
@@ -1418,7 +1523,9 @@ export default function Reader({
       </div>}
       {notice && <p className="qr-notice" role="status">{notice} <button type="button" aria-label={t('Dismiss')} onClick={() => setNotice('')}>×</button></p>}
       {external && <div className="qr-notice" role="dialog" aria-label={t('Open external link') + ' · ' + new URL(external).hostname}>
-        <a href={external} target="_blank" rel="noopener noreferrer">{t('Open external link')} · {new URL(external).hostname}</a>
+        <a href={external} target="_blank" rel="noopener noreferrer"
+          // After the browser has followed the link, not instead of it.
+          onClick={() => window.setTimeout(dismissExternal)}>{t('Open external link')} · {new URL(external).hostname}</a>
         <button ref={externalCancel} type="button" onClick={dismissExternal}>{t('Cancel')}</button>
       </div>}
       {selected && editing === null && <form className="qr-selection" role="group" aria-label={t('Selected text')} onSubmit={event => {
@@ -1428,11 +1535,13 @@ export default function Reader({
         <SelectionLookup key={selected.quote.slice(0, 300)} quote={selected.quote} lang={lang} t={t}
           past={() => {
             setBoundary(pastBoundary(index, active?.doc, selected.range))
-            setQuery(selected.quote.trim().slice(0, 300))
+            // The search text has no readings printed above words, so the query has none either.
+            const words = document.createElement('div')
+            words.append(selected.range.cloneContents())
+            setQuery(searchableText(words).text.trim().slice(0, 300))
             setSearchLimit(1000)
             setRelinking(null)
-            active?.doc.getSelection()?.removeAllRanges()
-            setSelected(null)
+            dropSelection()
             setQuiet(false)
             setPanel('find')
           }} />
@@ -1446,11 +1555,7 @@ export default function Reader({
           </button>
           <button type="button" className="qr-selection-copy" aria-label={t('Copy quote')} title={t('Copy quote')}
             onClick={() => void copyQuote(selected.quote)}><Icon name="copy" /><span>{t('Copy quote')}</span></button>
-          <button type="button" className="qr-selection-dismiss" aria-label={t('Dismiss')} title={t('Dismiss')} onClick={() => {
-            active?.doc.getSelection()?.removeAllRanges()
-            setSelected(null)
-            frame.current?.focus()
-          }}><Icon name="close" /></button>
+          <button type="button" className="qr-selection-dismiss" aria-label={t('Dismiss')} title={t('Dismiss')} onClick={dismissSelection}><Icon name="close" /></button>
         </div>
         <label className="qr-selection-comment">
           {t('Comment')}

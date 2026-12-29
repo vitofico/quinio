@@ -19,6 +19,7 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response, status
 from sqlalchemy import and_, case, false, func, or_, select
 from sqlalchemy import delete as sa_delete
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from quinio_server.api.ai_auth import AiPrincipal, get_ai_principal
@@ -54,6 +55,7 @@ from quinio_server.api.ai_schemas import (
     RetrievalSourceHealth,
 )
 from quinio_server.api.no_store import NoStoreRoute
+from quinio_server.api.timestamps import parse_since
 from quinio_server.config import get_settings
 from quinio_server.core.ai.client import ProviderError, ProviderTimeout
 from quinio_server.core.ai.discuss import DiscussInvalid, check_limits, discuss
@@ -481,29 +483,26 @@ async def put_preferences(
 ) -> PreferencesResponse:
     if body.provider_id is not None and body.provider_id not in {p.id for p in _provider_views()}:
         raise HTTPException(422, detail="ai_provider_unknown")
+    # A reader's first two writes can arrive together: make the row, then lock it,
+    # so each applies its own fields to the other's result.
+    await session.execute(
+        insert(UserAIPreference).values(user_id=principal.subject).on_conflict_do_nothing()
+    )
     pref = (
         await session.execute(
-            select(UserAIPreference).where(UserAIPreference.user_id == principal.subject)
+            select(UserAIPreference)
+            .where(UserAIPreference.user_id == principal.subject)
+            .with_for_update()
         )
-    ).scalar_one_or_none()
-    if pref is None:
-        pref = UserAIPreference(
-            user_id=principal.subject,
-            permissions=body.permissions.model_dump() if body.permissions is not None else None,
-            ai_enabled=body.ai_enabled if body.ai_enabled is not None else False,
-            style=body.style.model_dump() if body.style else None,
-            provider_id=body.provider_id if body.provider_id != "default" else None,
-        )
-        session.add(pref)
-    else:
-        if body.permissions is not None:
-            pref.permissions = body.permissions.model_dump()
-        if body.ai_enabled is not None:
-            pref.ai_enabled = body.ai_enabled
-        if body.style is not None:
-            pref.style = body.style.model_dump()
-        if body.provider_id is not None:
-            pref.provider_id = body.provider_id if body.provider_id != "default" else None
+    ).scalar_one()
+    if body.permissions is not None:
+        pref.permissions = body.permissions.model_dump()
+    if body.ai_enabled is not None:
+        pref.ai_enabled = body.ai_enabled
+    if body.style is not None:
+        pref.style = body.style.model_dump()
+    if body.provider_id is not None:
+        pref.provider_id = body.provider_id if body.provider_id != "default" else None
     await session.commit()
     await session.refresh(pref)
     return PreferencesResponse(
@@ -802,15 +801,11 @@ async def sync_insights(
 
     # Tuple cursor: strict lexicographic `>` on (generated_at, id).
     if since_ts is not None and since_id is not None:
-        from datetime import datetime as _dt
-
-        try:
-            since_dt = _dt.fromisoformat(since_ts)
-        except ValueError as exc:
-            raise HTTPException(
-                status.HTTP_400_BAD_REQUEST,
-                detail="since_ts must be ISO-8601",
-            ) from exc
+        since_dt = parse_since(
+            since_ts,
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="since_ts must be ISO-8601",
+        )
         stmt = stmt.where(
             or_(
                 inner.c.ins_generated_at > since_dt,

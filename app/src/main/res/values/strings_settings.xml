@@ -61,4 +61,23 @@
     <string name="storage_restoring">Restoring…</string>
     <string name="storage_restore_hint">The EPUB is not on this device. Download it again from its saved catalog. Your reading position and notes are retained.</string>
     <string name="storage_restore_failed">The download could not be restored. Check the catalog login and connection, or reimport the original EPUB. Try again when ready.</string>
+    <string name="settings_font_size">Font size</string>
+    <string name="settings_line_spacing">Line spacing</string>
+    <string name="settings_ai_signed_out">Sign in to Quinio to use AI features.</string>
+    <string name="settings_ai_save_failed">Couldn’t save this AI setting. Try again.</string>
+    <string name="settings_delete_profile_confirm">This removes your AI-generated profile from the server. Building a new one takes another AI run.</string>
+    <string name="settings_version">Version %1$s</string>
+    <string name="guest_imported">Added to your account: %1$s.</string>
+    <plurals name="guest_imported_positions">
+        <item quantity="one">%1$d position</item>
+        <item quantity="other">%1$d positions</item>
+    </plurals>
+    <plurals name="guest_imported_highlights">
+        <item quantity="one">%1$d highlight</item>
+        <item quantity="other">%1$d highlights</item>
+    </plurals>
+    <plurals name="guest_imported_sessions">
+        <item quantity="one">%1$d reading session</item>
+        <item quantity="other">%1$d reading sessions</item>
+    </plurals>
 </resources>

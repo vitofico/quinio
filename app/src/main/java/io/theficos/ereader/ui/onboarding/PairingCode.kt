@@ -1,7 +1,6 @@
 package io.theficos.ereader.ui.onboarding
 
 import android.Manifest
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -12,7 +11,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -31,16 +33,23 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import io.theficos.ereader.auth.AccountCredentials
+import io.theficos.ereader.core.model.parseServerTime
 import io.theficos.ereader.data.opds.ServerProbe
+import io.theficos.ereader.ui.components.StatusText
 import io.theficos.ereader.ui.scan.BarcodeCameraPreview
+import io.theficos.ereader.ui.scan.cameraAllowed
+import io.theficos.ereader.ui.scan.openAppSettings
 import io.theficos.quire.R
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.time.Duration
+import java.time.Instant
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -54,8 +63,13 @@ import okhttp3.RequestBody.Companion.toRequestBody
  * Quire account: the server address plus a one-use ticket the server keeps valid
  * for two minutes. The ticket is exchanged at `/auth/v1/pairing/exchange`.
  */
-data class PairingCode(val serverUrl: String, val ticket: String) {
+data class PairingCode(val serverUrl: String, val ticket: String, val validForMs: Long = DEFAULT_VALIDITY_MS) {
     fun toUri(): String = "quire://pair?server=${URLEncoder.encode(serverUrl, "UTF-8")}&ticket=$ticket"
+
+    companion object {
+        /** The server's own limit, for an answer that does not say when the ticket expires. */
+        const val DEFAULT_VALIDITY_MS = 120_000L
+    }
 }
 
 fun parsePairingCode(text: String): PairingCode? {
@@ -83,7 +97,12 @@ fun requestPairingCode(client: OkHttpClient, account: AccountCredentials.Bearer)
         if (!response.isSuccessful) return null
         val body = Json.parseToJsonElement(response.body?.string().orEmpty()) as? JsonObject
         val ticket = (body?.get("ticket") as? JsonPrimitive)?.contentOrNull ?: return null
-        parsePairingCode(PairingCode(account.baseUrl, ticket).toUri())
+        val expiresAt = (body["expires_at"] as? JsonPrimitive)?.contentOrNull
+            ?.let { runCatching { parseServerTime(it) }.getOrNull() }
+        // Measured on the server's clock: this device's may be minutes off.
+        val answeredAt = response.headers.getInstant("Date") ?: Instant.now()
+        val validFor = expiresAt?.let { Duration.between(answeredAt, it).toMillis() } ?: PairingCode.DEFAULT_VALIDITY_MS
+        parsePairingCode(PairingCode(account.baseUrl, ticket).toUri())?.copy(validForMs = validFor)
     }
 }.getOrNull()
 
@@ -108,46 +127,68 @@ fun ScanPairingCodeButton(enabled: Boolean, onPairing: (String, String) -> Unit)
     if (!scanning) return
 
     val context = LocalContext.current
-    var granted by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED,
-        )
-    }
+    var granted by remember { mutableStateOf(cameraAllowed(context)) }
     var denied by remember { mutableStateOf(false) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         granted = it
         denied = !it
     }
     LaunchedEffect(Unit) { if (!granted) launcher.launch(Manifest.permission.CAMERA) }
-    // Bumped when the camera reads a QR code that is not a pairing code, so it keeps looking.
-    var misreads by remember { mutableIntStateOf(0) }
+    // The reader may be back from the system settings.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (cameraAllowed(context)) granted = true }
 
     Dialog(onDismissRequest = { scanning = false }) {
         Surface(shape = MaterialTheme.shapes.large) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(stringResource(R.string.quire_pairing_scan), style = MaterialTheme.typography.titleMedium)
-                Text(stringResource(R.string.quire_pairing_scan_help), style = MaterialTheme.typography.bodyMedium)
-                when {
-                    granted -> BarcodeCameraPreview(
-                        onDecoded = { text ->
-                            val code = parsePairingCode(text)
-                            if (code == null) {
-                                misreads++
-                            } else {
-                                scanning = false
-                                onPairing(code.serverUrl, code.ticket)
-                            }
-                        },
-                        rearmKey = misreads,
-                        rearm = true,
-                        modifier = Modifier.fillMaxWidth().aspectRatio(1f),
-                        formats = listOf(BarcodeFormat.QR_CODE),
-                    )
-                    denied -> Text(stringResource(R.string.quire_pairing_camera_denied))
-                    else -> CircularProgressIndicator()
-                }
-                TextButton(onClick = { scanning = false }) { Text(stringResource(R.string.common_cancel)) }
-            }
+            PairingScanner(
+                granted = granted,
+                denied = denied,
+                onCode = { code ->
+                    scanning = false
+                    onPairing(code.serverUrl, code.ticket)
+                },
+                onCancel = { scanning = false },
+            )
         }
+    }
+}
+
+/** What the scan dialog shows. [camera] gets what to do with a decoded text and a key that re-arms it. */
+@Composable
+internal fun PairingScanner(
+    granted: Boolean,
+    denied: Boolean,
+    onCode: (PairingCode) -> Unit,
+    onCancel: () -> Unit,
+    camera: @Composable (onDecoded: (String) -> Unit, rearmKey: Int) -> Unit = { onDecoded, rearmKey ->
+        BarcodeCameraPreview(
+            onDecoded = onDecoded,
+            rearmKey = rearmKey,
+            rearm = true,
+            modifier = Modifier.fillMaxWidth().aspectRatio(1f),
+            formats = listOf(BarcodeFormat.QR_CODE),
+        )
+    },
+) {
+    val context = LocalContext.current
+    // Bumped when the camera reads a QR code that is not a pairing code, so it keeps looking.
+    var misreads by remember { mutableIntStateOf(0) }
+    Column(
+        modifier = Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(stringResource(R.string.quire_pairing_scan), style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.quire_pairing_scan_help), style = MaterialTheme.typography.bodyMedium)
+        when {
+            granted -> {
+                camera({ text -> parsePairingCode(text)?.let(onCode) ?: misreads++ }, misreads)
+                if (misreads > 0) StatusText(stringResource(R.string.quire_pairing_misread))
+            }
+            denied -> {
+                StatusText(stringResource(R.string.quire_pairing_camera_denied), color = LocalContentColor.current)
+                OutlinedButton(onClick = { openAppSettings(context) }) { Text(stringResource(R.string.notify_open_settings)) }
+            }
+            else -> CircularProgressIndicator()
+        }
+        TextButton(onClick = onCancel) { Text(stringResource(R.string.common_cancel)) }
     }
 }

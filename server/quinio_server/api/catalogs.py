@@ -521,7 +521,7 @@ async def fetch(
     if not request.headers.get("authorization") and "x-quire-account" not in request.headers:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "account_header_required")
     state = request.app.state
-    retry = state.catalog_proxy_limit.retry_after(account)
+    retry = state.catalog_proxy_limit.retry_after(account, settings.catalog_proxy_rate_per_min)
     if retry is not None:
         raise HTTPException(429, "rate_limited", headers={"Retry-After": str(retry)})
     row = await session.get(AccountCatalog, (account, catalog_id))

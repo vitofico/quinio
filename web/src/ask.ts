@@ -4,8 +4,11 @@ type Options = { confirm: string; cancel: string; destructive?: boolean }
 export function ask(message: string, { confirm, cancel, destructive }: Options) {
   const dialog = document.createElement('dialog')
   dialog.className = 'ask'
+  dialog.setAttribute('role', 'alertdialog')
   const text = document.createElement('p')
   text.textContent = message
+  text.id = `ask-${crypto.randomUUID()}`
+  dialog.setAttribute('aria-labelledby', text.id)
   const form = document.createElement('form')
   form.method = 'dialog'
   form.className = 'actions'

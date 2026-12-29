@@ -3,10 +3,13 @@ package io.theficos.ereader.data.ai
 import io.theficos.ereader.core.metadata.MetadataBundle
 import io.theficos.ereader.core.model.Document
 import io.theficos.ereader.core.model.DocumentIdentity
+import io.theficos.ereader.core.model.parseServerTime
 import io.theficos.ereader.data.local.db.InsightDao
 import io.theficos.ereader.data.local.db.InsightEntity
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.StateFlow
@@ -18,6 +21,11 @@ import kotlinx.serialization.json.Json
 import java.io.IOException
 import java.time.Instant
 import java.time.format.DateTimeParseException
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+
+/** Long enough together to outlast a server restart. After these, only a reconnect tries again. */
+private val loadRetries = listOf(30.seconds, 2.minutes, 10.minutes)
 
 /**
  * In-app cache + facade over [AiClient]. Holds the latest server config and
@@ -54,6 +62,11 @@ class AiRepository(
     private val _config = MutableStateFlow<AiConfig?>(null)
     val config: StateFlow<AiConfig?> = _config.asStateFlow()
 
+    private val _configFailed = MutableStateFlow(false)
+
+    /** True while [config] is missing because the server did not answer the last time it was asked. */
+    val configFailed: StateFlow<Boolean> = _configFailed.asStateFlow()
+
     private val _prefs = MutableStateFlow<AiPreferences?>(null)
     val preferences: StateFlow<AiPreferences?> = _prefs.asStateFlow()
 
@@ -64,15 +77,40 @@ class AiRepository(
     private val refreshMutex = Mutex()
     @Volatile private var changingProvider = false
 
-    /** Pull the latest config + preferences from the server. Silent on failure. */
+    private fun setConfig(config: AiConfig?) {
+        _config.value = config
+        _configFailed.value = config == null
+    }
+
+    /** Pull the latest config + preferences from the server. A failed config shows in [configFailed]. */
     suspend fun refresh() = refreshMutex.withLock {
-        runCatching { client.getConfig() }.getOrNull()?.let { _config.value = it }
+        _configFailed.value = false
+        setConfig(runCatching { client.getConfig() }.getOrNull() ?: _config.value)
         runCatching { client.getPreferences() }.getOrNull()?.let { _prefs.value = it }
+    }
+
+    /**
+     * [refresh] now, and whenever [online] turns true with the config or preferences still missing.
+     * A server that is reachable but failing is asked again after each of [loadRetries].
+     */
+    suspend fun load(online: Flow<Boolean>) {
+        fun loaded() = _config.value != null && _prefs.value != null
+        refresh()
+        online.distinctUntilChanged().collectLatest { connected ->
+            if (!connected || loaded()) return@collectLatest
+            refresh()
+            for (wait in loadRetries) {
+                if (loaded()) break
+                delay(wait)
+                refresh()
+            }
+        }
     }
 
     /** Drops the config and preferences, as for another account, until [refresh] fetches its own. */
     suspend fun forget() = refreshMutex.withLock {
         _config.value = null
+        _configFailed.value = false
         _prefs.value = null
     }
 
@@ -81,10 +119,10 @@ class AiRepository(
         changingProvider = true
         try {
             _prefs.value = client.setPreferences(providerId = providerId)
-            _config.value = client.getConfig()
+            setConfig(client.getConfig())
         } catch (failure: Exception) {
             // Reconcile ambiguous network failures before serving cached model output.
-            _config.value = runCatching { client.getConfig() }.getOrNull()
+            setConfig(runCatching { client.getConfig() }.getOrNull())
             throw failure
         } finally {
             changingProvider = false
@@ -301,7 +339,7 @@ class AiRepository(
      * 200 responses. `BookInsightResponse` doesn't carry a server PK; we use
      * `0L` as a placeholder for `serverId` here — the row is still reachable
      * by its identity-style PK, and the next `/sync` will overwrite it with
-     * the real `serverId` if needed for cursor reconstruction.
+     * the real `serverId`.
      *
      * Silently no-ops when prefs aren't bootstrapped (no style to key on).
      */
@@ -389,7 +427,7 @@ fun Document.aiIdentity(): DocumentIdentity =
 internal fun parseIsoMillis(iso: String?): Long? {
     if (iso.isNullOrBlank()) return null
     return try {
-        Instant.parse(iso).toEpochMilli()
+        parseServerTime(iso).toEpochMilli()
     } catch (_: DateTimeParseException) {
         null
     }

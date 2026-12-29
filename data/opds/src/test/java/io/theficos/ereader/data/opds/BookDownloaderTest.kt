@@ -1,16 +1,25 @@
 package io.theficos.ereader.data.opds
 
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import okio.Buffer
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 class BookDownloaderTest {
     @get:Rule val tmp = TemporaryFolder()
@@ -24,32 +33,27 @@ class BookDownloaderTest {
 
     @After fun tearDown() { server.shutdown() }
 
-    @Test fun `downloads to file with progress callback`() = runTest {
+    @Test fun `a download nobody resumes keeps the whole book or nothing`() = runBlocking {
         val payload = ByteArray(8 * 1024) { (it % 251).toByte() }
-        server.enqueue(MockResponse()
-            .setHeader("Content-Length", payload.size.toString())
-            .setBody(Buffer().write(payload)))
+        val url = server.url("/opds/download/42/epub").toString()
+        fun book() = MockResponse().setHeader("ETag", "\"v1\"").setBody(Buffer().write(payload))
+        server.enqueue(book())
+        val file = downloader.downloadOnce(url)
+        assertThat(file.readBytes()).isEqualTo(payload)
+        assertThat(file.delete()).isTrue()
 
-        val updates = mutableListOf<Long>()
-        val file = downloader.download(
-            url = server.url("/opds/download/42/epub").toString(),
-            destFileName = "42.epub",
-            onProgress = { sent, total ->
-                updates += sent
-                assertThat(total).isEqualTo(payload.size.toLong())
-            },
-        )
-
-        assertThat(file.exists()).isTrue()
-        assertThat(file.length()).isEqualTo(payload.size.toLong())
-        assertThat(updates).isNotEmpty()
-        assertThat(updates.last()).isEqualTo(payload.size.toLong())
-    }
-
-    @Test(expected = IllegalStateException::class)
-    fun `non-2xx throws`() = runTest {
         server.enqueue(MockResponse().setResponseCode(401))
-        downloader.download(server.url("/x").toString(), "x.epub") { _, _ -> }
+        server.enqueue(book().setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY))
+        repeat(2) {
+            assertThat(runCatching { downloader.downloadOnce(url) }.exceptionOrNull()).isInstanceOf(IOException::class.java)
+            assertThat(tmp.root.list()).isEmpty()
+        }
+
+        server.enqueue(book().throttleBody(1024, 1, TimeUnit.SECONDS))
+        val transfer = launch(Dispatchers.IO) { downloader.downloadOnce(url) }
+        withTimeout(5_000) { while (tmp.root.list().isNullOrEmpty()) delay(10) }
+        withTimeout(3_000) { transfer.cancelAndJoin() }
+        assertThat(tmp.root.list()).isEmpty()
     }
 
     @Test fun `downloadCover writes bytes to the books dir`() = runTest {

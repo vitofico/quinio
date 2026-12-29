@@ -40,7 +40,7 @@ class ReaderHighlightSession(
     private var closed = false
     private var listenerAttached = false
     private var records: List<Highlight> = emptyList()
-    private var parsed: ParsedHighlights = ParsedHighlights(emptyList(), emptySet())
+    private var parsed: ParsedHighlights = ParsedHighlights(emptyList(), emptySet(), emptyMap())
     private var lastRender: RenderRequest? = null
     private var reportedFailures: Set<String> = emptySet()
 
@@ -68,7 +68,7 @@ class ReaderHighlightSession(
         val active = highlights.filter { it.deletedAt == null }
         if (records == active) return
         records = active.toList()
-        parsed = parseHighlights(records)
+        parsed = parseHighlights(records, parsed)
         if (ready.isReady) render()
     }
 
@@ -162,22 +162,32 @@ class ReaderHighlightSession(
         val malformedIds: Set<String>,
     )
 
-    internal data class ParsedHighlights(val decorations: List<Decoration>, val malformedIds: Set<String>)
+    internal data class ParsedHighlights(
+        val decorations: List<Decoration>,
+        val malformedIds: Set<String>,
+        /** What each highlight was drawn from, with its decoration, so an unchanged one is not parsed again. */
+        val sources: Map<String, Pair<Highlight, Decoration?>>,
+    )
 
     companion object {
         private const val GROUP = "quire-highlights"
         private const val UNAVAILABLE_ADAPTER = "adapter"
 
-        internal fun parseHighlights(highlights: List<Highlight>): ParsedHighlights {
-            val malformed = mutableSetOf<String>()
-            val decorations = highlights.mapNotNull { highlight ->
-                val locator = runCatching { Locator.fromJSON(JSONObject(highlight.locator)) }.getOrNull()
-                if (locator == null) {
-                    malformed += highlight.id
-                    null
-                } else StructuralSelectionAnchors.decoration(highlight.id, locator, highlight.colour.highlightTint())
+        internal fun parseHighlights(highlights: List<Highlight>, previous: ParsedHighlights? = null): ParsedHighlights {
+            val sources = highlights.associate { highlight ->
+                val known = previous?.sources?.get(highlight.id)
+                    ?.takeIf { (old, _) -> old.locator == highlight.locator && old.colour == highlight.colour }
+                highlight.id to (highlight to if (known != null) known.second else decoration(highlight))
             }
-            return ParsedHighlights(decorations, malformed)
+            return ParsedHighlights(
+                decorations = sources.values.mapNotNull { it.second },
+                malformedIds = sources.filterValues { it.second == null }.keys,
+                sources = sources,
+            )
         }
+
+        private fun decoration(highlight: Highlight): Decoration? =
+            runCatching { Locator.fromJSON(JSONObject(highlight.locator)) }.getOrNull()
+                ?.let { StructuralSelectionAnchors.decoration(highlight.id, it, highlight.colour.highlightTint()) }
     }
 }

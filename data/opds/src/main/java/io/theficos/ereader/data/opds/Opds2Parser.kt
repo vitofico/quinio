@@ -54,11 +54,11 @@ internal fun parseOpds2(bytes: ByteArray, base: HttpUrl, locale: java.util.Local
             links.any { link -> link.relations().any { it.startsWith("http://opds-spec.org/acquisition") } }
         ) add(root to null)
     }
-    val publications = entries.mapNotNull { (publication, group) ->
+    val books = entries.mapNotNull { (publication, group) ->
         val metadata = publication["metadata"] as? JsonObject ?: return@mapNotNull null
         val entryLinks = publication["links"].objects()
         val acquisition = entryLinks.firstOrNull { link ->
-            isEpubMediaType(link["type"].plainText().orEmpty().substringBefore(';').trim()) &&
+            isEpubMediaType(link["type"].plainText().orEmpty()) &&
                 link.relations().any(::isAcquisitionRel)
         }
         val download = target(acquisition) ?: return@mapNotNull null
@@ -83,20 +83,20 @@ internal fun parseOpds2(bytes: ByteArray, base: HttpUrl, locale: java.util.Local
             group = group,
             epubDownloadHref = download,
             coverUrl = target(image),
-            description = metadata["description"].localizedText(locale).replace(Regex("<[^>]+>"), " ")
-                .replace(Regex("\\s+"), " ").trim().takeIf { it.isNotEmpty() },
+            description = plainDescription(metadata["description"].localizedText(locale)),
             webUrl = target(entryLinks.firstOrNull { "alternate" in it.relations() && it["type"].plainText() == "text/html" }),
             opdsDcId = identifier,
             entryId = identifier,
         )
-    }.distinctBy { it.epubDownloadHref }
+    }
     val search = links.firstOrNull { "search" in it.relations() }
     val searchHref = search?.get("href").plainText()?.takeIf { it.isNotBlank() }
     val descriptionSearch = search?.get("type").plainText()?.substringBefore(';') == "application/opensearchdescription+xml"
     return OpdsFeed(
         title = (root["metadata"] as JsonObject)["title"].localizedText(locale),
         navigation = navigation(navigationLinks),
-        publications = publications,
+        publications = books.distinctBy { it.epubDownloadHref },
+        withoutEpub = entries.size - books.size,
         searchLink = searchHref?.let {
             if (descriptionSearch) target(search)?.let { address -> OpdsSearchLink(address, address, true) }
             else OpdsSearchLink(it, base.toString(), false)

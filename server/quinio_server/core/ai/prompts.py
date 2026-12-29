@@ -392,11 +392,16 @@ def compose_user_prompt(
 
     # Repeat the language rule at the end (lead AND remind) — citations and
     # metadata below are often in English and otherwise drag the output language.
-    if directive:
+    if style is not None:
+        language = (
+            "the book's own language"
+            if style.language == "auto"
+            else _language_display_name(style.language)
+        )
         lines.append("")
         lines.append(
             "Reminder: write the prose fields in the output language stated at the "
-            "top (the book's own language); the English sources above are reference "
+            f"top ({language}); the English sources above are reference "
             "material only — do NOT let them switch your output to English. Keep "
             "`themes`, `confidence`, and proper names unchanged."
         )

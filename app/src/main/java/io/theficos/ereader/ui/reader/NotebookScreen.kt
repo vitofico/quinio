@@ -2,10 +2,11 @@ package io.theficos.ereader.ui.reader
 
 import android.content.Context
 import androidx.compose.material3.Button
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -46,20 +47,29 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import io.theficos.ereader.core.model.Highlight
 import io.theficos.ereader.ui.components.LabeledCheckbox
+import io.theficos.ereader.ui.components.StatusText
 import io.theficos.quire.R
+import java.text.Normalizer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 
 internal fun searchNotebook(items: List<Highlight>, query: String): List<Highlight> {
-    val terms = Regex(""""([^"]+)"|(\S+)""").findAll(query).map { it.groups[1]?.value ?: it.value }.toList()
+    val terms = Regex(""""([^"]+)"|(\S+)""").findAll(query).map { withoutAccents(it.groups[1]?.value ?: it.value) }.toList()
     return items.filter { item ->
         if (item.deletedAt != null) return@filter false
-        val text = listOf(item.text, item.comment.orEmpty(), item.bookTitle, item.bookAuthor.orEmpty()).joinToString(" ")
-        terms.all { text.contains(it, ignoreCase = true) }
+        if (terms.isEmpty()) return@filter true
+        val fields = listOf(item.text, item.comment.orEmpty(), item.bookTitle, item.bookAuthor.orEmpty()).map(::withoutAccents)
+        terms.all { term -> fields.any { it.contains(term, ignoreCase = true) } }
     }
 }
+
+private val combiningMarks = Regex("\\p{M}+")
+private fun withoutAccents(text: String) = Normalizer.normalize(text, Normalizer.Form.NFD).replace(combiningMarks, "")
 
 // Match downloaded editions by content, even when the title or catalog aliases changed.
 internal fun notebookBooks(found: List<Highlight>) = found.groupBy {
@@ -109,12 +119,7 @@ fun NotebookScreen(
     }
     if (discussion != null && limits != null) {
         DisposableEffect(ownerScope, discussion) { onDispose { discussion.close() } }
-        if (discussion.state.collectAsState().value.open) {
-            Dialog(
-                onDismissRequest = discussion::close,
-                properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-            ) { HighlightsDiscussionScreen(discussion) }
-        }
+        HighlightsDiscussionDialog(discussion)
     }
     androidx.activity.compose.BackHandler(enabled = choosing) { choosing = false }
     if (activeCards != null) {
@@ -124,7 +129,7 @@ fun NotebookScreen(
             val card = activeCards.firstOrNull()
             if (card == null) item { Text(stringResource(R.string.notebook_done)) }
             else item(key = card.id) {
-                var revealed by remember(card.id) { mutableStateOf(false) }
+                var revealed by remember(card.id) { mutableStateOf(card.comment.isNullOrBlank()) }
                 Text(card.bookTitle, style = MaterialTheme.typography.titleLarge)
                 Text(card.text)
                 if (!revealed) {
@@ -142,25 +147,31 @@ fun NotebookScreen(
         }
         return
     }
-    var notes by remember(ownerScope) { mutableStateOf(false) }
-    var locations by remember(ownerScope) { mutableStateOf(false) }
+    var notes by rememberSaveable(ownerScope) { mutableStateOf(false) }
+    var locations by rememberSaveable(ownerScope) { mutableStateOf(false) }
     var status by remember(ownerScope) { mutableStateOf<Int?>(null) }
-    var pending by remember(ownerScope) { mutableStateOf<Set<String>?>(null) }
+    var picking by rememberSaveable(ownerScope) { mutableStateOf(false) }
+    val currentItems by rememberUpdatedState(items)
     val exportButtons = NotebookFormat.entries.map { format ->
         val picker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(format.mime)) { uri ->
-            val ids = pending
-            pending = null
-            if (uri != null && ids != null) {
-                val rows = found.filter { it.id in ids }
+            val ids = folds.readExport()
+            folds.saveExport(null)
+            picking = false
+            if (uri != null) {
                 scope.launch {
                     status = try {
+                        // After a restart the result can arrive before the notebook has loaded.
+                        val rows = withTimeout(10_000L) {
+                            snapshotFlow { currentItems.filter { it.deletedAt == null && it.id in checkNotNull(ids) } }
+                                .first { it.size == ids?.size }
+                        }
                         withContext(Dispatchers.IO) {
-                            check(rows.size == ids.size)
                             val text = exportNotebook(rows, format, notes, locations)
                             checkNotNull(context.contentResolver.openOutputStream(uri, "wt")).bufferedWriter().use { it.write(text) }
                         }
                         R.string.notebook_saved
-                    } catch (e: CancellationException) { throw e }
+                    } catch (_: TimeoutCancellationException) { R.string.notebook_failed }
+                    catch (e: CancellationException) { throw e }
                     catch (_: Exception) { R.string.notebook_failed }
                 }
             }
@@ -200,9 +211,10 @@ fun NotebookScreen(
                         LabeledCheckbox(stringResource(R.string.notebook_notes), notes) { notes = it }
                         LabeledCheckbox(stringResource(R.string.notebook_locations), locations) { locations = it }
                         exportButtons.forEach { (format, picker) ->
-                            TextButton(enabled = pending == null && chosen.isNotEmpty(), onClick = {
+                            TextButton(enabled = !picking && chosen.isNotEmpty(), onClick = {
                                 status = null
-                                pending = chosen.map { it.id }.toSet()
+                                folds.saveExport(chosen.map { it.id }.toSet())
+                                picking = true
                                 picker.launch("quinio-notebook.${format.extension}")
                             }) { Text(when (format) {
                                 NotebookFormat.JSON -> "JSON"
@@ -212,7 +224,7 @@ fun NotebookScreen(
                         }
                     }
                 } else if (found.isEmpty()) Text(stringResource(R.string.reader_notebook_empty))
-                status?.let { Text(stringResource(it)) }
+                status?.let { StatusText(stringResource(it), color = LocalContentColor.current) }
             }
             if (books.size > 1) item {
                 FlowRow {

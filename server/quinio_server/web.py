@@ -97,6 +97,14 @@ def install_web(
             "X-Quire-Public-Asset": "1",
             "X-Content-Type-Options": "nosniff",
         }
+        if file.suffix == ".html":
+            # No other site may show the signed-in reader in a hidden frame, and
+            # none learns the reader's address from a link or a cover.
+            headers |= {
+                "Content-Security-Policy": "frame-ancestors 'self'",
+                "X-Frame-Options": "SAMEORIGIN",
+                "Referrer-Policy": "same-origin",
+            }
         media_type = {
             "manifest.webmanifest": "application/manifest+json",
             "sw.js": "application/javascript",

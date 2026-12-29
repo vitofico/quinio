@@ -1,5 +1,6 @@
 package io.theficos.ereader.data.sync
 
+import io.theficos.ereader.core.model.parseServerTime
 import io.theficos.ereader.data.local.DocumentRepository
 import io.theficos.ereader.data.local.db.ProgressDao
 import io.theficos.ereader.data.local.db.ProgressEntity
@@ -135,7 +136,7 @@ class SyncOrchestrator(
         }
         progressDao.expireHistory(System.currentTimeMillis())
         applyProgressItems(page.items, scope)
-        syncState.recordProgress(key, Instant.parse(page.serverTime).toEpochMilli(), next, documents)
+        syncState.recordProgress(key, parseServerTime(page.serverTime).toEpochMilli(), next, documents)
         return isolated ?: SyncResult.Success(Unit)
     }
 
@@ -155,36 +156,34 @@ class SyncOrchestrator(
      */
     suspend fun applyProgressItems(items: List<ProgressItemDto>, scope: String? = sessionProvider()?.scope) {
         val owner = scope ?: return
-        items.forEach { applyPulled(it, owner) }
+        progressDao.applyPulled(items.mapNotNull { pulledRow(it, owner) })
     }
 
     suspend fun moveOwnership(previousScopes: List<String>, targetScope: String) = runMutex.withLock {
         progressDao.transferOwnership(previousScopes, targetScope)
     }
 
-    private suspend fun applyPulled(item: ProgressItemDto, scope: String) {
-        val doc = documentRepo.findEdition(item.document.contentHash, item.document.identityHashVersion) ?: return
-        val incomingUpdatedAt = Instant.parse(item.clientUpdatedAt).toEpochMilli()
-        val incomingFinishedAt = item.finishedAt?.let { Instant.parse(it).toEpochMilli() }
-        val incomingAbandonedAt = item.abandonedAt?.let { Instant.parse(it).toEpochMilli() }
+    private suspend fun pulledRow(item: ProgressItemDto, scope: String): ProgressEntity? {
+        val doc = documentRepo.findEdition(item.document.contentHash, item.document.identityHashVersion) ?: return null
+        val incomingUpdatedAt = parseServerTime(item.clientUpdatedAt).toEpochMilli()
+        val incomingFinishedAt = item.finishedAt?.let { parseServerTime(it).toEpochMilli() }
+        val incomingAbandonedAt = item.abandonedAt?.let { parseServerTime(it).toEpochMilli() }
         // Terminal-state invariant (coordinator §3.10): if the server emits
         // both flags on a legacy row (server's defensive read should already
         // have dropped abandoned_at, but we double-defend here), finished
         // wins. `percent` is whatever the server emitted.
         val effectiveAbandonedAt =
             if (incomingFinishedAt != null) null else incomingAbandonedAt
-        progressDao.applyPulledIfNewer(
-            ProgressEntity(
-                documentId = doc.id,
-                ownerScope = scope,
-                locator = item.locator,
-                percent = item.percent,
-                updatedAt = incomingUpdatedAt,
-                localUpdatedAt = incomingUpdatedAt,
-                syncedAt = incomingUpdatedAt,
-                finishedAt = incomingFinishedAt,
-                abandonedAt = effectiveAbandonedAt,
-            )
+        return ProgressEntity(
+            documentId = doc.id,
+            ownerScope = scope,
+            locator = item.locator,
+            percent = item.percent,
+            updatedAt = incomingUpdatedAt,
+            localUpdatedAt = incomingUpdatedAt,
+            syncedAt = incomingUpdatedAt,
+            finishedAt = incomingFinishedAt,
+            abandonedAt = effectiveAbandonedAt,
         )
     }
 

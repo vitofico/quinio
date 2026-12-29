@@ -53,6 +53,13 @@ it('keeps exceptions on every page of the original date range and confirms the e
   await waitFor(() => expect(remove).toHaveBeenCalledWith(sessions.map(s=>s.id).filter(id=>id!=='101' && id!=='205')))
 })
 
+it('lists a session by its length and start as people read them', () => {
+  render(<ReadingHistoryRemoval t={x=>x} account={false} remove={vi.fn()} sessions={[
+    {id:'1', bookId:'book', title:'Title', startedAt: Date.UTC(2026, 2, 5, 20, 7, 9), utcOffsetMinutes:60, seconds:3725.4}]} />)
+  const row = document.querySelector('li')!.textContent!.replace(/\s/g, ' ')
+  expect(row).toBe('Title · Mar 5, 2026, 9:07 PM · 1 hr 2 min')
+})
+
 it('never changes progress during the offline resource check', () => {
   const epub = {identity:{content_hash:'a'}, spine:[{href:'a.xhtml'}], mediaType:()=> 'application/xhtml+xml',
     bytes:()=>new Uint8Array([0]), text:()=>'<html><body>OK</body></html>'} as unknown as Epub
@@ -100,10 +107,16 @@ it('estimates stopping places from rendered paragraphs and linear chapters only'
   expect(readingTime([100,3000,3000,100],0,1,100,nav.isLinear)?.total).toBe(1)
   const history = Array.from({length:15}, (_,startedAt)=>({startedAt,bookId:'b',seconds:60,words:100}))
   const replica = {readingStatistics:async()=>[{enabled:true},history]} as unknown as Replica
-  render(<ReadingBreak epub={epub} replica={replica} locator={{href:'a',locations:{progression:0}}} bookId="b" t={s=>s}/>)
+  render(<ReadingBreak epub={epub} replica={replica} locator={{href:'a',locations:{progression:0}}} bookId="b" lang="en" t={s=>s}/>)
   fireEvent.click(screen.getByText('Stopping places'))
   fireEvent.click(screen.getByText('Estimate locally'))
-  expect((await screen.findAllByRole('listitem')).map(x=>x.textContent)).toEqual(['End of chapter 1 · 1–1 min','End of chapter 4 · 2–2 min'])
+  expect((await screen.findAllByRole('listitem')).map(x=>x.textContent)).toEqual(['End of chapter 1 · 1 min','End of chapter 4 · 2 min'])
+  cleanup()
+  const titled = {...epub, toc:[{href:'d',title:'The river',children:[]}]} as Epub
+  render(<ReadingBreak epub={titled} replica={replica} locator={{href:'a',locations:{progression:0}}} bookId="b" lang="en" t={s=>s}/>)
+  fireEvent.click(screen.getByText('Stopping places'))
+  fireEvent.click(screen.getByText('Estimate locally'))
+  expect((await screen.findAllByRole('listitem')).map(x=>x.textContent)).toEqual(['End of chapter 1 · 1 min','End of section · The river · 2 min'])
 })
 
 it('marks only the active fragment in the book map', async () => {

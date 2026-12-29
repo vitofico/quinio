@@ -19,18 +19,24 @@ export type TasteSession = {
 const genres: [TasteGenre, string][] = [
   ['REFERENCE', 'referenc dizionar diction enciclop encyclop worterbuch lexik atlas consultaz'],
   ['MANUAL', 'manual handbook handbuch textbook guida guide guia ratgeber didatt'],
-  ['FICTION', 'fiction narrativa roman novel fantasy thriller mystery giallo krimi policier cuento raccon'],
+  ['FICTION', 'fiction narrativa novel stories tales fantasy thriller mystery giallo krimi policier cuento raccon'],
   ['BIOGRAPHY', 'biogra memoir autobiogr memorie'],
   ['PHILOSOPHY', 'philosof philosoph filosof'],
   ['SCIENCE', 'scien cienc wissenschaft fisic physic math matemat biolog chem chimic informatic'],
-  ['HISTORY', 'histor stori geschicht'],
+  ['HISTORY', 'histor storia storic storiogr geschicht'],
   ['ESSAY', 'essay sagg essai ensayo sachbuch nonfiction'],
 ]
 const stems = genres.map(([genre, prefixes]) => [genre, prefixes.split(' ')] as const)
+const words = (subject: string) => subject.toLowerCase().normalize('NFKD').replace(/\p{M}+/gu, '')
+  .replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\bnon fiction\b/g, 'nonfiction').split(' ')
+/** "Roman policier" and "Romance" are fiction. "Roman law", "Romans -- History" and "Romania" are not. */
+const isNovel = (subject: string[]) => subject.some(t => t.startsWith('roman') && !t.startsWith('romania')) &&
+  !subject.includes('empire') && !subject.includes('law') && !(subject.includes('romans') && subject.includes('history'))
 export function bookGenre(subjects: string[] = []) {
-  const tokens = subjects.join(' ').toLowerCase().normalize('NFKD').replace(/\p{M}+/gu, '')
-    .replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\bnon fiction\b/g, 'nonfiction').split(' ')
-  return stems.find(([, prefixes]) => tokens.some(t => prefixes.some(p => t.startsWith(p))))?.[0] ?? 'OTHER'
+  const each = subjects.map(words)
+  const tokens = each.flat()
+  return stems.find(([genre, prefixes]) => tokens.some(t => prefixes.some(p => t.startsWith(p))) ||
+    genre === 'FICTION' && each.some(isNovel))?.[0] ?? 'OTHER'
 }
 function profile(book: TasteBook) {
   const genre = bookGenre(book.subjects)

@@ -62,6 +62,7 @@ function comparePassages(a: Passage, b: Passage) {
 
 export function indexPassages(resource: (href: string) => number, highlights: ReaderHighlight[]) {
   const byChapter = new Map<number, {item: ReaderHighlight; saved: Locator}[]>()
+  const chapterOf = new Map<string, number>()
   const sorted = highlights.map(item => {
     const saved = parseLocator(item.locator)
     const index = saved ? resource(saved.href) : -1
@@ -69,8 +70,9 @@ export function indexPassages(resource: (href: string) => number, highlights: Re
       const group = byChapter.get(index) ?? []
       group.push({item, saved})
       byChapter.set(index, group)
+      chapterOf.set(item.id, index)
     }
     return {item, chapter: index < 0 ? Infinity : index, start: readAnchor(saved)?.start}
   }).sort(comparePassages).map(entry => entry.item)
-  return {byChapter, sorted}
+  return {byChapter, chapterOf, sorted}
 }

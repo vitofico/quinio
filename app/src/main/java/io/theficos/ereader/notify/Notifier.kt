@@ -75,10 +75,13 @@ internal object Notifier {
         val allowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
-        val manager = NotificationManagerCompat.from(context)
-        val blocked = channel?.let { manager.getNotificationChannel(it)?.importance } == NotificationManager.IMPORTANCE_NONE
-        return allowed && manager.areNotificationsEnabled() && !blocked
+        return allowed && NotificationManagerCompat.from(context).areNotificationsEnabled() &&
+            (channel == null || !channelBlocked(context, channel))
     }
+
+    /** True when the reader switched this one [channel] off in Android's settings. */
+    fun channelBlocked(context: Context, channel: String): Boolean =
+        NotificationManagerCompat.from(context).getNotificationChannel(channel)?.importance == NotificationManager.IMPORTANCE_NONE
 
     fun showNewBooks(context: Context, catalog: SavedCatalog, added: List<OpdsPublication>) {
         if (!canPost(context, CHANNEL_NEW_BOOKS) || added.isEmpty()) return

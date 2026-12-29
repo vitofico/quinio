@@ -12,8 +12,12 @@ import androidx.work.ForegroundInfo
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 class SyncWorker(
     appContext: Context,
@@ -36,13 +40,13 @@ class SyncWorker(
         val manager = context.getSystemService(NotificationManager::class.java)
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "Sync",
+            context.getString(R.string.sync_channel),
             NotificationManager.IMPORTANCE_LOW,
         ).apply { setShowBadge(false) }
         manager.createNotificationChannel(channel)
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setContentTitle("Syncing reading progress")
+            .setContentTitle(context.getString(R.string.sync_notification))
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -62,7 +66,7 @@ class SyncWorker(
             is SyncResult.Success -> Result.success()
             is SyncResult.NetworkFailure -> Result.retry()
             is SyncResult.HttpFailure ->
-                if (outcome.code == 413 || outcome.code == 409) Result.failure() else Result.retry()
+                if (outcome.code in listOf(409, 413, 422)) Result.failure() else Result.retry()
             is SyncResult.Unauthorized -> Result.failure()
         }
     }
@@ -77,6 +81,16 @@ class SyncWorker(
 object SyncDependencies {
     @Volatile var holder: Holder? = null
     data class Holder(val orchestrator: SyncOrchestrator)
+}
+
+/** What the queued sync is doing, for the screen with the "Sync now" button. */
+enum class SyncWork { IDLE, WAITING, RUNNING }
+
+internal fun syncWorkOf(infos: List<WorkInfo>): SyncWork = when {
+    infos.any { it.state == WorkInfo.State.RUNNING } -> SyncWork.RUNNING
+    // Work that failed before waits for its next try, not for a connection.
+    infos.any { it.state == WorkInfo.State.ENQUEUED && it.runAttemptCount == 0 } -> SyncWork.WAITING
+    else -> SyncWork.IDLE
 }
 
 object SyncEnqueuer {
@@ -95,6 +109,10 @@ object SyncEnqueuer {
     /** A running sync may already have read its snapshot before the last page was saved. */
     fun enqueueAfterCommit(context: Context) =
         schedule(context, expedited = true, policy = ExistingWorkPolicy.APPEND_OR_REPLACE)
+
+    fun observe(context: Context): Flow<SyncWork> =
+        WorkManager.getInstance(context.applicationContext).getWorkInfosForUniqueWorkFlow(UNIQUE_NAME)
+            .map(::syncWorkOf).distinctUntilChanged()
 
     private fun schedule(context: Context, expedited: Boolean, policy: ExistingWorkPolicy) {
         val req = OneTimeWorkRequestBuilder<SyncWorker>()

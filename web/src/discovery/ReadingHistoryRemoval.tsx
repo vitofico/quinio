@@ -2,16 +2,13 @@ import { useState } from 'react'
 import type { ReadingSession } from '../data'
 import type { Translate } from './translation'
 import { ask } from '../ask'
+import { formatDuration, formatRecorded, recordedDate } from '../duration'
 
 export function filterReadingHistory(sessions: ReadingSession[], book: string, from: string, to: string) {
   return sessions.filter(session => {
     const day = recordedDate(session).toISOString().slice(0, 10)
     return (!book || session.bookId === book) && (!from || day >= from) && (!to || day <= to)
   })
-}
-
-function recordedDate(session: ReadingSession) {
-  return new Date(session.startedAt + session.utcOffsetMinutes * 60_000)
 }
 
 export function ReadingHistoryRemoval({sessions, account, remove, t, disabled}: {
@@ -22,6 +19,7 @@ export function ReadingHistoryRemoval({sessions, account, remove, t, disabled}: 
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState(false), [failed, setFailed] = useState(false)
   const blocked = busy || disabled
+  const locale = document.documentElement.lang || 'en'
   const filtered = filterReadingHistory(sessions, book, from, to)
   const [page, setPage] = useState(0)
   const pages = Math.ceil(filtered.length / 100)
@@ -50,7 +48,7 @@ export function ReadingHistoryRemoval({sessions, account, remove, t, disabled}: 
     <ul>{filtered.slice(current * 100, current * 100 + 100).map(session => <li key={session.id}><label><input type="checkbox" disabled={blocked}
       checked={selected.has(session.id)} onChange={event => setSelected(current => {
         const next = new Set(current); if (event.target.checked) next.add(session.id); else next.delete(session.id); return next
-      })} />{session.title} · {recordedDate(session).toLocaleString(document.documentElement.lang || 'en', {timeZone:'UTC'})} · {Math.round(session.seconds)} s</label></li>)}</ul>
+      })} />{session.title} · {formatRecorded(session, locale, 'medium')} · {formatDuration(Math.round(session.seconds), locale)}</label></li>)}</ul>
     {pages > 1 && <div>
       <button disabled={blocked || !current} onClick={() => setPage(current - 1)}>{t('Previous')}</button>
       {current + 1} / {pages}

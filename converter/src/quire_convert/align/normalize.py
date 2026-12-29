@@ -74,6 +74,14 @@ def _fold(cluster: str) -> str:
 
 def normalize(text: str) -> Normalized:
     """Fold ``text`` into its matching form; whitespace runs become one space, trimmed."""
+    if text.isascii() and text.isprintable() and "`" not in text and text == " ".join(text.split()):
+        # Most words of most books: only the case can change, character by character.
+        n = len(text)
+        return Normalized(text.lower(), tuple(range(n)), tuple(range(1, n + 1)))
+    return _normalize(text)
+
+
+def _normalize(text: str) -> Normalized:
     chars: list[str] = []
     starts: list[int] = []
     ends: list[int] = []

@@ -36,6 +36,8 @@ from urllib.parse import urljoin
 
 import httpx
 
+from quinio_server.core.tls import tls_context
+
 IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 Resolver = Callable[[str, int], Awaitable[list[IPAddress]]]
 
@@ -192,7 +194,11 @@ async def open_upstream(
     """
     resolver = resolver or resolve_host
     client = httpx.AsyncClient(
-        transport=transport, timeout=TIMEOUT, trust_env=False, follow_redirects=False
+        transport=transport,
+        timeout=TIMEOUT,
+        trust_env=False,
+        verify=tls_context(trust_env=False),
+        follow_redirects=False,
     )
     token = _quiet.set(True)
     try:
@@ -326,25 +332,3 @@ class LoginBackoff:
         self.catalogs.move_to_end(catalog)
         while len(self.catalogs) > 10_000:
             self.catalogs.popitem(last=False)
-
-
-class RateWindow:
-    """At most ``per_minute`` requests per account in each one-minute window."""
-
-    def __init__(self, per_minute: int, clock: Callable[[], float] = time.monotonic) -> None:
-        self.per_minute, self.clock = per_minute, clock
-        self.accounts: OrderedDict[str, tuple[float, int]] = OrderedDict()
-
-    def retry_after(self, account: str) -> int | None:
-        """Count one request; ``None`` when allowed, else seconds until the next window."""
-        now = self.clock()
-        start, count = self.accounts.get(account, (now, 0))
-        if now - start >= 60:
-            start, count = now, 0
-        if count >= self.per_minute:
-            return max(1, int(60 - (now - start)) + 1)
-        self.accounts[account] = (start, count + 1)
-        self.accounts.move_to_end(account)
-        while len(self.accounts) > 10_000:
-            self.accounts.popitem(last=False)
-        return None

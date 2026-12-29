@@ -417,3 +417,21 @@ async def test_sync_reuses_an_auto_row_written_in_the_language_asked_for(
     items = italian.json()["items"]
     assert [(i["identity"]["metadata_id"], i["language"]) for i in items] == [("m-it", "it")]
     assert sorted(i["identity"]["metadata_id"] for i in unnamed.json()["items"]) == ["m-en", "m-it"]
+
+
+async def test_a_sync_cursor_survives_a_plus_sent_as_a_space(
+    client_factory, configure_ai, app, session
+):
+    async with client_factory(ai_enabled=True, ai_base_url="http://x", ai_model="m") as client:
+        configure_ai(app, {"schema_version": 4, "intro": "ok", "confidence": "low"})
+        await _opt_in(client, "alice")
+        statuses = [
+            (
+                await client.get(
+                    f"/ai/v1/insights/sync?since_ts={since}&since_id=0",
+                    headers=_basic_header("alice"),
+                )
+            ).status_code
+            for since in ("2026-01-01T00:00:00+02:00", "2026-01-01T00:00:00", "yesterday")
+        ]
+    assert statuses == [200, 200, 400]

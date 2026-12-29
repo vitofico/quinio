@@ -59,7 +59,7 @@ data class BookDetails(
 
 /**
  * A tidy waiting for the reader to accept or reject what it proposes, ended by
- * [BookDetailsRepository.apply], [BookDetailsRepository.close] or
+ * [BookDetailsRepository.applyMetadata], [BookDetailsRepository.close] or
  * [BookDetailsRepository.dismiss].
  */
 class DetailsProposal internal constructor(
@@ -75,9 +75,6 @@ class DetailsProposal internal constructor(
 ) {
     internal val open = AtomicBoolean(true)
 }
-
-/** The cover a choice gives: the answer that names it and the local copy of its image, none for the book's own or no cover. */
-data class CoverPreview(val response: DetailsResponse, val coverPath: String?)
 
 /** A cover preview belongs to the account, book and choice that produced it. */
 class CoverCandidate internal constructor(
@@ -249,7 +246,7 @@ class BookDetailsRepository(
     /**
      * "Improve details": always tidies, at the cost of one generation unless the shared record
      * serves it, and holds the answer for the reader to preview; none of it shows until
-     * [apply]. The tidy already moved the reader's pointer on the server to that record, so
+     * [applyMetadata]. The tidy already moved the reader's pointer on the server to that record, so
      * its key is kept as declined right away, and a preview the app never got to end (the
      * process died) still counts as rejected. While the preview is open the automatic pass
      * leaves the book alone, and a lookup of it already under way is dropped, so it never
@@ -373,101 +370,6 @@ class BookDetailsRepository(
             true
         }
     }.await()
-
-    /**
-     * The cover [choice] gives, from the record the tidy stored, so trying it costs no
-     * generation. A painted cover shows as the drawn cover it will be painted on: a painting is
-     * asked for only by [apply]. Throws when the lookup or the image download fails.
-     */
-    suspend fun coverPreview(proposal: DetailsProposal, choice: String): CoverPreview {
-        val response = if (choice == COVER_KEEP) {
-            proposal.answer
-        } else {
-            client.lookupDetails(proposal.request.copy(coverChoice = if (choice == COVER_PAINT) COVER_DRAW else choice))
-        }
-        return CoverPreview(response, coverImage(proposal.document, response, chosen = choice != COVER_KEEP))
-    }
-
-    /**
-     * Keeps the [accepted] field groups of [proposal]'s answer and the cover of [choice], as
-     * [cover] previewed it; a null [cover] keeps the cover shown now, as when its preview
-     * failed, so the text changes still apply. A painted cover is asked for here, and checked
-     * again an hour later; a server that can no longer paint keeps the drawn cover. Returns
-     * what is now stored, or null when a later tidy of the book overtook this one. A failure
-     * leaves the preview open, to try again or close. Runs to the end in the repository's
-     * scope, so leaving the screen meanwhile neither loses the reader's choice nor rejects it.
-     */
-    suspend fun apply(proposal: DetailsProposal, accepted: List<String>, choice: String, cover: CoverPreview?): BookDetails? =
-        scope.async { applyNow(proposal, accepted, choice, cover) }.await()
-
-    private suspend fun applyNow(proposal: DetailsProposal, accepted: List<String>, choice: String, cover: CoverPreview?): BookDetails? {
-        val id = proposal.document.id
-        if (!proposal.open.get() || tidiesOf(id) != proposal.turn) return null.also { endPreview(proposal) }
-        val originalBefore = dao.find(id)?.useOriginal == true
-        val who = if (coverSync != null) owner.first() else null
-        val doc = proposal.document
-        val previous = proposal.previous
-        var chosen = cover ?: previous?.let { CoverPreview(it.response, it.coverPath) }
-            ?: CoverPreview(proposal.answer.copy(cover = DetailsCover()), null)
-        var coverChoice = choice.takeUnless { it == COVER_KEEP }
-        if (choice == COVER_PAINT && cover != null) {
-            val painted = try {
-                client.lookupDetails(proposal.request.copy(coverChoice = COVER_PAINT))
-            } catch (e: AiHttpException) {
-                if (e.code != 409 || e.detail != COVER_ART_UNAVAILABLE) throw e
-                null
-            }
-            if (painted == null) {
-                // The server stopped painting: keep the drawn cover the preview showed, and ask for that from now on.
-                coverChoice = COVER_DRAW
-            } else {
-                chosen = if (painted.cover.url == chosen.response.cover.url) {
-                    chosen.copy(response = painted)
-                } else {
-                    // Until the painted image downloads, the drawn one shows.
-                    CoverPreview(painted, coverFor(doc, painted, chosen.coverPath, chosen = true).first)
-                }
-            }
-        }
-        val coverPath = chosen.coverPath?.takeIf { File(it).isFile }
-        val response = proposal.answer.copy(
-            cover = chosen.response.cover,
-            origins = proposal.answer.origins - "cover" + chosen.response.origins.filterKeys { it == "cover" },
-            accepted = accepted,
-            coverChoice = coverChoice,
-            basis = proposal.request.book,
-        )
-        val coverDue = chosen.response.cover.url != null && coverPath == null && (doc.coverPath == null || coverChoice != null)
-        val retryAt = when {
-            response.cover.painting -> clock() + PAINTING_WAIT_S * 1000L
-            coverDue -> clock() + PAUSE_S * 1000L
-            else -> null
-        }
-        val useOriginal = storeMutex.withLock {
-            if (tidiesOf(id) != proposal.turn) return null.also { endPreview(proposal) }
-            val current = dao.find(id)
-            // Applying shows the found details, unless the reader chose the original while Apply ran: that came later.
-            val useOriginal = current?.useOriginal == true && !originalBefore
-            save(BookDetailsEntity(id, encode(response), coverPath, useOriginal, retryAt))
-            val url = response.cover.url
-            val book = doc.identity.contentHash
-            // With no original image, the preview's default option is "Find a cover".
-            val foundForUncoveredBook = doc.coverPath == null && shared.value.first.none { (book, selection) ->
-                book.id == id && selection.url != null
-            }
-            if (who != null && book != null && url != null && cover != null &&
-                (coverChoice != null || foundForUncoveredBook) && !useOriginal && owner.first() == who
-            ) {
-                val painted = coverChoice == COVER_PAINT && (response.cover.painting || response.cover.painted)
-                coverSync?.select(who, book, url, followPainting = painted)
-            }
-            // A replaced cover is left for the sweep, so a shelf still holding its path can draw it meanwhile.
-            current?.coverPath?.takeIf { it != coverPath }?.let { File(it).setLastModified(clock()) }
-            useOriginal
-        }
-        endPreview(proposal)
-        return BookDetails(response, coverPath, useOriginal)
-    }
 
     /**
      * Ends [proposal]'s preview, rejecting its answer: [propose] already kept its key as
@@ -889,7 +791,7 @@ internal fun detailsRequest(doc: Document, opf: MetadataBundle): DetailsLookupBo
             title = doc.title.clean(512) ?: opf.title.clean(512) ?: doc.title,
             authors = listOfNotNull(doc.author.clean(256) ?: opf.author.clean(256)),
             seriesName = doc.seriesName.clean(256) ?: opf.seriesName.clean(256),
-            seriesIndex = (doc.seriesIndex ?: opf.seriesPosition?.toDouble())?.takeIf { it in 0.0..10_000.0 },
+            seriesIndex = (doc.seriesIndex ?: opf.seriesIndex)?.takeIf { it in 0.0..10_000.0 },
             description = opf.description.clean(8192),
             subjects = opf.subjects.mapNotNull { it.clean(80) }.distinct().take(64),
             language = opf.language.clean(32),

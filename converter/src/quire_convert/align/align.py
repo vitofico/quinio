@@ -486,7 +486,9 @@ class Alignment:
         matches: Matches,
         hrefs: dict[str, str],
         generated: set[str],
+        inventory: SourceInventory | None = None,
     ):
+        self.inventory = inventory  # what ``source`` was read from
         self.source = source
         self.output = output
         self.src_to_out = matches.src_to_out
@@ -607,7 +609,12 @@ def align_book(ctx: ConvertContext) -> None:
     started = time.perf_counter()
     blocks = ctx.book.ensure_block_ids()
     generated = _generated_ids(ctx.book)
-    source = _source_tokens(ctx.source)
+    # Repairs change the book, never the inventory, so a rebuild keeps its source words.
+    previous = ctx.alignment
+    if previous is not None and previous.inventory is ctx.source:
+        source = previous.source
+    else:
+        source = _source_tokens(ctx.source)
     output = [
         OutputToken(tok.norm, block.id, tok.start, tok.end)
         for block in blocks
@@ -618,7 +625,8 @@ def align_book(ctx: ConvertContext) -> None:
     for tok in output:
         groups.append(index.setdefault(tok.block, len(index)))
     matches = match_streams([t.norm for t in source], [t.norm for t in output], groups)
-    alignment = Alignment(source, output, matches, {b.id: b.href for b in blocks}, generated)
+    hrefs = {b.id: b.href for b in blocks}
+    alignment = Alignment(source, output, matches, hrefs, generated, ctx.source)
     _claim_images(ctx, alignment, blocks)
     words = {b.id: b for p in ctx.source.pages for b in p.blocks} if ctx.diagnostics else None
     regions = {r.id: r for p in ctx.source.pages for r in p.images}

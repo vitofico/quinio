@@ -11,14 +11,21 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -32,18 +39,23 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import io.theficos.ereader.data.opds.ServerProbeResult
 import io.theficos.ereader.ui.components.QuireCard
+import io.theficos.ereader.ui.components.RadioOptionRow
 import io.theficos.ereader.ui.components.SectionLabel
+import io.theficos.ereader.ui.components.StatusText
+import io.theficos.ereader.ui.components.readableWidth
 import io.theficos.ereader.ui.theme.QuireTheme
 import io.theficos.ereader.ui.localizedDescription
 import io.theficos.quire.R
@@ -79,6 +91,7 @@ fun ConnectServerScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
+                .readableWidth()
                 .padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
@@ -91,6 +104,10 @@ fun ConnectServerScreen(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            val canProbe = state !is ConnectServerViewModel.UiState.Probing &&
+                state !is ConnectServerViewModel.UiState.Verifying &&
+                url.isNotBlank()
+            val probe = { viewModel.probe(url) }
             OutlinedTextField(
                 value = url,
                 onValueChange = {
@@ -111,16 +128,13 @@ fun ConnectServerScreen(
                     autoCorrect = false,
                     capitalization = KeyboardCapitalization.None,
                 ),
+                keyboardActions = goAction(canProbe, probe),
                 modifier = Modifier
                     .fillMaxWidth()
                     .localizedDescription(R.string.common_server_url),
             )
-
-            val canProbe = state !is ConnectServerViewModel.UiState.Probing &&
-                state !is ConnectServerViewModel.UiState.Verifying &&
-                url.isNotBlank()
             Button(
-                onClick = { viewModel.probe(url) },
+                onClick = probe,
                 enabled = canProbe,
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -165,7 +179,7 @@ fun QuireSignInScreen(
 
     Surface(modifier = Modifier.fillMaxSize()) {
         Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).readableWidth().padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text(
@@ -200,10 +214,7 @@ fun QuireSignInScreen(
             )
             ScanPairingCodeButton(enabled = !verifying, onPairing = viewModel::verifyAndSavePairing)
             when (val current = state) {
-                is ConnectServerViewModel.UiState.VerificationFailed -> Text(
-                    current.message.asString(),
-                    color = MaterialTheme.colorScheme.error,
-                )
+                is ConnectServerViewModel.UiState.VerificationFailed -> StatusText(current.message.asString())
                 ConnectServerViewModel.UiState.Verifying -> CircularProgressIndicator()
                 else -> Unit
             }
@@ -215,7 +226,7 @@ fun QuireSignInScreen(
 }
 
 @Composable
-private fun ResultPanel(
+internal fun ResultPanel(
     state: ConnectServerViewModel.UiState,
     onSaveCatalog: (ServerProbeResult, String?, String?) -> Unit,
     onVerifyBearer: (String, String, String) -> Unit,
@@ -253,9 +264,10 @@ private fun ResultPanel(
                 )
                 is ServerProbeResult.Unknown -> QuireCard(modifier = Modifier.fillMaxWidth()) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
+                        StatusText(
                             stringResource(R.string.onboarding_we_couldn_t_recognize_that_server),
                             style = MaterialTheme.typography.titleMedium,
+                            color = LocalContentColor.current,
                         )
                         Text(
                             probe.diagnostics,
@@ -274,7 +286,7 @@ private fun ResultPanel(
                             stringResource(R.string.library_couldn_t_reach_the_server),
                             style = MaterialTheme.typography.titleMedium,
                         )
-                        Text(
+                        StatusText(
                             probeErrorMessage(probe.reason, probe.message).asString(),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -292,7 +304,7 @@ private fun ResultPanel(
                     stringResource(R.string.common_couldn_t_sign_in),
                     style = MaterialTheme.typography.titleMedium,
                 )
-                Text(
+                StatusText(
                     state.message.asString(),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -319,6 +331,56 @@ private fun ProbingRow(rawUrl: String) {
     }
 }
 
+/** The keyboard's Go key: the form's own button while that is enabled, and the keyboard out of the way. */
+private fun goAction(enabled: Boolean, submit: () -> Unit) = KeyboardActions(onGo = {
+    if (enabled) {
+        submit()
+        defaultKeyboardAction(ImeAction.Done)
+    }
+})
+
+/** The e-mail address is what a password manager saved as the user name. */
+private val EmailLogin = ContentType.Username + ContentType.EmailAddress
+
+/** A password that password managers can fill and the reader can check. Never in the saved state. */
+@Composable
+private fun PasswordField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    keyboardActions: KeyboardActions,
+    modifier: Modifier = Modifier,
+    supportingText: String? = null,
+    enabled: Boolean = true,
+    type: ContentType = ContentType.Password,
+) {
+    var visible by remember { mutableStateOf(false) }
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label) },
+        supportingText = supportingText?.let { { Text(it) } },
+        singleLine = true,
+        enabled = enabled,
+        visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+        trailingIcon = {
+            IconButton(onClick = { visible = !visible }) {
+                Icon(
+                    if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                    stringResource(if (visible) R.string.onboarding_hide_password else R.string.onboarding_show_password),
+                )
+            }
+        },
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Password,
+            imeAction = ImeAction.Go,
+            autoCorrect = false,
+        ),
+        keyboardActions = keyboardActions,
+        modifier = modifier.fillMaxWidth().semantics { contentType = type },
+    )
+}
+
 /** A Calibre-Web catalog's login. It is saved as a catalog: Calibre-Web is no longer a sign-in. */
 @Composable
 private fun BasicCredentialCard(
@@ -327,7 +389,7 @@ private fun BasicCredentialCard(
     onSubmit: (String, String) -> Unit,
 ) {
     var username by rememberSaveable { mutableStateOf("") }
-    var password by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
 
     QuireCard(modifier = Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -350,26 +412,21 @@ private fun BasicCredentialCard(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .localizedDescription(R.string.common_username),
+                    .localizedDescription(R.string.common_username)
+                    .semantics { contentType = ContentType.Username },
             )
-            OutlinedTextField(
+            val canSubmit = username.isNotBlank() && password.isNotBlank()
+            val submit = { onSubmit(username, password) }
+            PasswordField(
                 value = password,
                 onValueChange = { password = it },
-                label = { Text(stringResource(R.string.common_password)) },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Password,
-                    imeAction = ImeAction.Go,
-                    autoCorrect = false,
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .localizedDescription(R.string.common_password),
+                label = stringResource(R.string.common_password),
+                keyboardActions = goAction(canSubmit, submit),
+                modifier = Modifier.localizedDescription(R.string.common_password),
             )
             Button(
-                onClick = { onSubmit(username, password) },
-                enabled = username.isNotBlank() && password.isNotBlank(),
+                onClick = submit,
+                enabled = canSubmit,
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(stringResource(R.string.common_connect)) }
         }
@@ -397,26 +454,22 @@ private fun MigrationCard(enabled: Boolean, onSubmit: (String, String) -> Unit) 
                     autoCorrect = false,
                     capitalization = KeyboardCapitalization.None,
                 ),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().semantics { contentType = EmailLogin },
             )
-            OutlinedTextField(
+            val canSubmit = enabled && '@' in email && password.toByteArray().size >= 12
+            val submit = { onSubmit(email, password) }
+            PasswordField(
                 value = password,
                 onValueChange = { password = it },
-                label = { Text(stringResource(R.string.quire_migration_new_password)) },
-                supportingText = { Text(stringResource(R.string.quire_migration_password_too_short)) },
-                singleLine = true,
+                label = stringResource(R.string.quire_migration_new_password),
+                keyboardActions = goAction(canSubmit, submit),
+                supportingText = stringResource(R.string.quire_migration_password_too_short),
                 enabled = enabled,
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Password,
-                    imeAction = ImeAction.Go,
-                    autoCorrect = false,
-                ),
-                modifier = Modifier.fillMaxWidth(),
+                type = ContentType.NewPassword,
             )
             Button(
-                onClick = { onSubmit(email, password) },
-                enabled = enabled && '@' in email && password.toByteArray().size >= 12,
+                onClick = submit,
+                enabled = canSubmit,
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(stringResource(R.string.quire_migration_submit)) }
         }
@@ -460,27 +513,22 @@ private fun BearerCredentialCard(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .localizedDescription(R.string.common_email),
+                    .localizedDescription(R.string.common_email)
+                    .semantics { contentType = EmailLogin },
             )
-            OutlinedTextField(
+            val canSubmit = enabled && email.isNotBlank() && password.isNotBlank()
+            val submit = { onSubmit(canonicalBaseUrl, email, password) }
+            PasswordField(
                 value = password,
                 onValueChange = { password = it },
-                label = { Text(stringResource(R.string.common_password)) },
-                singleLine = true,
+                label = stringResource(R.string.common_password),
+                keyboardActions = goAction(canSubmit, submit),
                 enabled = enabled,
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Password,
-                    imeAction = ImeAction.Go,
-                    autoCorrect = false,
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .localizedDescription(R.string.common_password),
+                modifier = Modifier.localizedDescription(R.string.common_password),
             )
             Button(
-                onClick = { onSubmit(canonicalBaseUrl, email, password) },
-                enabled = enabled && email.isNotBlank() && password.isNotBlank(),
+                onClick = submit,
+                enabled = canSubmit,
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(stringResource(R.string.common_sign_in)) }
             Text(
@@ -511,7 +559,7 @@ private fun GenericOpdsCard(
     onSubmit: (String?, String?) -> Unit,
 ) {
     var username by rememberSaveable { mutableStateOf("") }
-    var password by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
 
     QuireCard(modifier = Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -544,33 +592,28 @@ private fun GenericOpdsCard(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .localizedDescription(R.string.common_catalog_username),
+                    .localizedDescription(R.string.common_catalog_username)
+                    .semantics { contentType = ContentType.Username },
             )
-            OutlinedTextField(
+            // One credential without the other would send no header and
+            // then fail with an unexplained 401.
+            val canSubmit = username.isBlank() == password.isBlank()
+            val submit = {
+                onSubmit(
+                    username.takeIf { it.isNotBlank() },
+                    password.takeIf { it.isNotBlank() },
+                )
+            }
+            PasswordField(
                 value = password,
                 onValueChange = { password = it },
-                label = { Text(stringResource(R.string.common_password_optional)) },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Password,
-                    imeAction = ImeAction.Go,
-                    autoCorrect = false,
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .localizedDescription(R.string.common_catalog_password),
+                label = stringResource(R.string.common_password_optional),
+                keyboardActions = goAction(canSubmit, submit),
+                modifier = Modifier.localizedDescription(R.string.common_catalog_password),
             )
             Button(
-                onClick = {
-                    onSubmit(
-                        username.takeIf { it.isNotBlank() },
-                        password.takeIf { it.isNotBlank() },
-                    )
-                },
-                // One credential without the other would send no header and
-                // then fail with an unexplained 401.
-                enabled = username.isBlank() == password.isBlank(),
+                onClick = submit,
+                enabled = canSubmit,
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(stringResource(R.string.common_connect)) }
         }
@@ -592,19 +635,17 @@ private fun AmbiguousChoiceCard(
                 stringResource(R.string.quire_account_choose_first_connection),
                 style = MaterialTheme.typography.bodyMedium,
             )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(
+            Column(Modifier.selectableGroup()) {
+                RadioOptionRow(
+                    label = stringResource(R.string.quire_account_calibre_catalog),
                     selected = choice == AmbiguousChoice.Basic,
-                    onClick = { choice = AmbiguousChoice.Basic },
+                    onSelect = { choice = AmbiguousChoice.Basic },
                 )
-                Text(stringResource(R.string.quire_account_calibre_catalog))
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(
+                RadioOptionRow(
+                    label = stringResource(R.string.quire_account_sign_in),
                     selected = choice == AmbiguousChoice.Bearer,
-                    onClick = { choice = AmbiguousChoice.Bearer },
+                    onSelect = { choice = AmbiguousChoice.Bearer },
                 )
-                Text(stringResource(R.string.quire_account_sign_in))
             }
             when (choice) {
                 AmbiguousChoice.Basic -> BasicCredentialCard(

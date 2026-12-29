@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { openReplica, type Replica, type ShelfBook } from './data'
+import { importFailure } from './books/import'
+import { interpolate } from './discovery/translation'
 
 type Item = {book: ShelfBook; existing: boolean; conflict: boolean}
 type Outcome = {id: string; title: string; message: string; failed?: boolean}
@@ -39,14 +41,14 @@ export function GuestImport({destination, t, initialOpen}: {initialOpen?: boolea
     let guest: Replica | undefined
     try {
       guest = await open()
-      const local = await guest.snapshot()
+      const [local, account] = await Promise.all([guest.snapshot(), destination.snapshot()])
+      const kept = [...account.books]
       for (const item of books.filter(item => selected.has(item.book.key))) {
         if (stop.current) break
         const book = item.book
         try {
-          const account = await destination.snapshot()
-          const existing = account.books.find(b => b.key === book.key)
-          const conflict = book.metadata_id && account.books.some(b => b.metadata_id === book.metadata_id && b.key !== book.key)
+          const existing = kept.find(b => b.key === book.key)
+          const conflict = book.metadata_id && kept.some(b => b.metadata_id === book.metadata_id && b.key !== book.key)
           if (conflict && !keepConflicts) {
             completed.push({id: book.key, title: book.title, message: 'Different edition skipped', failed: true})
             continue
@@ -64,13 +66,14 @@ export function GuestImport({destination, t, initialOpen}: {initialOpen?: boolea
             matchKey: book.key, localOnly: conflict ? true : undefined,
             reading: reading && !existing && !conflict ? {progress, highlights: passages} : undefined,
           })
+          kept.push(book)
           if (reading && !existing && conflict) {
             if (progress) await destination.putProgress(progress)
             for (const passage of passages) await destination.putHighlight(passage)
           }
           completed.push({id: book.key, title: book.title, message: 'Copied to your account'})
         } catch (error) {
-          completed.push({id: book.key, title: book.title, message: error instanceof Error ? error.message : String(error), failed: true})
+          completed.push({id: book.key, title: book.title, message: importFailure(error), failed: true})
           if (error instanceof DOMException && error.name === 'QuotaExceededError') break
         }
         setOutcomes([...completed])
@@ -78,7 +81,7 @@ export function GuestImport({destination, t, initialOpen}: {initialOpen?: boolea
       const done = new Set(completed.filter(item => !item.failed).map(item => item.id))
       setSelected(current => new Set([...current].filter(id => !done.has(id))))
       setMessage(stop.current ? 'Copy stopped. Unfinished books stay selected.' : 'Original local books are kept. Unfinished books stay selected.')
-    } catch (error) { setMessage(error instanceof Error ? error.message : String(error)) }
+    } catch (error) { setMessage(importFailure(error)) }
     finally { guest?.close(); setOutcomes(completed); setBusy(false) }
   }
   return <details open={initialOpen} onToggle={event => {
@@ -112,7 +115,7 @@ export function GuestImport({destination, t, initialOpen}: {initialOpen?: boolea
 }
 
 export function GuestPrompt({destination, t}: {destination: Replica; t: (s: string) => string}) {
-  const [visible, show] = useState(false)
+  const [count, setCount] = useState(0)
   const [preview, setPreview] = useState(false)
   useEffect(() => {
     let cancelled = false
@@ -122,19 +125,21 @@ export function GuestPrompt({destination, t}: {destination: Replica; t: (s: stri
       try {
         const [guest, account] = await Promise.all([local.snapshot(), destination.snapshot()])
         const downloaded = new Set(account.books.filter(b => b.hasDownload).map(b => b.key))
-        if (!cancelled) show(guest.books.some(b => b.hasDownload && !downloaded.has(b.key)))
+        if (!cancelled) setCount(guest.books.filter(b => b.hasDownload && !downloaded.has(b.key)).length)
       } finally { local.close() }
     }
     void inspect().catch(() => {})
     return () => { cancelled = true }
   }, [destination])
-  if (!visible) return null
+  if (!count) return null
   return <aside className="notice">
-    <p>{t('Preview the copies below. Existing account progress and passages stay unchanged. Original local books are kept.')}</p>
-    {preview ? <GuestImport destination={destination} t={t} initialOpen /> :
-      <button onClick={() => setPreview(true)}>{t('Copy local books to this account')}</button>}
+    {preview ? <GuestImport destination={destination} t={t} initialOpen /> : <>
+      <p>{count === 1 ? t('1 book on this device can be copied to your account.')
+        : interpolate(t, '{count} books on this device can be copied to your account.', { count })}</p>
+      <button onClick={() => setPreview(true)}>{t('Copy local books to this account')}</button>
+    </>}
     <button onClick={() => {
-      show(false)
+      setCount(0)
       void destination.updatePreference('guest-prompt-seen', () => true).catch(() => {})
     }}>{t('Dismiss')}</button>
   </aside>

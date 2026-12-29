@@ -34,4 +34,5 @@
         <item quantity="one">"The filter is hiding %1$d book."</item>
         <item quantity="other">"The filter is hiding all %1$d of your books."</item>
     </plurals>
+    <string name="library_show_hidden">Show them</string>
 </resources>

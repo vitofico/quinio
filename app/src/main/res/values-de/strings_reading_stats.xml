@@ -53,4 +53,5 @@
     <string name="stats_sync_error">Die Leseaktivität konnte nicht synchronisiert werden.</string>
     <string name="stats_sync_clear_body">Lesestatistiken aus deinem Quinio-Konto und von synchronisierten Geräten löschen?</string>
     <string name="stats_clear_failed">Die Lesestatistik konnte nicht vollständig gelöscht werden. Prüfe das aktuelle Konto und versuche es erneut.</string>
+    <string name="stats_themes_note">Die Themenstatistik umfasst Bücher mit KI-Themendaten. Ältere gespeicherte Einblicke können bis zur Neuerstellung fehlen.</string>
 </resources>

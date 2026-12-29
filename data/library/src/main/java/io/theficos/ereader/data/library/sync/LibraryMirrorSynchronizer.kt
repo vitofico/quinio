@@ -3,6 +3,7 @@ package io.theficos.ereader.data.library.sync
 import android.content.SharedPreferences
 import io.theficos.ereader.data.library.LibraryClient
 import io.theficos.ereader.data.library.LibraryHttpException
+import io.theficos.ereader.data.library.LibraryItemResponse
 import io.theficos.ereader.data.library.LibrarySyncEntry
 import io.theficos.ereader.data.library.LibrarySyncRequest
 import io.theficos.ereader.data.library.UploadResult
@@ -100,6 +101,7 @@ class LibraryMirrorSynchronizer(
         // Scan before publishing. Retain tombstones by hash even when the device file is deleted.
         var complete = false
         var revision: String? = null
+        val shelf = mutableMapOf<String, LibraryItemResponse>()
         for (page in 0 until 1000) {
             val response = session.client.listItems("1970-01-01T00:00:00Z", 200, page * 200,
                 knownRevision = known.takeIf { page == 0 } ?: "start")
@@ -111,6 +113,7 @@ class LibraryMirrorSynchronizer(
             // A shelf that changed while paging cannot vouch for a later short answer.
             revision = response.revision.takeIf { page == 0 || it == revision }
             val active = response.items.filter { it.deletedAt == null }.map { it.contentHash }
+            response.items.associateByTo(shelf) { it.contentHash }
             if (active.isNotEmpty()) states.markActive(session.scope, active)
             for (row in response.items.filter { it.deletedAt != null }) {
                 states.markRemoved(session.scope, row.contentHash)
@@ -123,6 +126,8 @@ class LibraryMirrorSynchronizer(
         if (!complete) throw IOException("Library snapshot exceeds page limit")
         val plan = plan(session)
         val (local, queued, submittedStates) = plan
+        val (unchanged, changed) = queued.partition { it.allowReactivate != true && shelf[it.identityHash]?.holds(it) == true }
+        for (entry in unchanged) states.acknowledge(session.scope, entry.identityHash, submittedStates[entry.identityHash])
         var succeeded = 0
         var guardSupported = true
         suspend fun sendBatch(batch: List<LibrarySyncEntry>) {
@@ -163,12 +168,12 @@ class LibraryMirrorSynchronizer(
                 }
             }
         }
-        for (chunk in queued.chunked(500)) sendBatch(chunk)
+        for (chunk in changed.chunked(500)) sendBatch(chunk)
         checkOwner()
         settled.edit().apply {
             if (revision == null) remove(session.scope) else putString(session.scope, "$revision ${plan.digest}")
         }.apply()
-        return local to UploadResult(queued.size, succeeded, false)
+        return local to UploadResult(changed.size, succeeded, false)
     }
 
     private data class Plan(
@@ -198,6 +203,13 @@ class LibraryMirrorSynchronizer(
         }
         return Plan(local, queued, submittedStates, sha256(fingerprints.toString()), known.values.any { it.readdPending })
     }
+
+    /** Whether the server would skip [entry]: the comparison of `POST /library/v1/sync`. */
+    private fun LibraryItemResponse.holds(entry: LibrarySyncEntry) = deletedAt == null &&
+        identityHashVersion >= entry.identityHashVersion && title == entry.title.orEmpty() && authors == entry.authors &&
+        metadataId == entry.metadataId && seriesName == entry.seriesName && seriesIndex == entry.seriesIndex &&
+        isbn == entry.isbn && language == entry.language && subjects == entry.subjects && opdsHref == entry.opdsHref &&
+        (entry.catalogId == null || catalogId == entry.catalogId)
 
     private fun fingerprint(entry: LibrarySyncEntry): String {
         val payload = json.encodeToString(LibrarySyncEntry.serializer(), entry.copy(lastSeenAt = null, allowReactivate = null))

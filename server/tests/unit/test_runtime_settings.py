@@ -343,7 +343,7 @@ def test_page_renders_the_settings_form():
 
     page = render_page(_status(runtime))
 
-    assert 'action="/quinio-admin/settings"' in page
+    assert 'action="/quinio-admin/settings#ai-settings"' in page
     assert 'name="QUINIO_SERVER_AI_TIMEOUT_S" value="120" step="any" min="0">' in page
     assert 'name="QUINIO_SERVER_AI_RATE_PER_MIN" value="5" step="1" min="1" disabled>' in page
     assert "Set in the server's environment, which takes precedence." in page

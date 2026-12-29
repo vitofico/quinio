@@ -243,7 +243,7 @@ async def test_unexpected_read_errors_do_not_expose_private_text(
     else:
         error = ValueError(f"invalid stored quote: {secret_quote}; query: {secret_query}")
 
-    async def fail(*args):
+    async def fail(*args, **kwargs):
         raise error
 
     monkeypatch.setattr(f"quinio_server.api.agent_highlights.{operation}", fail)
@@ -254,6 +254,7 @@ async def test_unexpected_read_errors_do_not_expose_private_text(
     response = await client.get(path, headers=headers(), params={"q": secret_query})
     assert response.status_code == 503
     assert response.json() == {"detail": "highlight_read_failed"}
+    assert f"event=agent.read_failed error_class={type(error).__name__}" in caplog.text
     for secret in (secret_query, secret_quote):
         assert secret not in response.text
         assert secret not in caplog.text

@@ -143,6 +143,8 @@ async def test_provider_picker_follows_router_alias_without_changing_provider_id
         transport=transport,
     )
     headers = auth("router-alice")
+    now = [1000.0]
+    monkeypatch.setattr("quinio_server.core.ai.client.monotonic", lambda: now[0])
     async with context as client:
         saved = await client.put(
             "/ai/v1/preferences", headers=headers, json={"provider_id": "svincolo-middle"}
@@ -154,6 +156,7 @@ async def test_provider_picker_follows_router_alias_without_changing_provider_id
             ((None, None), "Svincolo medium"),
         ]:
             default_target, medium_target = targets
+            now[0] += 61
             response = await client.get("/ai/v1/config", headers=headers)
             assert response.status_code == 200, response.text
             config = response.json()

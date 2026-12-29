@@ -137,7 +137,7 @@ test('covers the catalog could not send are asked for again without reopening th
     updated_at: '2026-11-25T10:00:00Z', deleted_at: null,
   }] })
   await page.goto('/quire/#/library')
-  await expect(page.getByRole('button', { name: /A Calibre book/ })).toBeVisible()
+  await expect(page.locator('.book-entry', { hasText: 'A Calibre book' })).toBeVisible()
   // The shelf settles first: a changed shelf asks again by itself.
   await page.clock.runFor(5_000)
   await expect.poll(() => server.fetches.length).toBeGreaterThan(0)
@@ -201,7 +201,7 @@ test('removing a saved catalog removes its repeated entries too', async ({ page 
   await page.goto('/quire/#/catalog')
   await page.getByRole('group', { name: 'Catalogs' }).getByRole('button', { name: 'Textos' }).click()
   await page.getByRole('button', { name: 'Remove Textos' }).click()
-  await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click()
   await expect(page.getByRole('status').filter({ hasText: 'Textos removed.' })).toBeVisible()
   expect(server.deletes.sort()).toEqual(['textos', 'textos-again'])
 })
@@ -233,7 +233,7 @@ test('removing all downloads clears a catalog book, which downloads again, and k
   await expect(storage.locator('dl.facts > div').filter({ hasText: 'Downloaded books' }).getByRole('definition')).toHaveText('2')
   await expect(storage.getByRole('button', { name: 'Remove all', exact: true })).toHaveAccessibleDescription(/added from a file keep theirs/)
   await storage.getByRole('button', { name: 'Remove all', exact: true }).click()
-  const dialog = page.getByRole('dialog')
+  const dialog = page.getByRole('alertdialog')
   await expect(dialog).toContainText('Remove all 1 downloaded books')
   await dialog.getByRole('button', { name: 'Remove all' }).click()
   await expect(storage.locator('dl.facts > div').filter({ hasText: 'Downloaded books' }).getByRole('definition')).toHaveText('1')

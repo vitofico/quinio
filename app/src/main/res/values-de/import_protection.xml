@@ -3,4 +3,5 @@
     <string name="import_protected_epub">EPUB mit DRM-Schutz. Öffne es in der App des Anbieters.</string>
     <string name="import_license_file">ACSM und LCPL sind Lizenzdateien. Öffne die Datei in der App des Anbieters.</string>
     <string name="import_kindle_format">Kindle-Format nicht unterstützt. Wähle ein EPUB ohne DRM.</string>
+    <string name="import_no_space">Auf diesem Gerät ist nicht genug Speicherplatz frei. Schaffe Platz und versuche es erneut.</string>
 </resources>

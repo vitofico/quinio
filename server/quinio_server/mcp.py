@@ -60,6 +60,9 @@ DATA = (
 )
 
 
+logger = logging.getLogger(__name__)
+
+
 def mount_highlight_mcp(app: FastAPI, settings: Settings, session_factory) -> None:
     """Mount /mcp and compose its transport lifetime with the host's hooks.
 
@@ -119,9 +122,10 @@ def mount_highlight_mcp(app: FastAPI, settings: Settings, session_factory) -> No
             raise ToolError(str(exc)) from None
         except InvalidHighlightCursor:
             raise ToolError("invalid_cursor") from None
-        except Exception:
+        except Exception as exc:
             # DB exceptions can embed SQL parameters (including quote text).
             # Never forward or log those through the SDK's exception handler.
+            logger.error("event=agent.read_failed error_class=%s", type(exc).__name__)
             raise ToolError("highlight_read_failed") from None
 
     async def page(ctx: Context, **kwargs) -> HighlightPage:

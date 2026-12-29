@@ -1,4 +1,5 @@
-import { parseOpds2Feed } from './opds2'
+import { notAFeed, parseOpds2Feed } from './opds2'
+import { plainText } from './plainText'
 import openCatalogList from '../../../catalogs/open-catalogs.json'
 
 const ATOM = 'http://www.w3.org/2005/Atom'
@@ -9,7 +10,11 @@ const ACQUISITION = 'http://opds-spec.org/acquisition'
 const MAX_FEED_SIZE = 8 * 1024 * 1024
 const MAX_BOOK_SIZE = 128 * 1024 * 1024
 const MAX_COVER_SIZE = 8 * 1024 * 1024
+const MAX_KEPT_COVERS = 200
+const MAX_KEPT_COVER_BYTES = 32 * 1024 * 1024
 const EPUB_TYPE = 'application/epub+zip'
+/** How long a page of a catalog may take before the reader is offered another try. */
+export const CATALOG_TIMEOUT_MS = 12_000
 
 export interface OpdsPublication {
   group?: string
@@ -68,6 +73,10 @@ interface CatalogOptions {
 /** A failure a `request` already explained; shown as it is. */
 export class CatalogProblem extends Error {}
 
+/** What an HTTP error of the catalog means to the reader; the status itself goes in the error's cause. */
+export const refusal = (status: number) => status === 404 || status === 410
+  ? 'The catalog has nothing at this address.' : 'The catalog answered with an error. Try again later.'
+
 /** Plain http is fine on Quinio's own origin, or on an origin a `request` reaches for the browser. */
 function safeUrl(href: string, base: string, relayed?: string): URL | null {
   if (!href.trim()) return null
@@ -84,9 +93,9 @@ function safeUrl(href: string, base: string, relayed?: string): URL | null {
 }
 
 function xmlDocument(source: string): Document {
-  if (/<!DOCTYPE|<!ENTITY/i.test(source)) throw new Error('Unsupported catalog XML declarations')
+  if (/<!DOCTYPE|<!ENTITY/i.test(source)) throw new Error(notAFeed, { cause: 'Unsupported catalog XML declarations' })
   const document = new DOMParser().parseFromString(source, 'application/xml')
-  if (document.getElementsByTagNameNS('*', 'parsererror').length) throw new Error('Invalid catalog XML')
+  if (document.getElementsByTagNameNS('*', 'parsererror').length) throw new Error(notAFeed, { cause: 'Invalid catalog XML' })
   return document
 }
 
@@ -130,7 +139,7 @@ export function parseOpdsFeed(source: string, url: string, relayed?: string, loc
   if (source.trimStart().startsWith('{')) return parseOpds2Feed(source, url, href => safeUrl(href, url, relayed)?.href ?? null, locale)
   const root = xmlDocument(source).documentElement
   if (!['feed', 'entry'].includes(root.localName) || (root.namespaceURI && root.namespaceURI !== ATOM)) {
-    throw new Error('Expected an OPDS Atom feed')
+    throw new Error(notAFeed, { cause: 'Expected an OPDS Atom feed' })
   }
   const links = children(root, 'link')
   const searchLink = links.find(link => rel(link) === 'search' &&
@@ -191,7 +200,7 @@ export function parseOpdsFeed(source: string, url: string, relayed?: string, loc
       ['application/atom+xml', 'text/html'].includes(mediaType(link)))
     const summary = children(entry, 'summary')[0] ?? children(entry, 'content')[0]
     const raw = summary?.textContent ?? ''
-    const description = ['html', 'text/html'].includes(mediaType(summary ?? entry)) ? raw.replace(/<[^>]+>/g, ' ') : raw
+    const description = ['html', 'text/html'].includes(mediaType(summary ?? entry)) ? plainText(raw) : raw
     byDownload.delete(epubHref)
     byDownload.set(epubHref, {
       title,
@@ -206,7 +215,10 @@ export function parseOpdsFeed(source: string, url: string, relayed?: string, loc
       language: [DC_TERMS, DC].flatMap(namespace => Array.from(entry.getElementsByTagNameNS(namespace, 'language')))
         .map(value => value.textContent?.trim()).find(Boolean),
       subjects: children(entry, 'category').flatMap(category => category.getAttribute('label') || category.getAttribute('term') || []),
-      year: Number(field(entry, 'published')?.match(/^\d{4}/)?.[0]) || undefined,
+      // In OPDS `published` is when the entry was added; catalogs such as Calibre-Web put the book's date there.
+      year: [...[[DC_TERMS, 'issued'], [DC, 'date'], [DC, 'issued']]
+        .flatMap(([namespace, name]) => Array.from(entry.getElementsByTagNameNS(namespace, name), value => value.textContent)),
+        field(entry, 'published')].map(value => Number(value?.trim().match(/^\d{4}/)?.[0])).find(Boolean),
       calibreBookId: new URL(epubHref).pathname.match(/\/opds\/download\/(\d+)\/[^/]+\/?$/)?.[1] ?? null,
     })
   }
@@ -214,10 +226,14 @@ export function parseOpdsFeed(source: string, url: string, relayed?: string, loc
   return feed
 }
 
-async function limitedBody(response: Response, limit: number): Promise<Blob> {
-  if (Number(response.headers.get('content-length')) > limit) {
+/** Bytes so far and, when the catalog says, of how many. */
+export type DownloadProgress = (received: number, total?: number) => void
+
+async function limitedBody(response: Response, limit: number, onProgress?: DownloadProgress): Promise<Blob> {
+  const total = Number(response.headers.get('content-length')) || undefined
+  if (total && total > limit) {
     await response.body?.cancel()
-    throw new Error('Catalog response is too large')
+    throw new Error('The catalog sent more than Quinio can open.')
   }
   const reader = response.body?.getReader()
   if (!reader) throw new Error('The catalog returned an empty response')
@@ -233,9 +249,10 @@ async function limitedBody(response: Response, limit: number): Promise<Blob> {
       size += value.byteLength
       if (size > limit) {
         await reader.cancel()
-        throw new Error('Catalog response is too large')
+        throw new Error('The catalog sent more than Quinio can open.')
       }
       pieces.push(value.slice())
+      onProgress?.(size, total)
     }
   } finally {
     reader.releaseLock()
@@ -260,6 +277,17 @@ function searchHref(link: OpdsSearch, query: string): string {
 
 function originOf(url: string): string | undefined {
   try { return new URL(url, typeof location === 'undefined' ? undefined : location.href).origin } catch { return undefined }
+}
+
+/** The address a reader typed: a path of this site, or a site with or without its `https://`. */
+export function catalogAddress(typed: string): URL {
+  const address = typed.trim()
+  const complete = address.startsWith('/') || /^[a-z][a-z\d+.-]*:\/\//i.test(address)
+  try {
+    return new URL(complete ? address : 'https://' + address, location.origin)
+  } catch {
+    throw new Error('Invalid catalog link')
+  }
 }
 
 export function makeCatalogClient(options: CatalogOptions) {
@@ -297,7 +325,7 @@ export function makeCatalogClient(options: CatalogOptions) {
     }
     if (!response.ok) {
       await response.body?.cancel()
-      throw new Error(`Catalog returned HTTP ${response.status}`)
+      throw new Error(refusal(response.status), { cause: `HTTP ${response.status}` })
     }
     return response
   }
@@ -315,7 +343,7 @@ export function makeCatalogClient(options: CatalogOptions) {
     const urls = Array.from(document.getElementsByTagNameNS('*', 'Url'))
     const template = urls.find(node => mediaType(node) === 'application/atom+xml' &&
       node.getAttribute('template')?.includes('{searchTerms'))?.getAttribute('template')
-    if (!template) throw new Error('This catalog does not provide an Atom search template')
+    if (!template) throw new Error('This catalog does not advertise search', { cause: 'No Atom search template' })
     return { href: template, base: response.url || href }
   }
 
@@ -333,14 +361,30 @@ export function makeCatalogClient(options: CatalogOptions) {
     return feed(searchHref(template, query), signal)
   }
 
+  // Covers seen on this visit: going back to a list does not fetch its covers again.
+  const covers = new Map<string, Blob>()
+  let coverBytes = 0
+  function keepCover(href: string, blob: Blob) {
+    coverBytes += blob.size - (covers.get(href)?.size ?? 0)
+    covers.set(href, blob)
+    for (const [oldest, { size }] of covers) {
+      if (covers.size <= MAX_KEPT_COVERS && coverBytes <= MAX_KEPT_COVER_BYTES) break
+      covers.delete(oldest)
+      coverBytes -= size
+    }
+  }
+
   async function cover(href: string, signal?: AbortSignal): Promise<Blob> {
     const coverUrl = safe(href)
     if (!coverUrl || ((options.request || options.authorization) && coverUrl.origin !== origin)) {
       throw new Error('This catalog cover is unavailable')
     }
+    const kept = covers.get(coverUrl.href)
+    if (kept) return kept
     const response = await get(coverUrl.href, 'image/avif, image/webp, image/png, image/jpeg, image/gif', signal)
     const blob = await limitedBody(response, MAX_COVER_SIZE)
     if (!/^image\/(avif|webp|png|jpeg|gif)$/i.test(blob.type.split(';')[0].trim())) throw new Error('Unsupported catalog cover')
+    keepCover(coverUrl.href, blob)
     return blob
   }
 
@@ -356,9 +400,9 @@ export function makeCatalogClient(options: CatalogOptions) {
       const match = (await search(link, title, signal)).publications.find(book => book.epubHref === wanted)
       return match?.coverHref ? cover(match.coverHref, signal) : undefined
     },
-    async acquire(href: string, signal?: AbortSignal): Promise<Blob> {
+    async acquire(href: string, signal?: AbortSignal, onProgress?: DownloadProgress): Promise<Blob> {
       const response = await get(href, EPUB_TYPE, signal)
-      const blob = await limitedBody(response, MAX_BOOK_SIZE)
+      const blob = await limitedBody(response, MAX_BOOK_SIZE, onProgress)
       const zip = new Uint8Array(await blob.slice(0, 4).arrayBuffer())
       if (zip[0] !== 80 || zip[1] !== 75 || zip[2] !== 3 || zip[3] !== 4) throw new Error('The catalog did not return an EPUB')
       return blob.slice(0, blob.size, EPUB_TYPE)

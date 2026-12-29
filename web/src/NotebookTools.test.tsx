@@ -56,7 +56,7 @@ it('keeps tags, legend and two-way references local, with deleted passages unava
     fireEvent.change(screen.getByLabelText(/Meaning for all/),{target:{value:'Ideas'}})
     click('Save labels')
     await screen.findByText('#night')
-    fireEvent.change(screen.getByLabelText('Find a passage to link'),{target:{value:'Sun'}})
+    fireEvent.change(screen.getByLabelText('Find a passage to link'),{target:{value:'Sún'}})
     expect(screen.queryByText(/Gone/)).toBeNull()
     click(/Link passage · Sun/)
     await screen.findByText('Unlink')
@@ -85,6 +85,18 @@ it('saves plain text via the normal highlight writer, without local tags or link
 })
 
 it('never renders HTML or makes arbitrary URI schemes clickable', () => {
+  // Punctuation of the sentence stays out of the address.
+  const href = (text: string) => {
+    const view = render(<FormattedNote text={text} />)
+    expect(view.container.textContent).toBe(text)
+    const link = view.container.querySelector('a')!.getAttribute('href')
+    view.unmount()
+    return link
+  }
+  expect(href('See this (https://x.com/a).')).toBe('https://x.com/a')
+  expect(href('https://en.wikipedia.org/wiki/A_(b)')).toBe('https://en.wikipedia.org/wiki/A_(b)')
+  expect(href('(https://en.wikipedia.org/wiki/A_(b)), then')).toBe('https://en.wikipedia.org/wiki/A_(b)')
+  expect(href('“https://x.com/a?b=1”!')).toBe('https://x.com/a?b=1')
   render(<FormattedNote text={'<img src=x> *test* javascript:alert(0) https://example.com/'} />)
   expect(screen.queryByRole('img')).toBeNull()
   expect(screen.getAllByRole('link')).toHaveLength(1)
@@ -117,4 +129,44 @@ it('never shows labels from a different account even when the passage identifier
     await screen.findByText('#private-second')
     expect(screen.queryByText('#private-first')).toBeNull()
   } finally { first.close(); second.close() }
+})
+
+it('asks before a closed passage or a linked one discards an unsaved comment or tag', async () => {
+  const storage = await openReplica(crypto.randomUUID())
+  try {
+    await storage.setPreference(organisationKey, {...emptyOrganisation, links: [['1','2']]})
+    render(<Passages {...props} storage={storage} storeHighlight={vi.fn()} bookKey="moon"
+      books={[{key:'moon',title:'Moon',synced:true,localOnly:false,hasDownload:true}]} />)
+    click(/^Passage details/)
+    const dialog = screen.getByRole('dialog', {name:'Passage details'})
+    const answer = async (value: string) => {
+      const question = await waitFor(() => {
+        const found = document.querySelector<HTMLDialogElement>('body > dialog.ask')
+        expect(found).toBeTruthy()
+        return found!
+      })
+      question.returnValue = value
+      fireEvent(question, new Event('close'))
+      await waitFor(() => expect(question.isConnected).toBe(false))
+    }
+    const comment = within(dialog).getByLabelText('Private comment') as HTMLTextAreaElement
+    fireEvent.change(comment, {target:{value:'A long thought'}})
+    const escape = new Event('cancel', {cancelable:true})
+    fireEvent(dialog, escape)
+    expect(escape.defaultPrevented).toBe(true)
+    await answer('cancel')
+    expect(comment.value).toBe('A long thought')
+    fireEvent.change(comment, {target:{value:'secret'}})
+    fireEvent.change(await within(dialog).findByLabelText('Tags, separated by commas'), {target:{value:'night'}})
+    fireEvent.click(await within(dialog).findByRole('button', {name:/^Sun · Good sun/}))
+    await answer('cancel')
+    expect(within(dialog).getByRole('heading', {name:'Moon'})).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('button', {name:'Close'}))
+    await answer('confirm')
+    await waitFor(() => expect(dialog.isConnected).toBe(false))
+    // Nothing unsaved: it closes at once.
+    click(/^Passage details/)
+    fireEvent.click(screen.getByRole('button', {name:'Close'}))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  } finally { storage.close() }
 })

@@ -1,4 +1,5 @@
 import type { Highlight } from './data'
+import { collator, fold } from './locales'
 
 export function notebookEntries(passages: Highlight[], privateNotes = true, locations = true) {
   return passages.filter(item => item.deleted_at == null).slice().sort((a, b) =>
@@ -31,12 +32,19 @@ export function notebook(passages: Highlight[], format: 'json' | 'md' | 'jsonld'
     }
   }), null, 2)
   if (format === 'json') return JSON.stringify({format: 'quinio-notebook', version: 1, passages: entries}, null, 2)
-  return '# Quinio\n\n' + entries.map(item =>
-    `## ${item.title.replace(/[\r\n]/g, ' ')}${item.author ? ' — ' + item.author.replace(/[\r\n]/g, ' ') : ''}\n\n` +
-    item.text.split('\n').map(line => '> ' + line).join('\n') + '\n\n' +
-    (item.comment ? item.comment + '\n\n' : '') +
-    `Edition: ${item.edition}\n` + (item.locator ? '\nLocator: ' + JSON.stringify(item.locator) + '\n' : ''),
-  ).join('\n---\n\n')
+  // Read by people: each book once, in title order, with its passages below.
+  const books = new Map<string, typeof entries>()
+  for (const entry of entries) books.set(entry.edition, [...books.get(entry.edition) ?? [], entry])
+  const { compare } = collator()
+  return '# Quinio\n\n' + [...books.values()]
+    .sort(([a], [b]) => compare(a.title, b.title) || compare(a.author, b.author) || a.edition.localeCompare(b.edition))
+    .map(passages => {
+      const [{title, author, edition}] = passages
+      return `## ${title.replace(/[\r\n]/g, ' ')}${author ? ' — ' + author.replace(/[\r\n]/g, ' ') : ''}\n\nEdition: ${edition}\n\n` +
+        passages.map(item => item.text.split('\n').map(line => '> ' + line).join('\n') + '\n' +
+          (item.comment ? '\n' + item.comment + '\n' : '') +
+          (item.locator ? '\nLocator: ' + JSON.stringify(item.locator) + '\n' : '')).join('\n')
+    }).join('\n---\n\n')
 }
 
 /** Cached only for an immutable passage object; edits and deletions naturally invalidate it. */
@@ -47,12 +55,12 @@ export function passageSearch() {
     if (item.deleted_at != null) return false
     let field = fields.get(item)
     if (field === undefined) {
-      field = [item.text, item.comment, item.book_title, item.book_author].map(value => value?.toLocaleLowerCase() ?? '')
+      field = [item.text, item.comment, item.book_title, item.book_author].map(value => fold(value ?? ''))
       fields.set(item, field)
     }
     if (query !== last) {
       last = query
-      tokens = Array.from(query.toLocaleLowerCase().matchAll(/"([^"]+)"|(\S+)/gu), m => m[1] ?? m[2])
+      tokens = Array.from(fold(query).matchAll(/"([^"]+)"|(\S+)/gu), m => m[1] ?? m[2])
     }
     return tokens.every(token => field.some(value => value.includes(token)))
   }
