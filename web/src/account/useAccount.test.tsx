@@ -146,6 +146,22 @@ test('a native session replaced by another tab cannot be used by the old transpo
   expect(request).toHaveBeenCalledTimes(calls)
 })
 
+test('names the account exports after Quinio', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (path: string | URL) => path === '/quire/v1/bootstrap'
+    ? Response.json({ ...config, login: 'native', password: true })
+    : path === '/auth/v1/me' ? Response.json({ version: 1, user: { id: 'native:1', backend: 'native' }, csrf_token: 'csrf' })
+      : Response.json({})))
+  const names: string[] = []
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { names.push(this.download) })
+  URL.createObjectURL = () => 'blob:export'
+  URL.revokeObjectURL = () => {}
+  const { result } = renderHook(() => useAccount())
+  await waitFor(() => expect(result.current.active.identity?.id).toBe('native:1'))
+  await act(async () => { await result.current.exportAccount(true) })
+  await act(async () => { await result.current.exportAccount() })
+  expect(names).toEqual(['quinio-account.json', 'quinio-reading.json'])
+})
+
 test('remembered Basic data can reopen offline in its original sync namespace', async () => {
   const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
   const fetcher = vi.fn(async (path: string | URL) =>

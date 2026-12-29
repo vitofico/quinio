@@ -51,6 +51,27 @@ test('the library keeps its status filter, sort order and view after navigation 
   await expect(grid).toHaveClass('library-grid')
 })
 
+test('the small controls of the library are large enough for a finger', async ({ browser, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Only Chromium emulates a coarse pointer.')
+  const context = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
+  try {
+    const page = await context.newPage()
+    await page.goto('/quire/#/library')
+    await expect(page.getByRole('button', { name: 'Import EPUB', exact: true })).toBeEnabled()
+    await page.locator('input[type=file]').setInputFiles(readerFixture)
+    await page.getByRole('link', { name: 'Back to library' }).click()
+    const action = page.locator('.shelf-action').first()
+    const height = async (target: typeof action) => (await target.boundingBox())!.height
+    await expect(action).toBeVisible()
+    for (const control of [action, page.locator('.segmented button').first(), page.locator('.chip').first()]) {
+      expect(await height(control)).toBeGreaterThanOrEqual(44)
+    }
+    await page.locator('.book-entry').first().click()
+    await page.getByRole('button', { name: 'More actions' }).click()
+    expect(await height(page.locator('.menu-items button').first())).toBeGreaterThanOrEqual(44)
+  } finally { await context.close() }
+})
+
 test('wide libraries gain cover columns and other pages center beside the rail', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/quire/#/library')
@@ -119,8 +140,8 @@ test('import from disk, read, change language, remove the download, and reopen a
     .click()
   await page.getByRole('button', { name: 'More actions' }).click()
   await page.getByRole('button', { name: 'Remove download' }).click()
-  await expect(page.getByRole('dialog')).toContainText('Quinio has no known way to download it again')
-  await page.getByRole('dialog').getByRole('button', { name: 'Remove download', exact: true }).click()
+  await expect(page.getByRole('alertdialog')).toContainText('Quinio has no known way to download it again')
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Remove download', exact: true }).click()
   await expect(
     page.getByRole('button', { name: 'Open your copy' }),
   ).toBeVisible()

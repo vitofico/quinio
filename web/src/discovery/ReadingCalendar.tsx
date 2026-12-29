@@ -1,6 +1,7 @@
 import { Reflection } from './Reflection'
 import type { ReadingSession, Replica } from '../data'
 import { useState } from 'react'
+import { formatRecorded } from '../duration'
 import { profileLabels } from './profileLabels'
 import type { readingStatistics } from './readingStatistics'
 
@@ -86,7 +87,7 @@ export function ReadingCalendar({calendar, locale, duration, ids, open, journal}
       <summary>{label('journal')}</summary>
       <p className="hint">{label('local')} {label('keep')}</p>
       {selectedSessions.map(session => <Reflection id={'session:' + session.id} key={session.id}
-        title={session.title + ' · ' + format({dateStyle:'short', timeStyle:'short'}).format(session.startedAt + session.utcOffsetMinutes * 60_000)}
+        title={session.title + ' · ' + formatRecorded(session, locale, 'short')}
         storage={journal.storage} lang={locale} />)}
     </details>}
   </details>

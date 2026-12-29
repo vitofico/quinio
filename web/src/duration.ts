@@ -8,3 +8,12 @@ export function formatDuration(seconds: number, locale: string) {
   if (hours) return [unit(hours, 'hour'), minutes ? unit(minutes, 'minute') : ''].filter(Boolean).join(' ')
   return minutes ? unit(minutes, 'minute') : unit(seconds, 'second')
 }
+
+type Recorded = { startedAt: number; utcOffsetMinutes: number }
+/** When a reading session started, on the clock where it was read. Format it as UTC. */
+export function recordedDate(session: Recorded) {
+  return new Date(session.startedAt + session.utcOffsetMinutes * 60_000)
+}
+export function formatRecorded(session: Recorded, locale: string, dateStyle: 'short' | 'medium') {
+  return new Intl.DateTimeFormat(locale, { dateStyle, timeStyle: 'short', timeZone: 'UTC' }).format(recordedDate(session))
+}

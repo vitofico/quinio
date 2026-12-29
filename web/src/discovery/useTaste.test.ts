@@ -75,3 +75,31 @@ it('updates on recording and deletion without duplicating synced history', async
   await waitFor(() => expect(result.current.estimates.get(book.key)?.engagement).toBeNull())
   expect(tasteProfile(snapshot,[],new Map()).estimates.get(book.key)?.difficulty).toBe('advanced')
 })
+
+it('leaves the ratings and estimates as they are while nothing changes, and polls only with sync on', async () => {
+  const polls: (() => void)[] = [], every = window.setInterval
+  vi.spyOn(window,'setInterval').mockImplementation(((run: () => void, ms?: number) =>
+    ms === 60_000 ? polls.push(run) : every(run, ms)) as typeof window.setInterval)
+  const store = await open()
+  await rateBook(store,'edition',4,10)
+  vi.spyOn(store,'snapshot').mockResolvedValue(snapshot)
+  const api = vi.fn(async () => Response.json({ratings:[{book_key:'edition',stars:4,updated_at:10}]}))
+  const {result} = renderHook(() => useTaste(store,snapshot,api))
+  await waitFor(() => expect(result.current.estimates.size).toBe(1))
+  expect(polls).toHaveLength(0)
+
+  await act(() => result.current.setEnabled(true))
+  await waitFor(async () => expect((await readRatings(store)).pending).toEqual([]))
+  await waitFor(() => expect(result.current.busy).toBe(false))
+  const {ratings, estimates} = result.current, busy: boolean[] = []
+  for (let minute = 1; minute <= 5; minute++) {
+    const answered = api.mock.results.length
+    await act(async () => polls.at(-1)!())
+    await waitFor(() => expect(api).toHaveBeenCalledTimes(answered + 1))
+    busy.push(result.current.busy)
+    await act(() => new Promise(resolve => setTimeout(resolve, 20)))
+  }
+  expect(result.current.ratings).toBe(ratings)
+  expect(result.current.estimates).toBe(estimates)
+  expect(busy).not.toContain(true)
+})

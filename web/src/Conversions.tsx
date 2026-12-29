@@ -135,6 +135,11 @@ export function useConversions({ namespace, store, request, capability, importEp
           document.addEventListener('visibilitychange', listener)
           return () => document.removeEventListener('visibilitychange', listener)
         },
+        offline: () => !navigator.onLine,
+        onOnline: (listener) => {
+          window.addEventListener('online', listener)
+          return () => window.removeEventListener('online', listener)
+        },
       })
       made.subscribe(() => setItems(made.items))
       queue.current = made

@@ -23,5 +23,10 @@ export const replicaLanguage: Record<string, [string, string, string, string]> =
   'Synced position': ['Posición sincronizada', 'Posizione sincronizzata', 'Position synchronisée', 'Synchronisierte Position'],
   'Earlier position on this device': ['Posición anterior en este dispositivo', 'Posizione precedente su questo dispositivo', 'Position précédente sur cet appareil', 'Vorherige Position auf diesem Gerät'],
   'Return to earlier position': ['Volver a la posición anterior', 'Torna alla posizione precedente', 'Revenir à la position précédente', 'Zur vorherigen Position zurückkehren'],
-  'Sync timed out': ['Se agotó el tiempo de sincronización', 'Tempo di sincronizzazione scaduto', 'Délai de synchronisation dépassé', 'Zeitlimit für die Synchronisierung überschritten'],
+  'Quinio could not reach the server to sync. Your changes are kept in this browser.': [
+    'Quinio no ha podido conectar con el servidor para sincronizar. Tus cambios se guardan en este navegador.',
+    'Quinio non è riuscito a raggiungere il server per sincronizzare. Le tue modifiche restano in questo browser.',
+    'Quinio n’a pas pu joindre le serveur pour la synchronisation. Vos modifications restent dans ce navigateur.',
+    'Quinio konnte den Server zum Synchronisieren nicht erreichen. Deine Änderungen bleiben in diesem Browser.',
+  ],
 }

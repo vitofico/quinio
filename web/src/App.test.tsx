@@ -144,3 +144,22 @@ it('names the open settings topic in the page title', async () => {
   act(() => { location.hash = '#/library' })
   await waitFor(() => expect(document.title).toBe('Quinio · Library'))
 })
+
+it('says anywhere in the app that an update waits, without reloading, until it is dismissed', async () => {
+  await library()
+  const registration = { active: {}, waiting: null as object | null }
+  const worker = Object.assign(new EventTarget(), { getRegistration: async () => registration })
+  Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: worker })
+  try {
+    render(<App />)
+    await waitFor(() => expect(picker()).toBeTruthy())
+    const hint = 'An update is ready. Close all Quinio tabs and reopen to use it.'
+    expect(screen.queryByText(hint)).toBeNull()
+    registration.waiting = {}
+    act(() => { window.dispatchEvent(new Event('quire-offline-status')) })
+    const line = await screen.findByText(hint)
+    fireEvent.click(within(line).getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByText(hint)).toBeNull()
+    expect(page()).toBe(document.activeElement)
+  } finally { Reflect.deleteProperty(navigator, 'serviceWorker') }
+})

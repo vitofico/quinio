@@ -95,8 +95,8 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-async function started(server: ReturnType<typeof fakeServer>, file = pdf(), store = memoryStore()) {
-  const made = make(server, store)
+async function started(server: ReturnType<typeof fakeServer>, file = pdf(), store = memoryStore(), extra: Parameters<typeof make>[2] = {}) {
+  const made = make(server, store, extra)
   await made.queue.loaded
   made.queue.offer([file], 100 << 20)
   await made.queue.start(made.queue.items.at(-1)!.id)
@@ -542,6 +542,42 @@ describe('failures', () => {
   })
 })
 
+describe('an unreachable server', () => {
+  it('is asked less and less often, and at once when the network is back', async () => {
+    const server = fakeServer()
+    let online: () => void = () => undefined
+    const { queue } = await started(server, pdf(), memoryStore(), { onOnline: (listener) => { online = listener; return () => undefined } })
+    const original = server.request.getMockImplementation()!
+    server.request.mockClear().mockImplementation(async () => { throw new TypeError('Failed to fetch') })
+    for (let second = 0; second < 600; second++) await later(1_000)
+    expect(server.request.mock.calls.length).toBeGreaterThan(8)
+    expect(server.request.mock.calls.length).toBeLessThan(20)
+    server.request.mockClear().mockImplementation(original)
+    server.move('job-1', 'running')
+    online()
+    await later(0)
+    await until(() => stage(queue) === 'converting' && !queue.items[0].problem)
+    expect(server.request).toHaveBeenCalledOnce()
+  })
+
+  it('is not asked at all while the device is offline', async () => {
+    const server = fakeServer()
+    let offline = false, online: () => void = () => undefined
+    const { store } = await started(server, pdf(), memoryStore(), { offline: () => offline, onOnline: (listener) => { online = listener; return () => undefined } })
+    offline = true
+    await later(pollInterval)
+    server.request.mockClear()
+    store.setPreference.mockClear()
+    await later(600_000)
+    expect(server.request).not.toHaveBeenCalled()
+    expect(store.setPreference).not.toHaveBeenCalled()
+    offline = false
+    online()
+    await later(0)
+    expect(server.request).toHaveBeenCalledOnce()
+  })
+})
+
 describe('choosing the file again', () => {
   const saved = (patch: Partial<Conversion>): Conversion =>
     ({ id: 'key-0001', name: 'Field notes.pdf', bytes: pdf().size, stage: 'reupload', ...patch })
@@ -702,7 +738,7 @@ describe('finishing', () => {
     expect(queue.items[0]).toMatchObject({ dismissed: true, unacknowledged: true })
     expect(store.saved()).toHaveLength(1)
     server.request.mockImplementation(original)
-    await later(pollInterval)
+    await later(pollInterval * 2)
     await until(() => queue.items.length === 0)
     expect(store.saved()).toEqual([])
     expect(server.jobs.get('job-1')!.state).toBe('acknowledged')

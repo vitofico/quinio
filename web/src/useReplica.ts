@@ -5,6 +5,12 @@ import {
   type ReplicaSnapshot,
   type SyncTransport,
 } from './data'
+import { unanswered } from './account/useAccount'
+/** A failed sync in words for the reader: English keys for `t`. */
+function syncFailure(error: unknown) {
+  return unanswered(error) ? new Error('Quinio could not reach the server to sync. Your changes are kept in this browser.') :
+    error instanceof Error || error instanceof DOMException ? error : new Error(String(error))
+}
 export const empty: ReplicaSnapshot = {
   books: [],
   progress: [],
@@ -15,7 +21,8 @@ export const empty: ReplicaSnapshot = {
 export function useReplica(
   namespace: string,
   request: SyncTransport | undefined,
-  report: (message: string) => void,
+  /** With `replaces`, only a notice that still says that is replaced. */
+  report: (message: string, replaces?: string) => void,
   syncEnabled: boolean,
   showingCovers = true,
 ) {
@@ -28,6 +35,8 @@ export function useReplica(
   const storage = () => ready.attempt ?? Promise.reject(new Error('Storage is unavailable.'))
   const [syncStatus, setSyncStatus] = useState<{last?:number; failed:boolean}>({failed:false})
   const failures = useRef(0)
+  // What the reader was told about the failing sync, until one succeeds.
+  const told = useRef('')
   const running = useRef<Promise<void> | null>(null)
   useEffect(() => {
     let closed = false
@@ -88,11 +97,19 @@ export function useReplica(
         .then(
           () => {
             failures.current = 0
+            if (told.current) report('', told.current)
+            told.current = ''
             setSyncStatus({last:Date.now(),failed:false})
           },
-          (error) => {
+          (cause) => {
+            const error = syncFailure(cause)
             failures.current++
             setSyncStatus(last => ({...last,failed:true}))
+            // A retry that fails for the same reason is no news.
+            if (error.name !== 'AbortError' && error.message !== told.current) {
+              told.current = error.message
+              report(error.message)
+            }
             throw error
           },
         )
@@ -102,11 +119,11 @@ export function useReplica(
         })
     }
     return running.current
-  }, [replica, request])
+  }, [replica, request, report])
   useEffect(() => {
     if (!replica || !request) return
     const run = () => {
-      void sync().catch((e) => report(e instanceof DOMException && e.name === 'TimeoutError' ? e.message : String(e)))
+      void sync().catch(() => undefined)
     }
     run()
     const visible = () => {
@@ -118,7 +135,7 @@ export function useReplica(
       window.removeEventListener('online', run)
       document.removeEventListener('visibilitychange', visible)
     }
-  }, [sync, request, replica, report])
+  }, [sync, request, replica])
   const previous = useRef(showingCovers)
   useEffect(() => {
     const returning = showingCovers && !previous.current
@@ -137,11 +154,11 @@ export function useReplica(
     if (!snapshot.readyToSync || !request || busy || !navigator.onLine) return
     const id = setTimeout(
       () => {
-        void sync().catch((e) => report(e instanceof DOMException && e.name === 'TimeoutError' ? e.message : String(e)))
+        void sync().catch(() => undefined)
       },
       Math.min(60000, 1100 * 2 ** Math.min(6, failures.current)),
     )
     return () => clearTimeout(id)
-  }, [busy, snapshot.readyToSync, sync, request, report])
+  }, [busy, snapshot.readyToSync, sync, request])
   return { replica, storage, snapshot, sync, busy, syncStatus, unavailable }
 }

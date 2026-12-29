@@ -1,4 +1,5 @@
 import { useRef, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { fold } from './locales'
 import { Calendar, Picker, usePace, PlanDate, OfflineSize, isPaused } from './QueuePlanning'
 import { shelfLabel as l } from './shelfLabels'
 import { insert, move, PortableLists, useReadingPlan, type CatalogPick, type Lists } from './ReadingLists'
@@ -191,12 +192,12 @@ export function ReadingQueue({
   const add = (key: string) =>
     save((old) => (old.queue.includes(key) ? old : { ...old, queue: [...old.queue, key] }))
   const suggested = suggestions.filter((key) => !queued.has(key) && byKey.has(key)).slice(0, 5)
-  const terms = query.toLocaleLowerCase(lang).trim().split(/\s+/)
+  const terms = fold(query).trim().split(/\s+/)
   const matches = browsing
     ? rows.filter(({ book }) => {
         if (queued.has(book.key)) return false
         if (!terms[0]) return true
-        const text = (book.title + ' ' + authors(book)).toLocaleLowerCase(lang)
+        const text = fold(book.title + ' ' + authors(book))
         return terms.every((term) => text.includes(term))
       })
     : []

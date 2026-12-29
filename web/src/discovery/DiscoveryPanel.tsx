@@ -71,7 +71,7 @@ export function DiscoveryPanel({ page, books, lang = "en", highlights, estimates
           <a key={key} href={`#/profile/${key}`} aria-current={active === key ? "page" : undefined}>{key === "review" ? profileLabels(lang)("review") : t(title)}</a>
         ))}
       </nav>
-      {active === "review" ? <YearReview storage={readingStorage} lang={lang} t={t} books={books}
+      {active === "review" ? <YearReview storage={readingStorage} sessions={readingSync?.snapshot?.sessions} lang={lang} t={t} books={books}
         estimates={estimates} highlights={highlights} open={onOpenBook} /> : active === "statistics" ? <>
         {readingStorage && <ReadingStatisticsPanel ids={new Set(books.map(b => b.id))} open={onOpenBook} storage={readingStorage} sync={readingSync} t={t} />}
         <LibraryStats books={books} request={syncAvailable ? request : undefined} t={t} />

@@ -8,7 +8,8 @@ import type { Replica, ShelfBook } from '../data'
 import { usePlanStorage, type CatalogPick } from '../ReadingLists'
 import { queueLabels } from '../queueLabels'
 import { catalogPick, enqueuePublication } from './catalogQueue'
-import { ownership, isbn } from './catalogDiscovery'
+import { ownership } from './catalogDiscovery'
+import { normalizeIsbn } from '../discovery/books'
 import { discoveryLabels } from './discoveryLabels'
 import { progressText, useTransfers } from './transfers'
 import { catalogLanguageFilter } from './catalogFilters'
@@ -464,7 +465,7 @@ export function Catalog({
       <div className="catalog-summary">
         <h2>{selected.title}</h2>
         {selected.authors.length > 0 && <p>{selected.authors.join(', ')}</p>}
-        <p className="hint">{[discoveryLabels(locale)('epub'), selected.language, selected.year, isbn(selected.metadataId),
+        <p className="hint">{[discoveryLabels(locale)('epub'), selected.language, selected.year, normalizeIsbn(selected.metadataId),
           owned && t('In your library')].filter(Boolean).join(' · ')}</p>
         {current?.error && <p role="alert">{t(current.error)}</p>}
         {selected.description && <p>{selected.description}</p>}

@@ -316,7 +316,7 @@ test('undo restores the deleted passage with its current comment and survives re
   await button('Passages').click()
   await expect(page.getByText('My own note')).toBeVisible()
   await button('Delete').click()
-  await page.getByRole('dialog').getByRole('button',{name:'Delete'}).click()
+  await page.getByRole('alertdialog').getByRole('button',{name:'Delete'}).click()
   await expect(page.getByText('No saved passages')).toBeVisible()
   await button('Undo').click()
   await expect(page.getByText('My own note')).toBeVisible()

@@ -31,3 +31,21 @@ it('reverts a rejected target change', async () => {
   await screen.findByRole('alert')
   expect((screen.getByRole('spinbutton') as HTMLInputElement).value).toBe('15')
 })
+
+it('starts a weekly goal at a week of reading, and forgets an earlier failure', async () => {
+  const setPreference = vi.fn().mockRejectedValueOnce(Error()).mockResolvedValue(undefined)
+  const storage = {getPreference: async () => undefined, setPreference} as unknown as Replica
+  render(<ReadingGoals storage={storage} seconds={60} weekSeconds={2700} recording t={x => x} />)
+  fireEvent.click(screen.getByText('Reading goal'))
+  fireEvent.click(screen.getByRole('button', {name:'Weekly'}))
+  await screen.findByRole('alert')
+  fireEvent.click(screen.getByRole('button', {name:'Weekly'}))
+  await waitFor(() => expect(screen.getByRole('button', {name:'Weekly'}).getAttribute('aria-pressed')).toBe('true'))
+  expect(screen.queryByRole('alert')).toBeNull()
+  const target = screen.getByRole('checkbox', {name:'Use a local minutes target'}) as HTMLInputElement
+  await waitFor(() => expect(target.disabled).toBe(false))
+  fireEvent.click(target)
+  expect((await screen.findByRole('spinbutton', {name:'Minutes per week'}) as HTMLInputElement).value).toBe('105')
+  expect(setPreference).toHaveBeenLastCalledWith('weekly-reading-minutes', 105)
+  expect(screen.getByText('45 of 105 minutes')).toBeTruthy()
+})

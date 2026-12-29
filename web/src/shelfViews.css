@@ -25,6 +25,16 @@
 .compact .shelf-item {
   padding-inline-end: 2.75rem;
 }
+@media (pointer: coarse) {
+  .shelf-action {
+    width: 2.75rem;
+    height: 2.75rem;
+    min-height: 2.75rem;
+  }
+  .compact .shelf-item {
+    padding-inline-end: 3.25rem;
+  }
+}
 .compact .shelf-item .shelf-action {
   top: 50%;
   transform: translateY(-50%);

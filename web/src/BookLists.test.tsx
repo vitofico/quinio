@@ -5,6 +5,7 @@ import {afterEach, expect, it, vi} from 'vitest'
 import {openReplica, type Replica, type ShelfBook} from './data'
 import {EditionComparison, ReadingLists} from './ReadingLists'
 import {WantToRead} from './discovery/WantToRead'
+import ServerShelf from './ServerShelf'
 
 afterEach(cleanup)
 
@@ -100,4 +101,12 @@ it('offers a large library in steps, with every author, and keeps the selection 
   view.rerender(list(rows))
   expect(screen.getByLabelText<HTMLInputElement>('Book 0 · A, B').checked).toBe(true)
   expect(screen.getByLabelText<HTMLInputElement>('Book 1').checked).toBe(false)
+})
+
+it('finds an accented author on the server shelf from plain letters', () => {
+  const book = {localOnly:false, synced:true, hasDownload:false}
+  render(<ServerShelf books={[{...book, key:'1', title:'Primero', author:'García'}, {...book, key:'2', title:'Segundo', author:'Ruiz'}]}
+    t={key => key} load={async () => undefined} read={vi.fn()} details={vi.fn()} download={vi.fn()} sync={vi.fn()} busy={false} />)
+  fireEvent.change(screen.getByRole('searchbox'), {target:{value:'garcia'}})
+  expect([...document.querySelectorAll('.server-shelf strong')].map(title => title.textContent)).toEqual(['Primero'])
 })

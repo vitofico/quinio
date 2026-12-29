@@ -129,6 +129,12 @@ export const settingsLabels: Record<string, [string, string, string, string]> = 
     'Les livres que vous ajoutez depuis un fichier ou convertissez depuis un PDF sont aussi conservés sur votre serveur Quinio, pour que vos autres appareils puissent les télécharger. Les livres d’un catalogue ne le sont pas, car ils peuvent y être téléchargés à nouveau.',
     'Bücher, die du aus einer Datei hinzufügst oder aus einem PDF umwandelst, werden auch auf deinem Quinio-Server behalten, damit deine anderen Geräte sie herunterladen können. Bücher aus einem Katalog nicht, da du sie dort erneut herunterladen kannst.',
   ],
+  'Quinio could not read how much space your books use on the server.': [
+    'Quinio no ha podido consultar cuánto espacio ocupan tus libros en el servidor.',
+    'Quinio non è riuscito a leggere quanto spazio occupano i tuoi libri sul server.',
+    'Quinio n’a pas pu lire l’espace qu’occupent vos livres sur le serveur.',
+    'Quinio konnte nicht abfragen, wie viel Platz deine Bücher auf dem Server belegen.',
+  ],
   'Space used on the server': ['Espacio usado en el servidor', 'Spazio usato sul server', 'Espace utilisé sur le serveur', 'Belegter Platz auf dem Server'],
   '{used} of {allowance}': ['{used} de {allowance}', '{used} di {allowance}', '{used} sur {allowance}', '{used} von {allowance}'],
   'Frees space in this browser. Books you can download again, from a catalog or from the server, are cleared; other books you added from a file keep theirs. Your library, reading progress and passages stay.': [

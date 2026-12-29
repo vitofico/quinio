@@ -56,7 +56,7 @@ it('keeps tags, legend and two-way references local, with deleted passages unava
     fireEvent.change(screen.getByLabelText(/Meaning for all/),{target:{value:'Ideas'}})
     click('Save labels')
     await screen.findByText('#night')
-    fireEvent.change(screen.getByLabelText('Find a passage to link'),{target:{value:'Sun'}})
+    fireEvent.change(screen.getByLabelText('Find a passage to link'),{target:{value:'Sún'}})
     expect(screen.queryByText(/Gone/)).toBeNull()
     click(/Link passage · Sun/)
     await screen.findByText('Unlink')

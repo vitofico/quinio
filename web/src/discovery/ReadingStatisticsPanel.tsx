@@ -48,6 +48,7 @@ export function ReadingStatisticsPanel({storage, sync, t, ids, open}: {ids?: Set
   const [recording, setRecording] = useState<ReadingRecording>()
   const [local, setLocal] = useState<ReadingSession[]>([])
   const [period, setPeriod] = useState<ReadingPeriod>('month')
+  const [allBooks, setAllBooks] = useState(false)
   const [failed, setFailed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [syncFailed, setSyncFailed] = useState(false)
@@ -178,11 +179,14 @@ export function ReadingStatisticsPanel({storage, sync, t, ids, open}: {ids?: Set
         <details open>
           <summary>{t('Time by book')}</summary>
           <dl className="reading-chart-values">
-            {stats.books.map(([key, book]) => <div key={key}>
+            {(allBooks ? stats.books : stats.books.slice(0, 10)).map(([key, book]) => <div key={key}>
               <dt>{open && ids?.has(key) ? <button className="link" onClick={() => open(key)}>{book.title}</button> : book.title}</dt>
               <dd>{duration(book.seconds)} · {interpolate(t, book.sessions === 1 ? '{count} session' : '{count} sessions', {count: book.sessions.toLocaleString(locale)})}</dd>
             </div>)}
           </dl>
+          {stats.books.length > 10 && <button aria-expanded={allBooks} onClick={() => setAllBooks(!allBooks)}>
+            {allBooks ? t('Show less') : interpolate(t, 'Show all {count}', {count: stats.books.length.toLocaleString(locale)})}
+          </button>}
         </details>
       </>}
     </> : recording?.enabled && <p>{t('Open a book and read for at least 30 seconds to start seeing your activity.')}</p>}

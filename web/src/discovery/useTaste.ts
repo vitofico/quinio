@@ -126,27 +126,33 @@ export function useTaste(store: Replica|null, snapshot: ReplicaSnapshot, request
     const controller = new AbortController()
     const {signal} = controller
     let running = false
+    let timer: number | undefined
+    // The same answer keeps its object, so that nothing is estimated or drawn again for it.
+    const keep = (value: Stored) => setLocal(old =>
+      old?.store === replica && JSON.stringify(old.value) === JSON.stringify(value) ? old : {store: replica, value})
+    const show = (busy: boolean, failed: boolean) => setStatus(old =>
+      old?.store === replica && old.busy === busy && old.failed === failed ? old : {store: replica, busy, failed})
     const run = async () => {
       if (running || signal.aborted) return
       running = true
       try {
         const value = await readRatings(replica)
         if (signal.aborted) return
-        setLocal({store: replica, value})
+        keep(value)
+        if (request && value.enabled) timer ??= window.setInterval(visible, 60_000)
         if (request && value.enabled && !document.hidden) {
-          setStatus({store: replica, busy: true, failed: false})
+          if (value.pending.length) show(true, false)
           const merged = await syncRatings(replica, request, signal)
           if (signal.aborted) return
-          setLocal({store: replica, value: merged})
+          keep(merged)
         }
-        setStatus({store: replica, busy: false, failed: false})
+        show(false, false)
       } catch {
-        if (!signal.aborted) setStatus({store: replica, busy: false, failed: true})
+        if (!signal.aborted) show(false, true)
       } finally { running = false }
     }
-    void run()
     const visible = () => { if (!document.hidden) void run() }
-    const timer = window.setInterval(visible, 60_000)
+    void run()
     window.addEventListener('online', visible)
     document.addEventListener('visibilitychange', visible)
     return () => {

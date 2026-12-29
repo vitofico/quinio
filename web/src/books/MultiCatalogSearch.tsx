@@ -5,7 +5,8 @@ import { withDetails } from '../details'
 import type { Replica, ReplicaSnapshot, ShelfBook } from '../data'
 import { CameraScan, supportsCameraScanning } from '../discovery/CameraScan'
 import { QueueStores } from '../QueueStores'
-import { isbn, words, matchesFilters, ownership, work } from './catalogDiscovery'
+import { normalizeIsbn } from '../discovery/books'
+import { words, matchesFilters, ownership, work } from './catalogDiscovery'
 import { discoveryLabels } from './discoveryLabels'
 import { FilterBar, useDiscoveryFilters } from './DiscoveryFilters'
 import './discoverySearch.css'
@@ -133,10 +134,10 @@ export function MultiCatalogSearch({sources, onAcquire, onRead, t, locale = 'en'
   const library = useMemo(() => {
     if (!expanded || !data) return []
     const terms = words(submitted).split(' ').filter(Boolean)
-    const identifier = isbn(submitted)
+    const identifier = normalizeIsbn(submitted)
     return data.books.map(withDetails).filter(book => {
       if (!submitted) return true
-      if (identifier) return isbn(book.isbn) === identifier || isbn(book.metadata_id) === identifier
+      if (identifier) return normalizeIsbn(book.isbn) === identifier || normalizeIsbn(book.metadata_id) === identifier
       const value = words([book.title, authors(book), book.series_name, book.isbn, ...book.subjects ?? []].join(' '))
       return terms.length && terms.every(part => value.includes(part))
     })
@@ -200,7 +201,7 @@ export function MultiCatalogSearch({sources, onAcquire, onRead, t, locale = 'en'
     const queued = (exact && plan?.queue.includes(exact.key)) || plan?.catalog?.some(pick => pick.id === id)
     const p = owned && progress(owned)
     const source = remote?.source.name ?? t(owned?.hosted_book_id ? 'Books on your server' : 'Library')
-    const info = [source, edition.language, edition.year, remote && isbn(remote.book.metadataId), remote?.book.group,
+    const info = [source, edition.language, edition.year, remote && normalizeIsbn(remote.book.metadataId), remote?.book.group,
       remote && label('epub'), owned && t('In your library'), p?.finished_at && t('Finished'),
       owned?.hasDownload && t('Available offline')].filter(Boolean)
     const fromServer = owned?.hosted_book_id && hosting

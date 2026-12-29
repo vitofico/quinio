@@ -11,6 +11,9 @@ export function preferredLanguage(wanted: readonly string[]) {
   return wanted.map((tag) => tag.split('-')[0].toLowerCase()).find((base) => Object.hasOwn(languages, base)) ?? 'en'
 }
 
+/** Text as searches compare it: case and accents do not count, so “garcia” finds “García”. */
+export const fold = (text: string) => text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
+
 const collators = new Map<string, Intl.Collator>()
 
 /** Orders names as the app's language does, and the numbers in them by value: volume 2 before volume 10. */

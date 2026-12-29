@@ -40,7 +40,7 @@ it('uses the existing reading plan, adds suggestions and library results, and re
   const search = screen.getByLabelText('Search your library by title or author')
   fireEvent.change(search, {target: {value:'AdA'}})
   await screen.findByText('No matching books to add.')
-  fireEvent.change(search, {target: {value:'grace thi'}})
+  fireEvent.change(search, {target: {value:'gráce thi'}})
   fireEvent.click(await screen.findByLabelText('Add to Read next · Third'))
   await screen.findByText('(3)')
   expect(await props.replica.getPreference('reading-lists-v1')).toEqual({...plan, queue: books.map(b => b.key)})

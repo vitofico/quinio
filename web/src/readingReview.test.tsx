@@ -53,6 +53,13 @@ it('keeps exceptions on every page of the original date range and confirms the e
   await waitFor(() => expect(remove).toHaveBeenCalledWith(sessions.map(s=>s.id).filter(id=>id!=='101' && id!=='205')))
 })
 
+it('lists a session by its length and start as people read them', () => {
+  render(<ReadingHistoryRemoval t={x=>x} account={false} remove={vi.fn()} sessions={[
+    {id:'1', bookId:'book', title:'Title', startedAt: Date.UTC(2026, 2, 5, 20, 7, 9), utcOffsetMinutes:60, seconds:3725.4}]} />)
+  const row = document.querySelector('li')!.textContent!.replace(/\s/g, ' ')
+  expect(row).toBe('Title · Mar 5, 2026, 9:07 PM · 1 hr 2 min')
+})
+
 it('never changes progress during the offline resource check', () => {
   const epub = {identity:{content_hash:'a'}, spine:[{href:'a.xhtml'}], mediaType:()=> 'application/xhtml+xml',
     bytes:()=>new Uint8Array([0]), text:()=>'<html><body>OK</body></html>'} as unknown as Epub

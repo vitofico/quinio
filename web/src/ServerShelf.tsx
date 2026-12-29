@@ -3,6 +3,7 @@ import { useTransfers } from './books/transfers'
 import type { Replica, ShelfBook } from './data'
 import { authors, Cover, type LoadCover } from './Shelf'
 import { Icon } from './icons'
+import { fold } from './locales'
 
 type Props = {
   replica?: Replica
@@ -20,8 +21,8 @@ export default function ServerShelf({replica, books, t, load, read, details, dow
   const {items, run} = useTransfers(replica)
   const [limit, setLimit] = useState(48)
   const [query, setQuery] = useState('')
-  const term = query.trim().toLocaleLowerCase()
-  const matches = books.filter(b => [b.title, authors(b)].join(' ').toLocaleLowerCase().includes(term))
+  const term = fold(query.trim())
+  const matches = books.filter(b => fold(b.title + ' ' + authors(b)).includes(term))
   return <>
     <div className="heading">
       <h1>{t('Books on your server')}</h1>

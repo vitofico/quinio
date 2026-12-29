@@ -39,7 +39,7 @@ const serverUnavailable = 'The server is unavailable right now. Try again later.
 /** Sign-in and session requests are short. On a stalled connection they give up, so that the form can be used again. */
 const accountDeadlineMs = 20_000
 /** Nothing answered. The browser's own words for it mean little to a reader. */
-function unanswered(reason: unknown) {
+export function unanswered(reason: unknown) {
   return reason instanceof TypeError || (reason as Error | undefined)?.name === 'TimeoutError'
 }
 /** The server is down or out of reach, unlike one that refused. */
@@ -628,7 +628,7 @@ export function useAccount() {
       const source = URL.createObjectURL(blob)
       const anchor = document.createElement('a')
       anchor.href = source
-      anchor.download = full ? 'quire-account.json' : 'quinio-reading.json'
+      anchor.download = full ? 'quinio-account.json' : 'quinio-reading.json'
       anchor.click()
       setTimeout(() => URL.revokeObjectURL(source), 1_000)
     }),

@@ -43,6 +43,7 @@ import { EditionComparison } from './ReadingLists'
 import { GuestImport, GuestPrompt } from './GuestImport'
 import { authors, findProgress, indexProgress, Shelf, shelfFilters, shelfSortOrders } from './Shelf'
 import { useReplica } from './useReplica'
+import { useOfflineStatus } from './offlineStatus'
 import noticesUrl from './legal/notices.txt?url'
 import { languages, preferredLanguage } from './locales'
 import { messages } from './messages'
@@ -269,7 +270,10 @@ function Workspace({
   const [catalogQuery, setCatalogQuery] = useState('')
   const [savedShelfView, setShelfView] = useOption('shelf-view', 'cover')
   const { lang, setLang, theme, deviceDark, setTheme, art, setArt, t } = prefs
-  const report = useCallback((s: string) => setNotice(s), [])
+  const report = useCallback((s: string, replaces?: string) =>
+    setNotice((shown) => replaces === undefined || shown === replaces ? s : shown), [])
+  const { update } = useOfflineStatus(),
+    [updateSeen, setUpdateSeen] = useState(false)
   const syncEnabled =
     active.mode === 'connected' &&
     (active.capabilities?.progress_metadata_sync ?? bootstrap?.sync ?? false)
@@ -1569,7 +1573,7 @@ function Workspace({
                 }}
               />
               {hosting && (
-                <ServerBooks t={t} lang={lang} request={hosting} consentReady={consentReady} keep={keepNew} onKeepChange={(on) => void setKeepNew(on)} />
+                <ServerBooks t={t} lang={lang} request={hosting} stored={snapshot.books.filter((b) => b.hosted_book_id).length} consentReady={consentReady} keep={keepNew} onKeepChange={(on) => void setKeepNew(on)} />
               )}
             </>
           ),
@@ -1667,6 +1671,14 @@ function Workspace({
             link.click()
             window.setTimeout(() => URL.revokeObjectURL(url), 1000)
           }}>{t('Export local highlights')}</button>
+        </aside>}
+        {/* Settings, Storage says it too. The new version only opens once every tab is closed, so nothing is reloaded here. */}
+        {update && !updateSeen && route.view !== 'read' && !(route.view === 'settings' && route.id === 'storage') && <aside className="notice">
+          {t('An update is ready. Close all Quinio tabs and reopen to use it.')}{' '}
+          <button onClick={() => {
+            setUpdateSeen(true)
+            main.current?.focus({ preventScroll: true })
+          }}>{t('Dismiss')}</button>
         </aside>}
         {/* The live region stays in place; only its text changes. */}
         <div className={notice ? 'page-notice notice' : 'page-notice'}>

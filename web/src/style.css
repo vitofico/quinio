@@ -520,6 +520,7 @@ select.quiet:hover {
   position: sticky;
   top: 0;
   height: 100vh;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
   gap: 1.75rem;
@@ -719,6 +720,14 @@ a.account-chip:hover {
 [role='alert'] {
   color: var(--ink);
 }
+/* A message among other text: the mark sets it apart from the hints around it. */
+:is(p, span)[role='alert']:not(.notice) {
+  border-inline-start: 3px solid var(--danger);
+  padding-inline-start: 0.6rem;
+}
+span[role='alert'] {
+  display: inline-block;
+}
 
 /* Settings */
 .settings {
@@ -858,6 +867,22 @@ input.switch:checked {
 input.switch:checked::after {
   transform: translateX(1.15rem);
   background: var(--on-accent);
+}
+/* High contrast drops backgrounds and shadows: what a switch shows is drawn in the system's colours. */
+@media (forced-colors: active) {
+  input.switch {
+    border: 1px solid ButtonText;
+  }
+  input.switch::after {
+    margin: -1px;
+    background: ButtonText;
+  }
+  input.switch:checked {
+    background: Highlight;
+  }
+  input.switch:checked::after {
+    background: HighlightText;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   input.switch,
@@ -1179,6 +1204,13 @@ dialog.ask .actions {
   border-color: transparent;
   background: var(--surface);
 }
+@media (pointer: coarse) {
+  .segmented button,
+  .chip,
+  .menu-items button {
+    min-height: 2.75rem;
+  }
+}
 .menu-items button.danger {
   /* Kept, transparent, so its text lines up with the other items. */
   border-color: transparent;
@@ -1244,6 +1276,14 @@ dialog.ask .actions {
   height: 100%;
   border-radius: inherit;
   background: var(--accent);
+}
+@media (forced-colors: active) {
+  .meter > span {
+    outline: 1px solid CanvasText;
+  }
+  .meter i {
+    background: Highlight;
+  }
 }
 .shelf-tools {
   margin-top: 2rem;
@@ -1756,6 +1796,7 @@ label.check:has(> input[type='radio']) {
   width: auto;
   max-width: none;
   max-height: calc(100vh - 2rem);
+  max-height: calc(100dvh - 2rem);
   margin: 0;
   border: 0;
   color: inherit;

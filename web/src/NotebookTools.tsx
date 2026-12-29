@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { fold } from './locales'
 import type { Highlight, Replica } from './data'
 import { FormattedNote } from './FormattedNote'
 import { QuoteCard } from './QuoteCard'
@@ -104,7 +105,7 @@ function Organise({item, data, edit, rows, show, unsaved, t}: {
   const [busy, setBusy] = useState(false)
   const links = new Set(linkedIds(data, item.id))
   const candidates = terms.trim() ? rows.filter(row => row.id !== item.id && !links.has(row.id) &&
-    [row.book_title,row.book_author,row.text,row.comment].join(' ').toLocaleLowerCase().includes(terms.trim().toLocaleLowerCase())).slice(0,8) : []
+    fold([row.book_title,row.book_author,row.text,row.comment].join(' ')).includes(fold(terms.trim()))).slice(0,8) : []
   async function apply(change: Parameters<Edit>[0]) {
     setFailed(false)
     setBusy(true)

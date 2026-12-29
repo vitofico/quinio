@@ -15,8 +15,9 @@ export type DiscoveryBook = {
   seriesPosition?: number | null;
 };
 
+/** An ISBN as people paste it, with a label in front and any kind of dash, as its thirteen digits. */
 export function normalizeIsbn(raw?: string | null): string | undefined {
-  const value = raw?.replace(/[\s-]/g, "").toUpperCase() ?? "";
+  const value = raw?.replace(/^\s*(?:urn:)?isbn(?:[\s\p{Pd}]?1[03](?=[\s:]))?[\s:]*/iu, "").replace(/[\s\p{Pd}\u2212\u00ad]/gu, "").toUpperCase() ?? "";
   const sum13 = (digits: string) => Array.from(digits).reduce((sum, char, i) => sum + Number(char) * (i % 2 ? 3 : 1), 0);
   if (/^97[89]\d{10}$/.test(value) && sum13(value) % 10 === 0) return value;
   if (!/^\d{9}[\dX]$/.test(value)) return;

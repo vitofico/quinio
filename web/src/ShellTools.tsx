@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { fold } from './locales'
 import type { Highlight, Replica, ReplicaSnapshot, ShelfBook } from './data'
 import { withDetails } from './details'
 import { Icon } from './icons'
@@ -121,12 +122,11 @@ type Tools = {
   /** The server turns PDFs into EPUBs, so the picker takes both. */
   pdf?: boolean
 }
-const normalize = (s: string) => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
 export function searchLibrary(data: ReplicaSnapshot, query: string) {
-  const wanted = normalize(query).trim()
+  const wanted = fold(query).trim()
   const terms = wanted.split(/\s+/)
   const matches = (value: string) => {
-    const text = normalize(value)
+    const text = fold(value)
     return terms.every((term) => text.includes(term))
   }
   // The book meant comes first: its title, then titles that start alike, titles and authors with the words, the rest.
@@ -135,7 +135,7 @@ export function searchLibrary(data: ReplicaSnapshot, query: string) {
   for (const raw of data.books) {
     const b = withDetails(raw)
     if (!matches([b.title, authors(b), b.series_name, b.isbn, ...(b.subjects || [])].join(' '))) continue
-    const title = normalize(b.title).trim()
+    const title = fold(b.title).trim()
     ranked[title === wanted ? 0 : title.startsWith(wanted) ? 1 : matches(title + ' ' + authors(b)) ? 2 : 3].push(b)
   }
   for (const h of data.highlights) {
@@ -245,7 +245,7 @@ function Palette({ t, data, choose, pdf, read, details, onCatalog, close }: Tool
         if (event.key === 'Enter') {
           if (index === 0 && query) {
             event.preventDefault()
-            const command = links.find(([, label]) => normalize(t(label)) === normalize(query))
+            const command = links.find(([, label]) => fold(t(label)) === fold(query))
             if (command)
               act(() => {
                 location.hash = '#/' + command[0]
@@ -311,7 +311,7 @@ function Palette({ t, data, choose, pdf, read, details, onCatalog, close }: Tool
             </button>
           )}
           {links
-            .filter(([, label]) => normalize(t(label)).includes(normalize(query)))
+            .filter(([, label]) => fold(t(label)).includes(fold(query)))
             .map(([path, label]) => (
               <button
                 key={path}

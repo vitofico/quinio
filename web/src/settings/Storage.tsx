@@ -4,6 +4,7 @@ import { hostingCapabilities, type HostingCapabilities } from '../books/hosted'
 import type { DiscoveryRequest } from '../discovery/api'
 import { interpolate } from '../discovery/translation'
 import { fileSize } from '../locales'
+import { useOfflineStatus } from '../offlineStatus'
 import { Setting, SwitchSetting, type Translate } from './Settings'
 
 /**
@@ -30,21 +31,14 @@ export function StorageSettings({ t, hosted, downloads, removable, removeDownloa
   removable: number
   removeDownloads: () => Promise<void>
 }) {
-  const [ready, setReady] = useState(false),
-    [update, setUpdate] = useState(false)
+  const { ready, update } = useOfflineStatus()
   const [bytes, setBytes] = useState<number>(),
     [persistent, setPersistent] = useState(false)
   const [message, setMessage] = useState(''),
     [removing, setRemoving] = useState(false)
   useEffect(() => {
     let mounted = true
-    const worker = navigator.serviceWorker
     async function refresh() {
-      const registration = await worker?.getRegistration()
-      if (mounted) {
-        setReady(!!registration?.active)
-        setUpdate(!!registration?.waiting)
-      }
       const estimate = await navigator.storage?.estimate?.()
       const keep = await navigator.storage?.persisted?.()
       if (mounted) {
@@ -52,18 +46,9 @@ export function StorageSettings({ t, hosted, downloads, removable, removeDownloa
         setPersistent(keep ?? false)
       }
     }
-    const read = () => {
-      void refresh().catch(() => {})
-    }
-    read()
-    window.addEventListener('quire-offline-status', read)
-    worker?.addEventListener('controllerchange', read)
-    return () => {
-      mounted = false
-      window.removeEventListener('quire-offline-status', read)
-      worker?.removeEventListener('controllerchange', read)
-    }
-  }, [downloads])
+    void refresh().catch(() => {})
+    return () => { mounted = false }
+  }, [downloads, ready, update])
   const canPersist = typeof navigator.storage?.persist === 'function'
   return (
     <>
@@ -143,20 +128,28 @@ export function StorageSettings({ t, hosted, downloads, removable, removeDownloa
 }
 
 /** Keeping new books on the server, and how much of the account's space they use. */
-export function ServerBooks({ t, lang, request, consentReady, keep, onKeepChange }: {
+export function ServerBooks({ t, lang, request, stored, consentReady, keep, onKeepChange }: {
   t: Translate
   lang: string
   request: DiscoveryRequest
+  /** How many books the server keeps: the space is read again when it changes. */
+  stored: number
   consentReady: boolean
   keep: boolean
   onKeepChange: (on: boolean) => void
 }) {
-  const [space, setSpace] = useState<HostingCapabilities>()
+  const [space, setSpace] = useState<HostingCapabilities>(),
+    [failed, setFailed] = useState(false),
+    [attempt, setAttempt] = useState(0)
   useEffect(() => {
     let live = true
-    hostingCapabilities(request).then((answer) => { if (live) setSpace(answer) }, () => undefined)
+    hostingCapabilities(request).then((answer) => {
+      if (!live) return
+      setSpace(answer)
+      setFailed(false)
+    }, () => { if (live) setFailed(true) })
     return () => { live = false }
-  }, [request])
+  }, [request, stored, attempt])
   return (
     <>
       <SwitchSetting
@@ -166,7 +159,12 @@ export function ServerBooks({ t, lang, request, consentReady, keep, onKeepChange
         disabled={!consentReady}
         onChange={onKeepChange}
       />
-      {space && (
+      {failed ? (
+        <p role="alert">
+          {t('Quinio could not read how much space your books use on the server.')}{' '}
+          <button type="button" onClick={() => setAttempt(attempt + 1)}>{t('Retry')}</button>
+        </p>
+      ) : space && (
         <dl className="facts">
           <div>
             <dt>{t('Space used on the server')}</dt>
