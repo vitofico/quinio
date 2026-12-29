@@ -32,11 +32,12 @@ function near(term: string, word: string) {
     (term[i] === word[i + 1] && term[i + 1] === word[i] && term.slice(i + 2) === word.slice(i + 2))
   )
 }
-export function shelfQuery(search: string) {
-  const terms = normalize(search).split(' ').filter(Boolean)
-  return (book: ShelfBook) => {
-    if (!terms.length) return !search.trim() || book.title.includes(search.trim())
-    const text = normalize(
+/** The searchable words of a book. A library is searched again on every key, so each book is prepared once. */
+const words = new WeakMap<ShelfBook, string>()
+function wordsOf(book: ShelfBook) {
+  let text = words.get(book)
+  if (text === undefined) {
+    text = normalize(
       [
         book.title,
         ...namedAuthors(book),
@@ -47,6 +48,15 @@ export function shelfQuery(search: string) {
         ...(book.subjects ?? []),
       ].join(' '),
     )
+    words.set(book, text)
+  }
+  return text
+}
+export function shelfQuery(search: string) {
+  const terms = normalize(search).split(' ').filter(Boolean)
+  return (book: ShelfBook) => {
+    if (!terms.length) return !search.trim() || book.title.includes(search.trim())
+    const text = wordsOf(book)
     return terms.every(
       (term) =>
         text.includes(term) ||

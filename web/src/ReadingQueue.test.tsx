@@ -1,9 +1,10 @@
 import 'fake-indexeddb/auto'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { openReplica, type Replica, type ShelfBook } from './data'
+import { openReplica, type ReadingSession, type Replica, type ShelfBook } from './data'
 import { translator } from './language'
 import { ReadingQueue } from './ReadingQueue'
+import { dateKey } from './QueuePlanning'
 import { storeLinks } from './QueueStores'
 
 const replicas: Replica[] = []
@@ -83,12 +84,13 @@ it.each([{hosted_book_id:'hosted-id'}, {opds_href:'https://example.test/1.epub'}
   'prepares a queued book with source %j without asking for an import', async source => {
     const props = await setup()
     const book = {...books[0], hasDownload:false, ...source}
-    const prepare = vi.fn().mockRejectedValueOnce(new Error('unavailable')).mockResolvedValueOnce(undefined)
+    const prepare = vi.fn().mockRejectedValueOnce(new Error('Your session expired. Sign in again.')).mockResolvedValueOnce(undefined)
     const choose = vi.fn()
     await props.replica.updatePreference('reading-lists-v1', () => ({queue:[book.key], collections:[], searches:[]}))
     const view = render(<ReadingQueue {...props} hosted books={[book]} prepare={prepare} choose={choose}/>)
     fireEvent.click(await screen.findByText('Download EPUB'))
-    await screen.findByRole('alert')
+    expect((await screen.findByRole('alert')).textContent)
+      .toBe('Your session expired. Sign in again. Check source or import original')
     expect(prepare).toHaveBeenCalledWith(expect.objectContaining({key:book.key, ...source}))
     expect(choose).not.toHaveBeenCalled()
     fireEvent.click(screen.getByText('Download EPUB'))
@@ -117,4 +119,58 @@ it('names PDFs on its import button when the server converts them', async () => 
   const props = await setup()
   render(<ReadingQueue {...props} choose={vi.fn()} pdf />)
   expect(await screen.findByRole('button', { name: 'Import EPUB or PDF' })).toBeTruthy()
+})
+
+it('puts a removed edition back with its place, date and note', async () => {
+  const props = await setup()
+  const date = { day: '2099-06-03', note: 'After the trip', paused: false }
+  const plan = { queue: books.map(b => b.key), collections: [], searches: [], dates: { [books[1].key]: date } }
+  await props.replica.updatePreference('reading-lists-v1', () => plan)
+  render(<ReadingQueue {...props} />)
+  await screen.findByText('(3)')
+  fireEvent.click(screen.getAllByText('Remove')[1])
+  const undo = await screen.findByRole('button', { name: 'Undo · Poems' })
+  expect(await props.replica.getPreference('reading-lists-v1')).toEqual({ ...plan, queue: [books[0].key, books[2].key], dates: {} })
+  expect([...document.querySelectorAll('.queue-books > li')].indexOf(undo.closest('li')!)).toBe(1)
+  expect(document.activeElement).toBe(undo)
+  fireEvent.click(undo)
+  await screen.findByText('(3)')
+  expect(await props.replica.getPreference('reading-lists-v1')).toEqual(plan)
+  await waitFor(() => expect(screen.queryByRole('button', { name: /^Undo/ })).toBeNull())
+})
+
+it('puts a removed catalog pick back in its place', async () => {
+  const props = await setup()
+  const catalog = ['one', 'two'].map(id => ({ id, catalogId: 'c', title: 'Pick ' + id, author: 'Ada' }))
+  await props.replica.updatePreference('reading-lists-v1', () => ({ queue: [], collections: [], searches: [], catalog }))
+  render(<ReadingQueue {...props} />)
+  await screen.findByText('(2)')
+  fireEvent.click(screen.getAllByText('Remove')[0])
+  fireEvent.click(await screen.findByRole('button', { name: 'Undo · Pick one' }))
+  await screen.findByText('(2)')
+  expect(await props.replica.getPreference('reading-lists-v1')).toMatchObject({ catalog })
+})
+
+it('shows days read on another device in the calendar', async () => {
+  const props = await setup()
+  const now = new Date()
+  const session: ReadingSession = { id: 'phone', bookId: books[0].key, title: 'Letters', seconds: 600,
+    startedAt: new Date(now.getFullYear(), now.getMonth(), 5, 12).getTime(), utcOffsetMinutes: -now.getTimezoneOffset() }
+  render(<ReadingQueue {...props} remote={[session]} />)
+  fireEvent.click(await screen.findByText('Reading calendar'))
+  const day = new Date(dateKey(new Date(session.startedAt)) + 'T12:00:00')
+    .toLocaleDateString('en', { weekday: 'short', day: 'numeric', month: 'short' })
+  expect(screen.getByText(day).closest('article')!.textContent).toContain('Letters · Read')
+})
+
+it('names the actions of a collection after their book', async () => {
+  const props = await setup()
+  await props.replica.updatePreference('reading-lists-v1', () => ({ queue: [], searches: [],
+    collections: [{ name: 'Trains', keys: books.map(b => b.key) }] }))
+  render(<ReadingQueue {...props} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Collections' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Move down · Letters' }))
+  await waitFor(async () => expect(await props.replica.getPreference('reading-lists-v1'))
+    .toMatchObject({ collections: [{ keys: [books[1].key, books[0].key, books[2].key] }] }))
+  expect(screen.getByRole('button', { name: 'Add to Read next · Third' })).toBeTruthy()
 })

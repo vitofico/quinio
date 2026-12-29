@@ -102,9 +102,3 @@ export async function removeFromServer(request: DiscoveryRequest, id: string): P
     fail(removeFailed)(error)
   })
 }
-
-/** Bytes as the reader reads them: 820 KB, 12.5 MB, 1.2 GB. */
-export function size(bytes: number, lang?: string) {
-  const [unit, scale] = bytes >= 1e9 ? ['gigabyte', 1e9] as const : bytes >= 1e6 ? ['megabyte', 1e6] as const : ['kilobyte', 1e3] as const
-  return new Intl.NumberFormat(lang, { style: 'unit', unit, maximumFractionDigits: unit === 'kilobyte' ? 0 : 1 }).format(bytes / scale)
-}

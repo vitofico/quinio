@@ -137,7 +137,7 @@ test('covers the catalog could not send are asked for again without reopening th
     updated_at: '2026-11-25T10:00:00Z', deleted_at: null,
   }] })
   await page.goto('/quire/#/library')
-  await expect(page.getByRole('button', { name: /A Calibre book/ })).toBeVisible()
+  await expect(page.locator('.book-entry', { hasText: 'A Calibre book' })).toBeVisible()
   // The shelf settles first: a changed shelf asks again by itself.
   await page.clock.runFor(5_000)
   await expect.poll(() => server.fetches.length).toBeGreaterThan(0)

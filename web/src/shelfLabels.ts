@@ -25,13 +25,6 @@ const labels = {
   Reset: ['Clear filters', 'Quitar filtros', 'Azzera filtri', 'Effacer les filtres', 'Filter löschen'],
   Availability: ['Availability', 'Disponibilidad', 'Disponibilità', 'Disponibilité', 'Verfügbarkeit'],
   InQueue: ['In reading queue', 'En cola', 'In coda', 'Dans la file', 'Auf der Leseliste'],
-  Local: [
-    'Keep on this browser',
-    'Guardar en este navegador',
-    'Conserva in questo browser',
-    'Garder dans ce navigateur',
-    'In diesem Browser behalten',
-  ],
   Ready: [
     'Available storage',
     'Espacio disponible',
@@ -143,6 +136,13 @@ const labels = {
     'Calendario di lettura',
     'Calendrier de lecture',
     'Lesekalender',
+  ],
+  NothingPlanned: [
+    'Nothing planned or read in this month',
+    'Nada planeado ni leído en este mes',
+    'Niente in programma né letto in questo mese',
+    'Rien de prévu ni de lu ce mois-ci',
+    'In diesem Monat nichts geplant oder gelesen',
   ],
   Stack: [
     'Seasonal stack',

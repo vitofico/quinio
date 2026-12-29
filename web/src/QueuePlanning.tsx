@@ -6,6 +6,7 @@ import { useLocalSessions, remainingMinutes } from './bookActivity'
 import { readingStatistics } from './discovery/readingStatistics'
 import { tasteLabels } from './discovery/tasteLabels'
 import { shelfLabel as l } from './shelfLabels'
+import { fileSize } from './locales'
 
 type Row = { book: ShelfBook; p?: Progress }
 type Save = (change: (old: Lists) => Lists) => Promise<void>
@@ -231,9 +232,9 @@ export function Calendar({
   return (
     <div className="queue-calendar">
       <label>
-        {l('Calendar')} <input type="month" value={month} onChange={(e) => change(e.target.value)} />
+        {l('Calendar')} <input type="month" value={month} onChange={(e) => change(e.target.value || dateKey().slice(0, 7))} />
       </label>
-      {!entries.size && <p>{t('No matching books')}</p>}
+      {!entries.size && <p>{l('NothingPlanned')}</p>}
       {Array.from(entries)
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([day, books]) => (
@@ -272,15 +273,13 @@ export function OfflineSize({ rows, keys, lang }: { rows: Map<string, Row>; keys
   }, [])
   const missing = keys.map((k) => rows.get(k)?.book).filter((book) => !book?.hasDownload)
   const bytes = missing.reduce((total, b) => total + (b?.sizeBytes ?? 0), 0)
-  const format = (size: number) =>
-    (size / 1048576).toLocaleString(lang, { maximumFractionDigits: 2 }) + ' MiB'
   const unknown = missing.filter((b) => !b?.sizeBytes).length
   return (
     <p className="hint">
       {l('Required')}: {missing.length}
-      {!!bytes && ' · ≈ ' + format(bytes)}
+      {!!bytes && ' · ≈ ' + fileSize(bytes, lang)}
       {!!unknown && ' · ' + l('Unknown') + ': ' + unknown}
-      {free != null && ' · ' + l('Ready') + ': ≈ ' + format(free)}
+      {free != null && ' · ' + l('Ready') + ': ≈ ' + fileSize(free, lang)}
     </p>
   )
 }

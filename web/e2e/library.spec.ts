@@ -15,7 +15,7 @@ test('the library keeps its status filter, sort order and view after navigation 
   const finished = filters.getByRole('button', { name: 'Finished', exact: true })
   const inProgress = filters.getByRole('button', { name: 'In progress', exact: true })
   const grid = page.locator('.library-grid')
-  const entry = grid.getByRole('button', { name: /Reader Pause Fixture/ })
+  const entry = grid.locator('.book-entry', { hasText: 'Reader Pause Fixture' })
   const sort = page.getByRole('combobox', { name: 'Sort by' })
   const compact = page.getByRole('button', { name: 'Compact list', exact: true })
   const covers = page.getByRole('button', { name: 'Cover view', exact: true })
@@ -139,4 +139,24 @@ test('import from disk, read, change language, remove the download, and reopen a
   await expect(
     page.getByRole('heading', { name: 'La tua biblioteca' }),
   ).toBeVisible()
+})
+
+test('closing the quick view of a book gives focus back to its button', async ({ page }) => {
+  await page.goto('/quire/#/library')
+  await expect(page.getByRole('button', { name: 'Import EPUB', exact: true })).toBeEnabled()
+  await page.locator('input[type=file]').setInputFiles(readerFixture)
+  await page.getByRole('link', { name: 'Back to library' }).click()
+  const opener = page.getByRole('button', { name: 'More actions · Reader Pause Fixture' })
+  const dialog = page.getByRole('dialog')
+  for (const leave of [
+    () => page.keyboard.press('Escape'),
+    () => dialog.getByRole('button', { name: 'Close', exact: true }).click(),
+  ]) {
+    await opener.focus()
+    await page.keyboard.press('Enter')
+    await expect(dialog).toBeVisible()
+    await leave()
+    await expect(dialog).toHaveCount(0)
+    await expect(opener).toBeFocused()
+  }
 })

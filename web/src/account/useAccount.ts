@@ -35,6 +35,17 @@ function parseNativeWebUrl(value?: string | null): URL | undefined {
   } catch { /* Ignore misconfigured destinations. */ }
 }
 const nativeLoginRequired = 'This Calibre-Web account now uses Quinio sign-in.'
+const serverUnavailable = 'The server is unavailable right now. Try again later.'
+/** Sign-in and session requests are short. On a stalled connection they give up, so that the form can be used again. */
+const accountDeadlineMs = 20_000
+/** Nothing answered. The browser's own words for it mean little to a reader. */
+function unanswered(reason: unknown) {
+  return reason instanceof TypeError || (reason as Error | undefined)?.name === 'TimeoutError'
+}
+/** The server is down or out of reach, unlike one that refused. */
+function unreachableServer(reason: unknown) {
+  return unanswered(reason) || (reason instanceof Error && reason.message === serverUnavailable)
+}
 const migrationErrors: Record<string, string> = {
   already_migrated: nativeLoginRequired,
   email_unavailable: 'This email already has a Quinio account.',
@@ -156,7 +167,7 @@ function catalogTransport(base: URL, authorization: string, active: () => boolea
 function requiresNativeLogin(response: Response) {
   return response.clone().json().then(value => value?.detail === 'native_login_required', () => false)
 }
-async function getSession(path: string, backend: Identity['backend'], authorization?: string, signal?: AbortSignal): Promise<Session> {
+async function getSession(path: string, backend: Identity['backend'], authorization?: string, signal = AbortSignal.timeout(accountDeadlineMs)): Promise<Session> {
   const response = await fetchPrivate(path, {
     credentials: authorization ? 'omit' : 'same-origin',
     signal,
@@ -166,6 +177,7 @@ async function getSession(path: string, backend: Identity['backend'], authorizat
     if (backend === 'calibreweb' && await requiresNativeLogin(response)) throw new Error(nativeLoginRequired)
     throw new Error('Sign-in is required.')
   }
+  if (response.status >= 500) throw new Error(serverUnavailable)
   if (!response.ok) throw new Error('The server could not verify the account.')
   const session = await response.json() as Session
   if (session.version !== 1 || !validIdentity(session.user) || session.user.backend !== backend ||
@@ -177,7 +189,10 @@ async function passwordSession(email: string, password: string, remember: boolea
   const response = await fetchPrivate('/auth/v1/browser/login', {
     method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email, password, destination: 'quire', remember_browser: remember }),
+    signal: AbortSignal.timeout(accountDeadlineMs),
   })
+  if (response.status === 429) throw new Error('Too many attempts. Wait a moment and try again.')
+  if (response.status >= 500) throw new Error(serverUnavailable)
   if (!response.ok) throw new Error('Sign-in failed. Check your credentials and try again.')
   const issued = await response.json() as { account_id: string }
   const session = await getSession('/auth/v1/me', 'native')
@@ -192,6 +207,7 @@ export function useAccount() {
   const [status, setStatus] = useState<'loading' | 'ready' | 'busy'>('loading')
   const [error, setError] = useState('')
   const [online, setOnline] = useState(() => navigator.onLine)
+  const [unreachable, setUnreachable] = useState(false)
   const [rememberedIdentity, setRememberedIdentity] = useState(() => {
     const identity = stored<RememberedIdentity>(rememberKey)
     return validIdentity(identity) ? identity : undefined
@@ -313,6 +329,7 @@ export function useAccount() {
         const response = await fetchPrivate('/quire/v1/bootstrap', {
           signal: requestSignal(), credentials: 'omit',
         })
+        if (response.status >= 500) throw new Error(serverUnavailable)
         if (!response.ok) throw new Error('Unable to load server settings.')
         const config = await response.json() as Bootstrap
         if (config?.version !== 1 || !['none', 'basic', 'native', 'transition'].includes(config.login) ||
@@ -323,9 +340,12 @@ export function useAccount() {
         setError(message => message === 'Unable to load server settings.' || message === 'Unsupported server settings.' ? '' : message)
         configuration.current = config
         setBootstrap(config)
+        setUnreachable(false)
         if (!allowsNative(config) ||
             (stored<boolean>(logoutKey) && sessionStorage.getItem(oidcKey) === null)) return
-        const login = await getSession('/auth/v1/me', 'native', undefined, requestSignal()).catch(() => undefined)
+        const login = await getSession('/auth/v1/me', 'native', undefined, requestSignal()).catch(reason => {
+          if (!controller.signal.aborted) setUnreachable(unreachableServer(reason))
+        })
         if (!login || controller.signal.aborted || epoch.current !== startingEpoch || signing.current ||
             current.current.mode === 'connected') return
         const remember = sessionStorage.getItem(oidcKey)
@@ -337,6 +357,7 @@ export function useAccount() {
           announce()
         }
       } catch (reason) {
+        if (!controller.signal.aborted) setUnreachable(unreachableServer(reason))
         if (!controller.signal.aborted && navigator.onLine) {
           setError(reason instanceof Error && reason.message === 'Unsupported server settings.'
             ? reason.message : 'Unable to load server settings.')
@@ -370,7 +391,11 @@ export function useAccount() {
       const login = await getSession('/auth/v1/me', 'native')
       if (revision !== epoch.current) return
       if (login.user.id !== previous.identity.id) lock('Your account changed in another tab. Sign in again.')
-      else if (previous.offline) install(login, previous.remembered)
+      else if (previous.offline) {
+        install(login, previous.remembered)
+        // The server is back: ask for the settings it could not give at the start.
+        reloadSettings.current()
+      }
     } catch (reason) {
       // An intermittent network failure does not change an already-verified namespace.
       if (revision === epoch.current && reason instanceof Error &&
@@ -405,7 +430,10 @@ export function useAccount() {
     setStatus('busy')
     setError('')
     try { await run() }
-    catch (reason) { setError(reason instanceof Error ? reason.message : 'The account operation failed.') }
+    catch (reason) {
+      setError(unanswered(reason) ? 'Quinio could not reach the server. Try again.'
+        : reason instanceof Error ? reason.message : 'The account operation failed.')
+    }
     finally { setStatus('ready'); busy.current = false }
   }
   async function signIn(run: () => Promise<Session>, remember: boolean, authorization?: string, shareCatalog?: boolean) {
@@ -417,7 +445,11 @@ export function useAccount() {
       signing.current = true
       try {
         const revision = epoch.current
-        const session = await run()
+        const session = await run().catch(reason => {
+          setUnreachable(unreachableServer(reason))
+          throw reason
+        })
+        setUnreachable(false)
         if (revision !== epoch.current) throw new Error('The account changed in another tab.')
         if (reconnect && connectedNamespace(session.user) !== previous.namespace) {
           throw new Error('Sign in to the remembered account to reconnect.')
@@ -435,6 +467,8 @@ export function useAccount() {
 
   return {
     active, bootstrap, status, error, online, revalidate, rememberedIdentity,
+    /** The server cannot be asked, so the remembered library may open without it. */
+    offlineOffered: !online || unreachable,
     bootstrapFailed: !bootstrap && status !== 'loading',
     retryBootstrap: () => reloadSettings.current(),
     nativeWebUrl: !allowsNative(bootstrap) ? parseNativeWebUrl(bootstrap?.nativeWebUrl)?.href : undefined,
@@ -443,7 +477,7 @@ export function useAccount() {
     openCatalog: () => openGuest('catalog'),
     openRememberedOffline: () => {
       const remembered = stored<RememberedIdentity>(rememberKey)
-      if (!validIdentity(remembered) || navigator.onLine || current.current.mode === 'connected' || busy.current) return
+      if (!validIdentity(remembered) || (navigator.onLine && !unreachable) || current.current.mode === 'connected' || busy.current) return
       update({ mode: 'connected', identity: remembered, remembered: true, offline: true,
         namespace: connectedNamespace(remembered), capabilities: remembered.capabilities })
     },
@@ -522,6 +556,7 @@ export function useAccount() {
           method: 'POST', credentials: 'omit',
           headers: { Authorization: authorization, 'Content-Type': 'application/json' },
           body: JSON.stringify({ email, password }),
+          signal: AbortSignal.timeout(accountDeadlineMs),
         })
         if (!response.ok) {
           const detail = await response.json().then(value => value?.detail, () => undefined)

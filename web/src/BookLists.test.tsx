@@ -68,7 +68,7 @@ it('merges stale wish list tabs by ISBN without dropping an edition link', async
 
 it('compares editions without offering to move or copy annotations', () => {
   const book: ShelfBook = {key: 'new', title: 'Revised', metadata_id: 'same', localOnly: true, synced: false, hasDownload: true}
-  const original = {...book, key: 'old', title: 'Original'}
+  const original = {...book, key: 'old', title: 'Original', authors: ['A','B'], sizeBytes: 1_234_567}
   const mark = {id: 'passage', document: {content_hash: 'old'}, locator: 'one', text: 'Quote',
     colour: 'GREEN' as const, book_title: original.title, created_at: 1, updated_at: 1}
   const data = {books: [book, original], highlights: [mark], progress: [], pending: 0, readyToSync: false}
@@ -76,6 +76,28 @@ it('compares editions without offering to move or copy annotations', () => {
   fireEvent.click(screen.getByText('shelf.compare'))
   expect(screen.getByText('Highlights · 1')).toBeTruthy()
   expect(screen.getByText('Highlights · 0')).toBeTruthy()
+  expect(screen.getByText('A, B · 1.2 MB')).toBeTruthy()
   expect(screen.getByText('Original').getAttribute('href')).toBe('#/book/old')
   expect(screen.queryByRole('button')).toBeNull()
+})
+
+it('offers a large library in steps, with every author, and keeps the selection through a search', async () => {
+  const replica = {getPreference: async () => undefined} as unknown as Replica
+  const rows = Array.from({length: 3000}, (_, i) => ({book: {key: String(i), title: 'Book ' + i, authors: i ? undefined : ['A','B'],
+    localOnly: true, synced: false, hasDownload: true} as ShelfBook}))
+  const list = (matches: typeof rows) => <ReadingLists {...{replica, rows, matches}} t={key=>key} search="" filter="All books"
+    sort="Title" select={vi.fn()} read={vi.fn()} details={vi.fn()} restore={vi.fn()} />
+  const view = render(list(rows))
+  fireEvent.click(await screen.findByText('shelf.lists'))
+  const choices = () => document.querySelectorAll<HTMLInputElement>('.list-choices input')
+  await waitFor(() => expect(choices()).toHaveLength(100))
+  fireEvent.click(screen.getByLabelText('Book 0 · A, B'))
+  fireEvent.click(screen.getByText('Show more'))
+  expect(choices()).toHaveLength(200)
+  view.rerender(list(rows.slice(5, 9)))
+  expect(choices()).toHaveLength(4)
+  expect(screen.queryByText('Show more')).toBeNull()
+  view.rerender(list(rows))
+  expect(screen.getByLabelText<HTMLInputElement>('Book 0 · A, B').checked).toBe(true)
+  expect(screen.getByLabelText<HTMLInputElement>('Book 1').checked).toBe(false)
 })

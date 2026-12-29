@@ -1,3 +1,4 @@
+import { collator } from "../locales";
 import type { InsightMetadata } from "./api";
 
 export type DiscoveryBook = {
@@ -50,15 +51,16 @@ export function seriesContinuation(books: readonly DiscoveryBook[]): DiscoveryBo
     series.set(name, group);
   }
   const next: DiscoveryBook[] = [];
+  const byName = collator().compare;
   for (const group of series.values()) {
     const completed = group.filter((book) => readingStatus(book) === "finished");
     if (!completed.length) continue;
     const latest = Math.max(...completed.map((book) => book.seriesPosition!));
     const candidates = group.filter((book) => book.seriesPosition! > latest && ["unread", "in_progress"].includes(readingStatus(book)));
-    candidates.sort((a, b) => a.seriesPosition! - b.seriesPosition! || a.title.localeCompare(b.title));
+    candidates.sort((a, b) => a.seriesPosition! - b.seriesPosition! || byName(a.title, b.title));
     if (candidates[0]) next.push(candidates[0]);
   }
-  return next.sort((a, b) => a.seriesName!.localeCompare(b.seriesName!));
+  return next.sort((a, b) => byName(a.seriesName!, b.seriesName!));
 }
 
 export function localLibraryStats(books: readonly DiscoveryBook[]) {

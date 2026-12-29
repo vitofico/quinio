@@ -70,6 +70,17 @@ it('finds accents, authors and series together while respecting deleted passages
   expect(searchLibrary(data, 'idea memoir').notes).toEqual([note])
 })
 
+it('puts the book meant before books that only mention its words', () => {
+  const books = [
+    ...Array.from({ length: 9 }, (_, i) => ({ ...book('Sands ' + i), subjects: ['dune'] })),
+    { ...book('Essays'), authors: ['Ada Dune'] },
+    book('Dune Messiah'),
+    book('Dune'),
+  ]
+  const found = searchLibrary({ ...empty, books }, 'dune').books.map((b) => b.title)
+  expect(found).toHaveLength(8)
+  expect(found.slice(0, 4)).toEqual(['Dune', 'Dune Messiah', 'Essays', 'Sands 0'])
+})
 it('names a passage without a title, and PDFs where the picker takes them', () => {
   HTMLDialogElement.prototype.showModal = function () { this.open = true }
   HTMLDialogElement.prototype.close = function () { this.open = false }

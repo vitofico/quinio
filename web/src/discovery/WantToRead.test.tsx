@@ -25,3 +25,20 @@ it('deduplicates ISBN saves outside ownership, and links an imported edition onl
   await screen.findByRole('button', {name: 'Open book'})
   expect((setPreference.mock.calls[1] as unknown as [string, Array<{bookId?: string}>])[1][0].bookId).toBe('imported')
 })
+
+it('puts a removed wish back where it was, keeping wishes saved since', async () => {
+  const wish = (title: string, isbn: string) => ({title, isbn, source: 'https://example.test', savedAt: '2026-01-01', bookId: title})
+  const [a, b, c] = [wish('A', '9780141036144'), wish('B', '9780140449136'), wish('C', '9780306406157')]
+  let current = [a, b]
+  const storage = {getPreference: async () => current, updatePreference: async (_: string, edit: (items: typeof current) => typeof current) =>
+    (current = edit(current))} as unknown as Replica
+  render(<WantToRead storage={storage} books={[]} t={s => s} />)
+  fireEvent.click((await screen.findAllByRole('button', {name: 'Remove'}))[0])
+  const undo = await screen.findByRole('button', {name: 'home.undo · A'})
+  expect(document.activeElement).toBe(undo)
+  expect(current).toEqual([b])
+  current = [b, c]
+  fireEvent.click(undo)
+  await waitFor(() => expect(screen.queryByRole('button', {name: /home.undo/})).toBeNull())
+  expect(current).toEqual([a, b, c])
+})

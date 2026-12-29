@@ -132,7 +132,7 @@ test('a PDF becomes a book: confirmed, uploaded, converted, imported once, and k
 
   const item = list(page).getByRole('listitem').filter({ hasText: 'Field notes.pdf' })
   await expect(item).toContainText('Converted on your server, nothing is sent elsewhere.')
-  await expect(item).toContainText('1 KB')
+  await expect(item).toContainText('1 kB')
   expect(server.calls.filter(call => call.startsWith('POST'))).toEqual([])
   await item.getByRole('button', { name: 'Convert to EPUB' }).click()
   await expect(item).toContainText(/Waiting to convert|Converting/)
@@ -147,7 +147,7 @@ test('a PDF becomes a book: confirmed, uploaded, converted, imported once, and k
   // Worker text is shown as text, never as markup.
   await expect(item).toContainText('<b>1 page</b> needs review')
   await expect(item.locator('b')).toHaveCount(0)
-  await expect(page.getByRole('button', { name: /Field Notes/ })).toBeVisible()
+  await expect(page.locator('.book-entry', { hasText: 'Field Notes' })).toBeVisible()
   await expect(page.getByRole('status').filter({ hasText: 'Field notes.pdf: Added to your library.' })).toBeAttached()
   expect(server.calls.filter(call => call === 'POST /convert/v1/jobs')).toHaveLength(1)
   // The book shows as added before the acknowledge is sent, so wait for it.
@@ -158,7 +158,7 @@ test('a PDF becomes a book: confirmed, uploaded, converted, imported once, and k
 
   await page.reload()
   await expect(item).toContainText('Some pages need a look.')
-  await expect(page.getByRole('button', { name: /Field Notes/ })).toHaveCount(1)
+  await expect(page.locator('.book-entry', { hasText: 'Field Notes' })).toHaveCount(1)
   await item.getByRole('link', { name: 'Open book' }).click()
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Field Notes')
   await page.goBack()
@@ -211,7 +211,7 @@ test('failures explain themselves and offer a retry only when the server says it
   await page.goto('/quire/#/library')
   await page.locator('input[type=file]').setInputFiles([pdf('locked', 'Locked.pdf'), pdf('scan', 'Scan.pdf'), pdf('x'.repeat(3_000), 'Huge.pdf')])
   const huge = list(page).getByRole('listitem').filter({ hasText: 'Huge.pdf' })
-  await expect(huge).toContainText('This PDF is 3 KB. This server converts PDFs up to 2 KB.')
+  await expect(huge).toContainText('This PDF is 3 kB. This server converts PDFs up to 2 kB.')
   await expect(huge.getByRole('button', { name: 'Convert to EPUB' })).toHaveCount(0)
   await huge.getByRole('button', { name: 'Dismiss' }).click()
   await expect(huge).toHaveCount(0)

@@ -4,6 +4,7 @@ import { withDetails } from './details'
 import { Icon } from './icons'
 import { searchName, type Lists, type ShelfShortcut } from './ReadingLists'
 import { authors } from './Shelf'
+import { useModal } from './useModal'
 
 type Route = { view: string; id: string }
 type Translate = (key: string) => string
@@ -122,23 +123,26 @@ type Tools = {
 }
 const normalize = (s: string) => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
 export function searchLibrary(data: ReplicaSnapshot, query: string) {
-  const terms = normalize(query).trim().split(/\s+/)
+  const wanted = normalize(query).trim()
+  const terms = wanted.split(/\s+/)
   const matches = (value: string) => {
     const text = normalize(value)
     return terms.every((term) => text.includes(term))
   }
-  const books: ShelfBook[] = []
+  // The book meant comes first: its title, then titles that start alike, titles and authors with the words, the rest.
+  const ranked: ShelfBook[][] = [[], [], [], []]
   const notes: Highlight[] = []
   for (const raw of data.books) {
     const b = withDetails(raw)
-    if (matches([b.title, authors(b), b.series_name, b.isbn, ...(b.subjects || [])].join(' '))) books.push(b)
-    if (books.length === 8) break
+    if (!matches([b.title, authors(b), b.series_name, b.isbn, ...(b.subjects || [])].join(' '))) continue
+    const title = normalize(b.title).trim()
+    ranked[title === wanted ? 0 : title.startsWith(wanted) ? 1 : matches(title + ' ' + authors(b)) ? 2 : 3].push(b)
   }
   for (const h of data.highlights) {
     if (!h.deleted_at && matches([h.text, h.comment, h.book_title, h.book_author].join(' '))) notes.push(h)
     if (notes.length === 6) break
   }
-  return { books, notes }
+  return { books: ranked.flat().slice(0, 8), notes }
 }
 export function ShellTools(props: Tools) {
   const { t, view, replica, lists, onShortcut, collapsed, toggle } = props
@@ -206,16 +210,10 @@ export function ShellTools(props: Tools) {
 }
 
 function Palette({ t, data, choose, pdf, read, details, onCatalog, close }: Tools & { close: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null)
+  const dialog = useModal()
   const [value, set] = useState('')
   const query = value.trim()
   const { books, notes } = query ? searchLibrary(data, query) : { books: [], notes: [] }
-  useEffect(() => {
-    const el = dialog.current!
-    el.showModal()
-    el.querySelector('input')?.focus()
-    return () => el.close()
-  }, [])
   const act = (fn: () => void) => {
     dialog.current?.close()
     close()

@@ -10,6 +10,7 @@ import { FormattedNote } from './FormattedNote'
 import { allFilters, applyFilters, colourNames, tagsOf, type Filters } from './notebookOrganisation'
 import { NotebookFilters, PassageDialog, useOrganisation, type StoreHighlight } from './NotebookTools'
 import { bookFile } from './books/download'
+import { useModal } from './useModal'
 import './Passages.css'
 
 type Props = {
@@ -415,14 +416,7 @@ function ReviewCards({storage, passages, t}: {storage: Replica; passages: Highli
   const [busy, setBusy] = useState(false)
   const card = ids?.map(id => passages.find(p => p.id === id)).find(Boolean)
   const key = 'passage-review'
-  const dialog = useRef<HTMLDialogElement>(null)
-  const reviewing = ids !== undefined
-  useEffect(() => {
-    const node = dialog.current
-    if (!node || !reviewing) return
-    node.showModal()
-    return () => node.close()
-  }, [reviewing])
+  const dialog = useModal(ids !== undefined)
   async function review(delay?: number) {
     setFailed(false)
     setBusy(true)

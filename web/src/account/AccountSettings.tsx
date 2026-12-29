@@ -12,6 +12,15 @@ type Props = {
 
 type SignInProps = { account: AccountState, t?: (label: string) => string, calibreOnly?: boolean }
 
+/** The fields of a sign-in form. Only its passwords are emptied: after a mistake the rest need not be typed again. */
+function submitted(event: FormEvent<HTMLFormElement>) {
+  event.preventDefault()
+  const form = event.currentTarget
+  const body = new FormData(form)
+  for (const input of form.querySelectorAll<HTMLInputElement>('input[type=password]')) input.value = ''
+  return (name: string) => String(body.get(name) ?? '')
+}
+
 /** Every sign-in route the server offers, the main one first and the rest folded away. */
 export function SignIn({ account, t = label => label, calibreOnly }: SignInProps) {
   const { bootstrap, status } = account
@@ -26,20 +35,14 @@ export function SignIn({ account, t = label => label, calibreOnly }: SignInProps
     new URL(bootstrap.catalogUrl, location.origin).origin === location.origin
 
   function signIn(event: FormEvent<HTMLFormElement>, legacy: boolean) {
-    event.preventDefault()
-    const body = new FormData(event.currentTarget)
-    const username = String(body.get('username') ?? '')
-    const password = String(body.get('password') ?? '')
-    event.currentTarget.reset()
+    const field = submitted(event)
+    const username = field('username'), password = field('password')
     if (legacy) void account.signInBasic(username, password, remember, shareCatalog)
     else void account.signInPassword(username, password, remember)
   }
 
   function migrate(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const body = new FormData(event.currentTarget)
-    const field = (name: string) => String(body.get(name) ?? '')
-    event.currentTarget.reset()
+    const field = submitted(event)
     void account.migrateCalibre(field('username'), field('calibre-password'), field('email'), field('password'), remember)
   }
 
@@ -160,7 +163,7 @@ export function AccountSettings({ account, pending, sync, clear, t = label => la
         <button type="button" aria-pressed={active.mode === 'local'} disabled={busy} onClick={account.openLocal}>{t('Local library')}</button>
         <button type="button" aria-pressed={active.mode === 'catalog'} disabled={busy} onClick={account.openCatalog}>{t('Catalog library')}</button>
       </div>}
-      {account.rememberedIdentity && !account.online &&
+      {account.rememberedIdentity && account.offlineOffered &&
         <button type="button" onClick={account.openRememberedOffline}>{t('Open remembered account offline')}</button>}
       <SignIn account={account} t={t} />
       {bootstrap?.ai && !bootstrap.aiAvailable && <p className="hint">{t('Insights are unavailable for browser accounts on this server.')}</p>}

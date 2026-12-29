@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { ask } from '../ask'
-import { hostingCapabilities, size, type HostingCapabilities } from '../books/hosted'
+import { hostingCapabilities, type HostingCapabilities } from '../books/hosted'
 import type { DiscoveryRequest } from '../discovery/api'
 import { interpolate } from '../discovery/translation'
+import { fileSize } from '../locales'
 import { Setting, SwitchSetting, type Translate } from './Settings'
 
 /**
@@ -69,7 +70,7 @@ export function StorageSettings({ t, hosted, downloads, removable, removeDownloa
       <dl className="facts">
         <div><dt>{t('Offline use')}</dt><dd>{t(ready ? 'Available offline' : 'Offline app cache unavailable')}</dd></div>
         <div><dt>{t('Downloaded books')}</dt><dd>{downloads}</dd></div>
-        {bytes != null && <div><dt>{t('Storage used')}</dt><dd>{Math.ceil(bytes / (1024 * 1024)) + ' MB'}</dd></div>}
+        {bytes != null && <div><dt>{t('Storage used')}</dt><dd>{fileSize(bytes)}</dd></div>}
       </dl>
       {update && <p className="notice">{t('An update is ready. Close all Quinio tabs and reopen to use it.')}</p>}
       {canPersist && (
@@ -169,7 +170,7 @@ export function ServerBooks({ t, lang, request, consentReady, keep, onKeepChange
         <dl className="facts">
           <div>
             <dt>{t('Space used on the server')}</dt>
-            <dd>{interpolate(t, '{used} of {allowance}', { used: size(space.used_bytes, lang), allowance: size(space.allowance_bytes, lang) })}</dd>
+            <dd>{interpolate(t, '{used} of {allowance}', { used: fileSize(space.used_bytes, lang), allowance: fileSize(space.allowance_bytes, lang) })}</dd>
           </div>
         </dl>
       )}

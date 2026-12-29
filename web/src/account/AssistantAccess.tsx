@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { AccountRequest } from './useAccount'
 
 type Grants = { library: boolean; excerpts: boolean; comments: boolean }
@@ -16,6 +16,8 @@ export function AssistantAccess({ request, t = label => label }: {
   const [message, setMessage] = useState('')
   const [retry, setRetry] = useState(0)
   const controller = useRef(new AbortController())
+  const saveHint = useId()
+  const previewed = !!draft && preview?.for === JSON.stringify(draft)
   useEffect(() => {
     const operation = new AbortController()
     controller.current = operation
@@ -85,9 +87,10 @@ export function AssistantAccess({ request, t = label => label }: {
       <p>{t('Search matches only shared categories. Withheld fields are shown as null. Reading locations require both library and passage sharing.')}</p>
       <div className="actions">
         <button type="button" onClick={() => void send('preview', draft)}>{t('Preview shared data')}</button>
-        <button type="button" disabled={preview?.for !== JSON.stringify(draft)} onClick={() => void send('save', draft)}>{t('Save sharing choices')}</button>
+        <button type="button" disabled={!previewed} aria-describedby={previewed ? undefined : saveHint} onClick={() => void send('save', draft)}>{t('Save sharing choices')}</button>
         <button type="button" onClick={() => void send('save', { library: false, excerpts: false, comments: false })}>{t('Stop assistant sharing')}</button>
       </div>
+      {!previewed && <p className="hint" id={saveHint}>{t('Preview these choices before saving.')}</p>}
       {preview && <details open><summary>{t('Example of what an assistant would receive')}</summary>
         <p>{t('This is a small example from your account using the choices above. Previewing does not save them.')}</p>
         <pre className="assistant-preview">{JSON.stringify(preview.data, null, 2)}</pre>

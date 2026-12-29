@@ -1405,7 +1405,7 @@ function Workspace({
         </a>
       </nav>
       {searchAll}
-      {queue ? (replica ? <ReadingQueue cutoff={readingSync.snapshot?.cutoff} hosted={!!hosting} loadCover={loadCover} key={active.namespace} replica={replica} lang={lang}
+      {queue ? (replica ? <ReadingQueue cutoff={readingSync.snapshot?.cutoff} remote={readingSync.snapshot?.sessions} hosted={!!hosting} loadCover={loadCover} key={active.namespace} replica={replica} lang={lang}
         books={snapshot.books} progress={snapshot.progress} isolatedEditions={snapshot.isolatedEditions}
         onReopen={entry => {
           chooseCatalog(entry.catalogId)

@@ -7,7 +7,8 @@ import { OfflineSize, isDeferred } from './QueuePlanning'
 import type { Facets } from './shelfSearch'
 import { orderName } from './ShelfViews'
 import { shelfLabel as l } from './shelfLabels'
-import { shelfFilters, shelfSortOrders } from './Shelf'
+import { authors, shelfFilters, shelfSortOrders } from './Shelf'
+import { fileSize } from './locales'
 import { sharesIdentifier } from './discovery/books'
 
 export type Search = {
@@ -57,6 +58,9 @@ export function move(keys: string[], key: string, offset: number) {
   next.splice(index, 1)
   next.splice(target, 0, key)
   return next
+}
+export function insert<T>(items: readonly T[], index: number, item: T): T[] {
+  return [...items.slice(0, index), item, ...items.slice(index)]
 }
 export function membership(lists: List[], name: string, keys: string[], add: boolean): List[] {
   const old = lists.find((list) => list.name === name)
@@ -413,6 +417,8 @@ export function useReadingPlan(
   return { stored, byKey, save, failed, checking, checkOffline, status, remaining, stop }
 }
 
+const choicesPerPage = 100
+
 export function ReadingLists(
   props: Search & {
     replica: Replica
@@ -446,6 +452,8 @@ export function ReadingLists(
   const [removed, remember] = useState<{ owner: Replica; list: List; keys: string[] }>()
   const [name, setName] = useState('')
   const [checked, setChecked] = useState<string[]>([])
+  const chosen = useMemo(() => new Set(checked), [checked])
+  const [shown, setShown] = useState(choicesPerPage)
   const [expanded, setExpanded] = useState(false)
   const { stored, byKey, save, failed, checking, checkOffline, status, remaining, stop } = useReadingPlan(
     replica,
@@ -495,7 +503,7 @@ export function ReadingLists(
     let last: typeof removed
     await save((value) => {
       const list = value.collections.find((c) => c.name === listName)
-      const keys = list?.keys.filter((key) => checked.includes(key))
+      const keys = list?.keys.filter((key) => chosen.has(key))
       if (!add && list && keys?.length) last = { owner: replica, list, keys }
       return { ...value, collections: membership(value.collections, listName, checked, add) }
     })
@@ -575,11 +583,11 @@ export function ReadingLists(
               </button>
               <button onClick={() => setChecked([])}>{t('shelf.clear')}</button>
               <div className="list-choices">
-                {matches.map(({ book }) => (
+                {matches.slice(0, shown).map(({ book }) => (
                   <label key={book.key}>
                     <input
                       type="checkbox"
-                      checked={checked.includes(book.key)}
+                      checked={chosen.has(book.key)}
                       onChange={(event) =>
                         setChecked(
                           event.target.checked
@@ -588,9 +596,12 @@ export function ReadingLists(
                         )
                       }
                     />
-                    {book.title} · {book.author}
+                    {[book.title, authors(book)].filter(Boolean).join(' · ')}
                   </label>
                 ))}
+                {matches.length > shown && (
+                  <button onClick={() => setShown(shown + choicesPerPage)}>{t('Show more')}</button>
+                )}
               </div>
               <button
                 disabled={!checked.length}
@@ -713,7 +724,7 @@ export function EditionComparison({
                 <a href={'#/book/' + encodeURIComponent(b.key)}>{b.title}</a>
               )}
               <p>
-                {[b.author, b.publisher, b.language, b.isbn, b.sizeBytes && b.sizeBytes + ' B']
+                {[authors(b), b.publisher, b.language, b.isbn, b.sizeBytes && fileSize(b.sizeBytes)]
                   .filter(Boolean)
                   .join(' · ')}
               </p>

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
-import { downloadHosted, joining, keepOnServer, keepsOnItsOwn, removeFromServer, size } from './hosted'
+import { downloadHosted, joining, keepOnServer, keepsOnItsOwn, removeFromServer } from './hosted'
 
 const epub = new Blob(['PK an epub'], { type: 'application/epub+zip' })
 const sha256 = createHash('sha256').update('PK an epub').digest('hex')
@@ -140,12 +140,6 @@ describe('one upload per book', () => {
     void once('abc', task)
     expect(task).toHaveBeenCalledTimes(2)
   })
-})
-
-it('shows sizes in the units a reader expects', () => {
-  expect(size(820_000, 'en')).toBe('820 kB')
-  expect(size(12_500_000, 'en')).toBe('12.5 MB')
-  expect(size(1_073_741_824, 'en')).toBe('1.1 GB')
 })
 
 it('bounds simultaneous uploads before loading any files while joining duplicate keys', async () => {

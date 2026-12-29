@@ -3,6 +3,7 @@ import type { Highlight, Replica } from './data'
 import { FormattedNote } from './FormattedNote'
 import { QuoteCard } from './QuoteCard'
 import { ask } from './ask'
+import { useModal } from './useModal'
 import {
   colourNames, colours, emptyOrganisation, linkedIds, organisationKey, setTags, tagsOf, toggleLink,
   type Filters, type Organisation,
@@ -146,7 +147,7 @@ export function PassageDialog({item, rows, data, edit, save, show, close, t}: {
   item: Highlight; rows: Highlight[]; data: Organisation; edit?: Edit; save?: StoreHighlight
   show: (id: string) => void; close: () => void; t: Translate
 }) {
-  const dialog = useRef<HTMLDialogElement>(null)
+  const dialog = useModal()
   const [card, setCard] = useState(false)
   const unsaved = useRef({comment: false, labels: false})
   const asking = useRef(false), answered = useRef(false)
@@ -160,11 +161,6 @@ export function PassageDialog({item, rows, data, edit, save, show, close, t}: {
     }
     action()
   }
-  useEffect(() => {
-    const node = dialog.current!
-    node.showModal()
-    return () => node.close()
-  }, [])
   return <dialog ref={dialog} className="ask passage-dialog" aria-label={t('Passage details')}
     onCancel={event => {
       event.preventDefault()
@@ -174,7 +170,8 @@ export function PassageDialog({item, rows, data, edit, save, show, close, t}: {
     }}
     // On a repeated Escape a browser may close the dialog without letting the page object: open it again and ask.
     onClose={() => {
-      dialog.current?.showModal()
+      if (!dialog.current) return
+      dialog.current.showModal()
       if (!answered.current) void leave(close)
       answered.current = false
     }}>

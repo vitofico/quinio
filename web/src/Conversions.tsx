@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { type Conversion, type ConversionStore, type ConvertCapabilities, Conversions, convertCapabilities } from './convert'
 import { PdfConversionReview } from './PdfConversionReview'
 import type { DiscoveryRequest } from './discovery/api'
+import { fileSize } from './locales'
 
 type T = (key: string) => string
 
@@ -41,12 +42,6 @@ const problems: Record<string, string> = {
   edition_conflict: 'Another edition in your library has this identifier. You can keep this copy only in this browser.',
 }
 const fallback = 'The server refused this conversion.'
-
-function fileSize(bytes: number) {
-  const mb = bytes / 1_048_576
-  return mb >= 1 ? `${new Intl.NumberFormat(document.documentElement.lang || undefined, { maximumFractionDigits: 1 }).format(mb)} MB`
-    : `${Math.max(1, Math.round(bytes / 1024)).toLocaleString(document.documentElement.lang || undefined)} KB`
-}
 
 function problemText(item: Conversion, t: T) {
   const known = item.problem && problems[item.problem]

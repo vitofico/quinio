@@ -8,6 +8,7 @@ import { mergeReadingActivity } from './discovery/useReadingActivitySync'
 import { BookConnections } from './BookConnections'
 import { BookDisplayEditor } from './BookDisplayEditor'
 import { bookDetailLabels } from './bookDetailLabels'
+import { fileSize } from './locales'
 import { BookDuration } from './BookDuration'
 import './bookDetail.css'
 
@@ -51,14 +52,6 @@ function libraryLink(value?: string | null) {
   } catch {
     return undefined
   }
-}
-function fileSize(lang: string, bytes: number) {
-  const unit = bytes < 1_000_000 ? 'kilobyte' : 'megabyte'
-  return new Intl.NumberFormat(lang, {
-    style: 'unit',
-    unit,
-    maximumFractionDigits: unit === 'kilobyte' ? 0 : 1,
-  }).format(bytes / (unit === 'kilobyte' ? 1_000 : 1_000_000))
 }
 // Sample the image already decoded by Cover. No new request or persisted image.
 function sampleCover(event: SyntheticEvent<HTMLDivElement>) {
@@ -122,7 +115,7 @@ export function BookDetails({
     [t('Publisher'), book.publisher, origin('publisher')],
     [t('Language'), languageName(lang, book.language), origin('language')],
     ['ISBN', book.isbn, origin('isbn')],
-    [t('File size'), book.sizeBytes ? fileSize(lang, book.sizeBytes) : null],
+    [t('File size'), book.sizeBytes ? fileSize(book.sizeBytes, lang) : null],
     [
       t('Progress'),
       progress

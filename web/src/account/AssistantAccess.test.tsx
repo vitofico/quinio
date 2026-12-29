@@ -16,9 +16,12 @@ describe('assistant sharing choices', () => {
     const comments = await screen.findByLabelText('Your comments on saved passages')
     fireEvent.click(comments)
     fireEvent.click(screen.getByLabelText('Saved passage text and reading locations'))
-    expect((screen.getByText('Save sharing choices') as HTMLButtonElement).disabled).toBe(true)
+    const save = screen.getByText('Save sharing choices') as HTMLButtonElement
+    expect(save.disabled).toBe(true)
+    expect(document.getElementById(save.getAttribute('aria-describedby')!)?.textContent).toBe('Preview these choices before saving.')
     fireEvent.click(screen.getByText('Preview shared data'))
     await screen.findByText('Example of what an assistant would receive')
+    expect(screen.queryByText('Preview these choices before saving.')).toBeNull()
     expect(request.mock.calls[1][0]).toBe('/library/v1/assistant-access/preview')
     expect(JSON.parse(String(request.mock.calls[1][1]?.body))).toEqual({ library: true, excerpts: false, comments: false })
     fireEvent.click(screen.getByText('Save sharing choices'))

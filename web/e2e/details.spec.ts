@@ -140,7 +140,7 @@ test('a messy book gets found details once, labelled, kept offline, and the read
   expect(calls.map(call => call.path)).toEqual(['/details/v1/lookup', coverPath, '/details/v1/tidy', '/details/v1/tidy'])
 
   await page.getByRole('link', { name: 'Back to library' }).click()
-  const entry = page.getByRole('button', { name: /Dune, tidied again/ })
+  const entry = page.locator('.book-entry', { hasText: 'Dune, tidied again' })
   await expect(entry.locator('img')).toBeVisible()
   // The tile says, quietly, that its cover was drawn and its title tidied.
   await expect(entry).toHaveAccessibleName(/Generated cover, Tidied by AI/)
