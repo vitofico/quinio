@@ -1009,6 +1009,12 @@ class ReaderViewModel(
             if (_previousPosition.value != null) keepChrome()
             val initialLocator = savedProgress?.locator?.let { ProgressTracker.parseOrNull(it) }
             val lastSpineHref = publication.readingOrder.lastOrNull()?.url()
+            // Before the book shows as open: a position reported from then on has to be kept.
+            tracker.attach(
+                documentId = doc.id,
+                lastSpineHref = lastSpineHref,
+                initialFinishedAt = savedProgress?.finishedAt,
+            )
             _currentLocator.value = initialLocator
             _state.value = ReaderUiState.Open(doc, publication, initialLocator, savedProgress)
             highlighting.attach(doc)
@@ -1022,11 +1028,6 @@ class ReaderViewModel(
                         .onFailure { if (it is CancellationException) throw it }
                 }
             }
-            tracker.attach(
-                documentId = doc.id,
-                lastSpineHref = lastSpineHref,
-                initialFinishedAt = savedProgress?.finishedAt,
-            )
             positionsJob?.cancel()
             _positions.value = null
             positionsJob = viewModelScope.launch {
