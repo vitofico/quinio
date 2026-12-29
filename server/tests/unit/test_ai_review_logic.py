@@ -4,7 +4,7 @@ import asyncio
 import gc
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import AsyncMock
 
 import pytest
@@ -22,6 +22,7 @@ from quinio_server.api.ai_schemas import (
 )
 from quinio_server.core.ai.matching import _matching_openlibrary_doc, _matching_wikipedia_pages
 from quinio_server.core.ai.profile import (
+    _build_discovery_seed,
     _build_reading_history_digest,
     _compute_input_fingerprint,
     _DiscoveryCandidate,
@@ -29,9 +30,10 @@ from quinio_server.core.ai.profile import (
     _materialize_ai_suggested,
     _materialize_discovery_recs,
     _materialize_lib_recs,
+    _OwnedTitles,
     _ProgressRow,
 )
-from quinio_server.core.ai.retrieval import Retriever, _OpenLibraryMatch
+from quinio_server.core.ai.retrieval import BookRef, Retriever, _OpenLibraryMatch
 from quinio_server.core.ai.service import InsightOrchestrator, QuotaExceeded
 from quinio_server.db.models import UserAIPreference
 
@@ -179,13 +181,78 @@ async def test_revocation_while_waiting_for_provider_releases_budget_without_mod
     orch._refund_budget.assert_awaited_once_with(None, user_id="reader", reservation="reservation")
 
 
+def _shelf(*books: tuple[str, str]) -> _OwnedTitles:
+    owned = _OwnedTitles()
+    for title, author in books:
+        owned.add(title, [author])
+    return owned
+
+
+@pytest.mark.parametrize(
+    "mine,other,owned",
+    [
+        (
+            ("Cien años de soledad", "García Márquez"),
+            ("Cien anos de soledad", "Garcia Marquez"),
+            True,
+        ),
+        (("Dune: Special Edition", "Frank Herbert"), ("Dune", "Frank Herbert"), True),
+        (("Dune", "Herbert, Frank"), ("Dune: A Novel", "Frank Herbert"), True),
+        (("Dune", "Frank Herbert"), ("Dune", "Another Writer"), False),
+        (
+            ("Mistborn: The Final Empire", "Brandon Sanderson"),
+            ("Mistborn: The Well of Ascension", "Brandon Sanderson"),
+            False,
+        ),
+        (
+            ("Spice and Wolf, Vol. 1", "I. Hasekura"),
+            ("Spice and Wolf, Vol. 2", "I. Hasekura"),
+            False,
+        ),
+        (("Emma", "Jane Austen"), ("Persuasion", "Jane Austen"), False),
+    ],
+)
+def test_a_suggestion_the_reader_owns_is_dropped(mine, other, owned):
+    title, author = other
+    suggestion = _LLMRec(title=title, author=author, rationale="why")
+    kept = _materialize_ai_suggested([suggestion], owned=_shelf(mine))
+    assert [rec.title for rec in kept] == ([] if owned else [title])
+
+
+async def test_every_author_gets_a_share_of_the_discovery_list():
+    works = {"A": 50, "B": 50, "C": 2, "D": 50, "E": 0}
+
+    class Shelf:
+        async def author_bibliography(self, name):
+            return [
+                BookRef(f"{name} book {i}", name, f"/works/{name}{i}", "https://example.test")
+                for i in range(works[name])
+            ]
+
+    candidates = await _build_discovery_seed(
+        cast(Any, None),
+        cast(Any, None),
+        retriever_factory=lambda session: Shelf(),
+        sources_enabled=("openlibrary",),
+        authors=list(works),
+        owned=_shelf(("A book 0", "A")),
+    )
+    assert [c.candidate_id for c in candidates] == [f"dis-{i:03d}" for i in range(1, 26)]
+    assert {n: sum(c.author == n for c in candidates) for n in works} == {
+        "A": 13,
+        "B": 5,
+        "C": 2,
+        "D": 5,
+        "E": 0,
+    }
+    assert "A book 0" not in {c.title for c in candidates}
+
+
 def test_profile_selection_and_digest_keep_trusted_fields_and_order():
     identity = DocumentIdentity(content_hash="hash")
     owned = _LibCandidate("lib-001", "m1", "hash", "Trusted title", "Trusted author", identity)
     proposal = _LLMRec(candidate_id="lib-001", title="Invented title", rationale="  why  ")
-    selected = _materialize_lib_recs(
-        [proposal], {owned.candidate_id: owned}, finished_metadata_ids=set()
-    )
+    selected = _materialize_lib_recs([proposal], {owned.candidate_id: owned})
     assert [(r.title, r.author, r.rationale, r.owned_state) for r in selected] == [
         ("Trusted title", "Trusted author", "why", "owned_unread"),
     ]
@@ -202,16 +269,17 @@ def test_profile_selection_and_digest_keep_trusted_fields_and_order():
             [_LLMRec(candidate_id="dis-001", rationale="why")],
             {candidate.candidate_id: candidate},
             owned_metadata_ids=set(),
-            owned_norm_pairs={("already owned", "writer")},
+            owned=_shelf(("Already Owned", "Writer")),
         )
         == []
     )
-    assert _materialize_ai_suggested([_LLMRec(title="", author="Writer", rationale="why")]) == []
+    unnamed = _LLMRec(title="", author="Writer", rationale="why")
+    assert _materialize_ai_suggested([unnamed], owned=_OwnedTitles()) == []
     digest = _build_reading_history_digest(
         finished=[_ProgressRow("m1", "hash", "Book", "Writer")],
         abandoned=[],
         in_progress=[],
-        themes_by_metadata={"m1": ["a", "b", "c", "d", "e", "ignored"]},
+        themes_by_book={"hash": ["a", "b", "c", "d", "e", "ignored"]},
     )
     assert digest == {
         "finished": [

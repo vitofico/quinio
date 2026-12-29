@@ -669,7 +669,7 @@ def create_app() -> FastAPI:
             from quinio_server.core.ai._compat import _resolve_prompt_version
             from quinio_server.core.ai.client import AIClient
             from quinio_server.core.ai.health_state import AiHealthState
-            from quinio_server.core.ai.retrieval import Retriever
+            from quinio_server.core.ai.retrieval import Retriever, run_source_cache_prunes
             from quinio_server.core.ai.service import InsightOrchestrator
 
             ai_client = AIClient(
@@ -730,6 +730,7 @@ def create_app() -> FastAPI:
                 permission_check=_require_opt_in,
             )
             app.state.ai_orchestrator = orch
+            _run_while_serving(app, lambda: run_source_cache_prunes(session_factory))
             provider_orchestrators = {}
             provider_health = {"default": ai_health}
             for provider in settings.ai_providers:

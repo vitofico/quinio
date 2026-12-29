@@ -4,8 +4,8 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from quinio_server.core.ai.health_state import AiHealthState
 from quinio_server.core.ai.retrieval import (
@@ -16,6 +16,7 @@ from quinio_server.core.ai.retrieval import (
     _same_author,
     _title_candidates,
     _volume_number,
+    prune_source_cache,
 )
 from quinio_server.db.models import ExternalSourceCacheEntry
 
@@ -69,7 +70,7 @@ async def test_lookup_wikipedia_refetches_after_30d(session: AsyncSession):
     # Pre-seed a stale cache row.
     stale = ExternalSourceCacheEntry(
         source="wikipedia",
-        key="v2:title:foundation",
+        key="v3:title:foundation",
         payload={"citations": []},
         fetched_at=datetime.now(UTC) - timedelta(days=31),
     )
@@ -132,6 +133,7 @@ async def test_lookup_book_language_returns_edition_language(session: AsyncSessi
         pytest.param("1", None, None, True, id="missing-language"),
         pytest.param("9782070360024", "timeout", None, False, id="network-timeout"),
         pytest.param("9782070360024", 503, None, False, id="service-unavailable"),
+        pytest.param("9782070360024", "html", None, False, id="not-json"),
     ],
 )
 async def test_book_language_cache_policy(session, isbn, reply, expected, cached):
@@ -143,6 +145,8 @@ async def test_book_language_cache_policy(session, isbn, reply, expected, cached
             raise httpx.ReadTimeout("slow")
         if reply == 503:
             return httpx.Response(503)
+        if reply == "html":
+            return httpx.Response(200, html="<p>Maintenance</p>")
         return httpx.Response(200, json=_ol_details_response(f"ISBN:{isbn}", reply))
 
     retriever = Retriever(session=session, transport=httpx.MockTransport(handler), timeout_s=5.0)
@@ -590,9 +594,9 @@ async def test_wikipedia_direct_page_about_the_book_is_kept(
         pytest.param("Frank Herbert", "Dune", 503, 503, 2, [], id="direct-outage"),
         pytest.param("Frank Herbert", "Dune", 404, 403, 4, [], id="search-blocked"),
         pytest.param("Frank Herbert", "Dune", 404, 429, 4, [], id="search-rate-limited"),
-        pytest.param(None, "Nowhere Book", 400, 400, 2, ["v2:title:nowhere book"], id="bad-page"),
+        pytest.param(None, "Nowhere Book", 400, 400, 2, ["v3:title:nowhere book"], id="bad-page"),
         pytest.param(
-            None, "Nowhere Book", 404, 404, 2, ["v2:title:nowhere book"], id="absent-page"
+            None, "Nowhere Book", 404, 404, 2, ["v3:title:nowhere book"], id="absent-page"
         ),
     ],
 )
@@ -1038,7 +1042,7 @@ async def test_retrieval_reachability(session, lookup, result, source, reachable
         if lookup == "openlibrary":
             return httpx.Response(200, json=_ol_search_response([]))
         if request.url.path.endswith("/search/authors.json"):
-            return httpx.Response(200, json={"docs": [{"key": "OL1A"}]})
+            return httpx.Response(200, json={"docs": [{"key": "OL1A", "name": "Isaac Asimov"}]})
         return httpx.Response(200, json={"entries": [{"title": "Foundation"}]})
 
     retriever = Retriever(
@@ -1267,3 +1271,126 @@ async def test_openlibrary_book_keeps_cover_year_and_a_clean_description(session
     calls = len(seen)
     assert await r.lookup_openlibrary_book(author="Frank Herbert", title="Dune", isbn=None) == book
     assert len(seen) == calls
+
+
+def test_the_openlibrary_snippet_quotes_only_the_description():
+    description = (
+        "A novel. ([source][1])\n\n----------\nAlso contained in:\n- [X](https://example.test)"
+    )
+    snippet = _openlibrary_snippet({"title": "Dune"}, {"description": description})
+    assert snippet == "Dune. A novel."
+
+
+def _bibliography(works: list[str], docs: list[dict], asked: list[str] | None = None):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/search/authors.json":
+            return httpx.Response(200, json={"docs": docs})
+        if asked is not None:
+            asked.append(request.url.path)
+        entries = [{"title": t, "key": f"/works/OL{i}W"} for i, t in enumerate(works, 1)]
+        return httpx.Response(200, json={"entries": entries})
+
+    return httpx.MockTransport(handler)
+
+
+@pytest.mark.parametrize(
+    "author,docs,used",
+    [
+        pytest.param(
+            "Ursula K. Le Guin",
+            [{"key": "OL1A", "name": "John Smithson"}, {"key": "OL2A", "name": "Ursula Le Guin"}],
+            "OL2A",
+            id="second-hit",
+        ),
+        pytest.param(
+            "Murakami Haruki", [{"key": "OL3A", "name": "Haruki Murakami"}], "OL3A", id="name-order"
+        ),
+        pytest.param(
+            "Mark Twain",
+            [
+                {
+                    "key": "/authors/OL4A",
+                    "name": "Samuel Clemens",
+                    "alternate_names": ["Twain, Mark"],
+                }
+            ],
+            "OL4A",
+            id="other-name",
+        ),
+        pytest.param(
+            "John Smith", [{"key": "OL5A", "name": "John Williams"}], None, id="shared-first-name"
+        ),
+        pytest.param("John Smith", [{"key": "OL6A"}], None, id="nameless-hit"),
+    ],
+)
+async def test_a_bibliography_belongs_to_the_author_asked_for(session, author, docs, used):
+    asked: list[str] = []
+    retriever = Retriever(session=session, transport=_bibliography(["A Work"], docs, asked))
+    books = await retriever.author_bibliography(author)
+    assert [book.author for book in books] == ([author] if used else [])
+    assert asked == ([f"/authors/{used}/works.json"] if used else [])
+    row = await session.scalar(select(ExternalSourceCacheEntry))
+    assert row.source == "openlibrary_bibliography" + ("" if used else "_negative")
+
+
+@pytest.mark.parametrize("fault", ["html", "slow"])
+async def test_a_bibliography_survives_a_source_in_trouble(session, fault):
+    docs = [{"key": "OL1A", "name": "Isaac Asimov"}]
+    good = Retriever(session=session, transport=_bibliography(["Foundation"], docs))
+    assert len(await good.author_bibliography("Isaac Asimov")) == 1
+    await session.execute(
+        update(ExternalSourceCacheEntry).values(fetched_at=datetime.now(UTC) - timedelta(days=31))
+    )
+    await session.commit()
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if fault == "slow":
+            await asyncio.sleep(5)
+        return httpx.Response(200, html="<p>Maintenance</p>")
+
+    health = AiHealthState()
+    bad = Retriever(
+        session=session,
+        transport=httpx.MockTransport(handler),
+        timeout_s=0.05,
+        health_state=health,
+    )
+    started = time.monotonic()
+    books = await bad.author_bibliography("Isaac Asimov")
+    assert [book.title for book in books] == ["Foundation"]
+    assert await bad.author_bibliography("Frank Herbert") == []
+    assert time.monotonic() - started < 2
+    assert (await health.snapshot()).retrieval_sources["openlibrary"].reachable is False
+
+
+async def test_a_lookup_holds_no_connection_while_it_waits_for_the_source(engine, session):
+    held = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        held.append(engine.pool.checkedout())
+        return httpx.Response(404)
+
+    async with async_sessionmaker(engine, expire_on_commit=False)() as own:
+        retriever = Retriever(session=own, transport=httpx.MockTransport(handler))
+        await retriever.lookup_wikipedia(author="A Writer", title="Nowhere Book")
+        await retriever.lookup_openlibrary(author=None, title="Nowhere Book", isbn=None)
+        await retriever.author_bibliography("A Writer")
+        await retriever.lookup_book_language("9780000000002")
+    assert held and set(held) == {0}
+
+
+async def test_old_cache_rows_are_pruned_and_recent_ones_kept(engine, session, monkeypatch):
+    monkeypatch.setattr("quinio_server.core.ai.retrieval._PRUNE_BATCH", 2)
+    now = datetime.now(UTC)
+    for key, age in (("a", 200), ("b", 100), ("c", 91), ("d", 89), ("e", 0)):
+        session.add(
+            ExternalSourceCacheEntry(
+                source="wikipedia", key=key, payload={}, fetched_at=now - timedelta(days=age)
+            )
+        )
+    await session.commit()
+    assert await prune_source_cache(async_sessionmaker(engine)) == 3
+    rows = await session.scalars(
+        select(ExternalSourceCacheEntry.key).order_by(ExternalSourceCacheEntry.key)
+    )
+    assert rows.all() == ["d", "e"]

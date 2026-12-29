@@ -75,8 +75,9 @@ from quinio_server.core.ai.profile import (
     _materialize_lib_recs,
     _PrincipalLike,
     _profile_ratings,
+    _ReaderStatsExtended,
     _serialize_profile_user_prompt,
-    _themes_by_metadata,
+    _themes_by_book,
 )
 from quinio_server.core.ai.profile import (
     _compute_reader_stats as _compute_reader_stats,
@@ -440,6 +441,9 @@ class InsightOrchestrator:
                 )
                 await session.commit()
                 return self._row_to_response(row)
+            # Give the connection back for the wait on the lock, the rate
+            # limit, the sources and the model.
+            await session.commit()
             return None
 
         if cached := await cache_hit():
@@ -494,6 +498,7 @@ class InsightOrchestrator:
                 "no canonical identity (metadata_id or content_hash) supplied "
                 "and no alias hint resolved to one"
             )
+        await session.commit()  # hold no connection while waiting for the lock
         lock = await self._acquire_identity_lock(ident, tone=tone, language=language)
         async with lock:
             # Admission can reject for daily/monthly quota or policy outage.
@@ -512,6 +517,7 @@ class InsightOrchestrator:
                 previous_ids = list(existing.previous_insight_ids or [])
                 previous_ids.append(existing.id)
 
+            await session.commit()
             await self._bucket.acquire()
             row = await self._do_generate(
                 session,
@@ -676,22 +682,63 @@ class InsightOrchestrator:
         original_hints: dict[str, str] | None = None,
         supersedes: BookInsight | None = None,
     ) -> BookInsight:
-        async with self._sem:
-            try:
-                await self._check_permission(session, user_id, "metadata")
-            except Exception:
-                await self._refund_budget(session, user_id=user_id, reservation=reservation)
-                raise
-            bundle = await self._backfill_language(session, bundle)
-            citations = await self._retrieve(session, bundle)
-            # A None style means "defaults", which the cache key already treats
-            # as "auto" (see `_language_of(None)`). Pass a concrete AiStyle so
-            # auto-language resolution stays consistent with that key —
-            # `compose_user_prompt` reads `style=None` as "emit no style
-            # clauses", which would silently diverge from the row's language.
-            user_prompt = compose_user_prompt(
-                bundle, citations, style=style or AiStyle(), feedback=feedback
+        try:
+            row = await self._generate_and_store(
+                session,
+                ident,
+                bundle,
+                user_id=user_id,
+                tenant_id=tenant_id,
+                style=style,
+                tone=tone,
+                language=language,
+                feedback=feedback,
+                previous_insight_ids=previous_insight_ids,
+                original_hints=original_hints,
+                supersedes=supersedes,
             )
+        except Exception:
+            # Whatever failed, the reader got no insight for the charge.
+            await self._refund_budget(
+                session, user_id=user_id, reservation=reservation, roll_back=True
+            )
+            raise
+        await session.refresh(row)
+        return row
+
+    async def _generate_and_store(
+        self,
+        session: AsyncSession,
+        ident: DocumentIdentity,
+        bundle: MetadataBundle,
+        *,
+        user_id: str,
+        tenant_id: str,
+        style: AiStyle | None,
+        tone: str,
+        language: str,
+        feedback: str | None,
+        previous_insight_ids: list[int] | None,
+        original_hints: dict[str, str] | None,
+        supersedes: BookInsight | None,
+    ) -> BookInsight:
+        # Before the title and author go to the sources, and again before
+        # they go to the model.
+        await self._check_permission(session, user_id, "metadata")
+        bundle = await self._backfill_language(session, bundle)
+        citations = await self._retrieve(session, bundle)
+        # A None style means "defaults", which the cache key already treats
+        # as "auto" (see `_language_of(None)`). Pass a concrete AiStyle so
+        # auto-language resolution stays consistent with that key —
+        # `compose_user_prompt` reads `style=None` as "emit no style
+        # clauses", which would silently diverge from the row's language.
+        user_prompt = compose_user_prompt(
+            bundle, citations, style=style or AiStyle(), feedback=feedback
+        )
+        # Only the model call holds a slot: a slow source must not keep
+        # other readers from generating.
+        async with self._sem:
+            await self._check_permission(session, user_id, "metadata")
             t0 = time.monotonic()
             try:
                 payload = await self.ai.chat_structured(
@@ -712,28 +759,27 @@ class InsightOrchestrator:
                     started=t0,
                     prompt_chars=len(user_prompt),
                 )
-                await self._refund_budget(session, user_id=user_id, reservation=reservation)
                 raise
-            # PR5: chat_structured succeeded → provider is reachable now.
-            if self._health is not None:
-                await self._health.record_provider_success(model_id=self.model_id)
-            # Pin schema_version server-side (v5 since curiosities). The model
-            # may emit an older value by mistake (or copy it from cached
-            # examples); the cache row must always reflect the schema we
-            # generated under, not whatever the model guessed.
-            payload.schema_version = 5
-            latency_ms = int((time.monotonic() - t0) * 1000)
-            logger.info(
-                "ai.generate content_hash=%s model=%s latency_ms=%d sources=%s regen=%s",
-                ident.content_hash,
-                self.model_id,
-                latency_ms,
-                ",".join(sorted({c.kind for c in citations})) or "-",
-                bool(feedback),
-            )
-            payload.comparative_anchors = await self._checked_anchors(
-                session, payload.comparative_anchors
-            )
+        # PR5: chat_structured succeeded → provider is reachable now.
+        if self._health is not None:
+            await self._health.record_provider_success(model_id=self.model_id)
+        # Pin schema_version server-side (v5 since curiosities). The model
+        # may emit an older value by mistake (or copy it from cached
+        # examples); the cache row must always reflect the schema we
+        # generated under, not whatever the model guessed.
+        payload.schema_version = 5
+        latency_ms = int((time.monotonic() - t0) * 1000)
+        logger.info(
+            "ai.generate content_hash=%s model=%s latency_ms=%d sources=%s regen=%s",
+            ident.content_hash,
+            self.model_id,
+            latency_ms,
+            ",".join(sorted({c.kind for c in citations})) or "-",
+            bool(feedback),
+        )
+        payload.comparative_anchors = await self._checked_anchors(
+            session, payload.comparative_anchors
+        )
 
         if bundle.series_name:
             payload.series = SeriesInsight(
@@ -823,10 +869,11 @@ class InsightOrchestrator:
         )
 
         # PR2: write alias rows for every non-canonical original hint in the
-        # SAME transaction as the insight row. If any alias write raises
-        # (AliasConflict, integrity error), the whole insight insert rolls
-        # back. This is the load-bearing atomicity invariant for the
-        # catalog-preview-then-download convergence flow.
+        # SAME transaction as the insight row, the load-bearing atomicity
+        # invariant for the catalog-preview-then-download convergence flow. A
+        # hint that already names another book, such as a catalog entry whose
+        # download link changed, keeps its alias: it must not cost the reader
+        # the insight just paid for.
         if original_hints:
             canonical = _canonical_from_row(row)
             source_tag = "opf_extracted" if ident.metadata_id else "opds_feed"
@@ -836,10 +883,10 @@ class InsightOrchestrator:
                 canonical=canonical,
                 source=source_tag,
                 user_id=user_id,
+                keep_existing=True,
             )
 
         await session.commit()
-        await session.refresh(row)
         return row
 
     async def _record_call_failure(
@@ -851,6 +898,7 @@ class InsightOrchestrator:
         prompt_version: str,
         started: float,
         prompt_chars: int,
+        timeout_var: str = "QUINIO_SERVER_AI_TIMEOUT_S",
     ) -> None:
         latency_ms = int((time.monotonic() - started) * 1000)
         # Issue #102: the same hint the HTTP response carries, so the
@@ -858,7 +906,9 @@ class InsightOrchestrator:
         # answers "was the prompt too big for this model" without a
         # debugger: retrieval off (QUINIO_SERVER_AI_SOURCES=) shrinks it.
         hint = (
-            describe(e, timeout_s=self._ai_timeout_s, model=self.model_id).hint
+            describe(
+                e, timeout_s=self._ai_timeout_s, model=self.model_id, timeout_var=timeout_var
+            ).hint
             if isinstance(e, ProviderError)
             else None
         )
@@ -942,6 +992,8 @@ class InsightOrchestrator:
     async def _check_permission(self, session: AsyncSession, user_id: str, task: str) -> None:
         if self._permission_check is not None:
             await self._permission_check(session, user_id, task)
+            # A model or source call follows: do not hold a connection for it.
+            await session.commit()
 
     async def _reserve_budget(
         self,
@@ -952,6 +1004,7 @@ class InsightOrchestrator:
     ) -> _Reservation | None:
         """Charge one generation before the model call; ``None`` when nothing was."""
         if self._daily_budget <= 0 and not is_regen:
+            await session.commit()  # hold no connection while waiting for the model
             if self._monthly_policy is None:
                 return None
             month = await self._monthly_policy.reserve(user_id)
@@ -1004,16 +1057,21 @@ class InsightOrchestrator:
         *,
         user_id: str,
         reservation: _Reservation | None,
+        roll_back: bool = False,
     ) -> None:
-        """Give back what ``_reserve_budget`` charged when the model call failed.
+        """Give back what ``_reserve_budget`` charged when no answer was stored.
 
         Takes the same per-user lock as admission, whose read-then-write would
         otherwise overwrite this decrement, and never goes below zero. A
         refund that fails is logged, so the reader still sees the model error.
+        ``roll_back`` drops a transaction that may have failed first. It also
+        expires loaded rows, so it is only for callers that are done with theirs.
         """
         if reservation is None:
             return
         try:
+            if roll_back:
+                await session.rollback()
             if reservation.day is not None:
                 await session.execute(
                     text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
@@ -1081,11 +1139,9 @@ class InsightOrchestrator:
         # lost the race, never issued an HTTP call, never recorded
         # reachability, and never wrote a row to external_source_cache.
         tasks: list = []
-        sessions: list[AsyncSession] = []
 
         async def _run_with_own_session(coro_factory):
             async with self._session_factory() as s:  # type: ignore[misc]
-                sessions.append(s)
                 retriever = self.retriever_factory(s)
                 return await coro_factory(retriever)
 
@@ -1257,7 +1313,8 @@ class InsightOrchestrator:
         Algorithm (per spec §3.6):
           1. For each hint in IDENTITY_HIERARCHY, call `resolve_identity`
              and collect canonicals.
-          2. If 0 or 1 distinct canonicals: merge into ident and return.
+          2. If 0 or 1 distinct canonicals: merge into ident and return. Of
+             several catalog preview keys, the one with the live row wins.
           3. If 2+ distinct canonicals: load live BookInsight rows for
              each. If 2+ live rows, the metadata_id-keyed row wins; the
              rest are marked superseded and their lineage merged onto
@@ -1296,6 +1353,10 @@ class InsightOrchestrator:
             tone=tone,
             language=language,
         )
+        if len(rows) == 1 and all(is_catalog_preview(c.value) for c in canonicals):
+            # The catalog changed the entry's download link, and with it the
+            # preview key: serve the insight stored under the other key.
+            return ident.model_copy(update={"metadata_id": rows[0][0].value}), False
         if len(rows) <= 1:
             # No collision in cache — just merge the strongest canonical
             # (metadata_id wins over content_hash by hierarchy order).
@@ -1769,12 +1830,13 @@ class InsightOrchestrator:
              cap is already hit.
           5. Daily-cap enforcement (raises QuotaExceeded → 429).
           6. Build digest + candidate maps; call the model under the global
-             semaphore; materialize ``BookRec`` entries from the trusted
+             rate limit and semaphore; materialize ``BookRec`` entries from the trusted
              maps; persist; bump ``profile_count``; write status='miss'
              audit row.
         """
         log = logger
         started_at = datetime.now(UTC)
+        await session.commit()  # hold no connection while waiting for the lock
 
         # 1. Singleflight.
         lock = await self._acquire_profile_lock(
@@ -1810,7 +1872,6 @@ class InsightOrchestrator:
                 payload = _build_low_data_payload(
                     stats,
                     extended,
-                    model_id=self.model_id,
                 )
                 await self._upsert_reader_profile(session, principal, payload)
                 await self._write_profile_log(
@@ -1835,169 +1896,199 @@ class InsightOrchestrator:
             # 5. Daily cap (after low-data short-circuit).
             await self._enforce_profile_daily_cap(session, principal)
             # The daily profile count is charged on success only; the hosted
-            # monthly one is taken now and given back if the model call fails.
+            # monthly one is taken now and given back if no profile is stored.
             reservation = None
+            if self._monthly_policy is not None:
+                month = await self._monthly_policy.reserve(principal.subject)
+                reservation = _Reservation(day=None, is_regen=False, month=month)
+            try:
+                return await self._generate_profile(
+                    session, principal, extended, language=language, started_at=started_at
+                )
+            except Exception:
+                await self._refund_budget(
+                    session, user_id=principal.subject, reservation=reservation, roll_back=True
+                )
+                raise
 
-            # 6. Build digest + candidates and call the LLM under the global
-            #    semaphore.
-            async with self._sem:
-                await self._check_permission(session, principal.subject, "profile")
-                if self._monthly_policy is not None:
-                    month = await self._monthly_policy.reserve(principal.subject)
-                    reservation = _Reservation(day=None, is_regen=False, month=month)
-                finished = await _list_finished(session, principal, limit=50)
-                abandoned = await _list_abandoned(session, principal, limit=20)
-                in_progress = await _list_in_progress(session, principal, limit=10)
-                themes_by_metadata = await _themes_by_metadata(session, principal)
-                lib_candidates = await _build_in_library_candidates(
-                    session,
-                    principal,
-                    limit=30,
-                    finished_metadata_ids=extended.finished_metadata_ids,
-                )
-                dis_candidates = await _build_discovery_seed(
-                    session,
-                    principal,
-                    retriever_factory=self._profile_retriever_factory,
-                    sources_enabled=self.sources_enabled,
-                    authors=extended.top_author_names[:5],
-                    owned_metadata_ids=extended.owned_metadata_ids,
-                    owned_norm_pairs=extended.owned_normalized_pairs,
-                )
+    async def _generate_profile(
+        self,
+        session: AsyncSession,
+        principal: _PrincipalLike,
+        extended: _ReaderStatsExtended,
+        *,
+        language: str,
+        started_at: datetime,
+    ) -> ReaderProfilePayload:
+        """Step 6 of ``refresh_profile``, which refunds the caller when it fails."""
+        stats = extended.public
+        finished = await _list_finished(session, principal, limit=50)
+        abandoned = await _list_abandoned(session, principal, limit=20)
+        in_progress = await _list_in_progress(session, principal, limit=10)
+        themes_by_book = await _themes_by_book(session, principal)
+        lib_candidates = await _build_in_library_candidates(session, principal, limit=30)
+        # Permission was checked when the refresh began. This can take tens of
+        # seconds, so it runs before the model slot is taken.
+        dis_candidates = await _build_discovery_seed(
+            session,
+            principal,
+            retriever_factory=self._profile_retriever_factory,
+            sources_enabled=self.sources_enabled,
+            authors=extended.top_author_names,
+            owned=extended.owned_titles,
+        )
 
-                # Discovery may take tens of seconds. Read ratings after it completes
-                # so a score cleared during retrieval stays out of the model request.
-                # Reuse the existing 50 + 20 + 10 history and 30 candidate limits.
-                # Neither the key nor any additional titles go to the provider.
-                keys = {row.content_hash for row in [*finished, *abandoned, *in_progress]}
-                keys.update(candidate.content_hash for candidate in lib_candidates)
-                ratings = await _profile_ratings(session, principal, keys)
-                digest = _build_reading_history_digest(
-                    finished=finished,
-                    abandoned=abandoned,
-                    in_progress=in_progress,
-                    themes_by_metadata=themes_by_metadata,
-                    ratings=ratings,
-                )
+        await session.commit()  # hold no connection while waiting for a slot
+        await self._bucket.acquire()
+        async with self._sem:
+            await self._check_permission(session, principal.subject, "profile")
+            # Read ratings after discovery and the wait for a slot, so a score
+            # cleared meanwhile stays out of the model request.
+            # Reuse the existing 50 + 20 + 10 history and 30 candidate limits.
+            # Neither the key nor any additional titles go to the provider.
+            keys = {row.content_hash for row in [*finished, *abandoned, *in_progress]}
+            keys.update(candidate.content_hash for candidate in lib_candidates)
+            ratings = await _profile_ratings(session, principal, keys)
+            await session.commit()
+            digest = _build_reading_history_digest(
+                finished=finished,
+                abandoned=abandoned,
+                in_progress=in_progress,
+                themes_by_book=themes_by_book,
+                ratings=ratings,
+            )
 
-                user_prompt = _serialize_profile_user_prompt(
-                    stats=stats,
-                    digest=digest,
-                    lib_candidates=lib_candidates,
-                    dis_candidates=dis_candidates,
-                    ratings=ratings,
-                )
-                directive = profile_language_directive(language)
-                if directive is not None:
-                    user_prompt = f"{directive}\n\n{user_prompt}"
+            user_prompt = _serialize_profile_user_prompt(
+                stats=stats,
+                digest=digest,
+                lib_candidates=lib_candidates,
+                dis_candidates=dis_candidates,
+                ratings=ratings,
+            )
+            directive = profile_language_directive(language)
+            if directive is not None:
+                user_prompt = f"{directive}\n\n{user_prompt}"
 
-                try:
-                    llm_output: ReaderProfilePromptOutput = await asyncio.wait_for(
-                        self.ai.chat_structured(
-                            system=READER_PROFILE_PROMPT,
-                            user=user_prompt,
-                            schema=ReaderProfilePromptOutput,
-                            timeout_s=self._profile_timeout_s,
-                        ),
-                        # Issue #102: each of the client's (up to two) attempts is
-                        # bounded by the per-call budget above. This outer wait is
-                        # only a backstop for a provider that trickles bytes past
-                        # the per-read timeout, so it must leave room for both
-                        # attempts plus a second of slack for connect and parsing.
-                        # Otherwise a model that answers fast but off-schema is
-                        # reported as a timeout instead of as invalid output.
-                        timeout=2 * self._profile_timeout_s + 1.0,
-                    )
-                    # Never hold the write lock during retrieval or the provider call.
-                    # Serialize the final check and publication with rating invalidation.
-                    if principal.tenant_id == "local":
-                        await lock_ratings(session, principal.subject)
-                        if await _profile_ratings(session, principal, keys) != ratings:
-                            raise ProfileRatingsChanged()
-                except Exception as exc:
-                    latency_ms = _ms_since(started_at)
-                    await self._write_profile_log(
-                        session,
-                        principal=principal,
-                        status="error",
-                        latency_ms=latency_ms,
-                        error_class=type(exc).__name__,
-                    )
-                    await session.commit()
-                    await self._refund_budget(
-                        session, user_id=principal.subject, reservation=reservation
-                    )
-                    log.warning(
-                        "profile.refresh.error tenant=%s subject=%s latency_ms=%d err=%s",
-                        principal.tenant_id,
-                        principal.subject,
-                        latency_ms,
-                        type(exc).__name__,
-                    )
-                    if isinstance(exc, ProfileRatingsChanged):
-                        raise
-                    raise ProfileGenerationError(str(exc)) from exc
+            t0 = time.monotonic()
+            try:
+                llm_output: ReaderProfilePromptOutput = await asyncio.wait_for(
+                    self.ai.chat_structured(
+                        system=READER_PROFILE_PROMPT,
+                        user=user_prompt,
+                        schema=ReaderProfilePromptOutput,
+                        timeout_s=self._profile_timeout_s,
+                    ),
+                    # Issue #102: each of the client's (up to two) attempts is
+                    # bounded by the per-call budget above. This outer wait is
+                    # only a backstop for a provider that trickles bytes past
+                    # the per-read timeout, so it must leave room for both
+                    # attempts plus a second of slack for connect and parsing.
+                    # Otherwise a model that answers fast but off-schema is
+                    # reported as a timeout instead of as invalid output.
+                    timeout=2 * self._profile_timeout_s + 1.0,
+                )
+            except Exception as exc:
+                await self._record_call_failure(
+                    exc,
+                    tenant_id=principal.tenant_id,
+                    user_id=principal.subject,
+                    prompt_version=READER_PROFILE_PROMPT_VERSION,
+                    started=t0,
+                    prompt_chars=len(user_prompt),
+                    timeout_var="QUINIO_SERVER_AI_PROFILE_TIMEOUT_S",
+                )
+                await self._log_profile_error(session, principal, started_at, exc)
+                raise ProfileGenerationError(str(exc)) from exc
+        if self._health is not None:
+            await self._health.record_provider_success(model_id=self.model_id)
 
-                latency_ms = _ms_since(started_at)
-                lib_map = {
-                    c.candidate_id: c for c in lib_candidates if ratings.get(c.content_hash, 3) >= 3
-                }
-                dis_map = {c.candidate_id: c for c in dis_candidates}
-                in_lib_recs = _materialize_lib_recs(
-                    llm_output.in_library_recommendations,
-                    lib_map,
-                    finished_metadata_ids=extended.finished_metadata_ids,
-                )
-                discovery_recs = _materialize_discovery_recs(
-                    llm_output.discovery_recommendations,
-                    dis_map,
-                    owned_metadata_ids=extended.owned_metadata_ids,
-                    owned_norm_pairs=extended.owned_normalized_pairs,
-                )
-                ai_suggested_recs = _materialize_ai_suggested(
-                    llm_output.ai_suggested_recommendations,
-                )
+        # Never hold the write lock during retrieval or the provider call.
+        # Serialize the final check and publication with rating invalidation.
+        if principal.tenant_id == "local":
+            await lock_ratings(session, principal.subject)
+            if await _profile_ratings(session, principal, keys) != ratings:
+                changed = ProfileRatingsChanged()
+                await self._log_profile_error(session, principal, started_at, changed)
+                raise changed
 
-                fingerprint = _compute_input_fingerprint(
-                    stats,
-                    library_items_count=extended.library_items_count,
-                    latest_progress_updated_at=extended.latest_progress_updated_at,
-                )
-                payload = ReaderProfilePayload(
-                    schema_version=1,
-                    stats=stats,
-                    narrative=llm_output.narrative,
-                    confidence=llm_output.confidence,
-                    in_library_recommendations=in_lib_recs,
-                    discovery_recommendations=discovery_recs,
-                    ai_suggested_recommendations=ai_suggested_recs,
-                    input_fingerprint=fingerprint,
-                    # With no language asked for, the English prompt gets English prose.
-                    language="en" if language == "auto" else language,
-                )
+        latency_ms = _ms_since(started_at)
+        lib_map = {c.candidate_id: c for c in lib_candidates if ratings.get(c.content_hash, 3) >= 3}
+        dis_map = {c.candidate_id: c for c in dis_candidates}
+        in_lib_recs = _materialize_lib_recs(llm_output.in_library_recommendations, lib_map)
+        discovery_recs = _materialize_discovery_recs(
+            llm_output.discovery_recommendations,
+            dis_map,
+            owned_metadata_ids=extended.owned_metadata_ids,
+            owned=extended.owned_titles,
+        )
+        ai_suggested_recs = _materialize_ai_suggested(
+            llm_output.ai_suggested_recommendations, owned=extended.owned_titles
+        )
 
-                await self._upsert_reader_profile(session, principal, payload)
-                await self._write_profile_log(
-                    session,
-                    principal=principal,
-                    status="miss",
-                    latency_ms=latency_ms,
-                    error_class=None,
-                )
-                await self._increment_profile_count(session, principal)
-                await session.commit()
-                log.info(
-                    "profile.refresh.success tenant=%s subject=%s latency_ms=%d "
-                    "in_lib=%d discovery=%d ai_suggested=%d confidence=%s",
-                    principal.tenant_id,
-                    principal.subject,
-                    latency_ms,
-                    len(in_lib_recs),
-                    len(discovery_recs),
-                    len(ai_suggested_recs),
-                    llm_output.confidence,
-                )
-                return payload
+        fingerprint = _compute_input_fingerprint(
+            stats,
+            library_items_count=extended.library_items_count,
+            latest_progress_updated_at=extended.latest_progress_updated_at,
+        )
+        payload = ReaderProfilePayload(
+            schema_version=1,
+            stats=stats,
+            narrative=llm_output.narrative,
+            confidence=llm_output.confidence,
+            in_library_recommendations=in_lib_recs,
+            discovery_recommendations=discovery_recs,
+            ai_suggested_recommendations=ai_suggested_recs,
+            input_fingerprint=fingerprint,
+            # With no language asked for, the English prompt gets English prose.
+            language="en" if language == "auto" else language,
+        )
+
+        await self._upsert_reader_profile(session, principal, payload)
+        await self._write_profile_log(
+            session,
+            principal=principal,
+            status="miss",
+            latency_ms=latency_ms,
+            error_class=None,
+        )
+        await self._increment_profile_count(session, principal)
+        await session.commit()
+        logger.info(
+            "profile.refresh.success tenant=%s subject=%s latency_ms=%d "
+            "in_lib=%d discovery=%d ai_suggested=%d confidence=%s",
+            principal.tenant_id,
+            principal.subject,
+            latency_ms,
+            len(in_lib_recs),
+            len(discovery_recs),
+            len(ai_suggested_recs),
+            llm_output.confidence,
+        )
+        return payload
+
+    async def _log_profile_error(
+        self,
+        session: AsyncSession,
+        principal: _PrincipalLike,
+        started_at: datetime,
+        exc: Exception,
+    ) -> None:
+        latency_ms = _ms_since(started_at)
+        await self._write_profile_log(
+            session,
+            principal=principal,
+            status="error",
+            latency_ms=latency_ms,
+            error_class=type(exc).__name__,
+        )
+        await session.commit()
+        logger.warning(
+            "profile.refresh.error tenant=%s subject=%s latency_ms=%d err=%s",
+            principal.tenant_id,
+            principal.subject,
+            latency_ms,
+            type(exc).__name__,
+        )
 
     async def _write_profile_log(
         self,

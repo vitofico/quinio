@@ -761,3 +761,26 @@ async def test_an_answer_cut_off_twice_says_so(caplog):
     assert failed.value.cut_off
     assert "cut off at the output limit" in str(failed.value)
     assert caplog.text.count("finish_reason=length") == 2
+
+
+@pytest.mark.parametrize("wrapped", ["```json\n{}\n```", "```\r\n{}\n```\n", "{}"])
+async def test_an_answer_in_a_code_fence_needs_no_second_call(wrapped):
+    # The text holds a fence of its own, which must stay.
+    answer = json.dumps({"schema_version": 2, "intro": "a\n```\nb", "confidence": "low"}, indent=1)
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(200, json=_make_chat_response(wrapped.replace("{}", answer)))
+
+    client = AIClient(
+        base_url="http://fake/v1",
+        api_key=None,
+        model="test-model",
+        transport=httpx.MockTransport(handler),
+    )
+    result = await client.chat_structured(
+        system="s", user="u", schema=BookInsightPayload, timeout_s=5.0
+    )
+    assert result.intro == "a\n```\nb"
+    assert len(calls) == 1

@@ -156,3 +156,24 @@ def test_a_cut_off_or_refused_answer_is_not_blamed_on_a_small_model():
     assert cut.hint is not None and "output limit" in cut.hint
     assert refused.hint is not None and "declined" in refused.hint
     assert "too small" not in cut.hint + refused.hint
+
+
+@pytest.mark.parametrize(
+    "status,message,hint",
+    [
+        (
+            429,
+            "The AI provider is limiting requests. Try again in a minute.",
+            "Lower QUINIO_SERVER_AI_RATE_PER_MIN, or raise the limit at the provider.",
+        ),
+        (
+            402,
+            "The AI provider account has no credit left.",
+            "Check the billing page of the provider account.",
+        ),
+    ],
+)
+def test_limits_and_billing_are_not_blamed_on_the_model(status, message, hint):
+    info = describe(ProviderRejected(status, "x"), timeout_s=1.0, model="m")
+    assert (info.code, info.http_status, info.provider_status) == ("provider_rejected", 502, status)
+    assert (info.message, info.hint) == (message, hint)

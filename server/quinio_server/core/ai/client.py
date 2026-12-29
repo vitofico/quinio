@@ -32,6 +32,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from time import monotonic
 from typing import NamedTuple, TypeVar
 
@@ -183,6 +184,9 @@ class _ResponseFormatUnsupported(ProviderRejected):
 _UPSTREAM_MODEL_TTL_S = 60
 
 _WEAKER_FORMAT = {"json_schema": "json_object", "json_object": None}
+
+# A whole answer wrapped in one Markdown code fence.
+_CODE_FENCE = re.compile(r"```\w*[ \t]*\r?\n(.*)\n```", re.DOTALL)
 
 # The values worth a log line. Anything else is provider text.
 _FINISH_REASONS = frozenset({"stop", "length", "content_filter", "tool_calls"})
@@ -516,4 +520,7 @@ class AIClient:
 
     @staticmethod
     def _parse(text: str, schema: type[T]) -> T:
-        return schema.model_validate_json(text.strip())
+        text = text.strip()
+        # Without an enforced schema, models like to wrap the JSON in Markdown.
+        fenced = _CODE_FENCE.fullmatch(text)
+        return schema.model_validate_json(fenced[1] if fenced else text)

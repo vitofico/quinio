@@ -95,6 +95,12 @@ def describe(
             pull = f"ollama pull {model}" if model else "ollama pull <model>"
             message = "The AI provider does not know the configured model."
             hint = f"Check QUINIO_SERVER_AI_MODEL; for a local Ollama, run: {pull}"
+        elif status == 402:
+            message = "The AI provider account has no credit left."
+            hint = "Check the billing page of the provider account."
+        elif status == 429:
+            message = "The AI provider is limiting requests. Try again in a minute."
+            hint = "Lower QUINIO_SERVER_AI_RATE_PER_MIN, or raise the limit at the provider."
         else:
             message = f"The AI provider rejected the request (HTTP {status})."
             hint = (

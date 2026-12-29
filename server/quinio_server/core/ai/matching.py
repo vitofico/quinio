@@ -223,6 +223,19 @@ def _same_author(author: str, credited: list[str]) -> bool:
     return False
 
 
+def _is_same_person(author: str, names: list[str]) -> bool:
+    """Whether one of a person's names is this author's: the same words in any
+    order ("Murakami Haruki"), or the same family name and another word that
+    agrees. Stricter than ``_same_author``, for which a shared first name is
+    enough: "John Smith" is not "John Williams"."""
+    words, surname = set(_name_words(author)), _surname(author.translate(_FOLD))
+    return any(
+        (words and words == set(_name_words(name)))
+        or (surname and surname == _surname(name.translate(_FOLD)) and _same_author(author, [name]))
+        for name in names
+    )
+
+
 def _by_someone_else(page: dict, qualifier: re.Match[str] | None, surname: str) -> bool:
     """Whether a page names another author, in its description ("1941 short
     story by Isaac Asimov") or in its qualifier ("(Asimov novel)")."""

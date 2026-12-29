@@ -248,14 +248,10 @@ def score_affinity(*, scanned: dict, library: list[dict]) -> AffinityResult:
     band = _band(score)
 
     ranked = sorted(signals, key=lambda s: abs(s.points), reverse=True)
-    chosen, lang_used = [], False
+    chosen = []
     for s in ranked:
         if s.polarity == "negative" and s.points > -8:
             continue
-        if s.kind == "language":
-            if lang_used:
-                continue
-            lang_used = True
         chosen.append(s)
         if len(chosen) == 4:
             break

@@ -346,10 +346,11 @@ What happens when the app asks for a card the server has not generated yet
 (`generate` in `server/quinio_server/core/ai/service.py`):
 
 1. The reader's [daily budget](#quinio_server_ai_daily_budget) is checked.
-2. The request waits for the [rate limit](#quinio_server_ai_rate_per_min) and
-   a [free generation slot](#quinio_server_ai_max_concurrency).
+2. The request waits for the [rate limit](#quinio_server_ai_rate_per_min).
 3. Retrieval runs, Wikipedia and Open Library at the same time.
-4. One call to the model, limited by
+4. The request waits for a
+   [free generation slot](#quinio_server_ai_max_concurrency), then makes one
+   call to the model, limited by
    [`QUINIO_SERVER_AI_TIMEOUT_S`](#quinio_server_ai_timeout_s). If the answer
    does not fit the card's structure, one more call with the error attached.
 5. The card is stored. Later requests for the same book, model and style
@@ -489,14 +490,14 @@ Which public sites the server looks a book up on before asking the model.
 What they return goes into the prompt, which makes the card more accurate
 and the prompt longer. These lookups send the book's title, author, series
 and ISBN to those sites, and nothing about the reader. Results are cached in
-the database.
+the database for 30 days, and a daily pass deletes the ones older than 90.
 
 `openlibrary` also feeds the Reader Profile. When a reader refreshes it, the
-server asks Open Library for the works of up to five of the authors that
-appear most in that reader's library, and offers the ones the reader does not
-own as discovery picks. Each request carries only an author's name, but
-together the names reflect what the reader keeps. Results are cached for 30
-days. Without `openlibrary`, the profile has no discovery picks.
+server asks Open Library for the works of up to five authors, the ones the
+reader finished most books by and then those that appear most in the library,
+and offers the works the reader does not own as discovery picks. Each request
+carries only an author's name, but together the names reflect what the reader
+reads and keeps. Results are cached for 30 days. Without `openlibrary`, the profile has no discovery picks.
 
 An empty value, `QUINIO_SERVER_AI_SOURCES=`, turns retrieval off. The prompt
 then holds only the book's own details, which makes it much shorter and
@@ -562,8 +563,8 @@ not split the CPU between them and both run out of time.
 - Default: `10`
 - Example: `QUINIO_SERVER_AI_RATE_PER_MIN=30`
 
-A ceiling on card generations per minute for the whole server, across all
-readers. Up to this many can start at once; after that, one more is allowed
+A ceiling on generations per minute for the whole server, cards and Reader
+Profiles alike, across all readers. Up to this many can start at once; after that, one more is allowed
 every 60/N seconds. A request over the ceiling waits instead of failing, and
 the wait counts against the app's patience. `0` does not turn it off:
 anything below 1 behaves as 1 per minute.

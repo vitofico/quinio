@@ -13,8 +13,10 @@ from quinio_server.core.ai.prompts import (
 PROMPT_DIGESTS = {
     # pragma: allowlist nextline secret
     "9": "1f38ceedd828dadc49b9f991daa7516b97a2b1ea9f806488e99e376a72f42a55",
+    # Replaced in place when the closing reminder began to name the chosen
+    # language: every stored v10 insight is still good, so none is made again.
     # pragma: allowlist nextline secret
-    "10": "57a3e5f4928aca9f05048028eb7cec82c06dbaea6c5dc7d054657c463be7aac8",
+    "10": "5f10110ead3c9cc9d23c63918a907172b8040006e202bba39feb5e8d452d1533",
 }
 
 
@@ -241,3 +243,12 @@ def test_trailing_instruction_is_concise():
     bundle = MetadataBundle(title="Foundation")
     text = compose_user_prompt(bundle, citations=[])
     assert text.rstrip().endswith("Return BookInsightPayload JSON only.")
+
+
+def test_the_closing_reminder_names_the_chosen_language():
+    bundle = MetadataBundle(title="Dune", language="en")
+    italian = compose_user_prompt(bundle, citations=[], style=AiStyle(language="it"))
+    assert "the book's own language" not in italian
+    assert italian.count("Italian") == 2
+    auto = compose_user_prompt(bundle, citations=[], style=AiStyle(language="auto"))
+    assert "(the book's own language)" in auto

@@ -2,8 +2,9 @@ import asyncio
 from typing import Any
 
 import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from quinio_server.api.ai_schemas import (
     AiStyle,
@@ -568,18 +569,18 @@ async def test_get_miss_writes_no_log_row(session: AsyncSession, make_orchestrat
 
 @pytest.mark.asyncio
 async def test_concurrent_generations_emit_one_miss_and_n_minus_one_hits(
-    session: AsyncSession, make_orchestrator
+    session: AsyncSession, engine, make_orchestrator
 ):
     """Coalesced waiters: one model call but N log rows, one per waiter."""
     orch = make_orchestrator()
     ident = DocumentIdentity(metadata_id=None, content_hash="ch-coalesce-log")
     bundle = MetadataBundle(title="Coalesce")
 
-    results = await asyncio.gather(
-        orch.generate(session, ident, bundle, user_id="u1"),
-        orch.generate(session, ident, bundle, user_id="u2"),
-        orch.generate(session, ident, bundle, user_id="u3"),
-    )
+    async def request(user):
+        async with async_sessionmaker(engine, expire_on_commit=False)() as own:
+            return await orch.generate(own, ident, bundle, user_id=user)
+
+    results = await asyncio.gather(*(request(user) for user in ("u1", "u2", "u3")))
 
     assert {result.payload.intro for result in results} == {"A foundational sci-fi novel."}
     assert len(orch.ai.calls) == 1
@@ -1045,3 +1046,129 @@ async def test_generation_only_links_retrieved_sources(session, make_orchestrato
     assert result.sources[0].match_scope == "author"
     assert result.payload.series.source_ids == []
     assert "[source 1]" in orch.ai.calls[0]["user"]
+
+
+@pytest.mark.parametrize("path", ["generate", "regenerate"])
+async def test_an_answer_that_cannot_be_saved_is_given_back(
+    session, make_orchestrator, monkeypatch, path
+):
+    from quinio_server.db.models import AIUsageDaily
+
+    orch = make_orchestrator()
+    ident = DocumentIdentity(content_hash="ch-unsaved")
+    bundle = MetadataBundle(title="X")
+
+    async def call():
+        if path == "generate":
+            return await orch.generate(session, ident, bundle, user_id="u1")
+        return await orch.regenerate(session, ident, bundle, user_id="u1", reason="again")
+
+    async def broken(*args, **kwargs):
+        # A failed statement leaves the transaction unusable until it is rolled back.
+        await session.execute(text("SELECT 1/0"))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(orch, "_log_generation", broken)
+        with pytest.raises(DBAPIError):
+            await call()
+    usage = await session.scalar(select(AIUsageDaily).where(AIUsageDaily.user_id == "u1"))
+    assert (usage.count, usage.regen_count) == (0, 0)
+    await session.commit()
+    assert (await call()).payload.intro
+    await session.refresh(usage)
+    assert (usage.count, usage.regen_count) == (1, int(path == "regenerate"))
+
+
+async def test_a_slow_source_does_not_hold_the_only_model_slot(session, engine, make_orchestrator):
+    orch = make_orchestrator(max_concurrency=1)
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def lookup_wikipedia(*, author, title, series=None):
+        if title == "Slow":
+            entered.set()
+            await release.wait()
+        return []
+
+    orch.retriever.lookup_wikipedia = lookup_wikipedia
+
+    async def request(title):
+        async with async_sessionmaker(engine, expire_on_commit=False)() as own:
+            ident = DocumentIdentity(content_hash=f"ch-{title}")
+            return await orch.generate(own, ident, MetadataBundle(title=title), user_id="u1")
+
+    slow = asyncio.create_task(request("Slow"))
+    await entered.wait()
+    try:
+        assert await asyncio.wait_for(request("Quick"), 10)
+        assert len(orch.ai.calls) == 1
+    finally:
+        release.set()
+        await slow
+
+
+@pytest.mark.parametrize("path", ["generate", "regenerate", "structured"])
+async def test_no_connection_is_held_while_the_model_writes(
+    session, engine, make_orchestrator, path
+):
+    from quinio_server.api.ai_schemas import BookInsightPayload
+
+    orch = make_orchestrator()
+    orch._daily_budget = 0  # admission without a daily count
+
+    async def permitted(own, user_id, task):
+        await own.execute(text("SELECT 1"))
+
+    orch._permission_check = permitted
+    held = []
+    answer = orch.ai.chat_structured
+
+    async def chat_structured(**kwargs):
+        held.append(engine.pool.checkedout())
+        return await answer(**kwargs)
+
+    orch.ai.chat_structured = chat_structured
+    ident, bundle = DocumentIdentity(content_hash="ch-idle"), MetadataBundle(title="X")
+    async with async_sessionmaker(engine, expire_on_commit=False)() as own:
+        await own.execute(text("SELECT 1"))  # what the route read before
+        if path == "generate":
+            await orch.generate(own, ident, bundle, user_id="u1")
+        elif path == "regenerate":
+            await orch.regenerate(own, ident, bundle, user_id="u1", reason="again")
+        else:
+            await orch.generate_structured(
+                own,
+                kind="details",
+                prompt_version="t1",
+                system="s",
+                user="u",
+                schema=BookInsightPayload,
+                user_id="u1",
+                tenant_id="local",
+            )
+    assert held == [0]
+
+
+async def test_permission_withdrawn_during_retrieval_stops_the_model_call(
+    session, make_orchestrator
+):
+    from quinio_server.db.models import AIUsageDaily
+
+    orch = make_orchestrator()
+    asked = []
+
+    async def permission(own, user_id, task):
+        asked.append(orch.retriever.wiki_calls)
+        if len(asked) == 2:
+            raise PermissionError
+
+    orch._permission_check = permission
+    with pytest.raises(PermissionError):
+        await orch.generate(
+            session,
+            DocumentIdentity(content_hash="ch-withdrawn"),
+            MetadataBundle(title="X"),
+            user_id="u1",
+        )
+    assert asked == [0, 1]
+    assert orch.ai.calls == []
+    assert await session.scalar(select(AIUsageDaily.count)) == 0
