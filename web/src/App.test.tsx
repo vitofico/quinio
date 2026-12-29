@@ -56,6 +56,8 @@ it('says that the library is opening only when the start takes long', async () =
   expect(screen.getByRole('status').textContent).toBe('')
   act(() => { vi.advanceTimersByTime(200) })
   expect(screen.getByRole('status').textContent).toBe('Opening library…')
+  // Screen readers say nothing from inside a busy region.
+  expect(screen.getByRole('status').closest('[aria-busy="true"]')).toBeNull()
 })
 
 it('keeps the drop outline while a dragged file crosses the page', async () => {

@@ -62,13 +62,13 @@ export type ImportOutcome = {file: File} & (
   {status: 'failed' | 'cancelled' | 'not-attempted'; error?: unknown}
 )
 
-/** Bad input never strands later files; cancellation and exhausted storage stop deliberately. */
 /** What to tell the reader about a book that was not stored. */
 export function importFailure(error: unknown) {
   if (!(error instanceof Error || error instanceof DOMException)) return String(error)
   return error.name === 'QuotaExceededError' ? 'Storage is full. Free space before retrying.' : error.message
 }
 
+/** Bad input never strands later files; cancellation and exhausted storage stop deliberately. */
 export async function importBatch(files: File[], acquire: (file: File) => Promise<{key: string; status: 'imported' | 'duplicate'}>, active = () => true) {
   const outcomes: ImportOutcome[] = []
   let stopped = false
