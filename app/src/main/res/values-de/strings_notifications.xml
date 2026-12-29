@@ -31,4 +31,5 @@
         <item quantity="one">"%1$s und %2$d weiteres"</item>
         <item quantity="other">"%1$s und %2$d weitere"</item>
     </plurals>
+    <string name="notify_channel_blocked">In den Android-Einstellungen blockiert, daher erscheint nichts.</string>
 </resources>

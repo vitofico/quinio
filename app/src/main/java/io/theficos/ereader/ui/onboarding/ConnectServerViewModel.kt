@@ -10,9 +10,9 @@ import io.theficos.ereader.data.opds.CatalogSyncRepository
 import io.theficos.ereader.data.opds.ProbeError
 import io.theficos.ereader.data.opds.ServerProbe
 import io.theficos.ereader.data.opds.ServerProbeResult
-import io.theficos.ereader.data.opds.cleartextBlockedMessage
 import io.theficos.ereader.data.opds.normalizeCatalogUrl
 import io.theficos.ereader.ui.UiText
+import io.theficos.ereader.ui.failureMessage
 import io.theficos.ereader.ui.uiText
 import io.theficos.quire.R
 import java.io.IOException
@@ -355,10 +355,7 @@ class ConnectServerViewModel(
                 }
             }
         } catch (e: IOException) {
-            VerificationOutcome.Failure(
-                if (cleartextBlockedMessage(e) != null) uiText(R.string.error_cleartext_blocked)
-                else e.localizedMessage?.let(UiText::Dynamic) ?: uiText(R.string.common_network_error),
-            )
+            VerificationOutcome.Failure(failureMessage(e))
         }
     }
 

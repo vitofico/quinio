@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import io.theficos.ereader.data.library.LibraryHttpException
 import io.theficos.ereader.data.library.LibraryStatsResponse
 import io.theficos.ereader.ui.UiText
+import io.theficos.ereader.ui.failureMessage
 import io.theficos.ereader.ui.uiText
 import io.theficos.quire.R
 import java.time.DayOfWeek
@@ -137,7 +138,7 @@ class ReadingStatsViewModel(
             } catch (e: LibraryHttpException) {
                 LibraryStatsUiState.Error(messageForHttp(e.code))
             } catch (e: Throwable) {
-                LibraryStatsUiState.Error(uiText(R.string.library_couldn_t_reach_the_server_2, e.message ?: ""))
+                LibraryStatsUiState.Error(failureMessage(e))
             }
             if (mine != libraryRequest) return@launch
             if (result is LibraryStatsUiState.Ready) libraryCache.lastReady = account to result.stats

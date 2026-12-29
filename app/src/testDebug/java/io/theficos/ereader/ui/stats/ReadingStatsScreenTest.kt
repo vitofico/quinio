@@ -1,6 +1,7 @@
 package io.theficos.ereader.ui.stats
 
 import android.app.Application
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -15,6 +16,11 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performScrollToNode
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.google.common.truth.Truth.assertThat
 import io.theficos.ereader.data.library.LibraryHttpException
 import io.theficos.ereader.data.library.LibraryStatsResponse
 import io.theficos.ereader.data.library.TopAuthor
@@ -190,5 +196,34 @@ class ReadingStatsScreenTest {
         shows("Books finished")
         shows("Library stats aren't available on this server.")
         shows("Retry")
+    }
+
+    @Test
+    @Config(qualifiers = "it-w411dp-h3000dp")
+    fun `the note about themes is in the app's language, not the server's`() {
+        show(withFigures(fixedReadingStatsRepository()))
+        shows("Le statistiche tematiche includono i libri con temi identificati dall’IA. Gli approfondimenti meno recenti potrebbero mancare finché non vengono rigenerati.")
+        absent("Themes are AI-derived")
+    }
+
+    @Test
+    fun `activity is refreshed every minute only while the app is on screen`() {
+        val owner = object : LifecycleOwner {
+            override val lifecycle = LifecycleRegistry(this).apply { currentState = Lifecycle.State.RESUMED }
+        }
+        var refreshes = 0
+        composeRule.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides owner) { ActivityRefresh(syncing = true) { refreshes++ } }
+        }
+        fun after(ms: Long, count: Int) {
+            composeRule.mainClock.advanceTimeBy(ms)
+            composeRule.runOnIdle { assertThat(refreshes).isEqualTo(count) }
+        }
+        after(0, 1)
+        after(61_000, 2)
+        composeRule.runOnIdle { owner.lifecycle.currentState = Lifecycle.State.CREATED }
+        after(300_000, 2)
+        composeRule.runOnIdle { owner.lifecycle.currentState = Lifecycle.State.RESUMED }
+        after(100, 3)
     }
 }

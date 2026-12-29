@@ -51,6 +51,9 @@ import io.theficos.quire.R
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.time.Duration
+import java.time.Instant
+import java.time.OffsetDateTime
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -64,8 +67,13 @@ import okhttp3.RequestBody.Companion.toRequestBody
  * Quire account: the server address plus a one-use ticket the server keeps valid
  * for two minutes. The ticket is exchanged at `/auth/v1/pairing/exchange`.
  */
-data class PairingCode(val serverUrl: String, val ticket: String) {
+data class PairingCode(val serverUrl: String, val ticket: String, val validForMs: Long = DEFAULT_VALIDITY_MS) {
     fun toUri(): String = "quire://pair?server=${URLEncoder.encode(serverUrl, "UTF-8")}&ticket=$ticket"
+
+    companion object {
+        /** The server's own limit, for an answer that does not say when the ticket expires. */
+        const val DEFAULT_VALIDITY_MS = 120_000L
+    }
 }
 
 fun parsePairingCode(text: String): PairingCode? {
@@ -93,7 +101,12 @@ fun requestPairingCode(client: OkHttpClient, account: AccountCredentials.Bearer)
         if (!response.isSuccessful) return null
         val body = Json.parseToJsonElement(response.body?.string().orEmpty()) as? JsonObject
         val ticket = (body?.get("ticket") as? JsonPrimitive)?.contentOrNull ?: return null
-        parsePairingCode(PairingCode(account.baseUrl, ticket).toUri())
+        val expiresAt = (body["expires_at"] as? JsonPrimitive)?.contentOrNull
+            ?.let { runCatching { OffsetDateTime.parse(it).toInstant() }.getOrNull() }
+        // Measured on the server's clock: this device's may be minutes off.
+        val answeredAt = response.headers.getInstant("Date") ?: Instant.now()
+        val validFor = expiresAt?.let { Duration.between(answeredAt, it).toMillis() } ?: PairingCode.DEFAULT_VALIDITY_MS
+        parsePairingCode(PairingCode(account.baseUrl, ticket).toUri())?.copy(validForMs = validFor)
     }
 }.getOrNull()
 

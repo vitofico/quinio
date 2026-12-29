@@ -23,4 +23,23 @@
     <string name="settings_last_attempt_failed_sentence">"Letzter Versuch fehlgeschlagen: %1$s"</string>
     <string name="settings_tidy_book_details">"Buchdetails aufräumen"</string>
     <string name="settings_tidy_book_details_description">"Ergänzt fehlende Cover, Autoren und Beschreibungen aus Open Library. KI räumt Titel auf, die wie Dateinamen aussehen, auch wenn Open Library das Buch kennt, gestaltet ein schlichtes Cover, wenn kein echtes gefunden wird, und schreibt eine kurze Beschreibung, wo keine ist. Jedes Aufräumen zählt zu deinem KI-Kontingent. Bücher werden nur im WLAN geprüft, höchstens 25 am Tag. Jedes Buch behält seine eigenen Details, und über das Menü des Buchs kommst du zu ihnen zurück."</string>
+    <string name="settings_font_size">Schriftgröße</string>
+    <string name="settings_line_spacing">Zeilenabstand</string>
+    <string name="settings_ai_signed_out">Melde dich bei Quinio an, um KI-Funktionen zu nutzen.</string>
+    <string name="settings_ai_save_failed">Diese KI-Einstellung konnte nicht gespeichert werden. Versuche es erneut.</string>
+    <string name="settings_delete_profile_confirm">Dein von der KI erstelltes Profil wird vom Server entfernt. Für ein neues ist ein weiterer KI-Durchlauf nötig.</string>
+    <string name="settings_version">Version %1$s</string>
+    <string name="guest_imported">Zu deinem Konto hinzugefügt: %1$s.</string>
+    <plurals name="guest_imported_positions">
+        <item quantity="one">%1$d Leseposition</item>
+        <item quantity="other">%1$d Lesepositionen</item>
+    </plurals>
+    <plurals name="guest_imported_highlights">
+        <item quantity="one">%1$d Markierung</item>
+        <item quantity="other">%1$d Markierungen</item>
+    </plurals>
+    <plurals name="guest_imported_sessions">
+        <item quantity="one">%1$d Lesesitzung</item>
+        <item quantity="other">%1$d Lesesitzungen</item>
+    </plurals>
 </resources>

@@ -49,6 +49,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import io.theficos.ereader.data.library.LibraryStatsResponse
 import io.theficos.ereader.ui.components.LabeledCheckbox
 import io.theficos.ereader.ui.components.QuireCard
@@ -74,15 +77,7 @@ fun ReadingStatsScreen(viewModel: ReadingStatsViewModel, onBack: (() -> Unit)? =
     val state by viewModel.state.collectAsState()
     val library by viewModel.library.collectAsState()
     val activity by viewModel.activity.collectAsState()
-    LaunchedEffect(activity.enabled) {
-        viewModel.refreshActivity()
-        if (activity.enabled) {
-            while (true) {
-                delay(60_000)
-                viewModel.refreshActivity()
-            }
-        }
-    }
+    ActivityRefresh(activity.enabled, viewModel::refreshActivity)
     val target by viewModel.clearTarget.collectAsState(initial = null)
     val clearFailed by viewModel.clearFailed.collectAsState()
     var pending by remember(target) { mutableStateOf<StatsClearTarget?>(null) }
@@ -212,6 +207,21 @@ internal fun ActivitySyncSettings(sync: ReadingActivitySync) {
         if (activity.failed) {
             Text(stringResource(R.string.stats_sync_error), color = MaterialTheme.colorScheme.error)
             if (activity.enabled) TextButton(onClick = sync::refresh) { Text(stringResource(R.string.common_retry)) }
+        }
+    }
+}
+
+/** Refreshes on arrival and, while activity sync is on, every minute the app stays on screen. */
+@Composable
+internal fun ActivityRefresh(syncing: Boolean, refresh: () -> Unit) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(syncing, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            refresh()
+            while (syncing) {
+                delay(60_000)
+                refresh()
+            }
         }
     }
 }
@@ -524,7 +534,7 @@ private fun LibraryFigures(stats: LibraryStatsResponse) {
     if (stats.topAuthors.isEmpty()) Note(stringResource(R.string.library_no_authors_yet_add_books_to_your))
     stats.topAuthors.forEach { CountRow(it.name, it.count) }
     Text(stringResource(R.string.common_top_themes_2), style = MaterialTheme.typography.titleSmall)
-    Note(stats.themesCaveat)
+    Note(stringResource(R.string.stats_themes_note))
     if (stats.topThemes.isEmpty()) Note(stringResource(R.string.library_no_themes_yet_open_a_book_to))
     stats.topThemes.forEach { CountRow(themeLabel(it.theme), it.count) }
 }

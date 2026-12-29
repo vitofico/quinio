@@ -35,7 +35,6 @@
     <string name="library_restore_in_progress_books">"Ripristina libri in corso"</string>
     <string name="library_no_authors_yet_add_books_to_your">"Nessun autore per ora. Aggiungi libri alla tua biblioteca."</string>
     <string name="library_no_themes_yet_open_a_book_to">"Nessun tema per ora. Apri un libro per generare approfondimenti o rigenera quelli meno recenti."</string>
-    <string name="library_couldn_t_reach_the_server_2">"Impossibile raggiungere il server: %1$s."</string>
     <string name="library_sign_in_to_your_calibre_web_instance">"Accedi alla tua istanza calibre-web per vedere le statistiche."</string>
     <string name="library_library_stats_aren_t_available_on_this">"Le statistiche della biblioteca non sono disponibili su questo server."</string>
     <string name="library_couldn_t_load_stats_http">"Impossibile caricare le statistiche (HTTP %1$s)."</string>

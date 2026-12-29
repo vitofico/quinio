@@ -40,6 +40,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import io.theficos.ereader.auth.AccountCredentials
+import io.theficos.ereader.data.sync.SyncEnqueuer
 import io.theficos.ereader.di.AppContainer
 import io.theficos.ereader.di.detailsOwner
 import io.theficos.ereader.notify.OpenRequest
@@ -344,6 +345,7 @@ fun AppNavGraph(
                             restoreDownload = container::restoreDownload,
                             loadGuestPreview = container::guestImportPreview,
                             importGuestData = container::importGuestData,
+                            syncWork = SyncEnqueuer.observe(container.appContext),
                         )
                     }
                 },

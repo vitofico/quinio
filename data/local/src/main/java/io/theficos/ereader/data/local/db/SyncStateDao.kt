@@ -9,6 +9,9 @@ import kotlinx.coroutines.flow.Flow
 
 fun progressSyncKey(scope: String) = if (scope.isEmpty()) "progress" else "progress:$scope"
 
+/** Where the time of an account's last completed insight sync is kept. */
+fun insightSyncKey(scope: String) = "insights:$scope"
+
 @Dao
 interface SyncStateDao {
     @Query("SELECT lastPulledAt FROM sync_state WHERE tableName = :tableName")

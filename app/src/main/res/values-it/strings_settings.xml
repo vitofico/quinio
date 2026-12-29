@@ -23,4 +23,26 @@
     <string name="settings_last_attempt_failed_sentence">"Ultimo tentativo non riuscito: %1$s"</string>
     <string name="settings_tidy_book_details">"Riordina i dettagli dei libri"</string>
     <string name="settings_tidy_book_details_description">"Completa copertine, autori e descrizioni mancanti con Open Library. L’IA riordina i titoli che sembrano nomi di file, anche quando Open Library conosce il libro, crea una copertina semplice quando non ne trova una vera e scrive una breve descrizione dove manca. Ogni riordino usa la tua quota di IA. I libri vengono controllati solo in Wi-Fi, fino a 25 al giorno. Ogni libro conserva i propri dettagli e puoi tornarci dal menu del libro."</string>
+    <string name="settings_font_size">Dimensione carattere</string>
+    <string name="settings_line_spacing">Interlinea</string>
+    <string name="settings_ai_signed_out">Accedi a Quinio per usare le funzioni di IA.</string>
+    <string name="settings_ai_save_failed">Impossibile salvare questa impostazione IA. Riprova.</string>
+    <string name="settings_delete_profile_confirm">Il tuo profilo generato dall’IA verrà rimosso dal server. Per crearne uno nuovo serve un’altra elaborazione dell’IA.</string>
+    <string name="settings_version">Versione %1$s</string>
+    <string name="guest_imported">Aggiunto al tuo account: %1$s.</string>
+    <plurals name="guest_imported_positions">
+        <item quantity="one">%1$d posizione</item>
+        <item quantity="other">%1$d posizioni</item>
+        <item quantity="many">%1$d posizioni</item>
+    </plurals>
+    <plurals name="guest_imported_highlights">
+        <item quantity="one">%1$d evidenziazione</item>
+        <item quantity="other">%1$d evidenziazioni</item>
+        <item quantity="many">%1$d evidenziazioni</item>
+    </plurals>
+    <plurals name="guest_imported_sessions">
+        <item quantity="one">%1$d sessione di lettura</item>
+        <item quantity="other">%1$d sessioni di lettura</item>
+        <item quantity="many">%1$d sessioni di lettura</item>
+    </plurals>
 </resources>

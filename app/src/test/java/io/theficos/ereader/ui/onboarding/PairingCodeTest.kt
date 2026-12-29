@@ -43,4 +43,15 @@ class PairingCodeTest {
             assertThat(requestPairingCode(OkHttpClient(), account)).isNull()
         }
     }
+
+    @Test fun `the ticket's life is measured on the server's clock`() {
+        MockWebServer().use { server ->
+            server.enqueue(
+                MockResponse().setHeader("Date", "Thu, 01 Jan 2026 10:00:00 GMT")
+                    .setBody("""{"ticket":"$ticket","expires_at":"2026-01-01T11:01:30+01:00"}"""),
+            )
+            val account = AccountCredentials.Bearer(server.url("/quire").toString(), "alice@example.com", "device-token")
+            assertThat(requestPairingCode(OkHttpClient(), account)?.validForMs).isEqualTo(90_000)
+        }
+    }
 }

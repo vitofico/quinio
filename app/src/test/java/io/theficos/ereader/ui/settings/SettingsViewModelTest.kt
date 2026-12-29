@@ -9,6 +9,8 @@ import io.theficos.ereader.auth.AccountCredentials
 import io.theficos.ereader.auth.CalibreCredentialStore
 import io.theficos.ereader.auth.SavedCatalog
 import io.theficos.ereader.di.highlightScope
+import io.theficos.ereader.data.local.db.DocumentEntity
+import io.theficos.ereader.data.local.db.insightSyncKey
 import io.theficos.ereader.data.local.db.progressSyncKey
 import io.theficos.ereader.data.local.db.SyncStateEntity
 import kotlinx.coroutines.flow.first
@@ -23,14 +25,20 @@ import io.theficos.ereader.ui.theme.AppThemePreferencesStore
 import io.theficos.ereader.ui.theme.ThemeFamily
 import io.theficos.ereader.ui.theme.ThemeMode
 import io.theficos.ereader.ui.library.LibraryPreferencesStore
+import io.theficos.ereader.ui.onboarding.PairingCode
+import io.theficos.ereader.ui.uiText
+import io.theficos.quire.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import okhttp3.OkHttpClient
@@ -40,7 +48,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.Shadows.shadowOf
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -96,6 +107,9 @@ class SettingsViewModelTest {
     private fun buildVm(
         restoreInProgress: (suspend ((Int, Int) -> Unit) -> RestoreSummary)?,
         preview: suspend () -> GuestImportPreview? = { null },
+        storageBudget: DownloadStorageBudget? = null,
+        requestPairing: suspend (AccountCredentials.Bearer) -> PairingCode? = { null },
+        elapsedMs: () -> Long = { 0L },
         importData: suspend (GuestImportPreview, GuestImportChoices) -> Unit = { _, _ -> },
     ): SettingsViewModel =
         SettingsViewModel(
@@ -111,6 +125,9 @@ class SettingsViewModelTest {
             libraryPreferencesStore = LibraryPreferencesStore(context),
             loadGuestPreview = preview,
             importGuestData = importData,
+            storageBudget = storageBudget,
+            requestPairing = requestPairing,
+            elapsedMs = elapsedMs,
         ).also { viewModels += it }
 
     /** A view model with no restore hook, for tests that don't exercise restore. */
@@ -183,7 +200,7 @@ class SettingsViewModelTest {
 
     @Test fun `restoreInProgressBooks emits RestoreFailed when the use case throws`() = runTest {
         store.saveBasicAccount(baseUrl = "https://books.example.com", username = "alice", password = "pw")
-        val vm = buildVm(restoreInProgress = { _ -> throw IllegalStateException("boom") })
+        val vm = buildVm(restoreInProgress = { _ -> throw IOException("boom") })
 
         val events = mutableListOf<SettingsEvent>()
         backgroundScope.launch { vm.events.collect { events += it } }
@@ -191,7 +208,7 @@ class SettingsViewModelTest {
         vm.restoreInProgressBooks()
         advanceUntilIdle()
 
-        assertThat(events).contains(SettingsEvent.RestoreFailed("boom"))
+        assertThat(events).contains(SettingsEvent.RestoreFailed(uiText(R.string.common_network_error)))
         assertThat(vm.restoreRunning.value).isFalse()
     }
 
@@ -320,5 +337,102 @@ class SettingsViewModelTest {
         store.saveBasicAccount("https://one.example", "one", "pw")
         vm.sync.first { it.lastSyncedAtMs == 1234L }
         Unit
+    }
+
+    @Test fun `a restore that ends while another tab is open is reported once on return`() = runTest {
+        val summary = RestoreSummary(1, 1, 0, 0, 0)
+        val vm = buildVm(restoreInProgress = { _ -> summary })
+        vm.restoreInProgressBooks()
+        advanceUntilIdle()
+
+        val first = mutableListOf<SettingsEvent>()
+        val visit = launch { vm.events.collect { first += it } }
+        advanceUntilIdle()
+        visit.cancelAndJoin()
+        val second = mutableListOf<SettingsEvent>()
+        backgroundScope.launch { vm.events.collect { second += it } }
+        advanceUntilIdle()
+
+        assertThat(first).containsExactly(SettingsEvent.RestoreFinished(summary))
+        assertThat(second).isEmpty()
+    }
+
+    @Test fun `a finished guest import names what was moved`() = runTest {
+        val vm = buildVm(null, { GuestImportPreview("owner", "reader", listOf(1, 2), listOf("quote"), listOf(3)) })
+        vm.previewGuestImport()
+        advanceUntilIdle()
+        vm.importGuest(GuestImportChoices(progress = true, highlights = true, history = false))
+        val event = vm.events.first() as SettingsEvent.GuestImported
+        assertThat(event.message(context.resources)).isEqualTo("Added to your account: 2 positions, 1 highlight.")
+    }
+
+    @Test fun `an AI setting the server did not take is reported and can be tried again`() = runTest {
+        val vm = newViewModel()
+        for (change in listOf({ vm.toggleAi(true) }, { vm.setStyleTone("casual") }, { vm.setStyleLanguage("it") })) {
+            change()
+            assertThat(vm.events.first()).isEqualTo(SettingsEvent.AiSaveFailed)
+            advanceUntilIdle()
+        }
+    }
+
+    @Test fun `a pairing code counts down to expired and a new one replaces it`() = runTest {
+        store.saveBearerAccount("https://quinio.example", "a@b.c", "tok")
+        val codes = ArrayDeque(listOf(PairingCode("https://quinio.example", "first", validForMs = 2_000), null))
+        val vm = buildVm(null, requestPairing = { codes.removeFirst() }, elapsedMs = { currentTime })
+        runCurrent()
+
+        vm.showPairingCode()
+        runCurrent()
+        assertThat((vm.pairing.value as PairingState.Ready).secondsLeft).isEqualTo(2)
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertThat((vm.pairing.value as PairingState.Ready).secondsLeft).isEqualTo(1)
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertThat(vm.pairing.value).isEqualTo(PairingState.Expired)
+
+        vm.showPairingCode()
+        runCurrent()
+        assertThat(vm.pairing.value).isEqualTo(PairingState.Failed)
+    }
+
+    @Test fun `closing the pairing dialog stops its countdown`() = runTest {
+        store.saveBearerAccount("https://quinio.example", "a@b.c", "tok")
+        val vm = buildVm(null, requestPairing = { PairingCode(it.baseUrl, "code", validForMs = 2_000) }, elapsedMs = { currentTime })
+        vm.showPairingCode()
+        runCurrent()
+        vm.hidePairingCode()
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertThat(vm.pairing.value).isEqualTo(PairingState.Hidden)
+    }
+
+    @Test fun `insights show the last completed sync of the account in use`() = runTest {
+        store.saveBasicAccount("https://one.example", "one", "pw")
+        val vm = newViewModel()
+        db.syncStateDao().set(SyncStateEntity(insightSyncKey(store.getAccount().highlightScope()), 1234L))
+        assertThat(vm.ai.first { it.lastInsightSyncMs != null }.lastInsightSyncMs).isEqualTo(1234L)
+        store.saveBasicAccount("https://two.example", "two", "pw")
+        vm.ai.first { it.lastInsightSyncMs == null }
+        Unit
+    }
+
+    @Test fun `a book is saved after the app restarted behind the file picker, and a missing one fails`() = runTest {
+        val file = File(booksDir, "book.epub").apply { writeText("the book") }
+        val id = db.documentDao().insert(DocumentEntity(metadataId = null, contentHash = "hash", title = "Book", author = null,
+            downloadUrl = "", localPath = file.absolutePath, coverPath = null, downloadedAt = 1, catalogId = null))
+        val target = android.net.Uri.parse("content://io.theficos.test/document/1")
+        val out = ByteArrayOutputStream()
+        shadowOf(context.contentResolver).registerOutputStream(target, out)
+        // A new view model has no list of downloads, as after a restart.
+        val vm = buildVm(null, storageBudget = DownloadStorageBudget(db, booksDir, { null }, { emptySet() }))
+
+        vm.exportStorageBook(id, target, context.contentResolver)
+        vm.storage.first { it.exported }
+        assertThat(out.toString()).isEqualTo("the book")
+
+        vm.exportStorageBook(id + 1, target, context.contentResolver)
+        vm.storage.first { it.failed }
+        assertThat(vm.storage.value.exported).isFalse()
     }
 }

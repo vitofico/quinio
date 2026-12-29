@@ -3,6 +3,9 @@ package io.theficos.ereader.data.ai
 import android.util.Log
 import io.theficos.ereader.data.local.db.InsightDao
 import io.theficos.ereader.data.local.db.InsightEntity
+import io.theficos.ereader.data.local.db.SyncStateDao
+import io.theficos.ereader.data.local.db.SyncStateEntity
+import io.theficos.ereader.data.local.db.insightSyncKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -39,6 +42,9 @@ class InsightSyncRepository(
     private val json: Json = Json { ignoreUnknownKeys = true; encodeDefaults = true },
     private val clock: () -> Long = System::currentTimeMillis,
     private val debounceMs: Long = DEBOUNCE_MS,
+    /** Where the time of the last completed sync goes, and the key of the signed-in account. */
+    private val syncState: SyncStateDao? = null,
+    private val syncStateKey: () -> String = { insightSyncKey("") },
 ) {
     private val mutex = Mutex()
 
@@ -77,6 +83,7 @@ class InsightSyncRepository(
             return SyncResult.Skipped("not_enabled")
         }
 
+        val stateKey = syncStateKey()
         var cursor: InsightSyncCursor? = run {
             val gen = dao.latestGeneratedAt() ?: return@run null
             val id = dao.latestServerId() ?: return@run null
@@ -99,6 +106,7 @@ class InsightSyncRepository(
             items += resp.items.size
             cursor = resp.nextCursor ?: break
         }
+        syncState?.set(SyncStateEntity(stateKey, clock()))
         SyncResult.Synced(pages = pages, items = items)
     }
 

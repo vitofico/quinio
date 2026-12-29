@@ -33,7 +33,6 @@
     <string name="library_restore_in_progress_books">"Restore in-progress books"</string>
     <string name="library_no_authors_yet_add_books_to_your">"No authors yet — add books to your library."</string>
     <string name="library_no_themes_yet_open_a_book_to">"No themes yet — open a book to generate insights, or regenerate older ones."</string>
-    <string name="library_couldn_t_reach_the_server_2">"Couldn\'t reach the server: %1$s."</string>
     <string name="library_sign_in_to_your_calibre_web_instance">"Sign in to your calibre-web instance to see stats."</string>
     <string name="library_library_stats_aren_t_available_on_this">"Library stats aren\'t available on this server."</string>
     <string name="library_couldn_t_load_stats_http">"Couldn\'t load stats (HTTP %1$s)."</string>

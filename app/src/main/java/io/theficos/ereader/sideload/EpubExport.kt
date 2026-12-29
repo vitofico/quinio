@@ -42,20 +42,20 @@ object EpubExport {
 
     /**
      * Streams [source] into [target] on [Dispatchers.IO], leaving [source] untouched.
-     * Returns false on any failure, after a best-effort delete of the half-written
+     * Returns false on any failure, a missing [source] included, after a best-effort delete of the half-written
      * [target] so a broken book is not left behind at the destination.
      */
-    suspend fun copyTo(resolver: ContentResolver, source: File, target: Uri): Boolean =
+    suspend fun copyTo(resolver: ContentResolver, source: File?, target: Uri): Boolean =
         withContext(Dispatchers.IO) {
             val copied = try {
-                source.inputStream().use { input ->
+                source?.inputStream()?.use { input ->
                     resolver.openOutputStream(target)?.use { output ->
                         input.copyTo(output)
                         true
-                    } ?: false
-                }
+                    }
+                } ?: false
             } catch (e: Exception) {
-                Log.w(TAG, "saving ${source.name} failed", e)
+                Log.w(TAG, "saving ${source?.name} failed", e)
                 false
             }
             if (!copied) runCatching { DocumentsContract.deleteDocument(resolver, target) }

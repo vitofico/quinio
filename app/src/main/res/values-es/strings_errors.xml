@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="error_cleartext_blocked">"Android bloquea las conexiones http:// sin cifrar, por lo que Quinio no puede acceder a este servidor. Usa su dirección https://. Un certificado privado funciona si su autoridad de certificación está instalada en este dispositivo."</string>
+    <string name="error_tls">No se pudo verificar el certificado del servidor.</string>
+    <string name="error_server_answer">El servidor dio una respuesta inesperada (%1$s).</string>
 </resources>

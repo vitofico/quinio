@@ -61,6 +61,11 @@ class AiRepository(
     private val _config = MutableStateFlow<AiConfig?>(null)
     val config: StateFlow<AiConfig?> = _config.asStateFlow()
 
+    private val _configFailed = MutableStateFlow(false)
+
+    /** True while [config] is missing because the server did not answer the last time it was asked. */
+    val configFailed: StateFlow<Boolean> = _configFailed.asStateFlow()
+
     private val _prefs = MutableStateFlow<AiPreferences?>(null)
     val preferences: StateFlow<AiPreferences?> = _prefs.asStateFlow()
 
@@ -71,9 +76,15 @@ class AiRepository(
     private val refreshMutex = Mutex()
     @Volatile private var changingProvider = false
 
-    /** Pull the latest config + preferences from the server. Silent on failure. */
+    private fun setConfig(config: AiConfig?) {
+        _config.value = config
+        _configFailed.value = config == null
+    }
+
+    /** Pull the latest config + preferences from the server. A failed config shows in [configFailed]. */
     suspend fun refresh() = refreshMutex.withLock {
-        runCatching { client.getConfig() }.getOrNull()?.let { _config.value = it }
+        _configFailed.value = false
+        setConfig(runCatching { client.getConfig() }.getOrNull() ?: _config.value)
         runCatching { client.getPreferences() }.getOrNull()?.let { _prefs.value = it }
     }
 
@@ -98,6 +109,7 @@ class AiRepository(
     /** Drops the config and preferences, as for another account, until [refresh] fetches its own. */
     suspend fun forget() = refreshMutex.withLock {
         _config.value = null
+        _configFailed.value = false
         _prefs.value = null
     }
 
@@ -106,10 +118,10 @@ class AiRepository(
         changingProvider = true
         try {
             _prefs.value = client.setPreferences(providerId = providerId)
-            _config.value = client.getConfig()
+            setConfig(client.getConfig())
         } catch (failure: Exception) {
             // Reconcile ambiguous network failures before serving cached model output.
-            _config.value = runCatching { client.getConfig() }.getOrNull()
+            setConfig(runCatching { client.getConfig() }.getOrNull())
             throw failure
         } finally {
             changingProvider = false

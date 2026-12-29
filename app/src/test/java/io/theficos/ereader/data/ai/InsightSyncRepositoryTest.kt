@@ -2,7 +2,11 @@ package io.theficos.ereader.data.ai
 
 import io.theficos.ereader.testing.awaitRequest
 import com.google.common.truth.Truth.assertThat
+import io.theficos.ereader.data.local.db.SyncStateDao
+import io.theficos.ereader.data.local.db.SyncStateEntity
+import io.theficos.ereader.data.local.db.insightSyncKey
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -162,5 +166,25 @@ class InsightSyncRepositoryTest {
 
         assertThat(server.requestCount).isEqualTo(before + 1)
         assertThat(server.awaitRequest().path).contains("/ai/v1/insights/sync")
+    }
+
+    @Test fun `a sync that finds nothing new still counts, a failed one does not`() = runTest {
+        bootstrap()
+        val times = mutableMapOf<String, Long>()
+        val syncState = object : SyncStateDao {
+            override suspend fun lastPulled(tableName: String) = times[tableName]
+            override fun observeLastPulled(tableName: String) = flowOf(times[tableName])
+            override suspend fun clear(key: String) { times -= key }
+            override suspend fun set(state: SyncStateEntity) { times[state.tableName] = state.lastPulledAt }
+            override suspend fun clearAll() = times.clear()
+        }
+        val sync = InsightSyncRepository(client, dao, aiRepo, scope = this, clock = { 7_000L },
+            syncState = syncState, syncStateKey = { insightSyncKey("alice") })
+        server.enqueue(MockResponse().setResponseCode(503))
+        sync.syncNow()
+        assertThat(times).isEmpty()
+        server.enqueue(MockResponse().setBody("""{"items":[],"server_time":"2026-05-19T00:00:00Z","next_cursor":null}"""))
+        sync.syncNow()
+        assertThat(times).containsExactly(insightSyncKey("alice"), 7_000L)
     }
 }

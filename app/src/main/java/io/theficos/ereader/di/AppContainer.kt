@@ -35,6 +35,7 @@ import io.theficos.ereader.data.local.ProgressRepository
 import io.theficos.ereader.data.local.HighlightRepository
 import io.theficos.ereader.data.local.db.EReaderDatabase
 import io.theficos.ereader.data.local.db.ProgressDao
+import io.theficos.ereader.data.local.db.insightSyncKey
 import io.theficos.ereader.data.opds.BookDownloader
 import io.theficos.ereader.data.opds.CatalogSyncClient
 import io.theficos.ereader.data.opds.CatalogSyncRepository
@@ -588,6 +589,8 @@ class AppContainer internal constructor(context: Context, private val db: EReade
         dao = insightDao,
         aiRepo = aiRepository,
         scope = libraryUploaderScope,
+        syncState = syncStateDao,
+        syncStateKey = { insightSyncKey(credentialStore.getAccount().highlightScope()) },
     )
 
     /** The Statistics screen's last library figures, kept for the life of the process. */

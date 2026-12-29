@@ -53,6 +53,7 @@ import io.theficos.ereader.notify.NotificationFeatures
 import io.theficos.ereader.notify.Notifier
 import io.theficos.ereader.ui.components.QuireCard
 import io.theficos.ereader.ui.components.SectionLabel
+import io.theficos.ereader.ui.components.StatusText
 import io.theficos.quire.R
 import java.time.DayOfWeek
 import java.time.LocalTime
@@ -77,6 +78,8 @@ internal fun NotificationsSettings(features: NotificationFeatures, catalogNames:
     val settings by features.settings.collectAsState()
     // Permissions can change in system settings while Quire is in the background.
     var canPost by rememberSaveable { mutableStateOf(Notifier.canPost(context)) }
+    var newBooksBlocked by remember { mutableStateOf(Notifier.channelBlocked(context, Notifier.CHANNEL_NEW_BOOKS)) }
+    var reminderBlocked by remember { mutableStateOf(Notifier.channelBlocked(context, Notifier.CHANNEL_REMINDER)) }
     var dndGranted by rememberSaveable { mutableStateOf(dndAccessGranted(context)) }
     var pending by rememberSaveable { mutableStateOf(Pending.NONE) }
     var notificationsBlocked by rememberSaveable { mutableStateOf(false) }
@@ -101,6 +104,8 @@ internal fun NotificationsSettings(features: NotificationFeatures, catalogNames:
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         resumes++
         canPost = Notifier.canPost(context)
+        newBooksBlocked = Notifier.channelBlocked(context, Notifier.CHANNEL_NEW_BOOKS)
+        reminderBlocked = Notifier.channelBlocked(context, Notifier.CHANNEL_REMINDER)
         dndGranted = dndAccessGranted(context)
         if (canPost) notificationsBlocked = false
         // Back from the Do Not Disturb access page: switch on only if it was granted there.
@@ -161,6 +166,7 @@ internal fun NotificationsSettings(features: NotificationFeatures, catalogNames:
                 checked = settings.newBooks,
                 onCheckedChange = { on -> if (on) switchOnNotifying(Pending.NEW_BOOKS) else features.setNewBooks(false) },
             )
+            if (settings.newBooks && canPost && newBooksBlocked) ChannelBlocked(Notifier.CHANNEL_NEW_BOOKS)
             val skipped = withoutLatest.mapNotNull { catalogNames[it] }
             if (settings.newBooks && skipped.isNotEmpty()) {
                 Text(
@@ -177,6 +183,7 @@ internal fun NotificationsSettings(features: NotificationFeatures, catalogNames:
                 checked = settings.reminder,
                 onCheckedChange = { on -> if (on) switchOnNotifying(Pending.REMINDER) else features.setReminder(false) },
             )
+            if (settings.reminder && canPost && reminderBlocked) ChannelBlocked(Notifier.CHANNEL_REMINDER)
             if (settings.reminder) {
                 TextButton(onClick = { pickTime = true }) {
                     Text(stringResource(R.string.notify_reminder_at, formatTime(context, settings.reminderTime)))
@@ -274,6 +281,18 @@ internal fun NotificationsSettings(features: NotificationFeatures, catalogNames:
     }
 }
 
+/** Under a switch that is on while its [channel] is off in Android's settings, with the way there. */
+@Composable
+private fun ChannelBlocked(channel: String) {
+    val context = LocalContext.current
+    Column {
+        StatusText(stringResource(R.string.notify_channel_blocked), style = MaterialTheme.typography.bodySmall)
+        TextButton(onClick = { context.openChannelSettings(channel) }) {
+            Text(stringResource(R.string.notify_open_settings))
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ReminderTimeDialog(initial: LocalTime, is24Hour: Boolean, onDismiss: () -> Unit, onPick: (LocalTime) -> Unit) {
@@ -302,6 +321,14 @@ private fun formatTime(context: Context, time: LocalTime): String {
 
 private fun dndAccessGranted(context: Context): Boolean =
     context.getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted
+
+private fun Context.openChannelSettings(channel: String) {
+    val intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+        .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        .putExtra(Settings.EXTRA_CHANNEL_ID, channel)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { startActivity(intent) }
+}
 
 private fun Context.openAppNotificationSettings() {
     val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)

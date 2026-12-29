@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="whats_new_fixes_title">Viele kleine Verbesserungen</string>
-    <string name="whats_new_fixes_description">Melde dich mit deinem Passwortmanager an oder zeige das eingegebene Passwort an. Downloads, die auf WLAN warten, starten wieder, sobald es zurück ist. Screenreader nennen jedes Cover einmal und lesen Fehler vor.</string>
+    <string name="whats_new_fixes_description">Melde dich mit deinem Passwortmanager an oder zeige das eingegebene Passwort an. Downloads, die auf WLAN warten, starten wieder, sobald es zurück ist. Screenreader nennen jedes Cover einmal und lesen Fehler vor. Die Einstellungen zeigen, warum Synchronisierung, KI oder eine Benachrichtigung nicht funktioniert, und passen besser auf große Bildschirme.</string>
     <string name="whats_new_notebook_title">Textstellen aus mehreren Büchern vergleichen</string>
     <string name="whats_new_notebook_description">Das Notizbuch merkt sich geöffnete Bücher. Tippe bei aktivierter KI auf Durchdenken und wähle Textstellen aus. Aktiviere Meine Notizen einbeziehen, um sie mit der KI zu teilen.</string>
     <string name="whats_new_explore_title">Im Buch stöbern und die Leseposition behalten</string>

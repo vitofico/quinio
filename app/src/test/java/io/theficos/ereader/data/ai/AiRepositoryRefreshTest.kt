@@ -85,6 +85,29 @@ class AiRepositoryRefreshTest {
         assertThat(currentTime).isEqualTo(30_000)
     }
 
+    @Test fun `a config the server did not give is reported until it answers or the account changes`() = runTest {
+        var up = false
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (up) MockResponse().setBody("""{"configured":false,"ai_enabled":false}""") else MockResponse().setResponseCode(503)
+        }
+        val repo = AiRepository(client = client, insightDao = insightDao, appLanguage = { "en" })
+        assertThat(repo.configFailed.value).isFalse()
+        repo.refresh()
+        assertThat(repo.configFailed.value).isTrue()
+        repo.forget()
+        assertThat(repo.configFailed.value).isFalse()
+        repo.refresh()
+        up = true
+        repo.refresh()
+        assertThat(repo.configFailed.value).isFalse()
+        assertThat(repo.config.value?.configured).isFalse()
+        // A known config stays in use when a later refresh fails.
+        up = false
+        repo.refresh()
+        assertThat(repo.configFailed.value).isFalse()
+    }
+
     @Test fun `refreshProfile fires network even when preflight throws`() = runBlocking {
         val repo = AiRepository(
             client = client,

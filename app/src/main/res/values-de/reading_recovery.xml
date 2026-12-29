@@ -6,4 +6,6 @@
     <string name="restore_sign_in">Melde dich erneut an, um deine Bücher wiederherzustellen.</string>
     <string name="restore_progress_failed">Lesepositionen konnten nicht wiederhergestellt werden. Deine Downloads bleiben erhalten.</string>
     <string name="restore_edition_changed">%1$d geänderte Ausgaben übersprungen. Wähle die Originaldatei über Buch importieren.</string>
+    <string name="sync_waiting">Wartet auf eine Verbindung</string>
+    <string name="sync_running">Synchronisierung läuft…</string>
 </resources>

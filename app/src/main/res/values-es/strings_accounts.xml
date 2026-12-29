@@ -40,4 +40,7 @@
     <string name="quire_pairing_camera_denied">Quinio necesita la cámara para leer el código de vinculación. Permítela en los ajustes del sistema o inicia sesión con tu correo y contraseña.</string>
     <string name="onboarding_show_password">Mostrar contraseña</string>
     <string name="onboarding_hide_password">Ocultar contraseña</string>
+    <string name="quire_pairing_expires_in">Caduca en %1$s</string>
+    <string name="quire_pairing_expired">Este código ha caducado.</string>
+    <string name="quire_pairing_new_code">Código nuevo</string>
 </resources>

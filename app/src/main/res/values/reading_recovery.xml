@@ -6,4 +6,6 @@
     <string name="restore_sign_in">Sign in again to restore your books.</string>
     <string name="restore_progress_failed">Could not restore reading positions. Your downloads are safe.</string>
     <string name="restore_edition_changed">Skipped %1$d changed editions. Use Import book to choose an original file.</string>
+    <string name="sync_waiting">Waiting for a connection</string>
+    <string name="sync_running">Syncing…</string>
 </resources>

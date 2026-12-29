@@ -33,4 +33,5 @@
         <item quantity="other">"%1$s et %2$d autres"</item>
         <item quantity="many">"%1$s et %2$d autres"</item>
     </plurals>
+    <string name="notify_channel_blocked">Bloqué dans les paramètres Android : rien ne s’affiche.</string>
 </resources>
