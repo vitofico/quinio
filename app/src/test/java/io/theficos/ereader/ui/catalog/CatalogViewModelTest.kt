@@ -32,6 +32,7 @@ import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -685,6 +686,29 @@ class CatalogViewModelTest {
         assertThat(vm.messages.first()).isEqualTo(uiText(R.string.onboarding_server_error_try_again_later, 503))
         vm.isRefreshing.first { !it }
         assertThat(vm.state.value).isEqualTo(page)
+    }
+
+    @Test fun `retrying a page of results that failed keeps its search words`() = runTest {
+        val down = AtomicBoolean(true)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(req: RecordedRequest): MockResponse =
+                if (req.path == "/search?page=2" && down.get()) MockResponse().setResponseCode(503)
+                else MockResponse().setBody(searchableFeed(more = req.path?.startsWith("/search") == true))
+        }
+        val vm = newViewModel()
+        vm.load(server.url("/root").toString())
+        awaitLoaded(vm)
+        vm.search("two words")
+        val results = awaitLoaded(vm)
+        vm.load(checkNotNull(results.feed.nextHref))
+        vm.state.first { it is CatalogUiState.Error }
+        down.set(false)
+
+        vm.retry()
+
+        assertThat(awaitLoaded(vm).query).isEqualTo("two words")
+        assertThat(vm.back()).isTrue()
+        assertThat(vm.state.value).isEqualTo(results)
     }
 
     @Test fun `search words stay with their results, the next page and the way back`() = runTest {

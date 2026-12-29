@@ -177,8 +177,8 @@ class CatalogViewModel(
 
     fun load(url: String) {
         failedSearch = null
-        // The next page of a search still answers the same words.
-        val query = (_state.value as? CatalogUiState.Loaded)
+        // The next page of a search still answers the same words, also when it is asked for again after a failure.
+        val query = (_state.value as? CatalogUiState.Loaded ?: backStack.peekFirst())
             ?.takeIf { url == it.feed.nextHref || url == it.feed.previousHref }?.query.orEmpty()
         startLoading()
         val catalog = credentialStore.catalogAccount()

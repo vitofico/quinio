@@ -37,7 +37,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -553,8 +552,9 @@ private fun ReaderScreenContent(
                     }
                     if (highlightsVisible) {
                         // Parsing every saved position is too slow for a frame.
-                        val listed by produceState<List<HighlightListItem>?>(null, highlights, s.publication) {
-                            value = withContext(Dispatchers.Default) { highlightListItems(highlights, s.publication.readingOrder) }
+                        var listed by remember { mutableStateOf<List<HighlightListItem>?>(null) }
+                        LaunchedEffect(highlights, s.publication) {
+                            listed = withContext(Dispatchers.Default) { highlightListItems(highlights, s.publication.readingOrder) }
                         }
                         Dialog(
                             onDismissRequest = handleBack,

@@ -81,9 +81,15 @@ class ReadingStatsScreenTest {
         fetchLibrary = { error("no server to ask") },
     )
 
+    /** The figures are worked out in the background; only an idle main thread receives them. */
+    private fun awaitState(vm: ReadingStatsViewModel) = composeRule.waitUntil(timeoutMillis = 10_000) {
+        composeRule.waitForIdle()
+        vm.state.value != null
+    }
+
     private fun show(vm: ReadingStatsViewModel) {
         composeRule.setContent { ReadingStatsScreen(viewModel = vm, onBack = {}) }
-        composeRule.waitUntil(timeoutMillis = 10_000) { vm.state.value != null }
+        awaitState(vm)
     }
 
     /** Scrolls the statistics list to [text] and checks it is on screen. */
@@ -148,7 +154,7 @@ class ReadingStatsScreenTest {
         composeRule.setContent {
             if (editing.value) ReadingGoalSettings() else ReadingStatsScreen(vm)
         }
-        composeRule.waitUntil(timeoutMillis = 10_000) { vm.state.value != null }
+        awaitState(vm)
         absent("Reading statistics")
         absent("LOCAL READING GOAL")
         absent("Target in minutes")

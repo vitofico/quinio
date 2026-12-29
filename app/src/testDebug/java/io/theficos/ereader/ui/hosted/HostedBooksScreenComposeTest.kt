@@ -64,7 +64,8 @@ class HostedBooksScreenComposeTest {
     @Test fun `little used space does not read as none`() {
         show("""{"books":[],"next_cursor":null}""")
         await("Server storage: 900 kB of 11 GB used")
-        compose.onNodeWithText("No hosted EPUBs are ready yet.").assertExists()
+        // The books arrive in an answer of their own.
+        await("No hosted EPUBs are ready yet.")
     }
 
     @Test fun `a page without ready books is not the end of the list`() {
