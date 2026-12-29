@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { Epub } from '../books/epub'
 import type { ReadingSession, Replica } from '../data'
-import { spineNavigation } from './spine'
+import { navigation } from './navigation'
 import { chapterSearchText } from './publication'
 import { units } from './ReadingTools'
 import type { Locator } from './anchors'
@@ -25,7 +25,7 @@ export function ReadingBreak({epub, replica, locator, bookId, lang, t}: {
   const [minutes, setMinutes] = useState(10)
   const [results, setResults] = useState<string[]>()
   async function check() {
-    const spine = spineNavigation(epub)
+    const spine = navigation(epub)
     const start = locator ? spine.resource(locator.href) : -1
     if (start < 0) return setResults([t('Chapter unavailable')])
     const [recording, history] = await replica.readingStatistics()
@@ -43,7 +43,8 @@ export function ReadingBreak({epub, replica, locator, bookId, lang, t}: {
       total += count * (1 - (fraction ?? 0))
       const range = measurable ? estimateMinutes(rows, total) : undefined
       if (range && range[0] > minutes && suggestions.length) break
-      suggestions.push(t('End of chapter') + ' ' + (i + 1) + (range ? ' · ' + [...new Set(range.map(value => formatDuration(value * 60, lang)))].join(' – ') : ''))
+      const title = spine.sections.get(i)?.[0]?.title
+      suggestions.push((title ? t('End of section') + ' · ' + title : t('End of chapter') + ' ' + (i + 1)) + (range ? ' · ' + [...new Set(range.map(value => formatDuration(value * 60, lang)))].join(' – ') : ''))
       if (range && range[1] >= minutes) break
     }
     setResults(suggestions)
@@ -55,6 +56,6 @@ export function ReadingBreak({epub, replica, locator, bookId, lang, t}: {
     <button disabled={minutes < 1 || minutes > 240} onClick={() => void check().catch(() => setResults([t('Chapter unavailable')]))}>
       {t('Estimate locally')}
     </button>
-    {results && <ul>{results.map(line => <li key={line}>{line}</li>)}</ul>}
+    {results && <ul>{results.map((line, i) => <li key={i}>{line}</li>)}</ul>}
   </details>
 }

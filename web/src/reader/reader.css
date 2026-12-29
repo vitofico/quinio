@@ -55,6 +55,8 @@
 .qr-fields input, .qr-fields textarea, .qr-fields select, .qr-panel input { min-width: 0; }
 .qr-fields textarea { min-height: 5rem; }
 .qr-notice { margin: 0; padding: .35rem .8rem; overflow-wrap: anywhere; }
+.qr-passage-mark { display: flex; align-items: center; gap: .4rem; margin-block: 0 .5rem; font-size: .875rem; }
+.qr-passage-mark::before { content: ''; flex: none; }
 .qr-passages article { padding-block: .8rem; border-top: 1px solid var(--qr-border); }
 .qr-reader blockquote { margin: .25rem 0 .5rem; border-inline-start: 2px solid currentColor; padding-inline-start: .65rem; overflow-wrap: anywhere; }
 /* Notices and the selection bar are drawn over the page, never beside it: a page that changed
@@ -86,12 +88,12 @@
   gap: .375rem;
 }
 .qr-selection-colour {
-  --swatch: #f2d168;
   position: relative;
   margin-inline-end: auto;
 }
-.qr-selection-colour[data-colour="PINK"] { --swatch: #e99cb5; }
-.qr-selection-colour[data-colour="GREEN"] { --swatch: #88c796; }
+.qr-reader [data-colour] { --swatch: #f2d168; }
+.qr-reader [data-colour="PINK"] { --swatch: #e99cb5; }
+.qr-reader [data-colour="GREEN"] { --swatch: #88c796; }
 .qr-selection-colour::before, .qr-selection-colour::after {
   content: '';
   position: absolute;
@@ -101,6 +103,8 @@
 .qr-selection-colour::before {
   inset-inline-start: .65rem;
   translate: 0 -50%;
+}
+.qr-selection-colour::before, .qr-passage-mark::before {
   width: .875rem;
   height: .875rem;
   border-radius: 50%;

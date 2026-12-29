@@ -79,7 +79,9 @@ self.addEventListener("fetch", (event) => {
     const stalled = new Promise((resolve) => setTimeout(resolve, STALL_MS))
       .then(() => shell).then((kept) => kept ?? answer);
     event.respondWith(Promise.race([answer, stalled]));
-  } else if (!url.search && PUBLIC.has(url.pathname) && url.pathname.startsWith("/quire/assets/")) {
+  } else if (!url.search && PUBLIC.has(url.pathname) &&
+      // The version shown is the one of the build that is running, not the one the server has now.
+      (url.pathname.startsWith("/quire/assets/") || url.pathname === "/quire/version.json")) {
     event.respondWith((async () => {
       return (await cached(url.pathname)) ?? fetch(request);
     })());

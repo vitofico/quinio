@@ -1,8 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { ComponentProps } from 'react'
 import type { Epub } from '../books/epub'
 import type { Replica } from '../data'
 import { ask } from '../ask'
+import { organisationKey } from '../notebookOrganisation'
 vi.mock('../ask', () => ({ask: vi.fn()}))
 const recordTurn = vi.hoisted(() => vi.fn())
 vi.mock('./useReadingSession', async original => ({
@@ -35,10 +37,10 @@ const storage = () => ({getPreference: vi.fn(async () => undefined), getBookmark
   setBookmark: vi.fn(async () => {}), readReadingRecording: vi.fn(async () => ({enabled: false})),
 }) as unknown as Replica
 afterEach(() => { cleanup(); page = 0 })
-async function open(book = epub, store = storage()) {
+async function open(book = epub, store = storage(), more: Partial<ComponentProps<typeof import('./Reader')['default']>> = {}) {
   const {default: Reader} = await import('./Reader')
   const onProgress = vi.fn(), onBack = vi.fn()
-  render(<Reader epub={book} readerStorage={store} bookId="edition" title="Test" onProgress={onProgress} onCreateHighlight={vi.fn()} onBack={onBack} />)
+  render(<Reader epub={book} readerStorage={store} bookId="edition" title="Test" onProgress={onProgress} onCreateHighlight={vi.fn()} onBack={onBack} {...more} />)
   fireEvent.load(screen.getByTitle('Test'))
   await waitFor(() => expect((screen.getByTitle('Test') as HTMLIFrameElement).contentDocument?.body.textContent).toBe('Bonjour'))
   await new Promise(resolve => setTimeout(resolve, 40))
@@ -351,4 +353,189 @@ it('tells bookmarks that did not load from one that was not saved, and loads the
   fireEvent.click(screen.getByRole('button',{name:'Retry'}))
   await screen.findByRole('button',{name:/Go to bookmark 1 · Ferry/})
   expect(screen.queryByText('Could not load bookmarks')).toBeNull()
+})
+
+const region = () => screen.getByRole('region', {name:'Reader'})
+const chapterDoc = () => (screen.getByTitle('Test') as HTMLIFrameElement).contentDocument!
+const chapterText = (body: string) => '<html xmlns="http://www.w3.org/1999/xhtml"><body>' + body + '</body></html>'
+function select(doc: Document, quote: string) {
+  const range = doc.createRange()
+  range.selectNodeContents(doc.body)
+  vi.spyOn(range,'cloneRange').mockReturnValue(range)
+  range.getBoundingClientRect = () => new DOMRect()
+  vi.spyOn(doc,'getSelection').mockReturnValue({rangeCount:1,removeAllRanges:vi.fn(),isCollapsed:!quote,getRangeAt:()=>range,toString:()=>quote} as unknown as Selection)
+  fireEvent(doc, new doc.defaultView!.Event('selectionchange'))
+}
+
+it('names search results by their chapter title and shows them while the rest is searched', async () => {
+  const spine = ['one.xhtml','two.xhtml','three.xhtml'].map(href => ({...epub.spine[0],href}))
+  const toc = [{href:'one.xhtml',title:'The river',children:[]}]
+  const text = vi.fn(epub.text)
+  await open({...epub,spine,toc,text})
+  fireEvent.click(screen.getByRole('button',{name:'Find'}))
+  const results = document.querySelector('.qr-search-results')!
+  vi.useFakeTimers()
+  try {
+    fireEvent.change(screen.getByLabelText('Find in book'),{target:{value:'Bonjour'}})
+    for (let step = 0; step < 9 && !results.textContent; step++) act(() => { vi.advanceTimersToNextTimer() })
+    expect(results.textContent).toBe('The river · 1Bonjour')
+    expect(text).not.toHaveBeenCalledWith('three.xhtml')
+    fireEvent.click(screen.getByRole('button',{name:'Bonjour'}))
+    expect(screen.getByRole('button',{name:'Bonjour'}).getAttribute('aria-current')).toBe('location')
+    act(() => vi.advanceTimersByTime(1000))
+  } finally { vi.useRealTimers() }
+  expect(screen.getByText('1 / 3')).toBeDefined()
+  expect(screen.getAllByRole('heading',{level:3}).map(item => item.textContent)).toEqual(['The river · 1','Chapter 2 · 1','Chapter 3 · 1'])
+})
+
+it('shows what each saved passage was marked as and where it sits', async () => {
+  const store = storage()
+  vi.mocked(store.getPreference).mockImplementation(async key => key === organisationKey
+    ? {legend:{YELLOW:'Quote'}} as never : undefined)
+  const spine = [...epub.spine, {...epub.spine[0],href:'two.xhtml'}]
+  await open({...epub,spine,toc:[{href:'two.xhtml',title:'The river',children:[]}]}, store,
+    {highlights:[{id:'a',text:'Words',colour:'YELLOW',locator:'{"href":"two.xhtml"}'},{id:'b',text:'Lost',colour:'PINK',locator:'{}'}]})
+  fireEvent.click(screen.getByRole('button',{name:'Passages'}))
+  expect(screen.getByText('Yellow · Quote · The river').dataset.colour).toBe('YELLOW')
+  expect(screen.getByText('Pink')).toBeDefined()
+})
+
+it('never claims there are no earlier comments before it knows, and asks before clearing them', async () => {
+  const store = storage()
+  const version = {comment:'An earlier thought',retained_at:1,updated_at:'x'}
+  const commentHistory = vi.fn().mockRejectedValueOnce(new Error('unavailable')).mockResolvedValue([version])
+  const clearCommentHistory = vi.fn(async () => {})
+  Object.assign(store, {commentHistory, clearCommentHistory})
+  vi.mocked(ask).mockReset().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+  await open(epub, store, {highlights:[{id:'a',text:'Words',colour:'YELLOW',locator:'{}'}], onEditHighlight:vi.fn()})
+  fireEvent.click(screen.getByRole('button',{name:'Passages'}))
+  const earlier = screen.getByRole('button',{name:'Previous comments (30 days)'})
+  fireEvent.click(earlier)
+  expect(screen.queryByText('No previous comments')).toBeNull()
+  await screen.findByText('Could not load comment history')
+  expect(screen.queryByText('No previous comments')).toBeNull()
+  fireEvent.click(earlier)
+  fireEvent.click(await screen.findByRole('button',{name:'Restore comment'}))
+  await waitFor(() => expect(commentHistory).toHaveBeenCalledTimes(3))
+  await act(async () => {})
+  expect(screen.getByText('An earlier thought')).toBeDefined()
+  const clear = screen.getByRole('button',{name:'Clear comment history'})
+  fireEvent.click(clear)
+  await act(async () => {})
+  expect(clearCommentHistory).not.toHaveBeenCalled()
+  fireEvent.click(clear)
+  await screen.findByText('No previous comments')
+  expect(clearCommentHistory).toHaveBeenCalledTimes(1)
+  expect(screen.queryByRole('button',{name:'Clear comment history'})).toBeNull()
+})
+
+it('keeps an unsaved passage comment when the panel closes, until it is cancelled', async () => {
+  await open(epub, storage(), {highlights:[{id:'a',text:'Words',colour:'YELLOW',comment:'old',locator:'{}'}], onEditHighlight:vi.fn()})
+  const passages = screen.getByRole('button',{name:'Passages'})
+  const draft = () => screen.getByLabelText('Comment') as HTMLTextAreaElement
+  fireEvent.click(passages)
+  fireEvent.click(screen.getByRole('button',{name:'Edit'}))
+  fireEvent.change(draft(),{target:{value:'a long thought'}})
+  fireEvent.keyDown(draft(),{key:'Escape'})
+  expect(screen.queryByLabelText('Comment')).toBeNull()
+  fireEvent.click(passages)
+  fireEvent.click(screen.getByRole('button',{name:'Edit'}))
+  expect(draft().value).toBe('a long thought')
+  fireEvent.click(screen.getByRole('button',{name:'Cancel'}))
+  fireEvent.click(screen.getByRole('button',{name:'Edit'}))
+  expect(draft().value).toBe('old')
+})
+
+it('gives the page back after an external link is followed, and says when an internal one leads nowhere', async () => {
+  await open({...epub, text: () => chapterText('<a href="https://example.org/">Bon</a><a href="gone.xhtml">jour</a>')} as Epub)
+  const [outside, missing] = [...chapterDoc().querySelectorAll('a')]
+  const pages = document.querySelector('.qr-pages')!
+  const click = (item: Element) => fireEvent(item, new (chapterDoc().defaultView as unknown as typeof globalThis).MouseEvent('click',{bubbles:true,cancelable:true}))
+  click(outside)
+  expect(pages.hasAttribute('inert')).toBe(true)
+  const link = screen.getByRole('link',{name:/Open external link/})
+  link.addEventListener('click', event => event.preventDefault())
+  fireEvent.click(link)
+  await waitFor(() => expect(screen.queryByRole('link',{name:/Open external link/})).toBeNull())
+  expect(pages.hasAttribute('inert')).toBe(false)
+  click(missing)
+  expect(screen.getByText('Reference unavailable')).toBeDefined()
+  // The next page is not read around a message about the last one.
+  fireEvent.click(screen.getByRole('button',{name:'Next'}))
+  expect(screen.queryByText('Reference unavailable')).toBeNull()
+})
+
+it('says when a named bookmark points outside this edition', async () => {
+  const store = storage()
+  vi.mocked(store.getBookmark).mockImplementation(async key =>
+    key === 'positions:edition' ? [{id:'a',name:'Ferry',locator:'{"href":"gone.xhtml"}'}] as never : undefined)
+  await open(epub, store)
+  fireEvent.click(screen.getByRole('button',{name:'Pause & return'}))
+  fireEvent.click(await screen.findByRole('button',{name:/^Go to bookmark/}))
+  expect(screen.getByText('Passage location unavailable')).toBeDefined()
+})
+
+it('keeps the comment while its selection is adjusted, and puts both away on Escape', async () => {
+  await open()
+  const doc = chapterDoc()
+  const comment = () => screen.getByLabelText(/^Comment/) as HTMLInputElement
+  select(doc, 'Bon')
+  fireEvent.change(comment(),{target:{value:'my thought'}})
+  select(doc, 'Bonjour')
+  expect(comment().value).toBe('my thought')
+  fireEvent.keyDown(region(),{key:'Escape'})
+  expect(screen.queryByRole('group',{name:'Selected text'})).toBeNull()
+  expect(region().classList.contains('qr-quiet')).toBe(false)
+  select(doc, 'Bon')
+  expect(comment().value).toBe('')
+})
+
+it('opens panels by key with Caps Lock on, and turns pages while a toolbar button has focus', async () => {
+  const {onProgress} = await open()
+  fireEvent.keyDown(region(),{key:'C'})
+  expect(screen.getByRole('heading',{name:'Contents'})).toBeDefined()
+  const close = screen.getByRole('button',{name:'Close panel'})
+  fireEvent.keyDown(close,{key:'ArrowRight'})
+  expect(onProgress).not.toHaveBeenCalled()
+  fireEvent.click(close)
+  const next = screen.getByRole('button',{name:'Next'})
+  fireEvent.keyDown(next,{key:' '})
+  expect(onProgress).not.toHaveBeenCalled()
+  fireEvent.keyDown(next,{key:'ArrowRight'})
+  expect(onProgress).toHaveBeenLastCalledWith(expect.any(String), .5, false)
+})
+
+it('saves how far a scroll got when the reader leaves before it settles', async () => {
+  const store = storage()
+  vi.mocked(store.getPreference).mockImplementation(async key => key === 'reader' ? {layout:'scroll'} as never : undefined)
+  const {onProgress} = await open(epub, store)
+  const doc = chapterDoc()
+  fireEvent.touchStart(doc.body, {touches:[]})
+  page = 1
+  fireEvent.scroll(doc)
+  expect(onProgress).not.toHaveBeenCalled()
+  cleanup()
+  expect(onProgress).toHaveBeenLastCalledWith(expect.any(String), .5, false)
+})
+
+it('stores a choice at once and then only where a slider stops, also on leaving', async () => {
+  const store = Object.assign(storage(), {setPreference: vi.fn(async () => {})})
+  await open(epub, store)
+  fireEvent.click(screen.getByRole('button',{name:'Appearance'}))
+  const size = screen.getByRole('slider',{name:'Text size'})
+  vi.useFakeTimers()
+  try {
+    for (let value = 20; value <= 30; value++) fireEvent.change(size,{target:{value}})
+    expect(chapterDoc().head.textContent).toContain('font-size: 30px')
+    expect(store.setPreference).toHaveBeenCalledTimes(1)
+    expect(store.setPreference).toHaveBeenLastCalledWith('reader', expect.objectContaining({size:20}))
+    act(() => vi.advanceTimersByTime(300))
+    expect(store.setPreference).toHaveBeenCalledTimes(2)
+    expect(store.setPreference).toHaveBeenLastCalledWith('reader', expect.objectContaining({size:30}))
+    fireEvent.change(size,{target:{value:24}})
+    fireEvent.change(size,{target:{value:22}})
+    cleanup()
+    expect(store.setPreference).toHaveBeenCalledTimes(4)
+    expect(store.setPreference).toHaveBeenLastCalledWith('reader', expect.objectContaining({size:22}))
+  } finally { vi.useRealTimers() }
 })

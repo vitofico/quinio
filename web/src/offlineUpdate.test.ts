@@ -78,3 +78,14 @@ it('opens the cached shell when the network stalls, and waits when there is none
   }
  }finally{vi.useRealTimers()}
 })
+
+it('names the build that is running, also after the server has a newer one',async()=>{
+ const path='/quire/version.json'
+ for(const kept of [true,false]){
+  const events=worker([path],{'quire-public-shell-new':kept?{[path]:asset('running')}:{}},async()=>asset('released'))
+  let answer:Promise<Response>|undefined
+  events.get('fetch')!({request:{method:'GET',mode:'cors',url:'http://localhost'+path,headers:new Headers()},
+   respondWith:(value:Promise<Response>)=>{answer=value}} as never)
+  expect(await (await answer!).text()).toBe(kept?'running':'released')
+ }
+})

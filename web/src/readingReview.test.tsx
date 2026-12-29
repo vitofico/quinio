@@ -104,6 +104,12 @@ it('estimates stopping places from rendered paragraphs and linear chapters only'
   fireEvent.click(screen.getByText('Stopping places'))
   fireEvent.click(screen.getByText('Estimate locally'))
   expect((await screen.findAllByRole('listitem')).map(x=>x.textContent)).toEqual(['End of chapter 1 · 1 min','End of chapter 4 · 2 min'])
+  cleanup()
+  const titled = {...epub, toc:[{href:'d',title:'The river',children:[]}]} as Epub
+  render(<ReadingBreak epub={titled} replica={replica} locator={{href:'a',locations:{progression:0}}} bookId="b" lang="en" t={s=>s}/>)
+  fireEvent.click(screen.getByText('Stopping places'))
+  fireEvent.click(screen.getByText('Estimate locally'))
+  expect((await screen.findAllByRole('listitem')).map(x=>x.textContent)).toEqual(['End of chapter 1 · 1 min','End of section · The river · 2 min'])
 })
 
 it('marks only the active fragment in the book map', async () => {

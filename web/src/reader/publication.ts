@@ -2,7 +2,7 @@ import { resolveEpubHref, type Epub } from '../books/epub'
 import { declarations, fixedPageSize, mountFixedPage, stylesheetRules } from './publicationStyles'
 import { parseChapter } from './parseChapter'
 import { searchableText } from './search'
-import { showElement } from './anchors'
+import { showElement, standInAttribute } from './anchors'
 
 // WebKit disables parent-owned DOM listeners when the frame's scripting flag
 // is sandboxed. Allow the listeners while the initial CSP denies every script
@@ -56,6 +56,18 @@ export function mountChapter(doc: Document, epub: Epub, href: string, loadAssets
   const urls = new Map<string, string>()
   const imageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/svg+xml', 'image/bmp'])
 
+  function asset(path: string, accepts: (type: string) => boolean): string | undefined {
+    const existing = urls.get(path)
+    if (existing) return existing
+    const type = epub.mediaType(path)
+    if (!type || !accepts(type)) return
+    const bytes = epub.bytes(path)
+    if (!bytes) return
+    const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type }))
+    urls.set(path, url)
+    return url
+  }
+
   function image(raw: string): string | undefined {
     const inline = raw.match(/^data:(image\/(?:png|jpeg|gif|webp|avif|bmp));base64,([a-z0-9+/=\s]+)$/i)
     if (inline) {
@@ -72,15 +84,15 @@ export function mountChapter(doc: Document, epub: Epub, href: string, loadAssets
     if (!target) return
     const path = target.split('#')[0]
     const fragment = target.slice(path.length)
-    const existing = urls.get(path)
-    if (existing) return existing + fragment
-    const type = epub.mediaType(path)
-    if (!type || !imageTypes.has(type)) return
-    const bytes = epub.bytes(path)
-    if (!bytes) return
-    const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type }))
-    urls.set(path, url)
-    return url + fragment
+    const url = asset(path, type => imageTypes.has(type))
+    return url && url + fragment
+  }
+
+  /** Sound or film packed in the book. A remote file is never requested. */
+  function media(element: Element): string | undefined {
+    const raw = element.getAttribute('src')
+    const path = raw && resolveEpubHref(href, raw)?.split('#')[0]
+    return path ? asset(path, type => /^(audio|video)\//.test(type)) : undefined
   }
 
   function copy(node: Node): Node | undefined {
@@ -92,7 +104,12 @@ export function mountChapter(doc: Document, epub: Epub, href: string, loadAssets
     if (!included(element)) return
     const svgImage = ns === SVG && tag === 'image'
     // Keep an object's readable fallback without mounting the object itself.
-    const newElement = doc.createElementNS(ns, ns === HTML && tag.toLowerCase() === 'object' ? 'span' : tag)
+    const player = loadAssets && ns === HTML && (tag === 'audio' || tag === 'video')
+    // Browsers never show the text inside a player that has nothing to play.
+    const silent = player && ![element, ...element.getElementsByTagNameNS(HTML, 'source')].some(media)
+    const newElement = doc.createElementNS(ns, silent || (ns === HTML && tag.toLowerCase() === 'object') ? 'span' : tag)
+    if (silent) newElement.setAttribute(standInAttribute, tag)
+    else if (player) newElement.setAttribute('controls', '')
     for (const attr of Array.from(element.attributes)) {
       if (!attr.namespaceURI && (attributes.has(attr.name) || attr.name.startsWith('aria-'))
           && !/url\s*\(/i.test(attr.value)) newElement.setAttribute(attr.name, attr.value)
@@ -127,6 +144,10 @@ export function mountChapter(doc: Document, epub: Epub, href: string, loadAssets
       const raw = element.getAttribute(attr) ?? element.getAttributeNS('http://www.w3.org/1999/xlink', attr)
       const src = raw && image(raw)
       if (src) newElement.setAttribute(attr, src)
+    }
+    if ((player && !silent) || (loadAssets && ns === HTML && tag === 'source')) {
+      const src = media(element)
+      if (src) newElement.setAttribute('src', src)
     }
     for (const child of Array.from(node.childNodes)) {
       const safeChild = copy(child)
