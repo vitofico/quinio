@@ -135,18 +135,18 @@ internal fun AccountCredentials.detailsOwner(): String? = quireServerUrlOrNull()
 /** An account on a Quire server, as book details and PDF conversions record their owner. */
 internal fun accountOwner(serverUrl: String, subject: String): String = "$serverUrl $subject"
 
-/** The device's default network's capabilities, or null while it has none. */
-private fun defaultNetwork(context: Context): Flow<NetworkCapabilities?> = callbackFlow {
+/** The device's default network and its capabilities, or null while it has none. */
+private fun defaultNetwork(context: Context): Flow<Pair<Network, NetworkCapabilities>?> = callbackFlow {
     val connectivity = context.getSystemService(ConnectivityManager::class.java)
     val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-            trySend(capabilities)
+            trySend(network to capabilities)
         }
         override fun onLost(network: Network) {
             trySend(null)
         }
     }
-    trySend(connectivity.getNetworkCapabilities(connectivity.activeNetwork))
+    trySend(connectivity.activeNetwork?.let { network -> connectivity.getNetworkCapabilities(network)?.let { network to it } })
     connectivity.registerDefaultNetworkCallback(callback)
     awaitClose { connectivity.unregisterNetworkCallback(callback) }
 }
@@ -154,10 +154,11 @@ private fun defaultNetwork(context: Context): Flow<NetworkCapabilities?> = callb
 /**
  * Once when a network arrives and once when it proves to reach the internet. Signal strength and
  * bandwidth estimates change the capabilities all the time and are no reason to sync again.
- * A home network without internet still counts: the server may be on it.
+ * A home network without internet still counts: the server may be on it. So does moving straight
+ * from mobile data to Wi-Fi, which Android reports without a gap in between.
  */
-internal fun Flow<NetworkCapabilities?>.connections(): Flow<Unit> =
-    map { it?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) }
+internal fun Flow<Pair<Network, NetworkCapabilities>?>.connections(): Flow<Unit> =
+    map { it?.let { (network, now) -> network to now.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) } }
         .distinctUntilChanged().filterNotNull().map { }
 
 /** Key of the reading-pause notes kept on a device with no account. */
@@ -556,7 +557,7 @@ class AppContainer internal constructor(context: Context, private val db: EReade
     )
 
     /** The default network, shared by everything that waits for one. */
-    private val network: StateFlow<NetworkCapabilities?> =
+    private val network: StateFlow<Pair<Network, NetworkCapabilities>?> =
         defaultNetwork(appContext).stateIn(libraryUploaderScope, SharingStarted.Eagerly, null)
 
     val aiRepository: AiRepository = AiRepository(
@@ -645,7 +646,7 @@ class AppContainer internal constructor(context: Context, private val db: EReade
             .stateIn(libraryUploaderScope, SharingStarted.Eagerly, libraryPreferencesStore.flow.value.tidyDetails),
         owner = credentialStore.accountFlow.map { it?.detailsOwner() },
         unmetered = network
-            .map { it?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true }
+            .map { it?.second?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true }
             .stateIn(libraryUploaderScope, SharingStarted.Eagerly, false),
         prefs = appContext.getSharedPreferences("book_details", Context.MODE_PRIVATE),
         scope = libraryUploaderScope,
@@ -908,7 +909,7 @@ class AppContainer internal constructor(context: Context, private val db: EReade
                     if (account is AccountCredentials.Bearer) launch { catalogSyncRepository.pull() }
                     launch {
                         aiRepository.refresh()
-                        network.map { it?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true }
+                        network.map { it?.second?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true }
                             .distinctUntilChanged().collect { online ->
                                 if (online && aiRepository.config.value == null) aiRepository.refresh()
                             }

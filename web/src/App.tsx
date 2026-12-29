@@ -458,6 +458,7 @@ function Workspace({
   // Books synced from another device carry no cover. Ask the catalog once per visit and keep the answer.
   const coverless = useRef(new Set<string>())
   const [catalogChecked, setCatalogChecked] = useState(0)
+  const [catalogRetry, setCatalogRetry] = useState(0)
   const awaitsCatalogCover = (b: ShelfBook) =>
     !!catalogUrl &&
     savedReady &&
@@ -469,6 +470,7 @@ function Workspace({
     const missing = snapshot.books.filter(awaitsCatalogCover)
     if (!replica || !missing.length) return
     const stop = new AbortController()
+    let retry: number | undefined
     void (async () => {
       const catalog = makeCatalogClient({ url: catalogUrl, request: catalogRequest })
       for (const b of missing) {
@@ -478,15 +480,19 @@ function Workspace({
           coverless.current.add(b.key)
           if (cover) await replica.setCatalogCover(b.key, cover)
         } catch {
-          // Catalog offline or not signed in: try again when that changes.
+          // Catalog offline or not signed in: ask again in a minute.
+          if (!stop.signal.aborted) retry = window.setTimeout(() => setCatalogRetry((n) => n + 1), 60_000)
           return
         }
       }
       // Books the catalog has no cover for can now be looked up.
       setCatalogChecked((n) => n + 1)
     })()
-    return () => stop.abort()
-  }, [replica, snapshot.books, catalogUrl, catalogRequest, savedReady])
+    return () => {
+      stop.abort()
+      window.clearTimeout(retry)
+    }
+  }, [replica, snapshot.books, catalogUrl, catalogRequest, savedReady, catalogRetry])
   const file = useRef<HTMLInputElement>(null),
     target = useRef<string | undefined>(undefined),
     alive = useRef(true)
