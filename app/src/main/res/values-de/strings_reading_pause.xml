@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="reader_pause_title">Pausieren und fortsetzen</string>
-    <string name="reader_pause_saved">Pausieren und fortsetzen • Lesezeichen gespeichert</string>
     <string name="reader_stop_title">Ein guter Punkt zum Aufhören</string>
     <string name="reader_stop_unavailable">An dieser Stelle ist keine verlässliche Entfernung verfügbar.</string>
     <string name="reader_stop_section">Etwa %1$d%% des Buchs bis zum nächsten zugeordneten Abschnitt</string>

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReadingSession, Replica } from '../data'
-import { discoveryJson, jsonBody, type DiscoveryRequest } from './api'
+import { discoveryFetch, discoveryJson, jsonBody, type DiscoveryRequest } from './api'
 
 const path = '/library/v1/reading-activity'
 const preference = 'sync-reading-activity'
@@ -78,6 +78,16 @@ export async function pullActivity(request: DiscoveryRequest, signal: AbortSigna
   return {remote, cutoff, revision, removed}
 }
 
+/** Sends one batch. When nobody else wrote since `history` was read, records it there instead of downloading all again. */
+export async function pushActivity(request: DiscoveryRequest, signal: AbortSignal, history: History, rows: ReadingSession[]) {
+  const sessions = rows.map(toActivity)
+  const response = await discoveryFetch(request, path, jsonBody('PUT', {cleared_before: history.cutoff, sessions}, signal))
+  const revision = Number(response.headers.get('X-Reading-Activity-Revision'))
+  if (history.revision === undefined || revision !== history.revision + 1) return
+  history.revision = revision
+  for (const row of sessions) history.remote.set(row.id, fromActivity(row))
+}
+
 export function useReadingActivitySync(storage: Replica | null | undefined, request?: DiscoveryRequest) {
   const [result, setResult] = useState<{storage: Replica; request: DiscoveryRequest; value: Snapshot}>()
   const [busy, setBusy] = useState(false)
@@ -126,9 +136,7 @@ export function useReadingActivitySync(storage: Replica | null | undefined, requ
         const pending = local.filter(row => row.startedAt > cutoff && newer(row, remote.get(row.id)))
         for (let index = 0; index < pending.length; index += 100) {
           if (await replica.getPreference<boolean>(preference) !== true) return
-          await discoveryJson<void>(transport, path, {
-            ...jsonBody('PUT', {cleared_before: cutoff, sessions: pending.slice(index, index + 100).map(toActivity)}, signal),
-          })
+          await pushActivity(transport, signal, current, pending.slice(index, index + 100))
         }
       } catch {
         update(previous => ({...previous, failed: true}))

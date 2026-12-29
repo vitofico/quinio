@@ -8,7 +8,6 @@
     <string name="reader_section_number">Sección %1$d</string>
     <string name="reader_search_failed">No se pudo completar la búsqueda. Inténtalo de nuevo.</string>
     <string name="reader_search_empty">No hay pasajes coincidentes.</string>
-    <string name="reader_search_limited">Se muestran las primeras %1$d coincidencias. Afina la búsqueda.</string>
     <string name="reader_preview_notice">Explorando un pasaje. Tu posición de lectura no cambia.</string>
     <string name="reader_navigation_failed">No se pudo confirmar el pasaje. Vuelve a tu posición de lectura.</string>
     <string name="reader_return_position">Volver</string>
@@ -27,7 +26,6 @@
     <string name="reader_stopping_minutes">Unos %1$d–%2$d minutos</string>
     <string name="reader_read_aloud">Leer este capítulo en voz alta</string>
     <string name="reader_read_aloud_detail">Vista previa con una voz sin conexión instalada. La frase actual aparece abajo. Reanudar repite esa frase. Al cerrar o salir de la aplicación se detiene la lectura.</string>
-    <string name="reader_voice_unavailable">No hay voz sin conexión o capítulo legible disponible para este idioma. Instala una voz sin conexión en los ajustes de voz de Android.</string>
     <string name="reader_speech_play">Reproducir / reanudar frase</string>
     <string name="reader_speech_pause">Pausar</string>
     <string name="reader_speech_speed">Velocidad de voz: %1$.2f×</string>

@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="reader_pause_title">Pause et reprise</string>
-    <string name="reader_pause_saved">Pause et reprise • signet enregistré</string>
     <string name="reader_stop_title">Un bon endroit pour arrêter</string>
     <string name="reader_stop_unavailable">Aucune distance fiable à cet emplacement.</string>
     <string name="reader_stop_section">Environ %1$d%% du livre avant la prochaine section repérée</string>

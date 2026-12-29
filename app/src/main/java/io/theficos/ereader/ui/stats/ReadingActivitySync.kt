@@ -44,6 +44,8 @@ class ReadingActivitySync(
     }
     private val mutex = Mutex()
     private val refreshes = MutableStateFlow(0)
+    /** The last complete download and its owner, for the server to confirm instead of repeating. */
+    private var history: Pair<String, Snapshot>? = null
     private val currentOwner: String? get() = account.value?.let(ownerOf)
     private fun initialState(owner: String?): ReadingActivityState {
         val consent = owner != null && enabled(owner)
@@ -81,8 +83,10 @@ class ReadingActivitySync(
                         }
                         try {
                             val client = clientFor(credentials)
-                            val (cutoff, remote, removed) = pull(client)
+                            val snapshot = pull(client, history?.takeIf { it.first == owner }?.second)
                             if (account.value != credentials) return@withLock
+                            history = owner to snapshot
+                            val (cutoff, remote, removed) = snapshot
                             val owned = repository.syncableHistory(owner)
                             val removedHere = owned.filter { uploadId(it) in removed }.map { it.id }
                             if (removedHere.isNotEmpty()) repository.removeSyncedSessions(owner, removedHere)
@@ -106,6 +110,7 @@ class ReadingActivitySync(
     fun refresh() { refreshes.update { it + 1 } }
 
     suspend fun setEnabled(enable: Boolean) = change { client, owner ->
+        history = null
         if (enable) {
             client.listReadingActivity(null)
             check(currentOwner == owner)
@@ -125,6 +130,7 @@ class ReadingActivitySync(
         val credentials = account.value ?: return@withLock false
         val owner = target.owner ?: return@withLock false
         if (ownerOf(credentials) != owner) return@withLock false
+        history = null
         val cutoff = clientFor(credentials).clearReadingActivity().clearedBefore
         repository.clearSyncedHistory(owner, cutoff)
         if (currentOwner == owner) _state.value = ReadingActivityState(owner, enabled = true, cutoff = cutoff)
@@ -173,9 +179,9 @@ class ReadingActivitySync(
         words = row.wordsRead,
     )
 
-    private data class Snapshot(val cutoff: Long, val rows: Map<String, ReadingActivity>, val removed: Set<String>)
+    private data class Snapshot(val cutoff: Long, val rows: Map<String, ReadingActivity>, val removed: Set<String>, val revision: Long?)
 
-    private suspend fun pull(client: LibraryClient): Snapshot {
+    private suspend fun pull(client: LibraryClient, previous: Snapshot?): Snapshot {
         var cursor: String? = null
         var cutoff = 0L
         var revision: Long? = null
@@ -183,7 +189,12 @@ class ReadingActivitySync(
         val removed = mutableSetOf<String>()
         val cursors = mutableSetOf<String>()
         for (pageNumber in 0 until 1000) {
-            val page = client.listReadingActivity(cursor)
+            val page = client.listReadingActivity(cursor, previous?.revision.takeIf { pageNumber == 0 })
+            if (page.unchanged) {
+                check(pageNumber == 0 && previous?.revision != null && page.revision == previous.revision &&
+                    page.clearedBefore == previous.cutoff) { "Missing activity snapshot" }
+                return previous
+            }
             if (pageNumber == 0) {
                 revision = page.revision
                 removed += page.removed
@@ -193,7 +204,7 @@ class ReadingActivitySync(
             }
             cutoff = page.clearedBefore
             page.sessions.filter { it.id !in removed }.forEach { rows[it.id] = it }
-            cursor = page.next ?: return Snapshot(cutoff, rows, removed)
+            cursor = page.next ?: return Snapshot(cutoff, rows, removed, revision)
             check(cursors.add(cursor)) { "Activity cursor did not advance" }
         }
         error("Activity snapshot exceeds page limit")

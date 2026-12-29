@@ -33,8 +33,6 @@
     <string name="goal_met">Objectif atteint</string>
     <string name="goal_paused">Objectif suspendu quand l’enregistrement est désactivé</string>
     <string name="goal_progress">%1$d minutes sur %2$d</string>
-    <string name="plan_hint">Choisissez l’ordre de vos prochaines lectures et vérifiez quels livres sont disponibles hors ligne.</string>
-    <string name="plan_title">File de lecture et collections</string>
     <string name="plan_recap">Afficher mon récapitulatif</string>
     <string name="plan_empty_recap">Aucun passage antérieur ni note de pause.</string>
     <string name="plan_import">Importer des listes de lecture</string>
@@ -52,7 +50,6 @@
     <string name="plan_partial">Chapitre disponible avec des ressources manquantes</string>
     <string name="plan_remove">Retirer de la file</string>
     <string name="plan_first">Lire ensuite</string>
-    <string name="plan_append">Ajouter %1$s</string>
     <string name="plan_failed">Impossible d’ouvrir ou d’enregistrer la liste. Choisissez un autre fichier.</string>
     <string name="plan_import_searches">Recherches du navigateur à importer · %1$d</string>
 </resources>

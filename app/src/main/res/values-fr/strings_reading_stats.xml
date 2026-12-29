@@ -27,14 +27,8 @@
     <string name="stats_hour_description">Temps de lecture par heure de la journée. Le plus entre %1$s et %2$s, avec %3$s.</string>
     <string name="stats_weekday_description">Temps de lecture par jour de la semaine. Le plus le %1$s, avec %2$s.</string>
     <string name="stats_speed">Vitesse</string>
-    <plurals name="stats_words_per_minute">
-        <item quantity="one">%d mot par minute</item>
-        <item quantity="many">%d mots par minute</item>
-        <item quantity="other">%d mots par minute</item>
-    </plurals>
     <string name="stats_average_speed">Moyenne : %1$s</string>
     <string name="stats_speed_unknown">Pas encore assez de lecture pour estimer votre vitesse.</string>
-    <string name="stats_speed_note">Les mots de chaque livre sont comptés une fois, sur cet appareil. En chinois et en japonais, chaque caractère compte comme un mot.</string>
     <string name="stats_speed_trend">Vitesse moyenne par semaine</string>
     <string name="stats_speed_week">Semaine du %1$s : %2$s</string>
     <string name="stats_speed_week_unknown">Semaine du %1$s : pas assez de lecture</string>

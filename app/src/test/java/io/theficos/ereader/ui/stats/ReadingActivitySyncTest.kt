@@ -109,6 +109,46 @@ class ReadingActivitySyncTest {
             db.close()
         }
     }
+    @Test fun `an unchanged history is confirmed, not downloaded again`() = runBlocking<Unit> {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val db = Room.inMemoryDatabaseBuilder(context, EReaderDatabase::class.java).build()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val server = MockWebServer()
+        val asked = java.util.concurrent.LinkedBlockingQueue<String>()
+        val browser = ReadingActivity("browser", "book-2", "Web book", 2_000, 0, 60, 500)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val known = request.requestUrl!!.queryParameter("known_revision")
+                asked += known ?: "all"
+                return MockResponse().setBody(Json.encodeToString(ReadingActivityPage.serializer(),
+                    if (known == "7") ReadingActivityPage(0, emptyList(), null, revision = 7, unchanged = true)
+                    else ReadingActivityPage(0, listOf(browser), null, revision = 7)))
+            }
+        }
+        server.start()
+        try {
+            val account = MutableStateFlow<AccountCredentials?>(AccountCredentials.Basic(server.url("/").toString(), "unchanged", "pw"))
+            val repository = ReadingStatsRepository(db.readingSessionDao(),
+                context.getSharedPreferences("recording-unchanged", Context.MODE_PRIVATE), scope, MutableStateFlow("unchanged"))
+            val prefs = context.getSharedPreferences("activity-unchanged", Context.MODE_PRIVATE)
+            prefs.edit().putBoolean("consent:unchanged", true).commit()
+            val sync = ReadingActivitySync(repository, prefs, account, { it.subject },
+                { credentials -> LibraryClient({ credentials.baseUrl }, OkHttpClient()) }, scope)
+            withTimeout(10_000) {
+                sync.state.first { it.remote.isNotEmpty() && !it.busy }
+                asked.clear()
+                sync.refresh()
+                assertThat(asked.poll(5, java.util.concurrent.TimeUnit.SECONDS)).isEqualTo("7")
+                val kept = sync.state.first { !it.busy }
+                assertThat(kept.failed).isFalse()
+                assertThat(kept.remote.map { it.id }).containsExactly("browser")
+            }
+        } finally {
+            scope.cancel()
+            server.shutdown()
+            db.close()
+        }
+    }
     @Test fun `selective removal deletes only matching local owner records and never uploads them again`() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val db = Room.inMemoryDatabaseBuilder(context, EReaderDatabase::class.java).build()

@@ -283,7 +283,11 @@ For a conditional activity read, pass `changes=true` and optionally
 `known_revision`. An unchanged first page has `unchanged=true`. Keep local
 sessions and still upload unsent changes. Otherwise apply `cleared_before`
 and first-page `removed` IDs, follow `next` with `after` until exhausted,
-then store the first page's revision. To forget selected sessions, post
+then store the first page's revision. An upload that changed something
+answers with `X-Reading-Activity-Revision`. When that is exactly one more
+than the revision a client stored, nobody else wrote in between: the client
+can record its upload under the new revision instead of reading everything
+again. In any other case, keep the stored revision and read again. To forget selected sessions, post
 `{"ids":["session-id"]}` to the removal endpoint. Removed IDs cannot be
 restored by an offline replay.
 

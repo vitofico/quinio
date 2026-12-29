@@ -29,7 +29,7 @@ WORKDIR /app
 COPY server/pyproject.toml server/uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     pip install --no-cache-dir uv==0.13.13 \
- && UV_PROJECT_ENVIRONMENT=/opt/venv uv sync --locked --no-dev --no-install-project
+ && UV_PROJECT_ENVIRONMENT=/opt/venv uv sync --locked --no-dev --no-install-project --compile-bytecode
 
 FROM python:3.12-slim AS base
 
@@ -62,6 +62,8 @@ COPY server/quire_server ./quire_server
 COPY server/migrations ./migrations
 COPY server/scripts ./scripts
 COPY server/alembic.ini ./
+# The container never writes bytecode itself, so without this every start compiles it all again.
+RUN python -m compileall -q quinio_server quire_server migrations scripts
 
 COPY --from=web_build /app/web/dist /app/web-dist
 COPY --from=web_build /app/web-licenses/ /app/licenses/

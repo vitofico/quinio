@@ -129,6 +129,23 @@ test('a library book from the server’s catalog downloads through the saved cop
   expect(server.direct).toEqual([])
 })
 
+test('covers the catalog could not send are asked for again without reopening the app', async ({ page }) => {
+  await page.clock.install()
+  const server = await connect(page, { fetchFails: 'catalog_unreachable', books: [{
+    content_hash: 'a'.repeat(64), title: 'A Calibre book', authors: ['Quinio'],
+    opds_href: 'https://books.example.org/opds/download/7/epub/', catalog_id: null,
+    updated_at: '2026-11-25T10:00:00Z', deleted_at: null,
+  }] })
+  await page.goto('/quire/#/library')
+  await expect(page.getByRole('button', { name: /A Calibre book/ })).toBeVisible()
+  // The shelf settles first: a changed shelf asks again by itself.
+  await page.clock.runFor(5_000)
+  await expect.poll(() => server.fetches.length).toBeGreaterThan(0)
+  const asked = server.fetches.length
+  await page.clock.fastForward(61_000)
+  await expect.poll(() => server.fetches.length).toBeGreaterThan(asked)
+})
+
 test('a saved copy without a login is not used: the catalog asks for one as before', async ({ page }) => {
   const server = await connect(page, { copy: { has_login: false }, again: { has_login: false } })
   await page.goto('/quire/#/catalog')

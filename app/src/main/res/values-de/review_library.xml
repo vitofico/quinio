@@ -33,8 +33,6 @@
     <string name="goal_met">Ziel erreicht</string>
     <string name="goal_paused">Ziel pausiert bei ausgeschalteter Erfassung</string>
     <string name="goal_progress">%1$d von %2$d Minuten</string>
-    <string name="plan_hint">Lege die Reihenfolge deiner nächsten Bücher fest und prüfe, welche offline verfügbar sind.</string>
-    <string name="plan_title">Leseliste und Sammlungen</string>
     <string name="plan_recap">Meine Rückschau anzeigen</string>
     <string name="plan_empty_recap">Keine früheren Textstellen oder Pausennotizen.</string>
     <string name="plan_import">Leselisten importieren</string>
@@ -52,7 +50,6 @@
     <string name="plan_partial">Kapitel verfügbar, einige Inhalte fehlen</string>
     <string name="plan_remove">Aus Leseliste entfernen</string>
     <string name="plan_first">Als Nächstes lesen</string>
-    <string name="plan_append">%1$s hinzufügen</string>
     <string name="plan_failed">Liste konnte nicht geöffnet oder gespeichert werden. Wähle eine andere Datei.</string>
     <string name="plan_import_searches">Zu importierende Browsersuchen · %1$d</string>
 </resources>

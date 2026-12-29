@@ -6,7 +6,6 @@ import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.YearMonth
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
@@ -64,17 +63,6 @@ data class ReadingStats(
     val firstDayOfWeek: DayOfWeek,
 ) {
     val isEmpty: Boolean get() = books.isEmpty()
-
-    /** Reading seconds for each of the [days] days up to today, oldest first. */
-    fun lastDays(days: Int): List<Pair<LocalDate, Long>> =
-        (days - 1 downTo 0).map { back -> today.minusDays(back.toLong()).let { it to (daily[it] ?: 0L) } }
-
-    /** Reading seconds for each of the 12 months up to this one, oldest first. */
-    fun lastMonths(): List<Pair<YearMonth, Long>> {
-        val totals = daily.entries.groupBy({ YearMonth.from(it.key) }, { it.value }).mapValues { it.value.sum() }
-        val now = YearMonth.from(today)
-        return (11 downTo 0).map { back -> now.minusMonths(back.toLong()).let { it to (totals[it] ?: 0L) } }
-    }
 }
 
 /**

@@ -46,9 +46,6 @@ class LibraryClient(
         encodeDefaults = true
     }
 
-    /** False in offline-only mode and for an OPDS-only account: no quinio-server to call. */
-    val isConfigured: Boolean get() = !baseUrlProvider().isNullOrBlank()
-
     private fun resolveBaseUrl(): String {
         val raw = baseUrlProvider()
         if (raw.isNullOrBlank()) {
@@ -88,10 +85,11 @@ class LibraryClient(
         return json.decodeFromString(BookRatings.serializer(), activityResponse(request)).ratings
     }
 
-    suspend fun listReadingActivity(after: String?): ReadingActivityPage {
+    suspend fun listReadingActivity(after: String?, knownRevision: Long? = null): ReadingActivityPage {
         val url = (resolveBaseUrl() + LibraryApi.PATH_READING_ACTIVITY).toHttpUrl().newBuilder()
         url.addQueryParameter("changes", "true")
         if (after != null) url.addQueryParameter("after", after)
+        if (knownRevision != null) url.addQueryParameter("known_revision", knownRevision.toString())
         return json.decodeFromString(ReadingActivityPage.serializer(), activityResponse(Request.Builder().url(url.build()).build()))
     }
 
@@ -165,16 +163,19 @@ class LibraryClient(
     /**
      * Page through `GET /library/v1/items`. `since=null` returns only live rows
      * (no tombstones); `limit`/`offset` are server-validated (1..1000, >=0).
+     * [knownRevision] asks for the shelf's revision: "start", or the one a complete scan ended with.
      */
     suspend fun listItems(
         since: String?,
         limit: Int,
         offset: Int,
+        knownRevision: String? = null,
     ): LibraryItemListResponse = withContext(Dispatchers.IO) {
         val url = (resolveBaseUrl() + LibraryApi.PATH_ITEMS).toHttpUrl().newBuilder()
             .apply { if (since != null) addQueryParameter("since", since) }
             .addQueryParameter("limit", limit.toString())
             .addQueryParameter("offset", offset.toString())
+            .apply { if (knownRevision != null) addQueryParameter("known_revision", knownRevision) }
             .build()
         val req = Request.Builder().url(url).get().build()
         http.newCall(req).execute().use { resp ->

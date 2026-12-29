@@ -35,7 +35,7 @@ interface LibrarySyncStateDao {
     @Transaction
     suspend fun markRemoved(scope: String, hash: String) {
         val current = find(scope, hash)
-        if (current?.readdPending != true) put((current ?: LibrarySyncState(scope, hash)).copy(removed = true))
+        if (current?.readdPending != true && current?.removed != true) put((current ?: LibrarySyncState(scope, hash)).copy(removed = true))
     }
 
     /** Positive evidence only. A partial response cannot re-add a missing book. */
@@ -55,7 +55,10 @@ interface LibrarySyncStateDao {
     @Transaction
     suspend fun acknowledge(scope: String, hash: String, submitted: LibrarySyncState?) {
         val current = find(scope, hash)
-        if (current == submitted) put((current ?: LibrarySyncState(scope, hash)).copy(removed = false, readdPending = false, conflictFingerprint = null))
+        if (current != submitted) return
+        // Rewriting an equal row would still wake everything that observes the shelf, once per book.
+        val next = LibrarySyncState(scope, hash)
+        if (current != next) put(next)
     }
 
     @Transaction

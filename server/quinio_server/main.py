@@ -27,7 +27,11 @@ import httpx
 from fastapi import Depends, FastAPI
 
 from quinio_server.api import health
-from quinio_server.api.middleware import RequestIDMiddleware, RequestSizeMiddleware
+from quinio_server.api.middleware import (
+    CompressionMiddleware,
+    RequestIDMiddleware,
+    RequestSizeMiddleware,
+)
 from quinio_server.config import (
     Settings,
     admin_user_ids,
@@ -343,6 +347,8 @@ def create_app() -> FastAPI:
     session_factory = make_session_factory(engine)
 
     app = FastAPI(title="quinio-server", version=settings.version)
+    # First, so innermost: every other layer passes bodies on as streams, which hides their size.
+    app.add_middleware(CompressionMiddleware)
     app.state.config_warnings = boot_warnings
     app.state.identity_settings = identity_settings
     app.state.canonical_url = settings.canonical_url

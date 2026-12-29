@@ -73,7 +73,6 @@ export const discoveryLabels: Record<string, [string, string, string, string]> =
   "Current streak": ["Racha actual", "Serie attuale", "Série en cours", "Aktuelle Serie"],
   "Longest streak": ["Racha más larga", "Serie più lunga", "Plus longue série", "Längste Serie"],
   "Estimated pace": ["Ritmo estimado", "Ritmo stimato", "Rythme estimé", "Geschätztes Tempo"],
-  "{count} words/min": ["{count} palabras/min", "{count} parole/min", "{count} mots/min", "{count} Wörter/min"],
   "Reading for five minutes counts toward a streak.": ["Leer durante cinco minutos cuenta para la racha.", "Cinque minuti di lettura contano per la serie.", "Cinq minutes de lecture comptent dans une série.", "Fünf Minuten Lesezeit zählen für die Serie."],
   "Activity period": ["Período de actividad", "Periodo di attività", "Période d’activité", "Zeitraum"],
   "Reading activity": ["Actividad de lectura", "Attività di lettura", "Activité de lecture", "Leseaktivität"],

@@ -3,14 +3,9 @@
     <string name="settings_couldn_t_delete_reader_profile">"No se pudo eliminar el perfil lector: %1$s"</string>
     <string name="settings_quire_server_url_optional">"URL del servidor Quinio (opcional)"</string>
     <string name="settings_only_set_this_if_sync_ai_run">"Configúralo solo si la sincronización o la IA usan una dirección diferente a la de tus libros."</string>
-    <string name="settings_connected_to_an_opds_catalog_your_place">"Conectado a un catálogo OPDS. Tu posición de lectura solo se guarda en este dispositivo y las funciones de IA están desactivadas: ambas cosas requieren un servidor Quinio."</string>
     <string name="settings_re_pull_everything_on_the_next_sync">"Volver a obtener todos los datos en la próxima sincronización. Se conservan tus libros y tu progreso."</string>
-    <string name="settings_remove_all_downloaded_books">"Eliminar todos los libros descargados"</string>
-    <string name="settings_delete_all_epub_files_from_this_device">"Eliminar todos los archivos EPUB de este dispositivo. El progreso de lectura se conserva en el servidor."</string>
     <string name="settings_re_download_the_books_you_d_started">"Vuelve a descargar los libros que habías empezado y recupera tu posición de lectura. Útil después de reinstalar."</string>
     <string name="settings_next_sync_will_re_pull_everything_from">"La próxima sincronización volverá a obtener todos los datos del servidor. Se conservan los libros locales y el progreso."</string>
-    <string name="settings_remove_all_downloaded_books_2">"¿Eliminar todos los libros descargados?"</string>
-    <string name="settings_delete_all_downloaded_books_from_this_device">"¿Eliminar todos los libros descargados de este dispositivo? El progreso de lectura se conserva en el servidor y se sincronizará si vuelves a descargarlos."</string>
     <string name="settings_your_administrator_has_not_configured_an_ai">"Tu administrador no ha configurado un servicio de IA en este servidor."</string>
     <string name="settings_enable_ai_features_for_this_account">"Activar funciones de IA para esta cuenta"</string>
     <string name="settings_when_enabled_quire_sends_the_title_author">"Al activar esta opción, Quinio envía el título, el autor y otros metadatos EPUB de los libros que abres a %1$s (modelo %2$s) para generar análisis."</string>

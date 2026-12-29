@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="reader_pause_title">Pause &amp; resume</string>
-    <string name="reader_pause_saved">Pause &amp; resume • saved bookmark</string>
     <string name="reader_stop_title">A good place to stop</string>
     <string name="reader_stop_unavailable">No reliable distance available at this location.</string>
     <string name="reader_stop_section">About %1$d%% of the book to the next mapped section break</string>

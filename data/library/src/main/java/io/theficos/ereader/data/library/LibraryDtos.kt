@@ -116,4 +116,7 @@ data class LibraryItemResponse(
 data class LibraryItemListResponse(
     val items: List<LibraryItemResponse>,
     @SerialName("server_time") val serverTime: String,
+    /** Absent from servers that cannot answer `known_revision`. */
+    val revision: String? = null,
+    val unchanged: Boolean = false,
 )

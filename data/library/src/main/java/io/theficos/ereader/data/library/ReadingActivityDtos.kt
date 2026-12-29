@@ -21,6 +21,7 @@ data class ReadingActivityPage(
     val next: String?,
     val removed: List<String> = emptyList(),
     val revision: Long? = null,
+    val unchanged: Boolean = false,
 )
 
 @Serializable

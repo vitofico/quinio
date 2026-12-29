@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="reader_pause_title">Pausar y retomar</string>
-    <string name="reader_pause_saved">Pausar y retomar • marcador guardado</string>
     <string name="reader_stop_title">Un buen lugar para parar</string>
     <string name="reader_stop_unavailable">No hay una distancia fiable en esta ubicación.</string>
     <string name="reader_stop_section">Aproximadamente el %1$d%% del libro hasta la próxima sección localizada</string>

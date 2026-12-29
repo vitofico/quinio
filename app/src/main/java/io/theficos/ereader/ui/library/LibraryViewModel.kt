@@ -112,6 +112,7 @@ class LibraryViewModel(
                     )
                 }
             }
+            .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     /**
@@ -134,6 +135,7 @@ class LibraryViewModel(
                 .sortedByDescending { it.progressUpdatedAt }
                 .take(limit)
         }
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     /**

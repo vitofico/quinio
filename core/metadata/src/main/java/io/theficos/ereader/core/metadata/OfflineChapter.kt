@@ -109,8 +109,6 @@ class LocalSpine(private val zip: ZipFile) {
 
     val size: Int get() = spine.size
 
-    fun chapterHref(index: Int): String = java.net.URI(null, null, "/" + key(index), null).toASCIIString().removePrefix("/")
-
     fun body(index: Int): Element? = if (isImage(index)) null else
         xml(key(index)).getElementsByTagNameNS("*", "body").item(0) as? Element
 

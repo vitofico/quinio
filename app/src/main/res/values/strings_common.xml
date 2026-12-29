@@ -3,7 +3,6 @@
     <string name="common_imported">"Imported: %1$s"</string>
     <string name="common_not_a_valid_epub">"Not a valid EPUB."</string>
     <string name="common_back">"Back"</string>
-    <string name="common_book">"Book"</string>
     <string name="common_more">"More"</string>
     <string name="common_inspect_insight">"Inspect insight"</string>
     <string name="common_open_in_reader">"Open in reader"</string>
@@ -54,7 +53,6 @@
     <string name="common_based_on">"Based on: "</string>
     <string name="common_scan_a_book">"Scan a book"</string>
     <string name="common_catalog">"Catalog"</string>
-    <string name="common_download_error">"Download error: %1$s"</string>
     <string name="common_sections">"Sections"</string>
     <string name="common_downloaded">"Downloaded"</string>
     <string name="common_download">"Download"</string>
@@ -108,7 +106,6 @@
     <string name="common_couldn_t_read_the_file">"Couldn\'t read the file."</string>
     <string name="common_search">"Search"</string>
     <string name="common_import_epub">"Import EPUB"</string>
-    <string name="common_abandoned_books_visible">"Abandoned books visible"</string>
     <string name="common_abandoned_books_hidden">"Abandoned books hidden"</string>
     <string name="common_show_abandoned">"Show abandoned"</string>
     <string name="common_search_library">"Search library"</string>
@@ -158,18 +155,15 @@
     <string name="common_network_error">"Network error."</string>
     <string name="common_welcome_to_quire">"Welcome to Quinio"</string>
     <string name="common_connect_to_my_server">"Connect to my server"</string>
-    <string name="common_sign_in_to_quinio_cloud">"Sign in to Quinio Cloud"</string>
     <string name="common_skip_use_offline_only">Read on this device</string>
     <string name="common_font_size">"Font size: %1$s"</string>
     <string name="common_line_spacing">"Line spacing: %1$s"</string>
     <string name="common_page_margins">"Page margins: %1$s"</string>
     <string name="common_paragraph_indent">"Paragraph indent: %1$s"</string>
     <string name="common_paragraph_spacing">"Paragraph spacing: %1$s"</string>
-    <string name="common_theme">"Theme"</string>
     <string name="common_font_family">"Font family"</string>
     <string name="common_tap_to_turn_pages">"Tap to turn pages"</string>
     <string name="common_full_screen_reading">"Full-screen reading"</string>
-    <string name="common_menu">"Menu"</string>
     <string name="common_location">"Location %1$s / %2$s"</string>
     <string name="common_document_not_found">"Document not found"</string>
     <string name="common_failed_to_open_book">"Failed to open book"</string>
@@ -185,7 +179,6 @@
     <string name="common_open_source_licenses">"Open-source licenses"</string>
     <string name="common_auto">"Auto"</string>
     <string name="common_reader_profile_deleted">"Reader profile deleted."</string>
-    <string name="common_app_theme">"App theme"</string>
     <string name="common_calibre_web_url">"calibre-web URL"</string>
     <string name="common_same_as_calibre_web_url">"Same as calibre-web URL"</string>
     <string name="common_saved">"Saved"</string>
@@ -194,12 +187,10 @@
     <string name="common_reader_defaults">"Reader defaults"</string>
     <string name="common_sync">"Sync"</string>
     <string name="common_not_synced_yet">"Not synced yet"</string>
-    <string name="common_last_synced">"Last synced: %1$s"</string>
     <string name="common_sync_now">"Sync now"</string>
     <string name="common_reset_sync">"Reset sync"</string>
     <string name="common_reset_sync_2">"Reset sync?"</string>
     <string name="common_reset">"Reset"</string>
-    <string name="common_remove_all">"Remove all"</string>
     <string name="common_ai_features">"AI features"</string>
     <string name="common_ai_not_configured">"AI not configured"</string>
     <string name="common_insight_tone">"Insight tone"</string>
@@ -220,10 +211,8 @@
     <string name="common_not_yet_checked">"%1$s: not yet checked"</string>
     <string name="common_reachable">"%1$s: reachable%2$s"</string>
     <string name="common_unreachable">"%1$s: unreachable%2$s"</string>
-    <string name="common_system_default">"System default"</string>
     <string name="common_light">"Light"</string>
     <string name="common_dark">"Dark"</string>
-    <string name="common_midnight">"Midnight"</string>
     <string name="tone_neutral">"Neutral"</string>
     <string name="tone_enthusiastic">"Enthusiastic"</string>
     <string name="tone_scholarly">"Scholarly"</string>

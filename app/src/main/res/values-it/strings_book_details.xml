@@ -18,9 +18,6 @@
     <string name="details_improve">"Migliora i dati"</string>
     <string name="details_improving">"Miglioramento dei dati…"</string>
     <string name="details_current">"Attuale"</string>
-    <string name="details_authors">"Autori"</string>
-    <string name="details_description">"Descrizione"</string>
-    <string name="details_cover">"Copertina"</string>
     <string name="details_updated">"Aggiornato: %1$s."</string>
     <string name="details_changed_title">"titolo"</string>
     <string name="details_changed_authors">"autori"</string>

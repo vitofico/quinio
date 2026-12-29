@@ -26,13 +26,8 @@
     <string name="stats_hour_description">Lesezeit nach Tageszeit. Am meisten zwischen %1$s und %2$s, mit %3$s.</string>
     <string name="stats_weekday_description">Lesezeit nach Wochentag. Am meisten am %1$s, mit %2$s.</string>
     <string name="stats_speed">Tempo</string>
-    <plurals name="stats_words_per_minute">
-        <item quantity="one">%d Wort pro Minute</item>
-        <item quantity="other">%d Wörter pro Minute</item>
-    </plurals>
     <string name="stats_average_speed">Durchschnitt: %1$s</string>
     <string name="stats_speed_unknown">Noch zu wenig gelesen, um dein Tempo zu bestimmen.</string>
-    <string name="stats_speed_note">Die Wörter jedes Buchs werden einmal auf diesem Gerät gezählt. Im Chinesischen und Japanischen zählt jedes Zeichen als Wort.</string>
     <string name="stats_speed_trend">Durchschnittstempo pro Woche</string>
     <string name="stats_speed_week">Woche vom %1$s: %2$s</string>
     <string name="stats_speed_week_unknown">Woche vom %1$s: zu wenig gelesen</string>

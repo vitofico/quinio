@@ -69,18 +69,6 @@ const labels: Record<string, [string, string, string, string]> = {
     'Copié dans votre compte',
     'Ins Konto kopiert',
   ],
-  'Copy a local book to this account': [
-    'Copiar un libro local a esta cuenta',
-    'Copia un libro locale in questo account',
-    'Copier un livre local dans ce compte',
-    'Ein lokales Buch in dieses Konto kopieren',
-  ],
-  'Copy book and passages': [
-    'Copiar libro y pasajes',
-    'Copia libro e brani',
-    'Copier le livre et les passages',
-    'Buch und Passagen kopieren',
-  ],
   'Open Notebook in Library to discuss selected passages. Find your reading queue in Catalog and your statistics and tastes in Profile.': [
     'Abre el Cuaderno en Biblioteca para comentar pasajes seleccionados. La cola de lectura está en Catálogo y las estadísticas y gustos en Perfil.',
     'Apri il Taccuino dalla Biblioteca per discutere i passaggi selezionati. Trovi la coda di lettura nel Catalogo e le statistiche e i gusti nel Profilo.',
@@ -89,12 +77,6 @@ const labels: Record<string, [string, string, string, string]> = {
   ],
   'What’s new': ['Novedades', 'Novità', 'Nouveautés', 'Neuigkeiten'],
   Malachite: ['Malaquita', 'Malachite', 'Malachite', 'Malachit'],
-  'Choose Original ink, Printed curves or Plain in Appearance. Any colour theme can use either artwork.': [
-    'Elige Tinta original, Curvas impresas o Liso en Aspecto. Las dos ilustraciones se pueden combinar con cualquier tema de color.',
-    'Scegli Inchiostro originale, Curve stampate o Semplice in Aspetto. Entrambe le illustrazioni si abbinano a qualsiasi tema colore.',
-    'Choisissez Encre d’origine, Courbes imprimées ou Uni dans Apparence. Les deux illustrations s’accordent avec tous les thèmes de couleur.',
-    'Wähle Originaltinte, Gedruckte Kurven oder Schlicht unter Darstellung. Beide Illustrationen lassen sich mit jedem Farbthema kombinieren.',
-  ],
   'Open-source licenses': [
     'Licencias de código abierto',
     'Licenze open source',
@@ -301,12 +283,6 @@ const labels: Record<string, [string, string, string, string]> = {
     'Segna come abbandonato',
     'Marquer comme abandonné',
     'Als abgebrochen markieren',
-  ],
-  'Resume reading': [
-    'Reanudar lectura',
-    'Riprendi la lettura',
-    'Reprendre la lecture',
-    'Lesen fortsetzen',
   ],
   'Back to library': [
     'Volver a la biblioteca',
@@ -545,12 +521,6 @@ const labels: Record<string, [string, string, string, string]> = {
     'Ouvrir dans la bibliothèque',
     'In der Bibliothek öffnen',
   ],
-  'Choose a file': [
-    'Elegir un archivo',
-    'Scegli un file',
-    'Choisir un fichier',
-    'Datei auswählen',
-  ],
   'Downloaded books': [
     'Libros descargados',
     'Libri scaricati',
@@ -594,7 +564,6 @@ const labels: Record<string, [string, string, string, string]> = {
   'Signed in': ["Sesión iniciada", "Accesso effettuato", "Connecté", "Angemeldet"],
   'Up to date': ["Al día", "Aggiornato", "À jour", "Aktuell"],
   'More actions': ["Más acciones", "Altre azioni", "Plus d’actions", "Weitere Aktionen"],
-  'Remove “{title}” and its reading data from this library?': ["¿Quitar «{title}» y sus datos de lectura de esta biblioteca?", "Rimuovere «{title}» e i suoi dati di lettura da questa biblioteca?", "Retirer « {title} » et ses données de lecture de cette bibliothèque ?", "„{title}“ und die zugehörigen Lesedaten aus dieser Bibliothek entfernen?"],
   'Keep in this browser': ["Mantener en este navegador", "Mantieni in questo browser", "Garder dans ce navigateur", "In diesem Browser behalten"],
   'Connect a catalog': ["Conectar un catálogo", "Collega un catalogo", "Connecter un catalogue", "Katalog verbinden"],
   'Sign in to get reading insights and check books against your library.': ["Inicia sesión para obtener análisis de lectura y comparar libros con tu biblioteca.", "Accedi per ottenere approfondimenti di lettura e confrontare i libri con la tua biblioteca.", "Connectez-vous pour obtenir des analyses de lecture et comparer des livres à votre bibliothèque.", "Melde dich an, um Leseeinblicke zu erhalten und Bücher mit deiner Bibliothek abzugleichen."],
@@ -721,7 +690,6 @@ const labels: Record<string, [string, string, string, string]> = {
   "Select": ["Seleccionar", "Seleziona", "Sélectionner", "Auswählen"],
   "Select: {passage}": ["Seleccionar: {passage}", "Seleziona: {passage}", "Sélectionner : {passage}", "Auswählen: {passage}"],
   "Selected: {count}": ["Seleccionados: {count}", "Selezionati: {count}", "Sélectionnés : {count}", "Ausgewählt: {count}"],
-  "You can select up to {max} passages.": ["Puedes seleccionar hasta {max} pasajes.", "Puoi selezionare fino a {max} brani.", "Vous pouvez sélectionner jusqu’à {max} passages.", "Du kannst bis zu {max} Passagen auswählen."],
   "Think it through": ["Reflexionar", "Approfondisci", "Approfondir", "Durchdenken"],
   "Close": ["Cerrar", "Chiudi", "Fermer", "Schließen"],
   "Nothing here is saved. Closing the panel discards the conversation.": ["Aquí no se guarda nada. Al cerrar el panel se descarta la conversación.", "Qui non viene salvato nulla. Chiudendo il pannello la conversazione va persa.", "Rien n’est enregistré ici. Fermer le panneau efface la conversation.", "Hier wird nichts gespeichert. Wenn du den Bereich schließt, wird das Gespräch verworfen."],
