@@ -548,7 +548,10 @@ served again costs nothing.
 - Example: `QUINIO_SERVER_AI_MAX_CONCURRENCY=1`
 
 How many cards the server generates at the same time; further requests wait
-their turn. `0` makes every generation wait forever.
+their turn. `0` makes every generation wait forever. With Quinio accounts
+(`QUINIO_SERVER_AUTH_BACKEND` `native` or `transition`), the server works on at
+most two requests that wait for a model at once, so that they never hold up
+reading sync.
 
 When to change it: `1` on a CPU-only machine, so two books opened at once do
 not split the CPU between them and both run out of time.
@@ -2166,7 +2169,8 @@ WARNING:quinio_server.core.ai.service:event=ai.generate.error tenant_id=local su
 | `ProviderTimeout` | 504 `provider_timeout` | Connected, but the model did not answer within `QUINIO_SERVER_AI_TIMEOUT_S`. |
 | `ProviderUnreachable` | 502 `provider_unreachable` | No connection within 10 seconds, connection refused, unknown host name, or the provider answered with a server error (HTTP 5xx). |
 | `ProviderRejected` | 502 `provider_rejected` | The provider refused the request; `provider_status` says why. |
-| `ProviderParseError` | 502 `provider_invalid_output` | The model answered, twice, but not in the card's structure; or something other than the provider answered, such as a web page from a proxy. |
+| `ProviderParseError` | 502 `provider_invalid_output` | The model answered, twice, but not in the card's structure; or something other than the provider answered, such as a web page from a proxy. `finish_reason=length` on the lines before it means the answers were cut off at the provider's output limit. |
+| `ProviderRefused` | 502 `provider_invalid_output` | The model or the provider's content filter declined to answer. The server does not ask again. |
 | anything else | 500 | An unexpected error; a traceback follows in the log. |
 
 What to do about each:

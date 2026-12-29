@@ -453,3 +453,18 @@ async def test_mcp_respects_reader_choices_after_connection(app_under_test, sess
                 assert response.status_code == 200
                 assert (await sdk.call_tool("list_library", {})).is_error
                 assert (await sdk.call_tool("get_highlight", {"highlight_id": row["id"]})).is_error
+
+
+async def test_a_failed_read_logs_only_the_kind_of_error(
+    app_under_test, monkeypatch, caplog, session
+):
+    async def fail(*args, **kwargs):
+        raise RuntimeError("secret quote")
+
+    monkeypatch.setattr("quinio_server.mcp.query_highlights", fail)
+    async with app_under_test.router.lifespan_context(app_under_test):
+        async with sdk_client(app_under_test, basic()) as (sdk, _http):
+            result = await sdk.call_tool("list_highlights", {})
+    assert result.is_error
+    assert "event=agent.read_failed error_class=RuntimeError" in caplog.text
+    assert "secret quote" not in caplog.text + str(result)

@@ -59,3 +59,28 @@ def test_does_not_follow_links_during_capture(tmp_path):
     (root / "link").symlink_to(tmp_path)
     with pytest.raises(ValueError, match="symbolic"):
         service_backup.inventory(root)
+
+
+def test_a_failed_capture_leaves_nothing_and_can_be_run_again(tmp_path, monkeypatch):
+    books, keys = tmp_path / "books", tmp_path / "keys"
+    for folder in (books / "incoming", books / "store", keys):
+        folder.mkdir(parents=True)
+    (keys / "catalog.key").write_bytes(b"fixture-key-material")
+    before = set(tmp_path.iterdir())
+    failing = True
+
+    def backup(_url, destination):
+        destination.mkdir()
+        if failing:
+            raise ValueError("pg_dump failed")
+
+    monkeypatch.setattr(service_backup, "database_backup", backup)
+    capture = books, keys, tmp_path / "snapshot", tmp_path / "saved-keys"
+    with pytest.raises(ValueError, match="pg_dump failed"):
+        service_backup.capture("fixture", *capture)
+    assert set(tmp_path.iterdir()) == before
+    failing = False
+    service_backup.capture("fixture", *capture)
+    assert (tmp_path / "saved-keys" / "catalog.key").stat().st_size
+    assert (tmp_path / "saved-keys").stat().st_mode & 0o777 == 0o700
+    assert (tmp_path / "snapshot").stat().st_mode & 0o777 == 0o700

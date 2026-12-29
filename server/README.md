@@ -106,7 +106,7 @@ cached insights. Finalization requires a purged account. Keep internal routes
 outside public ingress; companions use these HTTP seams, never this database.
 
 `scripts/pg_backup.py backup <new-directory>` creates a `pg_dump` archive and
-SHA256 manifest. Tools/server must have the same PostgreSQL major; the image
+SHA256 manifest; the directory appears once both are complete. Tools/server must have the same PostgreSQL major; the image
 includes PostgreSQL 16 tools. `restore` requires a new empty target and clears every native
 session, pairing ticket and OIDC exchange. Restore offline with the current
 external closure ledger and reconcile before reopening; an older cloud privacy

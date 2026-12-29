@@ -14,7 +14,7 @@ Strategy:
    the mode, fall back to `{"type": "json_object"}` with the schema inlined in
    the system prompt. If it turns that down too (Anthropic accepts only strict
    `json_schema` and refuses some schemas), send no `response_format` at all.
-   The client keeps the last shape that worked for the rest of its life.
+   The client keeps the shape that worked for the rest of its life.
    A rejection that reads like a real one (bad key, unknown model, rate limit)
    is never downgraded: it raises ProviderRejected as before.
 3. Parse the assistant message as JSON, then validate against the Pydantic
@@ -33,10 +33,12 @@ import asyncio
 import json
 import logging
 from time import monotonic
-from typing import TypeVar
+from typing import NamedTuple, TypeVar
 
 import httpx
 from pydantic import BaseModel, ValidationError
+
+from quinio_server.core.tls import tls_context
 
 logger = logging.getLogger(__name__)
 
@@ -51,9 +53,9 @@ _MODE_REJECTION_STATUSES = frozenset({400, 404, 422})
 
 # On top of the status, the body has to name the parameter or complain about an
 # unknown one. "model not found" and "invalid api key" match nothing here and
-# stay ProviderRejected. A false positive costs one extra request and nothing
-# else: the fallback call re-sends in the old shape, and the genuine rejection
-# comes back from that one.
+# stay ProviderRejected. A false positive costs the extra requests and nothing
+# else: the fallback calls re-send in plainer shapes, the genuine rejection
+# comes back from those, and no shape that failed is remembered.
 _MODE_REJECTION_MARKERS = (
     "response_format",
     "response format",
@@ -149,7 +151,16 @@ class ProviderTimeout(ProviderError):
 
 
 class ProviderParseError(ProviderError):
-    pass
+    """``cut_off``: the answer ended at the provider's output limit."""
+
+    def __init__(self, message: str, *, cut_off: bool = False) -> None:
+        super().__init__(message)
+        self.cut_off = cut_off
+
+
+class ProviderRefused(ProviderParseError):
+    """The model or the provider's filter declined to answer. Asking again in
+    the same words gets the same refusal, so it is not retried."""
 
 
 class ProviderRejected(ProviderError):
@@ -173,6 +184,9 @@ _UPSTREAM_MODEL_TTL_S = 60
 
 _WEAKER_FORMAT = {"json_schema": "json_object", "json_object": None}
 
+# The values worth a log line. Anything else is provider text.
+_FINISH_REASONS = frozenset({"stop", "length", "content_filter", "tool_calls"})
+
 
 def _looks_like_mode_rejection(status_code: int, body: str) -> bool:
     """Does this 4xx mean "I don't know `json_schema`" or a genuine "no"?
@@ -186,6 +200,13 @@ def _looks_like_mode_rejection(status_code: int, body: str) -> bool:
         return False
     haystack = body.lower()
     return any(marker in haystack for marker in _MODE_REJECTION_MARKERS)
+
+
+class _Shape(NamedTuple):
+    """How a request asks for structured output."""
+
+    format: str | None
+    schema_in_prompt: bool
 
 
 class AIClient:
@@ -204,12 +225,10 @@ class AIClient:
         self._temperature = temperature
         self._transport = transport  # tests inject MockTransport; prod is None
         self._user_agent = "quinio-server"
-        # Issue #102: goes False the first time a provider turns down
-        # `json_schema` mode, and stays there. One AIClient serves the whole
-        # process (see main.create_app), so the probe is paid once per deploy,
-        # not once per insight.
-        # Steps down json_schema -> json_object -> None (no response_format)
-        # each time the provider refuses the current shape.
+        # Issue #102: the plainest shape this provider needed, once it answered
+        # in it: json_schema -> json_object -> None (no response_format). One
+        # AIClient serves the whole process (see main.create_app), so the probe
+        # is paid once per deploy, not once per insight.
         self._format: str | None = "json_schema"
         # Goes True with the downgrade above, or the first time a provider shows
         # it accepted `json_schema` mode and ignored it, and stays there. Not
@@ -262,19 +281,25 @@ class AIClient:
         timeout_s: float,
     ) -> T:
         async with self._build_client(timeout_s) as http:
-            messages = self._compose_messages(system, user, schema)
-            deadline = asyncio.get_running_loop().time() + timeout_s
+            # The shape of this call. Another call can change the shared one
+            # while this one waits for its answer.
+            shape = _Shape(self._format, self._schema_in_prompt)
+            messages = self._compose_messages(system, user, schema, shape)
+            may_retry = True
             while True:
                 try:
-                    response_text = await self._do_call(http, messages, schema, deadline=deadline)
+                    response_text, finish = await self._do_call(
+                        http, messages, schema, shape, timeout_s=timeout_s, may_retry=may_retry
+                    )
                     break
                 except _ResponseFormatUnsupported:
-                    deadline = None  # Only the initial request gets an availability retry.
+                    may_retry = False  # Only the initial request gets an availability retry.
                     # The provider cannot enforce the schema itself, so ask for
                     # less and paste the schema in the prompt.
-                    self._format = _WEAKER_FORMAT[self._format]
-                    self._schema_in_prompt = True
-                    messages = self._compose_messages(system, user, schema)
+                    shape = _Shape(_WEAKER_FORMAT[shape.format], schema_in_prompt=True)
+                    messages = self._compose_messages(system, user, schema, shape)
+            if not may_retry:
+                self._format, self._schema_in_prompt = shape
             try:
                 return self._parse(response_text, schema)
             except (json.JSONDecodeError, ValidationError) as first_err:
@@ -286,21 +311,23 @@ class AIClient:
                 first_kinds = _error_kinds(first_err, schema)
                 logger.info(
                     "ai.client.validation_retry error_class=%s errors=%d chars=%d "
-                    "format=%s schema_in_prompt=%s kinds=%s",
+                    "format=%s schema_in_prompt=%s finish_reason=%s kinds=%s",
                     type(first_err).__name__,
                     _error_count(first_err),
                     len(response_text),
-                    self._format,
-                    self._schema_in_prompt,
+                    shape.format,
+                    shape.schema_in_prompt,
+                    finish,
                     first_kinds,
                 )
-                if not self._schema_in_prompt and _schema_was_ignored(first_err):
-                    self._schema_in_prompt = True
+                ignored = not shape.schema_in_prompt and _schema_was_ignored(first_err)
+                if ignored:
+                    shape = shape._replace(schema_in_prompt=True)
                     logger.info(
                         "ai.client.schema_in_prompt model=%s reason=provider_ignored_json_schema",
                         self._model,
                     )
-                    messages = self._compose_messages(system, user, schema)
+                    messages = self._compose_messages(system, user, schema, shape)
                 retry_messages = list(messages)
                 retry_messages.append({"role": "assistant", "content": response_text})
                 retry_messages.append(
@@ -313,31 +340,40 @@ class AIClient:
                         ),
                     }
                 )
-                retry_text = await self._do_call(http, retry_messages, schema)
+                retry_text, finish = await self._do_call(
+                    http, retry_messages, schema, shape, timeout_s=timeout_s
+                )
+                if ignored:
+                    self._schema_in_prompt = True
                 try:
                     return self._parse(retry_text, schema)
                 except (json.JSONDecodeError, ValidationError) as second_err:
                     second_kinds = _error_kinds(second_err, schema)
                     logger.info(
                         "ai.client.validation_failed error_class=%s errors=%d chars=%d "
-                        "format=%s schema_in_prompt=%s kinds=%s",
+                        "format=%s schema_in_prompt=%s finish_reason=%s kinds=%s",
                         type(second_err).__name__,
                         _error_count(second_err),
                         len(retry_text),
-                        self._format,
-                        self._schema_in_prompt,
+                        shape.format,
+                        shape.schema_in_prompt,
+                        finish,
                         second_kinds,
                     )
                     # `from None`: a chained ValidationError would print its
                     # input_value in any traceback of this error.
+                    cut_off = finish == "length"
                     raise ProviderParseError(
                         f"Validation failed twice; first: {first_kinds} "
                         f"({len(response_text)} chars); second: {second_kinds} "
                         f"({len(retry_text)} chars)"
+                        + ("; answer cut off at the output limit" if cut_off else ""),
+                        cut_off=cut_off,
                     ) from None
 
-    def _compose_messages(self, system: str, user: str, schema: type[T]) -> list[dict]:
-        if not self._schema_in_prompt:
+    @staticmethod
+    def _compose_messages(system: str, user: str, schema: type[T], shape: _Shape) -> list[dict]:
+        if not shape.schema_in_prompt:
             # The schema rides in `response_format` (see `_response_format`), so
             # the prompt only has to rule out the wrapping that json_schema mode
             # does not already rule out.
@@ -359,9 +395,10 @@ class AIClient:
             {"role": "user", "content": user},
         ]
 
-    def _response_format(self, schema: type[T]) -> dict | None:
-        if self._format != "json_schema":
-            return {"type": self._format} if self._format else None
+    @staticmethod
+    def _response_format(schema: type[T], shape: _Shape) -> dict | None:
+        if shape.format != "json_schema":
+            return {"type": shape.format} if shape.format else None
         # `strict` is what makes a provider constrain the tokens rather than
         # treat the schema as a hint. A provider that dislikes the schema under
         # strict mode answers 4xx naming `response_format`, which lands on the
@@ -381,7 +418,10 @@ class AIClient:
             headers["Authorization"] = f"Bearer {self._api_key}"
         kwargs: dict = {
             "headers": headers,
-            "timeout": httpx.Timeout(timeout_s, connect=min(timeout_s, 10.0)),
+            # Connecting gets half of a short budget, so that a host that never
+            # answers is reported as unreachable and not as a slow model.
+            "timeout": httpx.Timeout(timeout_s, connect=min(timeout_s / 2, 10.0)),
+            "verify": tls_context(),
         }
         if self._transport is not None:
             kwargs["transport"] = self._transport
@@ -392,35 +432,43 @@ class AIClient:
         http: httpx.AsyncClient,
         messages: list[dict],
         schema: type[T],
+        shape: _Shape,
         *,
-        deadline: float | None = None,
-    ) -> str:
+        timeout_s: float,
+        may_retry: bool = False,
+    ) -> tuple[str, str]:
+        """The answer's text and why it ended, within ``timeout_s`` in all."""
         body = {
             "model": self._model,
             "messages": messages,
             "stream": False,
         }
-        response_format = self._response_format(schema)
+        response_format = self._response_format(schema, shape)
         if response_format is not None:
             body["response_format"] = response_format
         if self._temperature is not None:
             body["temperature"] = self._temperature
+        deadline = asyncio.get_running_loop().time() + timeout_s
         try:
-            url = f"{self._base_url}/chat/completions"
-            r = await http.post(url, json=body)
-            # Retry one explicit refusal, never an ambiguous transport failure.
-            # Keep the same provider, quota reservation and time budget.
-            if r.status_code == 503 and deadline is not None:
-                wait = r.headers.get("Retry-After", "1")
-                # Leave long waits and HTTP dates to a later manual attempt.
-                if wait in {"0", "1", "2", "3", "4", "5"}:
-                    delay = max(1, int(wait))
-                    if asyncio.get_running_loop().time() + delay < deadline:
-                        async with asyncio.timeout_at(deadline):
+            # httpx bounds each read, so a provider that trickles bytes would
+            # hold the book's lock and a generation slot without end.
+            async with asyncio.timeout_at(deadline):
+                url = f"{self._base_url}/chat/completions"
+                r = await http.post(url, json=body)
+                # Retry one explicit refusal, never an ambiguous transport failure.
+                # Keep the same provider, quota reservation and time budget.
+                # A rate limit (429) or an overload (Anthropic's 529) has to
+                # name the wait: without one, asking again makes it worse.
+                if may_retry and r.status_code in {429, 503, 529}:
+                    wait = r.headers.get("Retry-After", "1" if r.status_code == 503 else "")
+                    # Leave long waits and HTTP dates to a later manual attempt.
+                    if wait in {"0", "1", "2", "3", "4", "5"}:
+                        delay = max(1, int(wait))
+                        if asyncio.get_running_loop().time() + delay < deadline:
                             await asyncio.sleep(delay)
                             r = await http.post(url, json=body)
         except TimeoutError as e:
-            raise ProviderTimeout("provider retry timed out") from e
+            raise ProviderTimeout(f"no complete answer within {timeout_s:g} s") from e
         except httpx.ConnectTimeout as e:
             # The connect phase is capped at 10 s (see _build_client). Failing
             # there means the host never answered the handshake (firewall,
@@ -436,7 +484,7 @@ class AIClient:
             raise ProviderUnreachable(f"provider {r.status_code}", status_code=r.status_code)
         if r.status_code >= 400:
             message = f"provider {r.status_code}: {r.text[:200]}"
-            if self._format and _looks_like_mode_rejection(r.status_code, r.text):
+            if shape.format and _looks_like_mode_rejection(r.status_code, r.text):
                 raise _ResponseFormatUnsupported(r.status_code, message)
             raise ProviderRejected(r.status_code, message)
 
@@ -456,10 +504,15 @@ class AIClient:
         if not choices:
             raise ProviderParseError("no choices in provider response")
         message = choices[0].get("message") or {}
+        reason = choices[0].get("finish_reason")
+        finish = reason if isinstance(reason, str) and reason in _FINISH_REASONS else "other"
+        if finish == "content_filter" or message.get("refusal"):
+            # What the refusal says can quote the prompt, so it goes nowhere.
+            raise ProviderRefused("provider refused to answer")
         content = message.get("content")
         if not isinstance(content, str):
             raise ProviderParseError("provider returned non-string message content")
-        return content
+        return content, finish
 
     @staticmethod
     def _parse(text: str, schema: type[T]) -> T:

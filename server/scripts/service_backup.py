@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from scripts.pg_backup import backup as database_backup
-from scripts.pg_backup import file_checksum
+from scripts.pg_backup import file_checksum, new_folder
 
 
 def inventory(root: Path) -> dict:
@@ -41,22 +41,23 @@ def capture(database_url: str, books: Path, keys: Path, destination: Path, key_s
     if not inventory(keys):
         raise ValueError("key source is empty; select the persisted catalog-key directory")
     inventory(books)  # Reject symlinks before copytree could follow them.
-    destination.mkdir(mode=0o700)
-    database_backup(database_url, destination / "database")
-    shutil.copytree(books, destination / "books")
-    shutil.copytree(keys, key_snapshot)
-    key_snapshot.chmod(0o700)
-    manifest = {
-        "version": 1,
-        "created_at": datetime.now(UTC).isoformat(),
-        "requires_quiesced_writers": True,
-        "database": inventory(destination / "database"),
-        "books": inventory(destination / "books"),
-        "keys": inventory(key_snapshot),
-    }
-    manifest_path = destination / "recovery.json"
-    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
-    manifest_path.chmod(0o600)
+    key_snapshot.parent.mkdir(parents=True, exist_ok=True)
+    with new_folder(destination) as folder, new_folder(key_snapshot) as key_folder:
+        database_backup(database_url, folder / "database")
+        shutil.copytree(books, folder / "books")
+        shutil.copytree(keys, key_folder, dirs_exist_ok=True)
+        key_folder.chmod(0o700)
+        manifest = {
+            "version": 1,
+            "created_at": datetime.now(UTC).isoformat(),
+            "requires_quiesced_writers": True,
+            "database": inventory(folder / "database"),
+            "books": inventory(folder / "books"),
+            "keys": inventory(key_folder),
+        }
+        manifest_path = folder / "recovery.json"
+        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+        manifest_path.chmod(0o600)
 
 
 def verify(source: Path, books: Path, keys: Path):

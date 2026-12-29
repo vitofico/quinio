@@ -18,6 +18,8 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
 
+from quinio_server.core.tls import tls_context
+
 ORIGIN = "https://www.gutenberg.org"
 SEARCH = "/ebooks/search.opds/"
 SNAPSHOT = "/quinio-gutenberg/search.opds/"
@@ -173,7 +175,9 @@ async def _refresh(path: Path) -> list[Book]:
         try:
             async with (
                 asyncio.timeout(20),
-                httpx.AsyncClient(trust_env=False, timeout=10) as client,
+                httpx.AsyncClient(
+                    trust_env=False, verify=tls_context(trust_env=False), timeout=10
+                ) as client,
             ):
                 async with client.stream("GET", url) as response:
                     response.raise_for_status()

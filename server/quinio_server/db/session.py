@@ -13,7 +13,9 @@ from quinio_server.config import get_settings
 
 def make_engine(database_url: str | None = None) -> AsyncEngine:
     url = database_url or get_settings().database_url
-    return create_async_engine(url, pool_pre_ping=True, future=True)
+    # An uncaught database error reaches the log, and the values it was run with
+    # are readers' quotes, comments and addresses.
+    return create_async_engine(url, pool_pre_ping=True, future=True, hide_parameters=True)
 
 
 def make_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:

@@ -18,6 +18,7 @@ authenticator runs.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -392,3 +393,56 @@ async def test_native_auth_writes_native_subject_to_generation_log(client_factor
     assert any(log.subject.startswith("native:") for log in logs), [log.subject for log in logs]
     # tenant_id stays "local" under native auth — no per-user tenant explosion.
     assert all(log.tenant_id == "local" for log in logs), [log.tenant_id for log in logs]
+
+
+@pytest.mark.requires_progress
+async def test_insights_being_written_do_not_hold_up_sync(
+    client_factory, configure_ai, model_transport, app, session
+):
+    answer = {"schema_version": 5, "intro": "Slow.", "confidence": "low"}
+    started, release = asyncio.Event(), asyncio.Event()
+    calls = 0
+
+    async def before_reply(_request):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            started.set()
+        await release.wait()
+
+    async with client_factory(
+        auth_backend="native",
+        ai_enabled=True,
+        ai_base_url="http://fake/v1",
+        ai_model="test-model",
+        skip_auth_overrides=True,
+    ) as client:
+        orch = configure_ai(app, answer)
+        orch.ai._transport = model_transport(answer, before_reply)
+        headers = {"Authorization": f"Bearer {await _register_and_login(app)}"}
+        await client.put("/ai/v1/preferences", headers=headers, json={"ai_enabled": True})
+        lookups = [
+            asyncio.create_task(
+                client.post(
+                    "/ai/v1/insights/lookup",
+                    headers=headers,
+                    json={
+                        "identity": {"content_hash": f"slow-{n}"},
+                        "bundle": {"title": f"Slow Book {n}"},
+                    },
+                )
+            )
+            for n in range(5)
+        ]
+        try:
+            await asyncio.wait_for(started.wait(), 5)
+            progress = await asyncio.wait_for(
+                client.get("/sync/v1/progress?since=2026-01-01T00:00:00Z", headers=headers), 1
+            )
+            # Two for the fence, two for the handlers.
+            held = app.state.identity_factory.kw["bind"].pool.checkedout()
+        finally:
+            release.set()
+        assert progress.status_code == 200
+        assert held <= 4
+        assert [r.status_code for r in await asyncio.gather(*lookups)] == [200] * 5

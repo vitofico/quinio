@@ -61,6 +61,7 @@ from quinio_server.core.ai.matching import (  # noqa: F401
     _title_candidates,
     _volume_number,
 )
+from quinio_server.core.tls import tls_context
 from quinio_server.db.models import ExternalSourceCacheEntry
 
 logger = logging.getLogger(__name__)
@@ -839,6 +840,7 @@ class Retriever:
             "timeout": httpx.Timeout(self._timeout_s, connect=min(self._timeout_s, 5.0)),
             # Wikimedia rate-limits clients that give no contact far sooner.
             "headers": {"User-Agent": _USER_AGENT},
+            "verify": tls_context(),
         }
         if self._transport is not None:
             kwargs["transport"] = self._transport

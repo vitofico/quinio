@@ -15,7 +15,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import select, text
 
 from quinio_server.config import get_settings
-from quinio_server.core.auth_backend import AuthUser, matches_identity_host
+from quinio_server.core.auth_backend import (
+    AuthUser,
+    drop_ended_sessions,
+    matches_identity_host,
+    open_account,
+)
 from quinio_server.core.native_auth import (
     generate_session_token,
     hash_password,
@@ -143,13 +148,9 @@ async def issue(factory, user_id, ttl, kind="browser", device_name=None):
     now = datetime.now(UTC)
     token, digest = generate_session_token()
     async with factory() as session:
-        user = (
-            await session.execute(
-                select(NativeUser).where(NativeUser.id == user_id).with_for_update()
-            )
-        ).scalar_one_or_none()
-        if user is None or user.closed_at is not None:
+        if await open_account(session, user_id) is None:
             raise HTTPException(401, "account_closed")
+        await drop_ended_sessions(session, user_id, now)
         session.add(
             NativeSession(
                 token_hash=digest,
@@ -483,12 +484,17 @@ async def pairing(request: Request):
             {"key": "pairing:" + user.user_id},
         )
         await session.execute(text("DELETE FROM pairing_tickets WHERE expires_at<=now()"))
-        count = await session.scalar(
-            text("SELECT count(*) FROM pairing_tickets WHERE user_id=:id"),
-            {"id": int(user.user_id.split(":")[1])},
-        )
+        count, wait = (
+            await session.execute(
+                text(
+                    "SELECT count(*), ceil(extract(epoch FROM min(expires_at)-now()))::int "
+                    "FROM pairing_tickets WHERE user_id=:id"
+                ),
+                {"id": int(user.user_id.split(":")[1])},
+            )
+        ).one()
         if count >= 10:
-            raise HTTPException(429, "pairing_rate_limited")
+            raise HTTPException(429, "pairing_rate_limited", headers={"Retry-After": str(wait)})
         await session.execute(
             text(
                 "INSERT INTO pairing_tickets(ticket_hash,user_id,session_hash,expires_at) "
@@ -544,12 +550,8 @@ async def exchange(request: Request):
         await session.commit()
         if row is None or row["expires_at"] <= datetime.now(UTC):
             raise HTTPException(401, "invalid_pairing")
-        user = (
-            await session.execute(
-                select(NativeUser).where(NativeUser.id == row["user_id"]).with_for_update()
-            )
-        ).scalar_one_or_none()
-        if user is None or user.closed_at is not None:
+        user = await open_account(session, row["user_id"])
+        if user is None:
             raise HTTPException(401, "account_closed")
         live = await session.scalar(
             select(NativeSession.token_hash)
@@ -563,7 +565,9 @@ async def exchange(request: Request):
         if live is None:
             raise HTTPException(401, "invalid_pairing")
         token, digest = generate_session_token()
-        expires_at = datetime.now(UTC) + timedelta(seconds=request.app.state.auth_backend._ttl_s)
+        now = datetime.now(UTC)
+        expires_at = now + timedelta(seconds=request.app.state.auth_backend._ttl_s)
+        await drop_ended_sessions(session, row["user_id"], now)
         session.add(
             NativeSession(
                 token_hash=digest,

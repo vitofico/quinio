@@ -6,7 +6,11 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -33,7 +37,14 @@ def environment(database_url):
 def command(arguments, env):
     result = subprocess.run(arguments, env=env, capture_output=True, check=False)
     if result.returncode:
-        raise ValueError("PostgreSQL backup tool failed; check availability and permissions")
+        lines = result.stderr.decode(errors="replace").split("\n")
+        reasons = [line for line in lines if "error:" in line.lower()] or [
+            line for line in lines if line.strip()
+        ]
+        reason = reasons[-1].strip() if reasons else f"exit code {result.returncode}"
+        if env["PGPASSWORD"]:
+            reason = reason.replace(env["PGPASSWORD"], "***")
+        raise ValueError(f"{arguments[0]} failed: {reason}")
     return result.stdout
 
 
@@ -45,8 +56,26 @@ def compatible_major(database_url, tool):
     version = command([tool, "--version"], env).decode()
     match = re.search(r"(\d+)\.", version)
     if match is None or int(match[1]) != server:
-        raise ValueError("backup tools must match the PostgreSQL server major version")
+        raise ValueError(
+            f"the database runs PostgreSQL {server} but {tool} is version "
+            f"{match[1] if match else 'unknown'}; use tools of the same major version"
+        )
     return server
+
+
+@contextmanager
+def new_folder(destination: Path) -> Iterator[Path]:
+    """A private folder that takes its name only once it is complete, so a
+    failed backup leaves nothing behind and can simply be run again."""
+    if destination.exists():
+        raise ValueError(f"{destination} already exists; name a new folder")
+    partial = Path(tempfile.mkdtemp(prefix=f".{destination.name}-", dir=destination.parent))
+    try:
+        yield partial
+        partial.rename(destination)
+    except BaseException:
+        shutil.rmtree(partial, ignore_errors=True)
+        raise
 
 
 def file_checksum(archive: Path) -> str:
@@ -56,9 +85,12 @@ def file_checksum(archive: Path) -> str:
 
 def backup(database_url, destination):
     major = compatible_major(database_url, "pg_dump")
-    destination = Path(destination).resolve()
-    destination.mkdir(mode=0o700)
-    archive = destination / "core.dump"
+    with new_folder(Path(destination).resolve()) as folder:
+        write_backup(database_url, major, folder)
+
+
+def write_backup(database_url, major, folder):
+    archive = folder / "core.dump"
     env = environment(database_url)
     command(
         [
@@ -81,8 +113,8 @@ def backup(database_url, destination):
         "created_at": datetime.now(UTC).isoformat(),
         "sha256": file_checksum(archive),
     }
-    (destination / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    (destination / "manifest.json").chmod(0o600)
+    (folder / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    (folder / "manifest.json").chmod(0o600)
 
 
 async def assert_empty(database_url):
@@ -111,8 +143,12 @@ def restore(database_url, source):
         or (file_checksum(archive) != manifest.get("sha256"))
     ):
         raise ValueError("backup manifest mismatch")
-    if compatible_major(database_url, "pg_restore") != manifest.get("postgres_major"):
-        raise ValueError("restore target must match the captured PostgreSQL major version")
+    major = compatible_major(database_url, "pg_restore")
+    if major != manifest.get("postgres_major"):
+        raise ValueError(
+            f"the backup is from PostgreSQL {manifest.get('postgres_major')} but the restore "
+            f"target runs {major}; restore into the same major version"
+        )
     asyncio.run(assert_empty(database_url))
     env = environment(database_url)
     command(
@@ -152,9 +188,9 @@ def main():
     args = parser.parse_args()
     try:
         (backup if args.mode == "backup" else restore)(get_settings().database_url, args.path)
-    except (ValueError, OSError):
+    except (ValueError, OSError) as exc:
         raise SystemExit(
-            "Backup/restore failed; existing databases are never overwritten."
+            f"The {args.mode} failed: {exc}. Existing databases are never overwritten."
         ) from None
 
 

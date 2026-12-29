@@ -310,6 +310,8 @@ Preferences apply across the reader's connected assistants.
 
 Pull the authenticated user's full progress snapshot. `since` remains a
 required ISO 8601 parameter for existing clients, but does not filter rows.
+A value the server cannot read gets `422 invalid_since`, here and on
+`GET /library/v1/items`; one without a time zone is read as UTC.
 An offline device may upload progress whose client timestamp predates a
 previous pull, and an in-flight write may commit after that pull's SELECT.
 Returning the snapshot ensures the next pull can see both kinds of update.
@@ -1168,7 +1170,7 @@ the API key, the prompt, or provider response text.
 | 504 | `provider_timeout` | No answer within `QUINIO_SERVER_AI_TIMEOUT_S` (`QUINIO_SERVER_AI_PROFILE_TIMEOUT_S` for the profile). The server has stopped waiting; let the user retry in a minute. |
 | 502 | `provider_unreachable` | Connection error, or a 5xx from the provider. `provider_status` stays null even for that 5xx: the server treats an upstream 5xx like an outage rather than an answer. |
 | 502 | `provider_rejected` | The provider answered 4xx; `provider_status` carries it (401/403 credentials, 404 unknown model). |
-| 502 | `provider_invalid_output` | The provider answered 200 but not with parseable structured JSON, even after one retry, or the body was not a JSON object at all (for example a proxy answering with a web page in place of the provider). |
+| 502 | `provider_invalid_output` | The provider answered 200 but not with parseable structured JSON, even after one retry, or the body was not a JSON object at all (for example a proxy answering with a web page in place of the provider). A model that declines to answer gets the same code. |
 | 502 | `provider_error` | Any other provider failure. |
 
 Clients that predate this section keep working: they see a 502 or 504

@@ -1,3 +1,4 @@
+from quinio_server.core import affinity
 from quinio_server.core.affinity import (
     AFFINITY_VERSION,
     normalize_author,
@@ -140,3 +141,22 @@ def test_suffix_and_language_equivalence():
     assert (
         score_affinity(scanned={"language": "es-ES", "authors": ["A"]}, library=library).score == 55
     )
+
+
+def test_a_large_library_is_read_once_whatever_the_book_is_tagged_with(monkeypatch):
+    """Open Library often returns dozens of subjects, and scoring runs on the
+    event loop: reading every book again for each one took seconds."""
+    seen = []
+
+    def counted(raw):
+        seen.append(raw)
+        return normalize_subject(raw)
+
+    monkeypatch.setattr(affinity, "normalize_subject", counted)
+    themes = [f"theme {n}" for n in range(30)]
+    library = [_lib(f"B{n}", ["X"], themes[:8], "finished") for n in range(50)]
+    result = score_affinity(scanned={"authors": [], "subjects": themes}, library=library)
+    assert result.reasons[0].message == (
+        "Matches your high-finish theme 'theme 0' (50 finished, 0 abandoned)."
+    )
+    assert len(seen) <= 50 * 8 + 2 * len(themes)

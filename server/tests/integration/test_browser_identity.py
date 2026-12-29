@@ -1,6 +1,7 @@
 import asyncio
 import json
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
@@ -10,9 +11,18 @@ import httpx
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import DBAPIError
 
-from quinio_server.db.models import Highlight, HighlightSyncState, LibraryItem, NativeUser
+from quinio_server.config import get_settings
+from quinio_server.db.models import (
+    Highlight,
+    HighlightSyncState,
+    LibraryItem,
+    NativeSession,
+    NativeUser,
+)
 
 PASSWORD = "synthetic-password"  # pragma: allowlist secret
 SECOND_PASSWORD = "second-password"  # pragma: allowlist secret
@@ -898,3 +908,164 @@ async def test_the_status_page_tells_a_native_account_what_to_do(
     assert refused.status_code == 403
     assert f"<code>{me['user']['id']}</code>" in refused.text
     assert "QUINIO_SERVER_ADMIN_USERS" in refused.text
+
+
+async def test_signing_in_does_not_wait_for_a_slow_request_of_another_device(
+    client_factory, app, session, monkeypatch
+):
+    """Every request holds the account open with a shared lock until it is
+    answered, and an insight can take two minutes."""
+    configure(monkeypatch)
+    async with client_factory(
+        auth_backend="native", ai_enabled=False, skip_auth_overrides=True
+    ) as client:
+        _, proof = await signin(client, app)
+        ticket = (await client.post("/auth/v1/pairing", headers=proof)).json()["ticket"]
+        login = {"email": "synthetic-browser@example.test", "password": PASSWORD}
+        async with app.state.identity_factory() as slow:
+            await slow.execute(select(NativeUser).with_for_update(read=True))
+            for path, body in (
+                ("/auth/v1/login", login),
+                ("/auth/v1/browser/login", login),
+                ("/auth/v1/pairing/exchange", {"ticket": ticket}),
+            ):
+                answer = await asyncio.wait_for(
+                    client.post(path, headers={"Origin": ORIGIN}, json=body), 2
+                )
+                assert answer.status_code == 200, (path, answer.text)
+
+
+async def test_an_account_closed_during_sign_in_gets_no_session(
+    client_factory, app, session, monkeypatch
+):
+    configure(monkeypatch)
+    async with client_factory(
+        auth_backend="native", ai_enabled=False, skip_auth_overrides=True
+    ) as client:
+        await signin(client, app)
+        sessions = select(func.count()).select_from(NativeSession)
+        before = await session.scalar(sessions)
+        async with app.state.identity_factory() as closing:
+            user = (await closing.execute(select(NativeUser).with_for_update())).scalar_one()
+            signing_in = asyncio.create_task(
+                client.post(
+                    "/auth/v1/login",
+                    json={"email": "synthetic-browser@example.test", "password": PASSWORD},
+                )
+            )
+            # The password is right and the account still looks open, so the
+            # sign-in gets as far as waiting for this lock.
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(asyncio.shield(signing_in), 1)
+            user.closed_at = datetime.now(UTC)
+            await closing.commit()
+        assert (await signing_in).status_code == 401
+        assert await session.scalar(sessions) == before
+
+
+async def test_a_new_session_clears_the_ones_that_ended_long_ago(
+    client_factory, app, session, monkeypatch
+):
+    configure(monkeypatch)
+    now = datetime.now(UTC)
+    async with client_factory(
+        auth_backend="native", ai_enabled=False, skip_auth_overrides=True
+    ) as client:
+        _, proof = await signin(client, app)
+        user_id = await session.scalar(select(NativeUser.id))
+        other = await app.state.auth_backend.register(email="o@example.test", password=PASSWORD)
+
+        async def add_ended():
+            async with app.state.identity_factory() as write:
+                for owner, name, expires, revoked in (
+                    (user_id, "expired", now - timedelta(days=31), None),
+                    (user_id, "revoked", now + timedelta(days=1), now - timedelta(days=31)),
+                    (user_id, "yesterday", now + timedelta(days=1), now - timedelta(days=1)),
+                    (other, "other-reader", now - timedelta(days=31), None),
+                ):
+                    await write.merge(
+                        NativeSession(
+                            token_hash=name, user_id=owner, expires_at=expires, revoked_at=revoked
+                        )
+                    )
+                await write.commit()
+
+        login = {"email": "synthetic-browser@example.test", "password": PASSWORD}
+        ticket = (await client.post("/auth/v1/pairing", headers=proof)).json()["ticket"]
+        for path, body in (
+            ("/auth/v1/login", login),
+            ("/auth/v1/pairing/exchange", {"ticket": ticket}),
+        ):
+            await add_ended()
+            assert (await client.post(path, json=body)).status_code == 200
+            left = set(await session.scalars(select(NativeSession.token_hash)))
+            assert left & {"expired", "revoked", "yesterday", "other-reader"} == {
+                "yesterday",
+                "other-reader",
+            }, path
+
+
+async def test_too_many_pairing_codes_say_when_the_oldest_expires(
+    client_factory, app, session, monkeypatch
+):
+    configure(monkeypatch)
+    async with client_factory(
+        auth_backend="native", ai_enabled=False, skip_auth_overrides=True
+    ) as client:
+        _, proof = await signin(client, app)
+        for _ in range(10):
+            assert (await client.post("/auth/v1/pairing", headers=proof)).status_code == 200
+        refused = await client.post("/auth/v1/pairing", headers=proof)
+        assert (refused.status_code, refused.json()) == (429, {"detail": "pairing_rate_limited"})
+        assert 100 < int(refused.headers["retry-after"]) <= 120
+
+
+async def test_health_answers_a_browser_whose_session_is_gone(
+    client_factory, app, session, monkeypatch
+):
+    configure(monkeypatch)
+    async with client_factory(
+        auth_backend="native", ai_enabled=False, skip_auth_overrides=True
+    ) as client:
+        client.base_url = httpx.URL(ORIGIN)
+        for path in ("/health", "/readyz"):
+            plain = await client.get(path)
+            stale = await client.get(
+                path, headers={"Cookie": app.state.identity_settings.cookie_name + "=" + "x" * 43}
+            )
+            assert (stale.status_code, stale.json()) == (plain.status_code, plain.json())
+            assert stale.status_code != 401
+
+
+async def test_a_refused_statement_does_not_print_what_it_carried(client_factory, app, session):
+    async with client_factory(auth_backend="native", ai_enabled=False, skip_auth_overrides=True):
+        async with app.state.identity_factory() as failing:
+            with pytest.raises(DBAPIError) as refused:
+                await failing.execute(
+                    text("SELECT CAST(:quote AS text), CAST(:number AS integer)"),
+                    {"quote": "a private quote", "number": "not a number"},
+                )
+    assert "a private quote" not in str(refused.value)
+    assert "hide_parameters" in str(refused.value)
+
+
+async def test_creating_an_account_says_what_went_wrong(
+    client_factory, app, session, postgres_url, monkeypatch, capsys
+):
+    from scripts import create_native_account
+
+    async with client_factory(auth_backend="native", ai_enabled=False):
+        await create_native_account.create("reader@example.test", PASSWORD)
+        assert "Created native:" in capsys.readouterr().out
+        with pytest.raises(SystemExit, match="already has an account") as taken:
+            await create_native_account.create("Reader@example.test", PASSWORD)
+
+        closed = make_url(postgres_url).set(host="127.0.0.1", port=1)
+        monkeypatch.setenv(
+            "QUINIO_SERVER_DATABASE_URL", closed.render_as_string(hide_password=False)
+        )
+        get_settings.cache_clear()
+        with pytest.raises(SystemExit, match="database cannot be reached") as unreachable:
+            await create_native_account.create("second@example.test", PASSWORD)
+    for failure in (taken, unreachable):
+        assert "argon2" not in str(failure.value)

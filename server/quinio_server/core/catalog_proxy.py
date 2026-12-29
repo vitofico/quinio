@@ -36,6 +36,8 @@ from urllib.parse import urljoin
 
 import httpx
 
+from quinio_server.core.tls import tls_context
+
 IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 Resolver = Callable[[str, int], Awaitable[list[IPAddress]]]
 
@@ -192,7 +194,11 @@ async def open_upstream(
     """
     resolver = resolver or resolve_host
     client = httpx.AsyncClient(
-        transport=transport, timeout=TIMEOUT, trust_env=False, follow_redirects=False
+        transport=transport,
+        timeout=TIMEOUT,
+        trust_env=False,
+        verify=tls_context(trust_env=False),
+        follow_redirects=False,
     )
     token = _quiet.set(True)
     try:

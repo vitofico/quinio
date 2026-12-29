@@ -55,6 +55,7 @@ from quinio_server.api.ai_schemas import (
     RetrievalSourceHealth,
 )
 from quinio_server.api.no_store import NoStoreRoute
+from quinio_server.api.timestamps import parse_since
 from quinio_server.config import get_settings
 from quinio_server.core.ai.client import ProviderError, ProviderTimeout
 from quinio_server.core.ai.discuss import DiscussInvalid, check_limits, discuss
@@ -800,15 +801,11 @@ async def sync_insights(
 
     # Tuple cursor: strict lexicographic `>` on (generated_at, id).
     if since_ts is not None and since_id is not None:
-        from datetime import datetime as _dt
-
-        try:
-            since_dt = _dt.fromisoformat(since_ts)
-        except ValueError as exc:
-            raise HTTPException(
-                status.HTTP_400_BAD_REQUEST,
-                detail="since_ts must be ISO-8601",
-            ) from exc
+        since_dt = parse_since(
+            since_ts,
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="since_ts must be ISO-8601",
+        )
         stmt = stmt.where(
             or_(
                 inner.c.ins_generated_at > since_dt,

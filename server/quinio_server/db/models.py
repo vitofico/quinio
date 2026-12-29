@@ -733,7 +733,6 @@ class NativeSession(Base):
     __tablename__ = "native_sessions"
     __table_args__ = (
         Index("ix_native_sessions_user", "user_id"),
-        # Sweepers (future) will scan expired rows; index keeps that cheap.
         Index("ix_native_sessions_expires", "expires_at"),
     )
 

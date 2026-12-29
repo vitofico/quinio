@@ -50,7 +50,7 @@ from quinio_server.core.auth_backend import (
     lock_calibre_scope,
     require_unbound_calibre_scope,
 )
-from quinio_server.core.logging_ctx import RequestIdLogFilter
+from quinio_server.core.logging_ctx import configure_logging
 from quinio_server.db.session import configure, make_engine, make_session_factory
 
 logger = logging.getLogger(__name__)
@@ -258,6 +258,17 @@ def _install_convert(app: FastAPI, settings, session_factory) -> None:
     _run_while_serving(app, lambda: convert.run_sweeps(session_factory, folder, settings))
 
 
+# The requests that wait for a model.
+SLOW_AI_PATHS = frozenset(
+    {
+        "/ai/v1/insights/lookup",
+        "/ai/v1/insights/regenerate",
+        "/ai/v1/profile/refresh",
+        "/ai/v1/highlights/discuss",
+        "/details/v1/lookup",
+        "/details/v1/tidy",
+    }
+)
 BOOK_UPLOAD = re.compile(r"/books/v1/books/[0-9a-fA-F-]{32,36}/content")
 
 
@@ -308,16 +319,7 @@ def create_app() -> FastAPI:
     from quinio_server.core.login_guard import LoginGuard
 
     identity_settings = IdentitySettings()
-    logging.basicConfig(level=settings.log_level)
-    # Inject request_id into every log record routed through the root
-    # handlers. Logger-level filters on the root logger do NOT apply to
-    # records propagated up from child loggers, so we attach the filter to
-    # the handlers themselves. Idempotent if create_app() runs more than
-    # once (e.g., in tests).
-    _filter = RequestIdLogFilter()
-    for _h in logging.getLogger().handlers:
-        if not any(isinstance(f, RequestIdLogFilter) for f in _h.filters):
-            _h.addFilter(_filter)
+    configure_logging(settings.log_level)
 
     # Phase 0, task S-4: surface the deprecation of the server-side AI
     # metadata lookup fallback. Fires once at boot when the flag is True;
@@ -488,6 +490,10 @@ def create_app() -> FastAPI:
         # A fenced request holds a connection while its handler uses another.
         # Reserve the pool's overflow capacity for handlers and account administration.
         fence_limit = asyncio.Semaphore(engine.pool.size())
+        # A model can take minutes, and five such requests used to stop every
+        # other reader's sync. They get slots of their own, few enough that
+        # both kinds, each with its handler's connection, fit in the pool.
+        slow_fence_limit = asyncio.Semaphore(2)
 
         @app.middleware("http")
         async def closure_fence(request, call_next):
@@ -528,7 +534,7 @@ def create_app() -> FastAPI:
                 or catalog_fetch
                 or convert_upload
                 or book_upload
-                or request.url.path in {"/", "/quire"}
+                or request.url.path in {"/", "/quire", "/health", "/readyz"}
                 or (
                     request.url.path.startswith("/quire/")
                     and not request.url.path.startswith("/quire/v1/")
@@ -543,7 +549,9 @@ def create_app() -> FastAPI:
                 return await call_next(request)
             try:
                 user = await app.state.auth_backend.current_user(request)
-                async with fence_limit, session_factory() as session:
+                slow = request.method == "POST" and request.url.path in SLOW_AI_PATHS
+                limit = slow_fence_limit if slow else fence_limit
+                async with limit, session_factory() as session:
                     if user.backend == "calibreweb":
                         await lock_calibre_scope(session, user.user_id, shared=True)
                         await require_unbound_calibre_scope(session, user.user_id)

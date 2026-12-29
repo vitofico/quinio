@@ -46,7 +46,7 @@ from typing import Literal, Protocol
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request, status
-from sqlalchemy import select, text
+from sqlalchemy import delete, or_, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from quinio_server.core.auth import CalibreAuthValidator
@@ -178,6 +178,38 @@ REVOKE_NOOP = "noop"
 REVOKE_OK = "ok"
 
 
+# A session that ended this long ago serves nobody, and its device name is
+# personal data.
+_ENDED_SESSION_KEPT = timedelta(days=30)
+
+
+async def open_account(session, user_id: int) -> NativeUser | None:
+    """The account while it is open, held open until this transaction ends.
+
+    Use it to create a session. The lock is shared because every request of the
+    reader's other devices holds one until it is answered, a slow insight
+    included, and a sign-in must not wait for that. Closing the account takes
+    the exclusive lock, so it still cannot overlap.
+    """
+    user = (
+        await session.execute(
+            select(NativeUser).where(NativeUser.id == user_id).with_for_update(read=True)
+        )
+    ).scalar_one_or_none()
+    return user if user is not None and user.closed_at is None else None
+
+
+async def drop_ended_sessions(session, user_id: int, now: datetime) -> None:
+    """Delete the account's sessions that expired or were revoked long ago."""
+    before = now - _ENDED_SESSION_KEPT
+    await session.execute(
+        delete(NativeSession).where(
+            NativeSession.user_id == user_id,
+            or_(NativeSession.expires_at < before, NativeSession.revoked_at < before),
+        )
+    )
+
+
 class NativeAuth:
     """Email/password + opaque session tokens backend.
 
@@ -264,42 +296,51 @@ class NativeAuth:
         wrong-password responses are not trivially distinguishable.
         """
         canon = canonical_email(email)
-        async with self._sf() as s:
-            user_row = None
-            if canon:
+        user_row = None
+        if canon:
+            async with self._sf() as s:
                 user_row = (
-                    await s.execute(
-                        select(NativeUser).where(NativeUser.email == canon).with_for_update()
-                    )
+                    await s.execute(select(NativeUser).where(NativeUser.email == canon))
                 ).scalar_one_or_none()
 
-            if user_row is None:
-                # Run a verify against the dummy hash anyway so the failure
-                # path takes the same wall-clock cost as a real wrong-
-                # password. The result is discarded.
-                await verify_password(get_dummy_hash(), password or "")
-                logger.info("event=auth.login_failed reason=unknown_email")
+        if user_row is None:
+            # Run a verify against the dummy hash anyway so the failure
+            # path takes the same wall-clock cost as a real wrong-
+            # password. The result is discarded.
+            await verify_password(get_dummy_hash(), password or "")
+            logger.info("event=auth.login_failed reason=unknown_email")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="invalid credentials",
+            )
+
+        ok = await verify_password(user_row.password_hash, password or "")
+        if not ok or user_row.closed_at is not None:
+            logger.info(
+                "event=auth.login_failed reason=wrong_password user_id=%s",
+                user_row.id,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="invalid credentials",
+            )
+
+        if self._account_allowed:
+            await self._account_allowed(f"native:{user_row.id}")
+        async with self._sf() as s:
+            # Neither the password check nor the policy call held a lock, so
+            # the account can have been closed or given a new password since.
+            account = await open_account(s, user_row.id)
+            if account is None or account.password_hash != user_row.password_hash:
+                logger.info("event=auth.login_failed reason=changed user_id=%s", user_row.id)
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="invalid credentials",
                 )
-
-            ok = await verify_password(user_row.password_hash, password or "")
-            if not ok or user_row.closed_at is not None:
-                logger.info(
-                    "event=auth.login_failed reason=wrong_password user_id=%s",
-                    user_row.id,
-                )
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="invalid credentials",
-                )
-
-            if self._account_allowed:
-                await self._account_allowed(f"native:{user_row.id}")
             token_plain, token_hash = generate_session_token()
             now = self._clock()
             expires_at = now + timedelta(seconds=self._ttl_s)
+            await drop_ended_sessions(s, user_row.id, now)
             s.add(
                 NativeSession(
                     token_hash=token_hash,

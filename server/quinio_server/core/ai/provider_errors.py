@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from quinio_server.core.ai.client import (
     ProviderError,
     ProviderParseError,
+    ProviderRefused,
     ProviderRejected,
     ProviderTimeout,
     ProviderUnreachable,
@@ -108,7 +109,17 @@ def describe(
             provider_status=status,
         )
     if isinstance(exc, ProviderParseError):
-        if model == _KNOWN_GOOD_MODEL:
+        if isinstance(exc, ProviderRefused):
+            hint = (
+                "The model or the provider's content filter declined this request. "
+                "Another model may answer it."
+            )
+        elif exc.cut_off:
+            hint = (
+                "The answer was cut off at the provider's output limit. Raise the limit "
+                "there, or pick a model that writes longer answers."
+            )
+        elif model == _KNOWN_GOOD_MODEL:
             # Recommending the model that just failed would send the operator
             # in a circle; the log has the facts instead.
             hint = (

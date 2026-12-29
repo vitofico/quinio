@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass, field
 
 from quinio_server.core.language import ISO_639_2_TO_1
@@ -116,21 +117,23 @@ def _author_signal(scanned_authors, library):
 
 
 def _theme_signal(scanned_subjects, library):
+    # One pass over the library: a book found on Open Library has dozens of
+    # subjects, and reading every book again for each of them took seconds.
+    finished: Counter[str] = Counter()
+    terminal: Counter[str] = Counter()
+    for b in library:
+        if b["status"] in ("finished", "abandoned"):
+            themes = scanned_subjects & {normalize_subject(s) for s in b["subjects"]}
+            terminal.update(themes)
+            if b["status"] == "finished":
+                finished.update(themes)
     best = []
-    for theme in scanned_subjects:
-        terminal = [
-            b
-            for b in library
-            if b["status"] in ("finished", "abandoned")
-            and theme in {normalize_subject(s) for s in b["subjects"]}
-        ]
-        if not terminal:
-            continue
-        fin = sum(1 for b in terminal if b["status"] == "finished")
-        support = min(1.0, len(terminal) / 3.0)
-        rate = fin / len(terminal)
+    for theme, total in terminal.items():
+        fin = finished[theme]
+        support = min(1.0, total / 3.0)
+        rate = fin / total
         affinity = (rate - 0.5) * 2 * support
-        best.append((affinity, theme, fin, len(terminal)))
+        best.append((affinity, theme, fin, total))
     if not best:
         return None
     best.sort(key=lambda t: (-abs(t[0]), t[1]))

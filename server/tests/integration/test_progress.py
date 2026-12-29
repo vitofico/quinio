@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import event
 
 # All tests in this file hit /sync/v1/* and so require the progress router.
 pytestmark = [
@@ -404,3 +405,121 @@ async def test_a_position_the_database_cannot_hold_is_refused(
             json={"items": [item]},
         )
     assert r.status_code == 422
+
+
+async def test_an_unreadable_since_is_refused_and_one_without_a_zone_is_utc(app_under_test):
+    headers = _basic("alice", "alicepass")
+    async with AsyncClient(
+        transport=ASGITransport(app=app_under_test), base_url="http://test"
+    ) as client:
+        for path in ("/sync/v1/progress", "/library/v1/items"):
+            for bad in ("yesterday", "0001-01-01T00:00:00+14:00"):
+                r = await client.get(path, headers=headers, params={"since": bad})
+                assert (r.status_code, r.json()) == (422, {"detail": "invalid_since"})
+            r = await client.get(path, headers=headers, params={"since": "2026-01-01T00:00:00"})
+            assert r.status_code == 200, r.text
+
+
+async def test_one_odd_position_does_not_stop_the_others(app_under_test, progress_wire_fixture):
+    headers = _basic("alice", "alicepass")
+    item = progress_wire_fixture["push"]["items"][0]
+
+    def named(name, **change):
+        return {**item, "document": {"content_hash": name}, **change}
+
+    items = [
+        named("rounded", percent=1.0001),
+        named("zoneless", client_updated_at="2026-05-07T09:14:32"),
+        named("normal", percent=0.5),
+    ]
+    async with AsyncClient(
+        transport=ASGITransport(app=app_under_test), base_url="http://test"
+    ) as client:
+        # The second push compares the zoneless date with the stored one.
+        for _ in range(2):
+            r = await client.post("/sync/v1/progress", headers=headers, json={"items": items})
+            assert r.status_code == 200, r.text
+        pulled = await client.get(
+            "/sync/v1/progress", headers=headers, params={"since": "2026-01-01T00:00:00Z"}
+        )
+    stored = {i["document"]["content_hash"]: i for i in pulled.json()["items"]}
+    assert stored.keys() == {"rounded", "zoneless", "normal"}
+    assert stored["rounded"]["percent"] == 1.0
+    at = datetime.fromisoformat(stored["zoneless"]["client_updated_at"])
+    assert at == datetime.fromisoformat("2026-05-07T09:14:32+00:00")
+
+
+async def test_a_large_push_reads_the_known_positions_at_once(app_under_test):
+    headers = _basic("alice", "alicepass")
+
+    def push(day):
+        return {
+            "items": [
+                {
+                    "document": {"metadata_id": f"meta-{n}", "content_hash": f"hash-{n}"},
+                    "locator": f"at-{day}",
+                    "percent": 0.1,
+                    "client_updated_at": f"2026-05-0{day}T09:00:00Z",
+                }
+                for n in range(100)
+            ]
+        }
+
+    selects = []
+
+    def record(conn, cursor, statement, *_):
+        if statement.lstrip().upper().startswith("SELECT"):
+            selects.append(statement)
+
+    engine = app_under_test.state.identity_factory.kw["bind"].sync_engine
+    async with AsyncClient(
+        transport=ASGITransport(app=app_under_test), base_url="http://test"
+    ) as client:
+        first = await client.post("/sync/v1/progress", headers=headers, json=push(1))
+        assert first.status_code == 200, first.text
+        event.listen(engine, "before_cursor_execute", record)
+        try:
+            second = await client.post("/sync/v1/progress", headers=headers, json=push(2))
+        finally:
+            event.remove(engine, "before_cursor_execute", record)
+    assert {r["status"] for r in second.json()["results"]} == {"accepted"}
+    assert len(second.json()["results"]) == 100
+    assert 0 < len(selects) < 10
+
+
+async def test_a_push_can_name_one_book_more_than_once(app_under_test):
+    """The second mention sees what the first one stored: the document it
+    created, the metadata id it was missing and the position it wrote."""
+    headers = _basic("alice", "alicepass")
+
+    def item(document, hour, version=1):
+        return {
+            "document": {**document, "identity_hash_version": version},
+            "locator": f"at-{hour}",
+            "percent": 0.1,
+            "client_updated_at": f"2026-05-01T0{hour}:00:00Z",
+        }
+
+    items = [
+        item({"content_hash": "h"}, 2, version=2),
+        item({"content_hash": "h", "metadata_id": "m"}, 3),
+        item({"content_hash": "h", "metadata_id": "m"}, 1),
+    ]
+    async with AsyncClient(
+        transport=ASGITransport(app=app_under_test), base_url="http://test"
+    ) as client:
+        r = await client.post("/sync/v1/progress", headers=headers, json={"items": items})
+        assert r.status_code == 200, r.text
+        pulled = await client.get(
+            "/sync/v1/progress", headers=headers, params={"since": "2026-01-01T00:00:00Z"}
+        )
+    results = r.json()["results"]
+    assert [x["status"] for x in results] == ["accepted", "accepted", "stale"]
+    assert [x["document"]["metadata_id"] for x in results] == [None, "m", "m"]
+    (stored,) = pulled.json()["items"]
+    assert stored["locator"] == "at-3"
+    assert stored["document"] == {
+        "metadata_id": "m",
+        "content_hash": "h",
+        "identity_hash_version": 2,
+    }

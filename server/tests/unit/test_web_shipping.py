@@ -19,7 +19,12 @@ def test_public_web_delivery(tmp_path):
     client = TestClient(app)
     nav = {"Accept": "text/html"}
     assert client.get("/quire", follow_redirects=False).headers["location"] == "/quire/"
-    assert client.get("/quire/books/123", headers=nav).text == "shell"
+    page = client.get("/quire/books/123", headers=nav)
+    assert page.text == "shell"
+    # Another site cannot show the signed-in reader in a hidden frame.
+    assert page.headers["content-security-policy"] == "frame-ancestors 'self'"
+    assert page.headers["x-frame-options"] == "SAMEORIGIN"
+    assert page.headers["referrer-policy"] == "same-origin"
     assert client.get("/quire/books/123", headers={"Accept": "application/json"}).status_code == 404
     assert (
         client.get("/quire/books/123", headers={**nav, "Sec-Fetch-Mode": "cors"}).status_code == 404
@@ -54,7 +59,9 @@ def test_reader_at_the_root_of_a_dedicated_host(tmp_path):
     client = TestClient(app)
     nav = {"Accept": "text/html"}
 
-    assert client.get("/", headers=nav).text == "shell"
+    home = client.get("/", headers=nav)
+    assert home.text == "shell"
+    assert home.headers["x-frame-options"] == "SAMEORIGIN"
     for old in ("/quire", "/quire/"):
         assert client.get(old, headers=nav, follow_redirects=False).headers["location"] == "/"
     # The worker precaches the shell by its file path, which must not redirect.

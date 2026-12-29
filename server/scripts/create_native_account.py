@@ -4,6 +4,8 @@ import argparse
 import asyncio
 import getpass
 
+from sqlalchemy.exc import IntegrityError, InterfaceError, OperationalError
+
 from quinio_server.config import get_settings
 from quinio_server.core.auth_backend import NativeAuth
 from quinio_server.db.session import make_engine, make_session_factory
@@ -21,9 +23,18 @@ async def create(email, password):
         )
         account_id = await backend.register(email=email, password=password)
         print(f"Created native:{account_id}")
-    except Exception:
+    # The text of a database error can hold the password hash, so none is printed.
+    except IntegrityError:
+        raise SystemExit("This address already has an account. Use another one.") from None
+    except (OSError, InterfaceError, OperationalError):
         raise SystemExit(
-            "Account creation failed; check server state and duplicate address."
+            "The database cannot be reached. Check that it is running and "
+            "QUINIO_SERVER_DATABASE_URL."
+        ) from None
+    except Exception as exc:
+        raise SystemExit(
+            f"Account creation failed ({type(exc).__name__}). "
+            "Check that the database migrations have run."
         ) from None
     finally:
         await engine.dispose()
