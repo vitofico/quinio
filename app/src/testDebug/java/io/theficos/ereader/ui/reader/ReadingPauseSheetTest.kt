@@ -4,10 +4,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -104,5 +107,16 @@ class ReadingPauseSheetTest {
         compose.onNodeWithText("Return to saved passage").performScrollTo().assertIsNotEnabled()
         compose.onNodeWithText("Replace with current location").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Remove bookmark").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun `a swipe down asks before an unsaved pause note is lost`() {
+        var dismissed = 0
+        compose.setContent {
+            MaterialTheme { ReadingPauseSheet(null, false, true, false, null, { _, _ -> }, {}, {}, { dismissed++ }) }
+        }
+        compose.onNodeWithText("Your note").performScrollTo().performTextReplacement("Who sent the letter?")
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss)).performSemanticsAction(SemanticsActions.Dismiss)
+        compose.onNodeWithText("Discard").performSemanticsAction(SemanticsActions.OnClick)
+        compose.runOnIdle { assertThat(dismissed).isEqualTo(1) }
     }
 }

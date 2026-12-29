@@ -10,6 +10,14 @@ import android.speech.tts.Voice
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import java.util.Locale
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -35,6 +43,7 @@ class ControlledSpeechShadow : ShadowTextToSpeech() {
     }
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = Application::class, shadows = [ControlledSpeechShadow::class])
 class ReadAloudControllerTest {
@@ -50,12 +59,20 @@ class ReadAloudControllerTest {
         ShadowTextToSpeech.addVoice(voice("missing", features = setOf(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)))
         ShadowTextToSpeech.addVoice(voice("local-fr", Locale.FRANCE))
         shadowOf(context.getSystemService(AudioManager::class.java)).setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
-        controller = ReadAloudController(context)
+        controller = newController()
+        load("First sentence. Second sentence!", "en-US")
+    }
+
+    private fun newController(): ReadAloudController {
+        val created = ReadAloudController(context, Dispatchers.Unconfined)
         engine = Shadow.extract(ShadowTextToSpeech.getLastTextToSpeechInstance())
         engine.onInitListener.onInit(TextToSpeech.SUCCESS)
         shadowOf(Looper.getMainLooper()).idle()
-        controller.load("First sentence. Second sentence!", "en-US")
+        return created
     }
+
+    private fun load(text: String?, language: String?, startAt: String? = null, progression: Double? = null) =
+        runBlocking { controller.load(text, language, startAt, progression) }
 
     @After fun cleanup() { controller.close() }
 
@@ -64,9 +81,9 @@ class ReadAloudControllerTest {
         assertThat(controller.state.value.selectedVoice).isEqualTo("local-us")
         controller.voice("cloud")
         assertThat(controller.state.value.selectedVoice).isEqualTo("local-us")
-        controller.load("Bonjour.", "fr-FR")
+        load("Bonjour.", "fr-FR")
         assertThat(controller.state.value.selectedVoice).isEqualTo("local-fr")
-        controller.load("Hallo.", "de-DE")
+        load("Hallo.", "de-DE")
         assertThat(controller.state.value.ready).isFalse()
         assertThat(controller.state.value.unavailable).isTrue()
     }
@@ -110,7 +127,7 @@ class ReadAloudControllerTest {
         engine.utteranceProgressListener.onDone(old)
         shadowOf(Looper.getMainLooper()).idle()
         assertThat(controller.state.value.speaking).isFalse()
-        controller.load("New chapter.", "en-US")
+        load("New chapter.", "en-US")
         assertThat(controller.state.value.playing).isFalse()
         assertThat(engine.speaks).isEqualTo(1)
         controller.close()
@@ -128,15 +145,15 @@ class ReadAloudControllerTest {
     }
 
     @Test fun `text and engine failures remain distinct across chapter changes and retry`() {
-        controller.load("", "en-US")
+        load("", "en-US")
         assertThat(controller.state.value.problem).isEqualTo(SpeechProblem.EMPTY)
-        controller.load(null, "en-US")
+        load(null, "en-US")
         assertThat(controller.state.value.problem).isEqualTo(SpeechProblem.READ_FAILED)
-        controller.load("Bonjour.", "zz")
+        load("Bonjour.", "zz")
         assertThat(controller.state.value.problem).isEqualTo(SpeechProblem.NO_VOICE)
         engine.onInitListener.onInit(TextToSpeech.ERROR)
         shadowOf(Looper.getMainLooper()).idle()
-        controller.load("Next chapter.", "en-US")
+        load("Next chapter.", "en-US")
         assertThat(controller.state.value.problem).isEqualTo(SpeechProblem.ENGINE)
         assertThat(controller.state.value.ready).isFalse()
         controller.retryEngine()
@@ -160,5 +177,58 @@ class ReadAloudControllerTest {
         assertThat(controller.state.value.interrupted).isTrue()
         assertThat(controller.state.value.playing).isFalse()
         assertThat(engine.speaks).isEqualTo(1)
+    }
+
+    @Test fun `speed and a voice for each language are remembered`() {
+        ShadowTextToSpeech.addVoice(voice("second-us"))
+        ShadowTextToSpeech.addVoice(voice("second-fr", Locale.FRANCE))
+        load("One.", "en-US")
+        controller.voice("second-us")
+        load("Un.", "fr-FR")
+        controller.voice("second-fr")
+        controller.speed(1.5f)
+        controller.close()
+
+        controller = newController()
+        load("Two.", "en-US")
+        assertThat(controller.state.value.speed).isEqualTo(1.5f)
+        assertThat(controller.state.value.selectedVoice).isEqualTo("second-us")
+        load("Deux.", "fr-FR")
+        assertThat(controller.state.value.selectedVoice).isEqualTo("second-fr")
+    }
+
+    @Test fun `choosing a voice keeps speech going only when it was going`() {
+        controller.voice("local-us")
+        assertThat(controller.state.value.playing).isFalse()
+        controller.play()
+        controller.voice("local-us")
+        assertThat(controller.state.value.playing).isTrue()
+        assertThat(engine.sentence).isEqualTo("First sentence.")
+        assertThat(engine.speaks).isEqualTo(2)
+    }
+
+    @Test fun `speech starts at the sentence where the page begins`() {
+        load("A start. The page opens here,\n  with a long line. The end.", "en-US", startAt = "opens here, with a long line. The end.")
+        controller.play()
+        assertThat(engine.sentence).startsWith("The page opens here")
+    }
+
+    @Test fun `a repeated line is resolved by the place in the chapter and an unknown one starts at the top`() {
+        val sentences = listOf("Yes.", "A long part of the chapter.", "Yes.", "Another long part.", "Yes.")
+        assertThat(sentenceAt(sentences, "Yes.", 0.0)).isEqualTo(0)
+        assertThat(sentenceAt(sentences, "yes.", 0.55)).isEqualTo(2)
+        assertThat(sentenceAt(sentences, "Yes.", 1.0)).isEqualTo(4)
+        assertThat(sentenceAt(sentences, "Not in the chapter", 1.0)).isEqualTo(0)
+        assertThat(sentenceAt(sentences, null, 1.0)).isEqualTo(0)
+    }
+
+    @Test fun `a chapter that finishes splitting after the next one was asked for is dropped`() = runTest {
+        controller.close()
+        controller = ReadAloudController(context, StandardTestDispatcher(testScheduler))
+        val late = launch(start = CoroutineStart.UNDISPATCHED) { controller.load("Old chapter.", "en-US") }
+        controller.unload()
+        runCurrent()
+        assertThat(late.isCompleted).isTrue()
+        assertThat(controller.state.value.sentence).isEmpty()
     }
 }

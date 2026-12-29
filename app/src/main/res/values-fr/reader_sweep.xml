@@ -53,4 +53,12 @@
     <string name="reader_speech_interrupted">Lecture en pause après une interruption. Appuyez sur Lire pour reprendre cette phrase.</string>
     <string name="reader_speech_offline_voice">Choisir une voix hors ligne installée</string>
     <string name="reader_speech_voice_choice">%1$s · Voix %2$d</string>
+    <string name="common_discard">Abandonner</string>
+    <string name="reader_discard_title">Abandonner ce que vous avez écrit ?</string>
+    <string name="reader_keep_editing">Continuer la modification</string>
+    <string name="discuss_close_title">Abandonner cette conversation ?</string>
+    <string name="discuss_keep">Conserver</string>
+    <string name="reader_place_removed">Signet supprimé</string>
+    <string name="reader_highlight_removed">Surlignage supprimé</string>
+    <string name="reader_position_in_book">Position dans le livre</string>
 </resources>

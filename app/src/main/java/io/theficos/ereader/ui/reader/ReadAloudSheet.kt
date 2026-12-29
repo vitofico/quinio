@@ -39,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -54,10 +55,15 @@ import io.theficos.quire.R
 import java.util.Locale
 import kotlinx.coroutines.launch
 
+/** The words of the chapter on screen and, to start there, those its page begins with. */
+internal data class ChapterSpeech(
+    val text: String, val language: String?, val startAt: String? = null, val progression: Double? = null,
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ReadAloudSheet(
-    chapterKey: String, load: suspend () -> Pair<String, String?>?, onDismiss: () -> Unit,
+    chapterKey: String, load: suspend () -> ChapterSpeech?, onDismiss: () -> Unit,
     moveSection: suspend (Int) -> Boolean = { false },
     openSentence: suspend (String) -> Boolean = { false },
     accountScope: String = "device-local",
@@ -72,7 +78,7 @@ internal fun ReadAloudSheet(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ReadAloudAccountSheet(
-    chapterKey: String, load: suspend () -> Pair<String, String?>?, onDismiss: () -> Unit,
+    chapterKey: String, load: suspend () -> ChapterSpeech?, onDismiss: () -> Unit,
     moveSection: suspend (Int) -> Boolean,
     openSentence: suspend (String) -> Boolean,
     accountScope: String,
@@ -98,13 +104,19 @@ private fun ReadAloudAccountSheet(
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer); context.unregisterReceiver(noisy); controller.close() }
     }
+    // A dark screen pauses the app, which would stop the speech: hold it whatever the reading setting says.
+    val view = LocalView.current
+    DisposableEffect(view, state.playing) {
+        view.keepScreenOn = state.playing
+        onDispose { view.keepScreenOn = false }
+    }
     var retry by remember(chapterKey) { mutableStateOf(0) }
     // A denied move leaves chapterKey unchanged. Keep the controller paused on its sentence.
     DisposableEffect(chapterKey, controller) { onDispose { controller.unload() } }
     LaunchedEffect(chapterKey, accountScope, retry, moving) {
         if (!moving && !controller.state.value.ready && controller.state.value.sentence.isEmpty()) {
             val source = load()
-            controller.load(source?.first, source?.second)
+            controller.load(source?.text, source?.language, source?.startAt, source?.progression)
         }
     }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {

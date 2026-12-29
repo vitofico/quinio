@@ -53,6 +53,7 @@ internal fun ReaderNavigationSheet(
     onJump: (Locator) -> Unit, onDismiss: () -> Unit,
     edition: String, currentReference: suspend () -> String?, openReference: (ReaderReference) -> Boolean,
     map: ReaderMap? = null,
+    reachedFragment: suspend (List<String>) -> String? = { null },
 ) {
     var tab by rememberSaveable { mutableStateOf(0) }
     var query by rememberSaveable { mutableStateOf(search.query) }
@@ -68,6 +69,11 @@ internal fun ReaderNavigationSheet(
     var marks by remember(tab, map?.places, map?.highlights) { mutableStateOf<Map<String, List<MapMark>>>(emptyMap()) }
     LaunchedEffect(tab, map?.places, map?.highlights) {
         if (tab == 3 && map != null) marks = withContext(Dispatchers.Default) { mapMarks(map) }
+    }
+    var reached by remember(chapters, current) { mutableStateOf<String?>(null) }
+    LaunchedEffect(chapters, current) {
+        val shared = sharedFragments(chapters, current)
+        if (shared.isNotEmpty()) reached = reachedFragment(shared)
     }
     fun switch(to: Int) {
         onCancelSearch()
@@ -108,7 +114,7 @@ internal fun ReaderNavigationSheet(
                 } else if (tab == 2) {
                     item { Column { ReferenceControls(edition, current, currentReference, openReference) } }
                 } else if (tab == 0) {
-                    val currentChapter = currentChapterIndex(chapters, current)
+                    val currentChapter = currentChapterIndex(chapters, current, reached)
                     itemsIndexed(chapters) { index, chapter ->
                         val active = index == currentChapter
                         Text(chapter.title.ifBlank { stringResource(R.string.reader_section_number, index + 1) },

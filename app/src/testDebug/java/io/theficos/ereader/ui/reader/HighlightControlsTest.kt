@@ -1,7 +1,9 @@
 package io.theficos.ereader.ui.reader
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -128,5 +130,38 @@ class HighlightControlsTest {
         compose.onNodeWithText("Highlight mode").assertIsDisplayed()
         compose.onNodeWithText("Done").performClick()
         assertThat(done).isEqualTo(1)
+    }
+
+    @Test fun `a swipe down asks before a typed comment is lost and closes an untouched one`() {
+        var dismissed = 0
+        val saving = mutableStateOf(false)
+        compose.setContent {
+            MaterialTheme {
+                HighlightEditorSheet(HighlightEditor.Existing(saved.copy(comment = "My thought")), saving.value, null,
+                    onSave = { _, _ -> }, onRemove = {}, onDismiss = { dismissed++ })
+            }
+        }
+        fun swipeDown() = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss))
+            .performSemanticsAction(SemanticsActions.Dismiss)
+        fun tap(label: String) = compose.onNodeWithText(label).performSemanticsAction(SemanticsActions.OnClick)
+
+        compose.onNode(hasSetTextAction()).performTextReplacement("A longer thought")
+        compose.runOnIdle { saving.value = true }
+        swipeDown()
+        compose.onNodeWithText("Discard what you wrote?").assertDoesNotExist()
+        compose.runOnIdle { saving.value = false }
+        swipeDown()
+        tap("Keep editing")
+        compose.onNodeWithText("Discard what you wrote?").assertDoesNotExist()
+        compose.onNodeWithText("A longer thought").assertIsDisplayed()
+        swipeDown()
+        compose.runOnIdle { assertThat(dismissed).isEqualTo(0) }
+        tap("Discard")
+        compose.runOnIdle { assertThat(dismissed).isEqualTo(1) }
+
+        compose.onNode(hasSetTextAction()).performTextReplacement("My thought")
+        swipeDown()
+        compose.waitForIdle()
+        compose.runOnIdle { assertThat(dismissed).isEqualTo(2) }
     }
 }

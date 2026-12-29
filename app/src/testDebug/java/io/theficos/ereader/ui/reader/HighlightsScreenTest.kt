@@ -259,4 +259,18 @@ class HighlightsScreenTest {
         compose.onNodeWithText("Highlights").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").assertIsDisplayed().assertIsEnabled()
     }
+
+    @Test fun `every highlight can be edited from the list, even one no page shows`() {
+        val edited = mutableListOf<String>()
+        compose.setContent {
+            MaterialTheme {
+                HighlightsScreen("Book title", listOf(item("gone", canJump = false)), false, null, null, {}, {},
+                    selectLimit = 20, onEdit = { edited += it })
+            }
+        }
+        compose.onNodeWithText("Edit highlight").performClick()
+        assertThat(edited).containsExactly("gone")
+        compose.onNodeWithText("Select").performClick()
+        compose.onNodeWithText("Edit highlight").assertDoesNotExist()
+    }
 }

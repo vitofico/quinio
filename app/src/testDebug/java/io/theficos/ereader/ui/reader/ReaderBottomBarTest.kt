@@ -1,10 +1,18 @@
 package io.theficos.ereader.ui.reader
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -34,6 +42,31 @@ class ReaderBottomBarTest {
     @OptIn(ExperimentalTestApi::class)
     @get:Rule
     val composeRule = createComposeRule(effectContext = StandardTestDispatcher())
+
+    private fun show(onPageTap: () -> Unit = {}) = composeRule.setContent {
+        MaterialTheme {
+            Box {
+                Box(Modifier.matchParentSize().clickable(onClick = onPageTap))
+                ReaderBottomBar(visible = true, chapterTitle = "Chapter 1", percent = 0.1, enabled = true, isDragging = false,
+                    locationIndex = 1, locationTotal = 10, onSeekChange = {}, onSeekFinished = {})
+            }
+        }
+    }
+
+    @Test fun `a tap on the bar's text does not reach the page underneath`() {
+        var pageTaps = 0
+        show(onPageTap = { pageTaps++ })
+        composeRule.onNodeWithText("10%", useUnmergedTree = true).performTouchInput { click() }
+        composeRule.waitForIdle()
+        assertThat(pageTaps).isEqualTo(0)
+    }
+
+    @Test fun `the slider says what it moves and where the reader is`() {
+        show()
+        composeRule.onNodeWithContentDescription("Position in book")
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "10%, Chapter 1"))
+    }
 
     @Test fun `a quick tap on the slider seeks to where it landed, not to the start`() {
         val seeks = mutableListOf<Double>()

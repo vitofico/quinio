@@ -53,4 +53,12 @@
     <string name="reader_speech_interrupted">Playback paused after an interruption. Tap Play to resume this sentence.</string>
     <string name="reader_speech_offline_voice">Choose an installed offline voice</string>
     <string name="reader_speech_voice_choice">%1$s · Voice %2$d</string>
+    <string name="common_discard">Discard</string>
+    <string name="reader_discard_title">Discard what you wrote?</string>
+    <string name="reader_keep_editing">Keep editing</string>
+    <string name="discuss_close_title">Discard this conversation?</string>
+    <string name="discuss_keep">Keep</string>
+    <string name="reader_place_removed">Bookmark removed</string>
+    <string name="reader_highlight_removed">Highlight removed</string>
+    <string name="reader_position_in_book">Position in book</string>
 </resources>

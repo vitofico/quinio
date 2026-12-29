@@ -2,6 +2,7 @@ package io.theficos.ereader.ui.reader
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -31,5 +32,11 @@ class FontSettingsAccessibilityTest {
             compose.onAllNodes(hasText(label) and switch).assertCountEquals(1)
         }
         compose.onNodeWithContentDescription("Font size: 1.0x").performScrollTo()
+    }
+
+    @Test fun `type settings open at half height so the page shows each change`() {
+        compose.setContent { MaterialTheme { FontSettingsSheet(ReaderPreferences(), {}, {}) } }
+        // The handle offers to expand only a sheet that is not at full height.
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Expand)).assertExists()
     }
 }

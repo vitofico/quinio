@@ -93,6 +93,7 @@ internal fun HighlightsScreen(
     /** How many passages "Think it through" takes; null while the server does not offer it. */
     selectLimit: Int? = null,
     onThinkThrough: (List<Highlight>) -> Unit = {},
+    onEdit: (String) -> Unit = {},
 ) {
     // Picked ids, handed over in the order shown; a highlight that goes away, or loses its text, drops out.
     var picked by rememberSaveable { mutableStateOf<List<String>?>(null) }
@@ -181,7 +182,7 @@ internal fun HighlightsScreen(
                     items(items, key = { it.highlight.id }) { item ->
                         val id = item.highlight.id
                         HighlightListCard(
-                            item, jumpingId == id, isLoading || jumpingId != null, onHighlightClick,
+                            item, jumpingId == id, isLoading || jumpingId != null, onHighlightClick, onEdit,
                             selected = selection?.let { id in it },
                             selectable = id in selectable,
                             onToggle = { toggle(id) },
@@ -204,6 +205,7 @@ private fun HighlightListCard(
     opening: Boolean,
     busy: Boolean,
     onOpen: (String) -> Unit,
+    onEdit: (String) -> Unit,
     /** Null outside selection mode. */
     selected: Boolean? = null,
     selectable: Boolean = false,
@@ -281,6 +283,10 @@ private fun HighlightListCard(
             if (!item.canJump) {
                 Text(stringResource(R.string.reader_highlight_location_unavailable),
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            // The only way to a highlight that is not drawn on any page.
+            if (selected == null) TextButton(onClick = { onEdit(highlight.id) }, enabled = !busy) {
+                Text(stringResource(R.string.reader_edit_highlight))
             }
             if (opening) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())

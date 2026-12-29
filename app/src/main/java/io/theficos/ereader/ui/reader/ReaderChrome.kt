@@ -47,11 +47,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -80,6 +82,7 @@ fun ReaderTopBar(
     onNavigate: (() -> Unit)? = null,
     onBookmarks: (() -> Unit)? = null,
     onReadAloud: (() -> Unit)? = null,
+    onMore: () -> Unit = {},
 ) {
     var moreExpanded by remember { mutableStateOf(false) }
     AnimatedVisibility(
@@ -126,7 +129,7 @@ fun ReaderTopBar(
                     Text(stringResource(if (highlightMode) R.string.reader_done else R.string.reader_highlight))
                 }
                 Box {
-                    IconButton(onClick = { moreExpanded = true }) {
+                    IconButton(onClick = { moreExpanded = true; onMore() }) {
                         Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.common_more))
                     }
                     DropdownMenu(expanded = moreExpanded, onDismissRequest = { moreExpanded = false }) {
@@ -219,6 +222,9 @@ fun ReaderBottomBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(MaterialTheme.colorScheme.surface)
+                // Keeps taps from the page underneath, as the top bar's Surface does. A Surface
+                // here would also clip the bubble that rises above the bar during a drag.
+                .pointerInput(Unit) {}
                 .then(
                     if (edgeToEdge) {
                         Modifier.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.displayCutout))
@@ -230,6 +236,9 @@ fun ReaderBottomBar(
         ) {
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                 val trackWidth: Dp = maxWidth
+                val sliderName = stringResource(R.string.reader_position_in_book)
+                val sliderState = listOfNotNull(stringResource(R.string.common_reading_percent, pct), chapterTitle?.takeIf { it.isNotBlank() })
+                    .joinToString(", ")
                 Slider(
                     value = percent.toFloat().coerceIn(0f, 1f),
                     onValueChange = { onSeekChange(it.toDouble()) },
@@ -250,7 +259,8 @@ fun ReaderBottomBar(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp),
+                        .height(48.dp)
+                        .semantics { contentDescription = sliderName; stateDescription = sliderState },
                 )
 
                 if (isDragging) {

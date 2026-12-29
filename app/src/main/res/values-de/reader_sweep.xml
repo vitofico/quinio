@@ -53,4 +53,12 @@
     <string name="reader_speech_interrupted">Wiedergabe nach einer Unterbrechung pausiert. Zum Fortsetzen dieses Satzes auf Abspielen tippen.</string>
     <string name="reader_speech_offline_voice">Installierte Offline-Stimme wählen</string>
     <string name="reader_speech_voice_choice">%1$s · Stimme %2$d</string>
+    <string name="common_discard">Verwerfen</string>
+    <string name="reader_discard_title">Geschriebenes verwerfen?</string>
+    <string name="reader_keep_editing">Weiter bearbeiten</string>
+    <string name="discuss_close_title">Dieses Gespräch verwerfen?</string>
+    <string name="discuss_keep">Behalten</string>
+    <string name="reader_place_removed">Lesezeichen entfernt</string>
+    <string name="reader_highlight_removed">Markierung entfernt</string>
+    <string name="reader_position_in_book">Position im Buch</string>
 </resources>

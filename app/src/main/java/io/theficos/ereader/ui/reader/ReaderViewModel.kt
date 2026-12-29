@@ -387,18 +387,28 @@ class ReaderViewModel(
         stoppingEstimateJob = viewModelScope.launch {
             val range = stats?.stoppingRange(book.key, fraction) ?: return@launch
             // A previous pace cannot predict an illustration. Check the displayed resource locally.
-            if (chapterSpeech()?.first?.any(Char::isLetterOrDigit) == true) _stoppingMinutes.value = range
+            if (readPageString("document.body.innerText")?.any(Char::isLetterOrDigit) == true) _stoppingMinutes.value = range
         }
     }
 
-    suspend fun chapterSpeech(): Pair<String, String?>? {
-        val nav = navigator ?: return null
+    internal suspend fun chapterSpeech(): ChapterSpeech? {
         val publication = (_state.value as? ReaderUiState.Open)?.publication ?: return null
-        val raw = try { evaluateReaderJavascript(nav, "document.body.innerText", nav.currentLocator.value.href.toString())?.value }
+        val text = readPageString("document.body.innerText") ?: return null
+        val page = try { readDomAnchor(navigator) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { null }
+        return ChapterSpeech(text, publication.metadata.languages.firstOrNull(),
+            startAt = page?.text?.highlight, progression = navigator?.currentLocator?.value?.locations?.progression)
+    }
+
+    internal suspend fun reachedFragment(ids: List<String>): String? = readPageString(reachedFragmentScript(ids))
+
+    private suspend fun readPageString(script: String): String? {
+        val nav = navigator ?: return null
+        val raw = try { evaluateReaderJavascript(nav, script, nav.currentLocator.value.href.toString())?.value }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { null } ?: return null
-        val text = runCatching { org.json.JSONTokener(raw).nextValue() as? String }.getOrNull() ?: return null
-        return text to publication.metadata.languages.firstOrNull()
+        return runCatching { org.json.JSONTokener(raw).nextValue() as? String }.getOrNull()
     }
 
     fun canMoveSpeechSection(offset: Int): Boolean {
@@ -530,6 +540,11 @@ class ReaderViewModel(
     private val _chromeAutoHides = MutableStateFlow(true)
     val chromeAutoHides: StateFlow<Boolean> = _chromeAutoHides.asStateFlow()
 
+    /** Opening a menu in the bar uses the controls as much as a tap does, so they stay under it. */
+    fun keepChrome() {
+        _chromeAutoHides.value = false
+    }
+
     fun toggleChrome() {
         _chromeAutoHides.value = false
         _chromeVisible.value = !_chromeVisible.value
@@ -651,33 +666,29 @@ class ReaderViewModel(
     }.stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, emptyList())
 
     fun savePlace(name: String, existing: io.theficos.ereader.reader.ReaderPlace? = null) {
-        val key = editionKey.value ?: return
-        val owner = loadedAccount ?: return
-        if (owner != accountKey() || _placesBusy.value || name.isBlank() || suppressLocatorPublishing || highlightProgressBlocked) return
-        _placesBusy.value = true
-        _placesError.value = false
-        viewModelScope.launch {
-            try {
-                val locator = existing?.locator ?: recreationLocator()?.let(ProgressTracker::serialize) ?: error("No position")
-                check(owner == accountKey())
-                withContext(Dispatchers.IO) {
-                    if (existing == null) preferencesStore.savedPlaces.save(key, owner, name, locator)
-                    else preferencesStore.savedPlaces.rename(key, owner, existing.id, name)
-                }
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { _placesError.value = true }
-            finally { _placesBusy.value = false }
+        if (name.isBlank() || suppressLocatorPublishing || highlightProgressBlocked) return
+        val locator = existing?.locator ?: recreationLocator()?.let(ProgressTracker::serialize)
+        changePlaces { key, owner ->
+            if (existing != null) preferencesStore.savedPlaces.rename(key, owner, existing.id, name)
+            else preferencesStore.savedPlaces.save(key, owner, name, checkNotNull(locator))
         }
     }
 
-    fun removePlace(id: String) {
+    fun removePlace(id: String) = changePlaces { key, owner -> preferencesStore.savedPlaces.remove(key, owner, id) }
+
+    /** Undoes [removePlace]. */
+    fun restorePlace(place: io.theficos.ereader.reader.ReaderPlace) = changePlaces { key, owner ->
+        preferencesStore.savedPlaces.save(key, owner, place.name, place.locator, place.id)
+    }
+
+    private fun changePlaces(change: (key: String, owner: String) -> Unit) {
         val key = editionKey.value ?: return
         val owner = loadedAccount ?: return
         if (owner != accountKey() || _placesBusy.value) return
         _placesBusy.value = true
         _placesError.value = false
         viewModelScope.launch {
-            try { withContext(Dispatchers.IO) { preferencesStore.savedPlaces.remove(key, owner, id) } }
+            try { withContext(Dispatchers.IO) { change(key, owner) } }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { _placesError.value = true }
             finally { _placesBusy.value = false }

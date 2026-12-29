@@ -7,10 +7,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -26,7 +23,6 @@ import io.theficos.ereader.data.local.db.MemoryBookmark
 import io.theficos.quire.R
 
 /** Deliberately opened from reader controls; never interrupts opening or rotating a book. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReadingPauseSheet(
     memory: MemoryBookmark?,
@@ -52,9 +48,7 @@ fun ReadingPauseSheet(
         mutableStateOf(memory?.note.orEmpty())
     }
     val noteTooLong = draft.codePointCount(0, draft.length) > 4000
-    // This scrollable form needs the available viewport, particularly at large font sizes.
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+    DraftSheet(unsaved = draft.trim() != memory?.note.orEmpty().trim(), onDismiss = onDismiss) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding()
             .verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {

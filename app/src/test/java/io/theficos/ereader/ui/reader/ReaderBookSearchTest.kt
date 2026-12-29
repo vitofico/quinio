@@ -22,7 +22,7 @@ import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33])
+@Config(sdk = [33], application = android.app.Application::class)
 class ReaderBookSearchTest {
     private val one = Link(Url("one.xhtml")!!, MediaType.XHTML, title = "One")
     private val two = Link(Url("two.xhtml")!!, MediaType.XHTML, title = "Two")
@@ -118,5 +118,21 @@ class ReaderBookSearchTest {
         assertThat(currentChapterIndex(chapters, result)).isEqualTo(-1)
         assertThat(currentChapterIndex(chapters, chapters[1].locator)).isEqualTo(1)
         assertThat(currentChapterIndex(chapters + ReaderChapter("parent", 0, result), result)).isEqualTo(3)
+    }
+
+    @Test fun `the current section is the last one the page has reached in a shared file`() {
+        val chapters = listOf("a", "b", "c").map {
+            ReaderChapter(it, 0, result.copy(locations = Locator.Locations(fragments = listOf(it))))
+        }
+        assertThat(sharedFragments(chapters, result)).containsExactly("a", "b", "c").inOrder()
+        assertThat(currentChapterIndex(chapters, result, reached = "b")).isEqualTo(1)
+        // A contents tap names its section itself.
+        assertThat(currentChapterIndex(chapters, chapters[2].locator, reached = "b")).isEqualTo(2)
+        // Nothing to ask the page when the file has one entry.
+        assertThat(sharedFragments(chapters.take(1), result)).isEmpty()
+    }
+
+    @Test fun `the page lookup quotes ids from the book`() {
+        assertThat(reachedFragmentScript(listOf("a\"];alert(1)//"))).contains("""["a\"];alert(1)\/\/"]""")
     }
 }

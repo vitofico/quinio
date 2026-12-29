@@ -3,6 +3,8 @@ package io.theficos.ereader.reader
 import org.json.JSONObject
 import org.readium.r2.shared.publication.Locator
 
+private val DOCUMENT_HASH = Regex("[a-f0-9]{64}")
+
 /** Structural reading order is stable across fonts; a saved percentage is not a row's order. */
 data class HighlightLocation(val locator: Locator, val path: List<Int>, val offset: Int) {
     companion object {
@@ -12,7 +14,7 @@ data class HighlightLocation(val locator: Locator, val path: List<Int>, val offs
             val raw = locator.locations.otherLocations[StructuralSelectionAnchors.KEY] ?: return@runCatching null
             val anchor = if (raw is String) JSONObject(raw) else JSONObject(raw.toString())
             if (anchor.optInt("version") != 3 || anchor.optString("href") != locator.href.toString() ||
-                !anchor.optString("documentHash").matches(Regex("[a-f0-9]{64}")) ||
+                !anchor.optString("documentHash").matches(DOCUMENT_HASH) ||
                 anchor.optString("quote").isBlank() || !anchor.has("rangeText")) return@runCatching null
             fun point(name: String): Pair<List<Int>, Int> {
                 val point = anchor.getJSONObject(name)

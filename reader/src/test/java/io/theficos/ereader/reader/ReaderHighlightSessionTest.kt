@@ -35,6 +35,19 @@ class ReaderHighlightSessionTest {
             .containsExactly(HighlightColour.GREEN.highlightTint(), HighlightColour.PINK.highlightTint()).inOrder()
     }
 
+    @Test fun `a change to one highlight parses only that one again`() {
+        val locator = Locator(Url("chapter.xhtml")!!, MediaType.XHTML, text = Locator.Text(highlight = "selected quote"),
+            locations = Locator.Locations(otherLocations = mapOf(StructuralSelectionAnchors.KEY to "{}"))).toJSON().toString()
+        val first = highlight("first", locator, HighlightColour.GREEN)
+        val second = highlight("second", locator, HighlightColour.GREEN)
+        val before = ReaderHighlightSession.parseHighlights(listOf(first, second))
+        val after = ReaderHighlightSession.parseHighlights(
+            listOf(first.copy(comment = "A note"), second.copy(colour = HighlightColour.PINK)), before)
+
+        assertThat(after.decorations[0]).isSameInstanceAs(before.decorations[0])
+        assertThat((after.decorations[1].style as Decoration.Style.Highlight).tint).isEqualTo(HighlightColour.PINK.highlightTint())
+    }
+
     @Test fun `the shared semantic palette contains three distinct opaque tints`() {
         val colours = HighlightColour.entries.map { it.highlightTint() }
         assertThat(colours.toSet()).hasSize(3)

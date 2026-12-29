@@ -1,10 +1,23 @@
 package io.theficos.ereader.ui.reader
 
+import android.content.Context
+import android.net.Uri
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.core.app.ActivityOptionsCompat
+import androidx.test.core.app.ApplicationProvider
 import io.theficos.ereader.data.ai.DiscussAnswer
 import io.theficos.ereader.data.ai.DiscussLimits
 import io.theficos.ereader.data.ai.DiscussRequest
+import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import androidx.compose.ui.test.hasSetTextAction
@@ -17,10 +30,12 @@ import io.theficos.ereader.core.model.DocumentIdentity
 import io.theficos.ereader.core.model.Highlight
 import io.theficos.ereader.core.model.HighlightColour
 import io.theficos.ereader.ui.theme.QuireTheme
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -108,5 +123,44 @@ class NotebookBooksComposeTest {
         }
         rule.onNodeWithText("Think it through").assertDoesNotExist()
         rule.runOnIdle { assertEquals(false, discussion.state.value.open) }
+    }
+
+    @Test fun reviewWithoutANoteGoesStraightToTheAnswerButtons() {
+        show(first)
+        rule.onNodeWithText("Review up to five passages").performClick()
+        rule.onNodeWithText("First text").assertIsDisplayed()
+        rule.onNodeWithText("Reveal note").assertDoesNotExist()
+    }
+
+    @Test fun anExportSurvivesAndroidRestartingTheScreenWhileTheFileIsChosen() {
+        var requestCode = 0
+        val owner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(code: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?) {
+                    requestCode = code
+                }
+            }
+        }
+        val rows = mutableStateOf(listOf(first, second))
+        val restore = StateRestorationTester(rule)
+        restore.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                QuireTheme { NotebookScreen(rows.value, "export", { false }, {}, {}) }
+            }
+        }
+        rule.onNodeWithText("Export notebook").performClick()
+        rule.onNodeWithText("Include private notes").performClick()
+        rule.onNodeWithText("Markdown").performClick()
+
+        rule.runOnIdle { rows.value = emptyList() } // a new process starts before the notebook has loaded
+        restore.emulateSavedInstanceStateRestore()
+        val uri = Uri.parse("content://test/notebook.md")
+        val written = ByteArrayOutputStream()
+        shadowOf(ApplicationProvider.getApplicationContext<Context>().contentResolver).registerOutputStream(uri, written)
+        rule.runOnIdle { owner.activityResultRegistry.dispatchResult(requestCode, uri) }
+        rule.runOnIdle { rows.value = listOf(first, second) }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Notebook exported").fetchSemanticsNodes().isNotEmpty() }
+        val text = written.toString()
+        assertTrue(text, "First text" in text && "Other text" in text && "needle" in text)
     }
 }

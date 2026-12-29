@@ -43,6 +43,10 @@ internal class ReaderHighlights(
     private val _loadError = MutableStateFlow<UiText?>(null)
     val loadError = _loadError.asStateFlow()
 
+    private val _removed = MutableStateFlow<RemovedHighlight?>(null)
+    /** The last highlight removed here, while its removal can still be undone. */
+    val removed = _removed.asStateFlow()
+
     init {
         scope.launch {
             repository.ownerScopes.collect {
@@ -68,6 +72,7 @@ internal class ReaderHighlights(
         _items.value = emptyList()
         _mode.value = false
         _notice.value = null
+        _removed.value = null
         reload()
     }
 
@@ -112,8 +117,11 @@ internal class ReaderHighlights(
         _editor.value = HighlightEditor.New(locator.toJSON().toString(), text)
     }
 
+    /** A tap on a drawn highlight edits it only in Highlight mode; otherwise the tap belongs to the page. */
+    fun editOnPage(id: String): Boolean = _mode.value && edit(id)
+
     fun edit(id: String): Boolean {
-        if (!_mode.value || _busy.value) return false
+        if (_busy.value) return false
         val highlight = _items.value.firstOrNull { it.id == id } ?: return false
         _error.value = null
         editorOwner = repository.ownerScope
@@ -148,9 +156,34 @@ internal class ReaderHighlights(
     }
 
     fun remove() {
-        if (_editor.value !is HighlightEditor.Existing) return
-        change { _, editor -> repository.delete((editor as HighlightEditor.Existing).highlight.id) }
+        val edited = (_editor.value as? HighlightEditor.Existing)?.highlight ?: return
+        // The saved row, which a sync may have changed since the editor opened.
+        val highlight = _items.value.firstOrNull { it.id == edited.id } ?: edited
+        change { _, _ ->
+            val owner = repository.ownerScope
+            repository.delete(highlight.id)
+            _removed.value = RemovedHighlight(highlight, owner)
+        }
     }
+
+    /** Saves the passage again as a new highlight: the removal may already have reached other devices. */
+    fun undoRemove() {
+        val book = document ?: return
+        val removed = _removed.value ?: return
+        _removed.value = null
+        if (removed.owner != repository.ownerScope) return
+        scope.launch {
+            try {
+                with(removed.highlight) { repository.create(book, locator, text, colour, comment) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                notify(uiText(R.string.reader_highlight_save_failed))
+            }
+        }
+    }
+
+    fun forgetRemoved(removed: RemovedHighlight) { if (_removed.value == removed) _removed.value = null }
 
     private fun change(action: suspend (Document, HighlightEditor) -> Unit) {
         val book = document ?: return
@@ -182,6 +215,8 @@ internal class ReaderHighlights(
     fun notify(message: UiText) { _notice.value = message }
     fun clearNotice(message: UiText) { if (_notice.value == message) _notice.value = null }
 }
+
+internal data class RemovedHighlight(val highlight: Highlight, val owner: String)
 
 internal sealed interface HighlightEditor {
     val text: String

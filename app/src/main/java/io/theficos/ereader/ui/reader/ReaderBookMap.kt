@@ -15,6 +15,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.collapse
+import androidx.compose.ui.semantics.expand
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import io.theficos.ereader.core.metadata.LocalSpine
 import io.theficos.ereader.core.model.Highlight
@@ -76,7 +80,15 @@ internal fun LazyListScope.bookMapRows(
             val bookmarks = grouped.count { it.highlightId == null }
             val saved = stringResource(R.string.reader_places)
             val highlighted = stringResource(R.string.reader_map_passages)
-            TextButton(onClick = { select(index) }, modifier = Modifier.fillMaxWidth().padding(start = (section.depth * 12).dp)) {
+            val open = selected == index
+            val state = stringResource(if (open) R.string.notebook_expanded else R.string.notebook_collapsed)
+            TextButton(
+                onClick = { select(index) },
+                modifier = Modifier.fillMaxWidth().padding(start = (section.depth * 12).dp).semantics {
+                    stateDescription = state
+                    if (open) collapse { select(index); true } else expand { select(index); true }
+                },
+            ) {
                 Column(Modifier.fillMaxWidth()) {
                     Text(title)
                     if (grouped.isNotEmpty()) Text(
@@ -84,7 +96,7 @@ internal fun LazyListScope.bookMapRows(
                         style = MaterialTheme.typography.labelMedium)
                 }
             }
-            if (selected == index) {
+            if (open) {
                 var excerpt by remember(section, map.path) { mutableStateOf<String?>(null) }
                 LaunchedEffect(section, map.path) {
                     excerpt = try {

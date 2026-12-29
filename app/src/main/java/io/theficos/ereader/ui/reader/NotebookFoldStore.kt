@@ -18,4 +18,11 @@ internal class NotebookFoldStore(context: Context, private val ownerScope: Strin
     fun save(expanded: Set<String>) {
         prefs.edit().putStringSet(ownerScope, expanded).apply()
     }
+
+    // The passages of an export while its file picker is open: Android may restart this screen meanwhile.
+    fun readExport(): Set<String>? = prefs.getStringSet("export:$ownerScope", null)?.toSet()
+
+    fun saveExport(ids: Set<String>?) {
+        prefs.edit().putStringSet("export:$ownerScope", ids).apply()
+    }
 }

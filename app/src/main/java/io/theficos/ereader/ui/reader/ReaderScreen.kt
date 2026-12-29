@@ -19,12 +19,15 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -34,6 +37,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -74,8 +78,10 @@ import io.theficos.ereader.ui.theme.AppTheme
 import io.theficos.ereader.ui.uiText
 import io.theficos.ereader.ui.taste.FinishRating
 import io.theficos.quire.R
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.readium.r2.navigator.epub.EpubNavigatorFactory
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
 import org.readium.r2.shared.publication.Locator
@@ -126,7 +132,6 @@ private fun ReaderScreenContent(
     val draft by viewModel.preferenceDraft.collectAsState()
     val editionTypography by viewModel.editionTypographyEnabled.collectAsState()
     val discussLimits by discussion.limits.collectAsState()
-    val discussionState by discussion.state.collectAsState()
     val chromeVisible by viewModel.chromeVisible.collectAsState()
     val chromeAutoHides by viewModel.chromeAutoHides.collectAsState()
     val liveLocator by viewModel.currentLocator.collectAsState()
@@ -146,6 +151,8 @@ private fun ReaderScreenContent(
     var selectionController by remember { mutableStateOf<ReaderSelectionController?>(null) }
     var selectionActive by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
+    // The highlights list covers the page's own snackbar.
+    val listSnackbar = remember { SnackbarHostState() }
     val saveEpubAs = rememberSaveEpubAs(snackbar)
     var dragPercent by remember { mutableStateOf<Double?>(null) }
     var dragPreview by remember { mutableStateOf<Locator?>(null) }
@@ -179,6 +186,17 @@ private fun ReaderScreenContent(
             snackbar.showSnackbar(message.asString(context))
             viewModel.highlighting.clearNotice(message)
         }
+    }
+    val removedHighlight by viewModel.highlighting.removed.collectAsState()
+    LaunchedEffect(removedHighlight, highlightsVisible) {
+        val removed = removedHighlight ?: return@LaunchedEffect
+        val result = (if (highlightsVisible) listSnackbar else snackbar).showSnackbar(
+            context.getString(R.string.reader_highlight_removed),
+            context.getString(R.string.common_undo),
+            duration = SnackbarDuration.Long,
+        )
+        if (result == SnackbarResult.ActionPerformed) viewModel.highlighting.undoRemove()
+        else viewModel.highlighting.forgetRemoved(removed)
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -349,7 +367,7 @@ private fun ReaderScreenContent(
                             highlights = highlights,
                             highlightMode = highlightMode,
                             onHighlightSelected = viewModel.highlighting::select,
-                            onHighlightActivated = viewModel.highlighting::edit,
+                            onHighlightActivated = viewModel.highlighting::editOnPage,
                             onSelectionChanged = { selectionActive = it },
                             onControllerReady = {
                                 selectionController = it
@@ -365,6 +383,7 @@ private fun ReaderScreenContent(
                         onNavigate = { showNavigation = true },
                         onBookmarks = { showBookmarks = true },
                         onReadAloud = { showReadAloud = true },
+                        onMore = viewModel::keepChrome,
                         visible = chromeVisible || highlightMode,
                         title = s.document.title,
                         onBack = handleBack,
@@ -471,8 +490,8 @@ private fun ReaderScreenContent(
                             openSentence = viewModel::exploreSpokenSentence, canMove = viewModel::canMoveSpeechSection)
                     }
                     if (showBookmarks) {
-                        ReaderBookmarksSheet(places, placesBusy, placesError, memoryScope,
-                            onSave = viewModel::savePlace, onRemove = viewModel::removePlace,
+                        ReaderBookmarksSheet(places, placesBusy, placesError, memoryScope, liveLocator,
+                            onSave = viewModel::savePlace, onRemove = viewModel::removePlace, onRestore = viewModel::restorePlace,
                             onJump = { viewModel.explorePlace(it); showBookmarks = false }, onDismiss = { showBookmarks = false })
                     }
                     if (showNavigation) {
@@ -487,6 +506,7 @@ private fun ReaderScreenContent(
                             ),
                             edition = s.document.identity.contentHash.orEmpty().take(12).lowercase(),
                             currentReference = viewModel::currentReference,
+                            reachedFragment = viewModel::reachedFragment,
                             openReference = { reference ->
                                 viewModel.exploreReference(reference).also { if (it) showNavigation = false }
                             },
@@ -531,6 +551,36 @@ private fun ReaderScreenContent(
                     if (showDetails) {
                         detailsSheet { showDetails = false }
                     }
+                    if (highlightsVisible) {
+                        // Parsing every saved position is too slow for a frame.
+                        val listed by produceState<List<HighlightListItem>?>(null, highlights, s.publication) {
+                            value = withContext(Dispatchers.Default) { highlightListItems(highlights, s.publication.readingOrder) }
+                        }
+                        Dialog(
+                            onDismissRequest = handleBack,
+                            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+                        ) {
+                            HighlightsScreen(
+                                bookTitle = s.document.title,
+                                items = remember(listed, highlightPositionUncertain) {
+                                    listed.orEmpty().map { if (highlightPositionUncertain) it.copy(canJump = false) else it }
+                                },
+                                isLoading = highlightsLoading || listed == null,
+                                jumpingId = jumpingHighlight,
+                                error = highlightJumpError ?: highlightsLoadError,
+                                onHighlightClick = viewModel::jumpToHighlight,
+                                onBack = handleBack,
+                                onRetry = if (highlightJumpError == null && highlightsLoadError != null) viewModel.highlighting::reload else null,
+                                selectLimit = discussLimits?.maxHighlights,
+                                onThinkThrough = discussion::open,
+                                onEdit = { viewModel.highlighting.edit(it) },
+                            )
+                            Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.BottomCenter) {
+                                SnackbarHost(listSnackbar)
+                            }
+                        }
+                    }
+                    // After the list, which can open it: windows stack in the order they are composed.
                     highlightEditor?.let { editor ->
                         HighlightEditorSheet(
                             editor = editor,
@@ -541,38 +591,8 @@ private fun ReaderScreenContent(
                             onDismiss = viewModel.highlighting::dismissEditor,
                         )
                     }
-                    if (highlightsVisible) {
-                        Dialog(
-                            onDismissRequest = handleBack,
-                            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-                        ) {
-                            HighlightsScreen(
-                                bookTitle = s.document.title,
-                                items = remember(highlights, s.publication, highlightPositionUncertain) {
-                                    highlightListItems(highlights, s.publication.readingOrder).map {
-                                        if (highlightPositionUncertain) it.copy(canJump = false) else it
-                                    }
-                                },
-                                isLoading = highlightsLoading,
-                                jumpingId = jumpingHighlight,
-                                error = highlightJumpError ?: highlightsLoadError,
-                                onHighlightClick = viewModel::jumpToHighlight,
-                                onBack = handleBack,
-                                onRetry = if (highlightJumpError == null && highlightsLoadError != null) viewModel.highlighting::reload else null,
-                                selectLimit = discussLimits?.maxHighlights,
-                                onThinkThrough = discussion::open,
-                            )
-                        }
-                    }
-                    if (discussionState.open) {
-                        // Over the highlights, like them, so the book stays open underneath.
-                        Dialog(
-                            onDismissRequest = discussion::close,
-                            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-                        ) {
-                            HighlightsDiscussionScreen(discussion)
-                        }
-                    }
+                    // Over the highlights, like them, so the book stays open underneath.
+                    HighlightsDiscussionDialog(discussion)
                 }
             }
         }
