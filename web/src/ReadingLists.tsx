@@ -8,6 +8,7 @@ import type { Facets } from './shelfSearch'
 import { orderName } from './ShelfViews'
 import { shelfLabel as l } from './shelfLabels'
 import { shelfFilters, shelfSortOrders } from './Shelf'
+import { sharesIdentifier } from './discovery/books'
 
 export type Search = {
   facets?: Facets
@@ -696,10 +697,7 @@ export function EditionComparison({
   t: Translate
 }) {
   const related = data.books.filter(
-    (other) =>
-      other.key === book.key ||
-      (book.metadata_id && book.metadata_id === other.metadata_id) ||
-      (book.isbn && book.isbn === other.isbn),
+    (other) => other.key === book.key || sharesIdentifier(book, other),
   )
   return (
     <>

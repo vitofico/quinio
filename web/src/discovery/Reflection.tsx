@@ -9,6 +9,14 @@ type Props = { storage: Replica; lang: string }
 type Entries = Map<string, string>
 const key = 'journal-entries'
 const listeners = new Set<(store: Replica, id: string) => void>()
+// Text not saved yet, with the saved text it started from. It waits here while the reader is on another page.
+const drafts = new WeakMap<Replica, Map<string, {text: string; from: string}>>()
+function keepDraft(store: Replica, id: string, text: string, from: string) {
+  const kept = drafts.get(store) ?? new Map()
+  drafts.set(store, kept)
+  if (text === from) kept.delete(id)
+  else kept.set(id, {text, from})
+}
 function notify(store: Replica, id: string) {
   for (const listener of listeners) listener(store, id)
 }
@@ -46,7 +54,7 @@ export function JournalArchive({books, storage, lang}: Props & {books: readonly 
 }
 
 export function Reflection({id, title, storage, lang}: Props & {id: string; title: string}) {
-  const [expanded, setExpanded] = useState(false)
+  const [expanded, setExpanded] = useState(() => !!drafts.get(storage)?.has(id))
   const [saved, setSaved] = useState<{store: Replica; text: string}>()
   const [draft, setDraft] = useState('')
   const [error, setError] = useState<'conflict'|'failed'>()
@@ -71,9 +79,10 @@ export function Reflection({id, title, storage, lang}: Props & {id: string; titl
     let live = true
     void storage.getPreference<Entries>(key).then(entries => {
       if (!live) return
-      const value = entries?.get(id)
-      setSaved({store: storage, text: value ?? ''})
-      setDraft(value ?? '')
+      const value = entries?.get(id) ?? '', kept = drafts.get(storage)?.get(id)
+      // From the text the draft started with, saving notices a change made meanwhile in another tab.
+      setSaved({store: storage, text: kept?.from ?? value})
+      setDraft(kept?.text ?? value)
     }).catch(() => { if (live) setError('failed') })
     return () => { live = false }
   }, [expanded, storage, id, loaded])
@@ -91,6 +100,7 @@ export function Reflection({id, title, storage, lang}: Props & {id: string; titl
         else entries.delete(id)
         return entries
       })
+      keepDraft(storage, id, text, text)
       notify(storage, id)
       setSaved({store: storage, text})
       setDraft(text)
@@ -98,11 +108,11 @@ export function Reflection({id, title, storage, lang}: Props & {id: string; titl
     } catch (reason) { setError(reason === conflict ? 'conflict' : 'failed') }
     finally { setBusy(false) }
   }
-  return <details className="journal-entry" onToggle={event => setExpanded(event.currentTarget.open)}>
+  return <details className="journal-entry" open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
     <summary>{copy('journal')} · {title}</summary>
     {loaded !== undefined && <>
       <textarea rows={4} value={draft} aria-label={title} disabled={busy}
-        onChange={e => { setDraft(e.target.value); setDone(false) }} />
+        onChange={e => { setDraft(e.target.value); keepDraft(storage, id, e.target.value, loaded); setDone(false) }} />
       <button className="primary" disabled={busy || draft.trim() === loaded} onClick={() => void save()}>{copy('save')}</button>
       {done && <span role="status">{copy('saved')}</span>}
     </>}

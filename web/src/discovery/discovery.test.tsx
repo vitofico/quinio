@@ -9,7 +9,7 @@ import { translator } from "../language";
 import { DiscoveryPanel } from "./DiscoveryPanel";
 import { AiSettingsPanel, ReaderProfilePanel } from "./AiSettings";
 import { InsightPanel } from "./Insights";
-import { normalizeIsbn, seriesContinuation } from "./books";
+import { normalizeIsbn, seriesContinuation, sharesIdentifier } from "./books";
 
 const sample = { metadata_id: "book-123", content_hash: "hash-123" };
 const style = { tone: "neutral", language: "auto" };
@@ -52,6 +52,11 @@ describe("discovery", () => {
     expect(normalizeIsbn("0-8044-2957-X")).toBe("9780804429573");
     expect(normalizeIsbn("9780804429572")).toBeUndefined();
     expect(normalizeIsbn("0000000000000")).toBeUndefined();
+    expect(sharesIdentifier({ isbn: "0-8044-2957-X" }, { isbn: "9780804429573" })).toBe(true);
+    expect(sharesIdentifier({ isbn: "not an isbn" }, { isbn: "not an isbn" })).toBe(true);
+    expect(sharesIdentifier({ isbn: "not an isbn" }, { isbn: "another" })).toBe(false);
+    expect(sharesIdentifier({ isbn: "" }, { isbn: "" })).toBe(false);
+    expect(sharesIdentifier({}, {})).toBe(false);
     expect(seriesContinuation([
       { id: "2", title: "Second", seriesName: "Example", seriesPosition: 2, status: "finished" },
       { id: "4", title: "Fourth", seriesName: "Example", seriesPosition: 4 },

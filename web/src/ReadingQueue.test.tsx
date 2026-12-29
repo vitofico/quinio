@@ -112,3 +112,9 @@ it('pages long queues and keeps the selected edition accessible when moved to fi
   await screen.findByText('Volume 30', {selector:'strong'})
   expect(screen.getByText('1 / 2')).toBeTruthy()
 })
+
+it('names PDFs on its import button when the server converts them', async () => {
+  const props = await setup()
+  render(<ReadingQueue {...props} choose={vi.fn()} pdf />)
+  expect(await screen.findByRole('button', { name: 'Import EPUB or PDF' })).toBeTruthy()
+})

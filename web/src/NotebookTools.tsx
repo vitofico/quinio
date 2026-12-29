@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Highlight, Replica } from './data'
 import { FormattedNote } from './FormattedNote'
 import { QuoteCard } from './QuoteCard'
+import { ask } from './ask'
 import {
   colourNames, colours, emptyOrganisation, linkedIds, organisationKey, setTags, tagsOf, toggleLink,
   type Filters, type Organisation,
@@ -60,12 +61,16 @@ export function NotebookFilters({rows, filters, change, data, t}: {
   </section>
 }
 
-function EditComment({item, save, t}: {item: Highlight; save: StoreHighlight; t: Translate}) {
+/** What the dialog must ask about before it goes away. */
+type Unsaved = { current: { comment: boolean; labels: boolean } }
+
+function EditComment({item, save, unsaved, t}: {item: Highlight; save: StoreHighlight; unsaved: Unsaved; t: Translate}) {
   const [original, setOriginal] = useState(item.comment ?? '')
   const [text, setText] = useState(original)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
   const conflict = original !== (item.comment ?? '')
+  useEffect(() => { unsaved.current.comment = text !== original }, [unsaved, text, original])
   async function submit() {
     setFailed(false)
     setBusy(true)
@@ -88,8 +93,8 @@ function EditComment({item, save, t}: {item: Highlight; save: StoreHighlight; t:
   </div>
 }
 
-function Organise({item, data, edit, rows, show, t}: {
-  item: Highlight; data: Organisation; edit: Edit; rows: Highlight[]; show: (id:string) => void; t: Translate
+function Organise({item, data, edit, rows, show, unsaved, t}: {
+  unsaved: Unsaved; item: Highlight; data: Organisation; edit: Edit; rows: Highlight[]; show: (id:string) => void; t: Translate
 }) {
   const [terms, setTerms] = useState('')
   const [tags, changeTags] = useState(tagsOf(data, item.id).join(', '))
@@ -106,6 +111,7 @@ function Organise({item, data, edit, rows, show, t}: {
   }
   const dirtyTags = tagsOf(data,item.id).join(', ') !== tags
   const dirtyLegend = (data.legend[item.colour] ?? '') !== meaning
+  useEffect(() => { unsaved.current.labels = dirtyTags || dirtyLegend }, [unsaved, dirtyTags, dirtyLegend])
   return <div className="notebook-organise">
     <small>{t('Tags, colour meanings and links stay in this browser.')}</small>
     <label>{t('Tags, separated by commas')}
@@ -142,19 +148,43 @@ export function PassageDialog({item, rows, data, edit, save, show, close, t}: {
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [card, setCard] = useState(false)
+  const unsaved = useRef({comment: false, labels: false})
+  const asking = useRef(false), answered = useRef(false)
+  async function leave(action: () => void) {
+    if (unsaved.current.comment || unsaved.current.labels) {
+      asking.current = true
+      const discard = await ask(t('Discard what you wrote and did not save?'),
+        {confirm: t('Discard'), cancel: t('Keep editing'), destructive: true})
+      asking.current = false
+      if (!discard) return
+    }
+    action()
+  }
   useEffect(() => {
     const node = dialog.current!
     node.showModal()
     return () => node.close()
   }, [])
-  return <dialog ref={dialog} className="ask passage-dialog" aria-label={t('Passage details')} onCancel={close}>
-    <div className="actions"><button onClick={close}>{t('Close')}</button></div>
+  return <dialog ref={dialog} className="ask passage-dialog" aria-label={t('Passage details')}
+    onCancel={event => {
+      event.preventDefault()
+      // One Escape can reach both the question and this dialog: then it was the answer.
+      if (asking.current) answered.current = !event.cancelable
+      else if (event.cancelable) void leave(close)
+    }}
+    // On a repeated Escape a browser may close the dialog without letting the page object: open it again and ask.
+    onClose={() => {
+      dialog.current?.showModal()
+      if (!answered.current) void leave(close)
+      answered.current = false
+    }}>
+    <div className="actions"><button onClick={() => void leave(close)}>{t('Close')}</button></div>
     <h2>{item.book_title || t('Untitled book')}</h2>
     <small>{[item.book_author, new Date(item.created_at).toLocaleDateString(document.documentElement.lang || 'en')].filter(Boolean).join(' · ')}</small>
     <blockquote>{item.text}</blockquote>
     <button aria-expanded={card} onClick={() => setCard(!card)}>{t('Quotation card')}</button>
     {card && <QuoteCard item={item} t={t} />}
-    {save ? <EditComment item={item} save={save} t={t} /> : item.comment && <FormattedNote text={item.comment} />}
-    {edit && <Organise {...{item, rows, data, edit, show, t}} />}
+    {save ? <EditComment item={item} save={save} unsaved={unsaved} t={t} /> : item.comment && <FormattedNote text={item.comment} />}
+    {edit && <Organise {...{item, rows, data, edit, unsaved, t}} show={id => void leave(() => show(id))} />}
   </dialog>
 }

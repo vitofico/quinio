@@ -168,3 +168,40 @@ describe('book disclosures', () => {
     expect((screen.getByRole('checkbox', { name: 'Select: Another line' }) as HTMLInputElement).checked).toBe(true)
   })
 })
+
+describe('long and copied passages', () => {
+  const show = (passages: Highlight[], report = vi.fn()) => {
+    render(<Passages passages={passages} books={[]} t={key => key} open={vi.fn()} report={report} />)
+    return report
+  }
+
+  it('puts a broad search on the page in steps and still counts every match', () => {
+    show(Array.from({ length: 2000 }, (_, i) => ({ ...rows[0], id: String(i), text: 'Line ' + i })))
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'line' } })
+    expect(document.querySelectorAll('article')).toHaveLength(50)
+    expect(screen.getByText('2000 passages')).toBeTruthy()
+    const more = () => screen.getByRole('button', { name: 'Show more · Libro' })
+    expect(more().textContent).toBe('Show more (1950)')
+    fireEvent.click(more())
+    expect(document.querySelectorAll('article')).toHaveLength(100)
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'lin' } })
+    expect(document.querySelectorAll('article')).toHaveLength(50)
+  })
+
+  it('confirms a copied quote and explains a refused clipboard', async () => {
+    const writeText = vi.fn(async () => {})
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    try {
+      const report = show([rows[0]])
+      fireEvent.click(screen.getByRole('button', { name: /^Copy as quote/ }))
+      expect((await screen.findByRole('button', { name: /^Copied\./ })).textContent).toBe('Copied.')
+      expect(document.querySelector('[aria-live=polite]')!.textContent).toBe('Copied.')
+      expect(writeText).toHaveBeenCalledWith('È una frase — Libro')
+      expect(report).not.toHaveBeenCalled()
+      await screen.findByRole('button', { name: /^Copy as quote/ }, { timeout: 3000 })
+      writeText.mockRejectedValueOnce(new DOMException('denied', 'NotAllowedError'))
+      fireEvent.click(screen.getByRole('button', { name: /^Copy as quote/ }))
+      await waitFor(() => expect(report).toHaveBeenCalledWith('Could not copy the quote.'))
+    } finally { Reflect.deleteProperty(navigator, 'clipboard') }
+  })
+})

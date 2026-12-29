@@ -26,6 +26,8 @@ type Props = {
   prepare?: (book: ShelfBook) => Promise<void>
   loadCover?: LoadCover
   choose?: (key?: string) => void
+  /** The server turns PDFs into EPUBs, so the picker takes both. */
+  pdf?: boolean
   canPrepare?: (book: ShelfBook) => boolean
   conversions?: ReactNode
   t: (key: string) => string
@@ -130,6 +132,7 @@ export function ReadingQueue({
   canPrepare,
   loadCover,
   choose,
+  pdf,
   conversions,
   hosted,
   onReopen,
@@ -232,7 +235,7 @@ export function ReadingQueue({
                 <p className="hint">{label('none')}</p>
               ))}
             <div className="actions">
-              {choose && <button onClick={() => choose()}>{t('Import EPUB')}</button>}
+              {choose && <button onClick={() => choose()}>{t(pdf ? 'Import EPUB or PDF' : 'Import EPUB')}</button>}
               <a href="#/catalog">{label('catalog')}</a>
               {!!queue.length && (
                 <button disabled={checking} onClick={() => checkOffline(queue)}>
@@ -501,7 +504,7 @@ export function ReadingQueue({
                     {choose && <button onClick={() => choose(key)}>{t('Open your copy')}</button>}
                   </div>
                 ) : (
-                  choose && <button onClick={() => choose()}>{t('Import EPUB')}</button>
+                  choose && <button onClick={() => choose()}>{t(pdf ? 'Import EPUB or PDF' : 'Import EPUB')}</button>
                 )}
               </div>
               <details>

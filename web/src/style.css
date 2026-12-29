@@ -463,6 +463,20 @@ select.quiet:hover {
   overflow-wrap: anywhere;
   margin: 0 0 1rem;
 }
+/* What an action came to, in sight wherever the page is scrolled to. */
+.page-notice.notice {
+  position: sticky;
+  top: 0.75rem;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  box-shadow: var(--shadow-pop);
+}
+.page-notice button {
+  flex: none;
+}
 .notice ul {
   margin: 0.4rem 0 0;
   padding-inline-start: 1.2rem;
@@ -489,8 +503,11 @@ select.quiet:hover {
   font-weight: 600;
 }
 .splash {
+  display: grid;
+  place-items: center;
   min-height: 100vh;
   background: var(--paper);
+  color: var(--muted);
 }
 
 /* Layout shell */

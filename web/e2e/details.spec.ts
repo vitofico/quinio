@@ -285,7 +285,7 @@ test('the reader keeps only the changes they tick, and a chosen cover replaces t
   await sheet.getByRole('checkbox', { name: 'Series' }).uncheck()
   await sheet.getByRole('button', { name: 'Apply' }).click()
   await expect(sheet).toHaveCount(0)
-  await expect(page.getByRole('status')).toHaveText('Updated: description. New cover.')
+  await expect(page.getByRole('status').filter({ hasText: /./ })).toHaveText('Updated: description. New cover.')
   await expect(improve).toBeFocused()
 
   await expect(page.getByText(blurb)).toBeVisible()
@@ -310,7 +310,7 @@ test('a book that needs nothing says so and opens no preview', async ({ page }) 
   await page.goto('/quire/#/library')
   await page.locator('input[type=file]').setInputFiles(coveredBook())
   await page.getByRole('button', { name: 'Improve details' }).click()
-  await expect(page.getByRole('status')).toHaveText('These details already look right.')
+  await expect(page.getByRole('status').filter({ hasText: /./ })).toHaveText('These details already look right.')
   await expect(page.getByRole('dialog')).toHaveCount(0)
   expect(calls.filter(call => call.path === '/details/v1/tidy')).toHaveLength(1)
 })
@@ -338,7 +338,7 @@ test('a painted cover is asked for only on apply and the preview fits a phone', 
   const choices = () => calls.filter(call => call.path === '/details/v1/lookup').map(call => call.body?.cover_choice)
   expect(choices()).toEqual([undefined, 'draw'])
   await sheet.getByRole('button', { name: 'Apply' }).click()
-  await expect(page.getByRole('status')).toHaveText('New cover. A painted cover is on its way.')
+  await expect(page.getByRole('status').filter({ hasText: /./ })).toHaveText('New cover. A painted cover is on its way.')
   expect(choices()).toEqual([undefined, 'draw', 'paint'])
 
   // Escape closes a preview without keeping anything, and focus comes back.
@@ -365,7 +365,7 @@ test('a cover that fails to download does not hold back the text changes', async
   await expect(sheet.getByRole('alert')).toBeVisible()
   await sheet.getByRole('button', { name: 'Apply' }).click()
   await expect(sheet).toHaveCount(0)
-  await expect(page.getByRole('status')).toHaveText('Updated: description.')
+  await expect(page.getByRole('status').filter({ hasText: /./ })).toHaveText('Updated: description.')
   await expect(page.getByText('A desert planet.')).toBeVisible()
   // The book's own cover stays, and the drawn one is not asked for again.
   await expect(page.locator('.detail-cover img')).toHaveCount(1)

@@ -7,6 +7,7 @@ import { DiscoveryPanel } from './DiscoveryPanel'
 import { ReadingCalendar } from './ReadingCalendar'
 import { readingStatistics } from './readingStatistics'
 import { YearReview } from './YearReview'
+import { Reflection } from './Reflection'
 import { TasteProfile } from './TasteUi'
 import { profileLabels } from './profileLabels'
 import { useTaste } from './useTaste'
@@ -124,4 +125,30 @@ it('keeps session reflections editable independently of sessions and supports er
   fireEvent.click(screen.getByText('Save'))
   await waitFor(() => expect(screen.queryByText('All reflections · 1')).toBeNull())
   expect((await storage.getPreference<Map<string,string>>('journal-entries'))?.size).toBe(0)
+})
+
+it('brings an unsaved reflection back to its own library, and saves it only when asked', async () => {
+  const storage = await account(), other = await account()
+  const reflection = (store: Replica) => <Reflection id="book:a" title="Volume I" storage={store} lang="en" />
+  const text = async () => (await screen.findByRole('textbox') as HTMLTextAreaElement).value
+  const view = render(reflection(storage))
+  fireEvent.click(screen.getByText(/Volume I/))
+  fireEvent.change(await screen.findByRole('textbox'), {target:{value:'Half a thought'}})
+  view.unmount()
+  const elsewhere = render(reflection(other))
+  expect(screen.queryByRole('textbox')).toBeNull()
+  elsewhere.unmount()
+  const back = render(reflection(storage))
+  expect(await text()).toBe('Half a thought')
+  expect(await storage.getPreference('journal-entries')).toBeUndefined()
+  // Another tab saved the entry meanwhile: the draft does not silently replace it.
+  await storage.setPreference('journal-entries', new Map([['book:a', 'From another tab']]))
+  fireEvent.click(screen.getByText('Save'))
+  await screen.findByRole('alert')
+  await storage.setPreference('journal-entries', new Map())
+  fireEvent.click(screen.getByText('Save'))
+  await screen.findByText('Saved')
+  back.unmount()
+  render(reflection(storage))
+  expect(screen.queryByRole('textbox')).toBeNull()
 })

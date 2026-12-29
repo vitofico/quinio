@@ -41,6 +41,10 @@ export function Menu({ label, children }: { label: string; children: ReactNode }
       {open && (
         <div
           className="menu-items"
+          // The chosen item goes away with the menu. A question it asks gives focus back to the toggle.
+          onClickCapture={(event) => {
+            if ((event.target as HTMLElement).closest('button')) toggle.current?.focus()
+          }}
           onClick={(event) => {
             if ((event.target as HTMLElement).closest('button')) setOpen(false)
           }}

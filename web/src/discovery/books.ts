@@ -25,6 +25,17 @@ export function normalizeIsbn(raw?: string | null): string | undefined {
   return `${prefix}${(10 - sum13(prefix) % 10) % 10}`;
 }
 
+type Identifiers = { metadata_id?: string | null; isbn?: string | null };
+
+/** Whether two books are the same edition by what they say of themselves. An ISBN-10 equals its ISBN-13. */
+export function sharesIdentifier(a: Identifiers, b: Identifiers): boolean {
+  if (a.metadata_id && a.metadata_id === b.metadata_id) return true;
+  if (!a.isbn || !b.isbn) return false;
+  if (a.isbn === b.isbn) return true;
+  const isbn = normalizeIsbn(a.isbn);
+  return !!isbn && isbn === normalizeIsbn(b.isbn);
+}
+
 export function readingStatus(book: DiscoveryBook): string {
   return book.status ?? ((book.percent ?? 0) > 0 ? "in_progress" : "unread");
 }

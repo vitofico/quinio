@@ -9,6 +9,7 @@ import { Icon } from './icons'
 import { FormattedNote } from './FormattedNote'
 import { allFilters, applyFilters, colourNames, tagsOf, type Filters } from './notebookOrganisation'
 import { NotebookFilters, PassageDialog, useOrganisation, type StoreHighlight } from './NotebookTools'
+import { bookFile } from './books/download'
 import './Passages.css'
 
 type Props = {
@@ -23,6 +24,9 @@ type Props = {
   /** Set when the server can think through highlights and the reader opted in to AI. */
   discuss?: { request: DiscoveryRequest; limits: DiscussLimits }
 }
+
+/** How many passages of a book are put on the page at a time: a broad search can match thousands. */
+const step = 50
 
 const selectable = (h: Highlight) => !!h.text.trim()
 const excerpt = (text: string) => (text.length > 60 ? text.slice(0, 60).trimEnd() + '…' : text)
@@ -91,10 +95,18 @@ export function Passages({ storage, passages, books, t, open, report, discuss, b
   // Search can be folded independently, and each new search reveals all matches.
   const [booksOpen, changeBooks] = useBookFolds(storage, report)
   const [matchesOpen, setMatchesOpen] = useState(new Map<string, boolean>())
+  const [limits, setLimits] = useState(new Map<string, number>())
+  const [copied, setCopied] = useState<string>()
+  useEffect(() => {
+    if (!copied) return
+    const timer = window.setTimeout(() => setCopied(undefined), 2000)
+    return () => window.clearTimeout(timer)
+  }, [copied])
   function search(value: string) {
     if (exporting?.startsWith('book:')) setExporting(undefined)
     setQuery(value)
     setMatchesOpen(new Map())
+    setLimits(new Map())
   }
   const searchPassage = useRef(passageSearch()).current
   passages = passages.filter(item => item.deleted_at == null)
@@ -258,8 +270,11 @@ export function Passages({ storage, passages, books, t, open, report, discuss, b
         const visible = isOpen(group)
         const scope = 'book:' + key
         const showSelection = checking || (!discussing && (exporting === 'notebook' || exporting === scope))
-        const choices = showSelection ? group.filter(selectable) : []
-        const picked = choices.filter(h => selected.has(h.id))
+        const limit = limits.get(key) ?? step
+        const shown = visible ? group.slice(0, limit) : []
+        const choices = showSelection ? shown.filter(selectable) : []
+        const pickedShown = choices.filter(h => selected.has(h.id)).length
+        const picked = showSelection ? group.filter(h => selectable(h) && selected.has(h.id)) : []
         return (
           <section className="quote-group" key={key}>
             <h2>
@@ -275,13 +290,13 @@ export function Passages({ storage, passages, books, t, open, report, discuss, b
             {visible && <>
               {!chat && !discussing && exportPanel(scope, t('Export this book') + ' · ' + title, checking ? picked : group)}
               {choices.length > 0 && <label className="check notebook-select-book">
-                <input type="checkbox" checked={picked.length === choices.length}
+                <input type="checkbox" checked={pickedShown === choices.length}
                   aria-describedby={`notebook-title-${groupIndex}`}
-                  ref={node => { if (node) node.indeterminate = picked.length > 0 && picked.length < choices.length }}
+                  ref={node => { if (node) node.indeterminate = pickedShown > 0 && pickedShown < choices.length }}
                   onChange={event => choose(choices, event.target.checked)} />
                 {t('Select all shown passages in this book')}
               </label>}
-              {group.map((h, index) => (
+              {shown.map((h, index) => (
                 <article className="quote" key={h.id} data-colour={h.colour}>
                   {showSelection && selectable(h) && (
                     <label className="check">
@@ -304,16 +319,17 @@ export function Passages({ storage, passages, books, t, open, report, discuss, b
                   <div className="actions">
                     <button
                       className="ghost"
-                      aria-label={[t('Copy as quote'), excerpt(h.text), groupIndex + 1, index + 1].join(' · ')}
+                      aria-label={[t(copied === h.id ? 'Copied.' : 'Copy as quote'), excerpt(h.text), groupIndex + 1, index + 1].join(' · ')}
                       onClick={async () => {
                         try {
-                          await navigator.clipboard.writeText(h.text + ' — ' + source)
-                        } catch (e) {
-                          report(String(e))
+                          await navigator.clipboard.writeText([h.text, source].filter(Boolean).join(' — '))
+                          setCopied(h.id)
+                        } catch {
+                          report('Could not copy the quote.')
                         }
                       }}
                     >
-                      {t('Copy as quote')}
+                      {t(copied === h.id ? 'Copied.' : 'Copy as quote')}
                     </button>
                     <button className="ghost" aria-label={[t('Passage details'),excerpt(h.text),groupIndex+1,index+1].join(' · ')}
                       onClick={() => showDetail(h.id)}>{t('Passage details')}</button>
@@ -326,11 +342,16 @@ export function Passages({ storage, passages, books, t, open, report, discuss, b
                   </div>
                 </article>
               ))}
+              {limit < group.length && <button type="button" aria-label={t('Show more') + ' · ' + title}
+                onClick={() => setLimits(current => new Map(current).set(key, limit + step))}>
+                {t('Show more')} ({group.length - limit})
+              </button>}
             </>}
           </section>
         )
       })}
       </div>
+      <span className="visually-hidden" aria-live="polite">{copied && t('Copied.')}</span>
       {passages.length > 0 && !filtered.length && (
         <p className="muted">{t('No matching passages')}</p>
       )}
@@ -360,7 +381,9 @@ function ExportChoices({rows, t}: {rows: Highlight[]; t: Props['t']}) {
     const url = URL.createObjectURL(new Blob([notebook(rows, format, includeNotes, includeLocations)], {type: format === 'jsonld' ? 'application/ld+json' : format === 'json' ? 'application/json' : 'text/markdown;charset=utf-8'}))
     const link = document.createElement('a')
     link.href = url
-    link.download = 'quinio-notebook.' + format
+    const books = new Set(rows.map(row => row.document.content_hash))
+    link.download = bookFile(books.size === 1 ? rows.find(row => row.book_title)?.book_title : '',
+      ' - ' + t('notes') + '.' + format, 'quinio-notebook.' + format)
     link.click()
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
@@ -421,7 +444,7 @@ function ReviewCards({storage, passages, t}: {storage: Replica; passages: Highli
       onCancel={event => {event.preventDefault(); if (!busy) setIds(undefined)}}>
       {card ? <>
         <blockquote aria-live="polite">{card.text}</blockquote>
-        {reveal && <p>{card.book_title} · {card.comment}</p>}
+        {reveal && <p>{[card.book_title || t('Untitled book'), card.comment].filter(Boolean).join(' · ')}</p>}
         <button disabled={busy} onClick={() => setReveal(true)}>{t('Reveal')}</button>
         <button disabled={busy} onClick={() => void review(600_000)}>{t('Again in 10 minutes')}</button>
         <button disabled={busy} onClick={() => void review(86_400_000)}>{t('Tomorrow')}</button>

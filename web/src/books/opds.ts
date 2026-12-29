@@ -279,6 +279,17 @@ function originOf(url: string): string | undefined {
   try { return new URL(url, typeof location === 'undefined' ? undefined : location.href).origin } catch { return undefined }
 }
 
+/** The address a reader typed: a path of this site, or a site with or without its `https://`. */
+export function catalogAddress(typed: string): URL {
+  const address = typed.trim()
+  const complete = address.startsWith('/') || /^[a-z][a-z\d+.-]*:\/\//i.test(address)
+  try {
+    return new URL(complete ? address : 'https://' + address, location.origin)
+  } catch {
+    throw new Error('Invalid catalog link')
+  }
+}
+
 export function makeCatalogClient(options: CatalogOptions) {
   const relayed = options.request ? originOf(options.url) : undefined
   const base = safeUrl(options.url, typeof location === 'undefined' ? options.url : location.href, relayed)

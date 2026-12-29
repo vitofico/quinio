@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Highlight } from './data'
+import { bookFile } from './books/download'
 
 const palettes = {
   Paper: ['#f9f0e2', '#30261e', '#93582e'],
@@ -72,7 +73,7 @@ export function QuoteCard({item, t}: {item: Highlight; t: (key:string) => string
   function download() {
     const link = document.createElement('a')
     link.href = canvas.current!.toDataURL('image/png')
-    link.download = 'quinio.png'
+    link.download = bookFile(item.book_title, ' - ' + t('Quotation card') + '.png', 'quinio.png')
     link.click()
   }
   return <section className="notebook-card">

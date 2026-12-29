@@ -33,6 +33,8 @@ export interface CatalogProps {
   /** Resolves to the library key of the imported book, when there is one. */
   onAcquire: (blob: Blob, publication: OpdsPublication, cover?: Blob) => Promise<string | void>
   onImport?: () => void
+  /** The server turns PDFs into EPUBs, so the picker takes both. */
+  pdf?: boolean
   onRead?: (key: string) => void
   queueReplica?: Replica
   queueCatalogId?: string
@@ -98,7 +100,7 @@ function Cover({ client, publication }: { client: Client; publication: OpdsPubli
 
 export function Catalog({
   queueReplica, queueCatalogId = '', queueBooks, queueTarget, onQueueTargetHandled,
-  url, authorization, request, onAcquire, onImport, t = key => key, locale = 'en', apiRequest, aiAvailable,
+  url, authorization, request, onAcquire, onImport, pdf, t = key => key, locale = 'en', apiRequest, aiAvailable,
   catalogAuthenticated, signInCatalog: signIn, signOutCatalog, signInOnError, children, focusHeading, onRead, session,
 }: CatalogProps) {
   const restored = useRef(session?.current?.url === url && session.current.request === request &&
@@ -423,7 +425,7 @@ export function Catalog({
           <button type="button" onClick={() => setShowCredentials(open => !open)} aria-expanded={showCredentials}>
             {t('Catalog sign-in')}
           </button>}
-        {onImport && <button type="button" onClick={onImport}>{t('Import EPUB')}</button>}
+        {onImport && <button type="button" onClick={onImport}>{t(pdf ? 'Import EPUB or PDF' : 'Import EPUB')}</button>}
       </div>
     </header>
     {children}

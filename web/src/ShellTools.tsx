@@ -117,6 +117,8 @@ type Tools = {
   details: (id: string) => void
   read: (id: string, h?: Highlight) => void
   choose: () => void
+  /** The server turns PDFs into EPUBs, so the picker takes both. */
+  pdf?: boolean
 }
 const normalize = (s: string) => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
 export function searchLibrary(data: ReplicaSnapshot, query: string) {
@@ -203,7 +205,7 @@ export function ShellTools(props: Tools) {
   )
 }
 
-function Palette({ t, data, choose, read, details, onCatalog, close }: Tools & { close: () => void }) {
+function Palette({ t, data, choose, pdf, read, details, onCatalog, close }: Tools & { close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [value, set] = useState('')
   const query = value.trim()
@@ -298,7 +300,7 @@ function Palette({ t, data, choose, read, details, onCatalog, close }: Tools & {
             >
               <Icon name="highlights" />
               <span>
-                {h.book_title}
+                {h.book_title || t('Untitled book')}
                 <small>{h.comment || h.text}</small>
               </span>
             </button>
@@ -307,7 +309,7 @@ function Palette({ t, data, choose, read, details, onCatalog, close }: Tools & {
           {!query && (
             <button onClick={() => act(choose)}>
               <Icon name="upload" />
-              {t('Import EPUB')}
+              {t(pdf ? 'Import EPUB or PDF' : 'Import EPUB')}
             </button>
           )}
           {links

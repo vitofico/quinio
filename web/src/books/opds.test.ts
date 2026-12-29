@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { translator } from '../language'
-import { makeCatalogClient, parseOpdsFeed } from './opds'
+import { catalogAddress, makeCatalogClient, parseOpdsFeed } from './opds'
 
 const base = 'https://catalog.example/books/opds'
 const source = `<feed xmlns="http://www.w3.org/2005/Atom" xmlns:dc="http://purl.org/dc/elements/1.1/">
@@ -279,4 +279,13 @@ it('explains every failure of a catalog in the reader’s language and keeps the
   for (const {message} of failures) expect(translator('it')(message), message).not.toBe(message)
   expect(failures.slice(0, 7).every(error => error.cause)).toBe(true)
   expect(failures[6].cause).toBe('HTTP 503')
+})
+
+it('takes a catalog address without its scheme', () => {
+  expect(catalogAddress(' books.example.org/opds ').href).toBe('https://books.example.org/opds')
+  expect(catalogAddress('localhost:8080/opds').href).toBe('https://localhost:8080/opds')
+  expect(catalogAddress('http://books.example.org/opds').href).toBe('http://books.example.org/opds')
+  expect(catalogAddress('/opds').href).toBe(location.origin + '/opds')
+  expect(catalogAddress('ftp://books.example.org').protocol).toBe('ftp:')
+  expect(() => catalogAddress('my books')).toThrow('Invalid catalog link')
 })

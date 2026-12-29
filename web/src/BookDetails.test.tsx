@@ -61,7 +61,8 @@ it('uses only meaningful measured reading for the exact edition to estimate rema
 })
 
 it('orders the series while separating probable copies and other related books', () => {
-  const result = bookConnections(edition, [edition,
+  const result = bookConnections({...edition, isbn:'0-8044-2957-X'}, [edition,
+    {...edition,key:'isbn13',title:'Elsewhere',series_name:null,authors:['Other'],subjects:[],isbn:'9780804429573'},
     {...edition,key:'c',title:'Book 3',series_index:3},
     {...edition,key:'a',title:'Book 1',series_index:1},
     {...edition,key:'es',language:'es'},
@@ -69,7 +70,7 @@ it('orders the series while separating probable copies and other related books',
     {...edition,key:'unrelated',title:'Elsewhere',series_name:null,authors:['Other'],subjects:[]},
   ])
   expect(result.series.map(book=>book.key)).toEqual(['a','abc','c'])
-  expect(result.editions.map(book=>book.key)).toEqual(['abc','es'])
+  expect(result.editions.map(book=>book.key)).toEqual(['abc','isbn13','es'])
   expect(result.related.map(row=>row.book.key)).toEqual(['more'])
 })
 

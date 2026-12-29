@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { languages, legacyCatalogs, translator } from './language'
+import { preferredLanguage } from './locales'
 import { messages } from './messages'
 
 const slots = (text: string) => text.match(/\{[a-zA-Z0-9_]+\}/g)?.sort() ?? []
@@ -62,4 +63,10 @@ it('resolves literal and conditional translation calls in the corresponding cata
     visit(source)
   }
   expect(issues).toEqual([])
+})
+
+it('starts in the first language of the browser that Quinio speaks', () => {
+  expect(preferredLanguage(['ca', 'es-ES', 'en'])).toBe('es')
+  expect(preferredLanguage(['IT'])).toBe('it')
+  expect(preferredLanguage(['ja'])).toBe('en')
 })
