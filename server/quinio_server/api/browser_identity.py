@@ -14,6 +14,7 @@ from pydantic import Field, ValidationError, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import select, text
 
+from quinio_server.config import get_settings
 from quinio_server.core.auth_backend import AuthUser, matches_identity_host
 from quinio_server.core.native_auth import (
     generate_session_token,
@@ -21,7 +22,7 @@ from quinio_server.core.native_auth import (
     hash_session_token,
     verify_password,
 )
-from quinio_server.core.oidc import OIDCError, OIDCSettings, OIDCTransaction
+from quinio_server.core.oidc import OIDCError, OIDCExpired, OIDCSettings, OIDCTransaction
 from quinio_server.db.models import NativeSession, NativeUser
 
 router = APIRouter()
@@ -256,6 +257,24 @@ async def browser_login(request: Request):
     return response
 
 
+# Marks the short-lived sign-in cookie of a reader's own sign-in, so a failed
+# callback knows to bring them back to the reader.
+READER_BINDING = "reader."
+
+
+def reader_return(request, reason):
+    """Bring a person whose provider sign-in failed back to the reader, which
+    says why. None for a caller that did not come from a page."""
+    if "text/html" not in request.headers.get("accept", ""):
+        return None
+    home = "/" if get_settings().web_at_root else "/quire/"
+    response = RedirectResponse(
+        f"{request.app.state.identity_settings.public_url}{home}?signin={reason}", status_code=303
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 @router.get("/oidc/start")
 async def oidc_start(
     request: Request,
@@ -284,18 +303,23 @@ async def oidc_start(
             "user_id": user.user_id,
             "session_hash": user.session_token_hash,
         }
-    binding = secrets.token_urlsafe(32)
+    reader = destination == "quire"
+    binding = (READER_BINDING if reader else "") + secrets.token_urlsafe(32)
     client = request.app.state.oidc_client
     try:
         authorization = await client.begin(binding, **kwargs)
     except OIDCError as exc:
+        if reader and (back := reader_return(request, "unavailable")):
+            return back
         raise HTTPException(503, "identity_provider_unavailable") from exc
     response = RedirectResponse(authorization.url, status_code=303)
     response.set_cookie(
         settings.cookie_name + "-oidc",
         binding,
         path="/",
-        max_age=300,
+        # The server forgets a sign-in after five minutes. The reader's cookie
+        # outlives that, so a late callback can still say it took too long.
+        max_age=3600 if reader else 300,
         httponly=True,
         secure=settings.public_url.startswith("https:"),
         samesite="lax",
@@ -305,15 +329,23 @@ async def oidc_start(
 
 
 @router.get("/oidc/callback")
-async def oidc_callback(request: Request, code: str = "", state: str = ""):
+async def oidc_callback(request: Request, code: str = "", state: str = "", error: str = ""):
     settings = request.app.state.identity_settings
     if not settings.oidc_issuer or not matches_identity_host(request, settings.public_host):
         raise HTTPException(404, "oidc_disabled")
+    binding = request.cookies.get(settings.cookie_name + "-oidc", "")
     try:
-        identity = await request.app.state.oidc_client.complete(
-            code, state, request.cookies.get(settings.cookie_name + "-oidc", "")
-        )
+        identity = await request.app.state.oidc_client.complete(code, state, binding)
     except OIDCError as exc:
+        reason = (
+            "cancelled"
+            if error == "access_denied"
+            else "expired"
+            if isinstance(exc, OIDCExpired)
+            else "unavailable"
+        )
+        if binding.startswith(READER_BINDING) and (back := reader_return(request, reason)):
+            return back
         raise HTTPException(401, "invalid_oidc_login") from exc
     if identity.reader_login:
         from quinio_server.api.web_account import native_web_allowed
@@ -580,7 +612,10 @@ async def grant_delete(request, user):
 @router.post("/account/delete-authorization")
 async def authorize_delete(request: Request):
     user = await request.app.state.auth_backend.current_user(request)
-    body = await request.json()
+    try:
+        body = await request.json()
+    except ValueError:
+        raise HTTPException(400, "invalid_reauthentication") from None
     password = body.get("password") if isinstance(body, dict) else None
     if not isinstance(password, str) or not 1 <= len(password) <= 1024:
         raise HTTPException(400, "invalid_reauthentication")
@@ -599,7 +634,10 @@ async def authorize_delete(request: Request):
 @router.post("/account/delete-authorization/consume")
 async def consume_delete(request: Request):
     user = await request.app.state.auth_backend.current_user(request)
-    body = await request.json()
+    try:
+        body = await request.json()
+    except ValueError:
+        raise HTTPException(401, "reauthentication_required") from None
     proof = body.get("proof") if isinstance(body, dict) else None
     if not isinstance(proof, str) or not 20 <= len(proof) <= 128 or not proof.isascii():
         raise HTTPException(401, "reauthentication_required")

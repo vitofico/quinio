@@ -271,12 +271,6 @@
     ],
     "quinio_server/core/ai/retrieval.py": [
       {
-        "rule": "invalid-argument-type",
-        "startColumn": 41,
-        "endColumn": 45,
-        "lineCount": 1
-      },
-      {
         "rule": "deprecated",
         "startColumn": 5,
         "endColumn": 35,
@@ -1066,44 +1060,6 @@
         "rule": "missing-attribute",
         "startColumn": 29,
         "endColumn": 41,
-        "lineCount": 1
-      }
-    ],
-    "tests/unit/test_migrate_logic.py": [
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 35,
-        "endColumn": 37,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 35,
-        "endColumn": 37,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 26,
-        "endColumn": 28,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 26,
-        "endColumn": 28,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 26,
-        "endColumn": 28,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 23,
-        "endColumn": 25,
         "lineCount": 1
       }
     ],

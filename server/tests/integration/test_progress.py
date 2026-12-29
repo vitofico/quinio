@@ -377,3 +377,30 @@ async def test_progress_rejects_mismatched_hash_before_mutation(app_under_test, 
             },
         )
         assert conflict.status_code == 409, conflict.text
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"document": {"identity_hash_version": 2**31}},
+        {"document": {"content_hash": ""}},
+        {"document": {"content_hash": "x" * 1025}},
+        {"document": {"metadata_id": "x" * 10_000}},
+        {"locator": "a\x00b"},
+    ],
+)
+async def test_a_position_the_database_cannot_hold_is_refused(
+    app_under_test, cwa_users, progress_wire_fixture, change
+):
+    cwa_users["bounded-reader"] = "fixture-password"
+    item = progress_wire_fixture["push"]["items"][0]
+    item = {**item, **change, "document": {**item["document"], **change.get("document", {})}}
+    async with AsyncClient(
+        transport=ASGITransport(app=app_under_test), base_url="http://test"
+    ) as client:
+        r = await client.post(
+            "/sync/v1/progress",
+            headers=_basic("bounded-reader", "fixture-password"),
+            json={"items": [item]},
+        )
+    assert r.status_code == 422

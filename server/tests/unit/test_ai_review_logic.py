@@ -133,7 +133,7 @@ async def test_legacy_preference_update_preserves_revoked_task_permissions():
         permissions={"metadata": True, "profile": False, "discussion": False},
     )
     session: Any = SimpleNamespace(
-        execute=AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: pref)),
+        execute=AsyncMock(return_value=SimpleNamespace(scalar_one=lambda: pref)),
         commit=AsyncMock(),
         refresh=AsyncMock(),
     )

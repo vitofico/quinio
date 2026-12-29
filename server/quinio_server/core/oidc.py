@@ -27,6 +27,10 @@ class OIDCError(Exception):
     """An authentication attempt failed; the message contains no provider secrets."""
 
 
+class OIDCExpired(OIDCError):
+    """The attempt is unknown to this server: too old, already used or never started."""
+
+
 @dataclass(frozen=True)
 class OIDCSettings:
     issuer: str
@@ -186,14 +190,14 @@ class OIDCClient:
     async def complete(self, code: str, state: str, browser_binding: str) -> OIDCIdentity:
         """Consume the transaction before any network request, including failed attempts."""
         if not state or len(state) > 512:
-            raise OIDCError("The sign-in attempt is invalid or expired.")
+            raise OIDCExpired("The sign-in attempt is invalid or expired.")
         transaction = await self._transactions.take(_digest(state))
         if (
             transaction is None
             or transaction.expires_at <= self._clock()
             or not hmac.compare_digest(transaction.browser_hash, _digest(browser_binding))
         ):
-            raise OIDCError("The sign-in attempt is invalid or expired.")
+            raise OIDCExpired("The sign-in attempt is invalid or expired.")
         if not code or len(code) > 8192:
             raise OIDCError("The authorization code is invalid.")
         metadata = await self._discovery()

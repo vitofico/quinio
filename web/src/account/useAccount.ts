@@ -42,6 +42,13 @@ const migrationErrors: Record<string, string> = {
   invalid_password: 'Use a new password of at least 12 characters.', // pragma: allowlist secret
 }
 
+// Why the server brought someone back from their provider without a session.
+const signInFailures: Record<string, string> = {
+  cancelled: 'Sign-in was cancelled.',
+  expired: 'Sign-in took too long. Try again.',
+  unavailable: 'The sign-in service did not answer correctly. Try again.',
+}
+
 type Identity = { id: string, backend: 'native' | 'calibreweb' }
 type Session = {
   version: 1
@@ -275,6 +282,17 @@ export function useAccount() {
       setRememberedIdentity(undefined)
     }
   }, [lock, update])
+
+  useEffect(() => {
+    const url = new URL(location.href)
+    const reason = url.searchParams.get('signin')
+    if (reason === null) return
+    // Said once: a reload or a bookmark of this address must not repeat it.
+    url.searchParams.delete('signin')
+    history.replaceState(history.state, '', url)
+    sessionStorage.removeItem(oidcKey)
+    if (Object.hasOwn(signInFailures, reason)) setError(signInFailures[reason])
+  }, [])
 
   const announce = useCallback(() => {
     store(changeKey, { time: Date.now(), random: Math.random() })

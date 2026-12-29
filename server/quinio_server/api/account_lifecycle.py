@@ -249,6 +249,13 @@ async def purge(account_id: str, request: Request):
                 {"id": scope},
             )
         await session.execute(text("DELETE FROM native_sessions WHERE user_id=:id"), {"id": number})
+        # The closed marker needs the issuer and subject only, not the address.
+        await session.execute(
+            text(
+                "UPDATE external_identities SET email=NULL, email_verified=false WHERE user_id=:id"
+            ),
+            {"id": number},
+        )
         native.email = f"deleted+{number}@identity.invalid"
         native.password_hash = "closed-account"
         native.purged_at = native.purged_at or datetime.now(UTC)

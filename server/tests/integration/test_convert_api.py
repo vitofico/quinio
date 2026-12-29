@@ -673,8 +673,8 @@ async def test_failed_cancel_cleanup_keeps_global_reservation(
 
         with monkeypatch.context() as patch:
             patch.setattr(convert.Folder, "forget", fail_cleanup)
-            with pytest.raises(OSError, match="temporary storage failure"):
-                await client.post(f"{JOBS}/{key}/cancel", headers=first)
+            failed = await client.post(f"{JOBS}/{key}/cancel", headers=first)
+            assert failed.status_code == 500
         assert folder.source(UUID(key)).exists()
         refused = await create(client, second)
         assert refused.status_code == 429

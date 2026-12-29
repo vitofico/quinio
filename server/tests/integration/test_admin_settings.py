@@ -255,7 +255,7 @@ async def test_page_shows_the_settings_form(admin_client, alice):
         r = await client.get(PAGE, headers=alice)
 
     assert r.status_code == 200
-    assert '<form method="post" action="/quinio-admin/settings">' in r.text
+    assert '<form method="post" action="/quinio-admin/settings#ai-settings">' in r.text
     assert 'name="QUINIO_SERVER_AI_TIMEOUT_S" value="120"' in r.text
     assert 'name="QUINIO_SERVER_AI_RATE_PER_MIN" value="5" step="1" min="1" disabled>' in r.text
 

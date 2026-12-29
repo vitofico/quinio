@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 
@@ -6,6 +7,8 @@ import pytest
 
 from quinio_server.api.ai_schemas import BookInsightPayload
 from quinio_server.core.ai.client import AIClient, ProviderParseError, ProviderTimeout
+
+ALIAS = {"id": "low", "upstream_model": "haiku-v1"}
 
 
 def _make_chat_response(content: str) -> dict:
@@ -610,3 +613,30 @@ async def test_chat_structured_sends_optional_temperature(kwargs, expected):
         assert "temperature" not in body
     else:
         assert body["temperature"] == expected
+
+
+async def test_the_alias_target_is_read_once_a_minute_and_shared(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr("quinio_server.core.ai.client.monotonic", lambda: now[0])
+    answers = [httpx.Response(503), httpx.Response(200, json={"data": [ALIAS]})]
+    seen = []
+
+    async def router(request):
+        seen.append(request)
+        await asyncio.sleep(0)
+        return answers[len(seen) - 1]
+
+    client = AIClient(
+        base_url="http://router/v1",
+        api_key=None,
+        model="low",
+        transport=httpx.MockTransport(router),
+    )
+    # A failed read counts too, or a router that is down delays every screen.
+    assert await asyncio.gather(*(client.resolve_upstream_model() for _ in range(3))) == [None] * 3
+    now[0] += 59
+    assert await client.resolve_upstream_model() is None
+    assert len(seen) == 1
+    now[0] += 2
+    assert await client.resolve_upstream_model() == "haiku-v1"
+    assert len(seen) == 2

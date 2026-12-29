@@ -32,6 +32,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from time import monotonic
 from typing import TypeVar
 
 import httpx
@@ -168,6 +169,8 @@ class _ResponseFormatUnsupported(ProviderRejected):
     """
 
 
+_UPSTREAM_MODEL_TTL_S = 60
+
 _WEAKER_FORMAT = {"json_schema": "json_object", "json_object": None}
 
 
@@ -212,8 +215,25 @@ class AIClient:
         # it accepted `json_schema` mode and ignored it, and stays there. Not
         # from the start: the schema text roughly triples the prompt.
         self._schema_in_prompt = False
+        # The alias target last read, a failed read included, and when it expires.
+        self._upstream_model: str | None = None
+        self._upstream_model_until = 0.0
+        self._upstream_model_lock = asyncio.Lock()
 
     async def resolve_upstream_model(self) -> str | None:
+        """The current target of an alias, read at most once a minute.
+
+        Clients ask for the AI configuration to draw their screens, so a slow
+        router must not delay each of them. Callers that arrive together share
+        one read.
+        """
+        async with self._upstream_model_lock:
+            if monotonic() >= self._upstream_model_until:
+                self._upstream_model = await self._read_upstream_model()
+                self._upstream_model_until = monotonic() + _UPSTREAM_MODEL_TTL_S
+            return self._upstream_model
+
+    async def _read_upstream_model(self) -> str | None:
         """Read the current target of an alias from a compatible router catalog."""
         try:
             async with asyncio.timeout(2), self._build_client(2) as http:

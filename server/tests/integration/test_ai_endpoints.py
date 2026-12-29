@@ -6,6 +6,7 @@ injected into the InsightOrchestrator so no real LLM calls are made.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 from decimal import Decimal
@@ -736,3 +737,20 @@ async def test_task_permissions_allow_metadata_without_profile_or_discussion(
         )
         assert response.status_code == 409, response.text
         assert response.json()["detail"] == "ai_metadata_not_opted_in"
+
+
+@pytest.mark.requires_ai
+async def test_two_first_preference_writes_at_once_keep_both_choices(client_factory):
+    async with client_factory(ai_enabled=True) as client:
+        for attempt in range(5):
+            headers = _basic_header(f"two-devices-{attempt}")
+            written = await asyncio.gather(
+                client.put("/ai/v1/preferences", headers=headers, json={"ai_enabled": True}),
+                client.put(
+                    "/ai/v1/preferences", headers=headers, json={"style": {"tone": "scholarly"}}
+                ),
+            )
+            assert [r.status_code for r in written] == [200, 200]
+            kept = (await client.get("/ai/v1/preferences", headers=headers)).json()
+            assert kept["ai_enabled"] is True
+            assert kept["style"]["tone"] == "scholarly"

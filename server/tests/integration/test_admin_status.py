@@ -90,9 +90,10 @@ async def test_no_admin_users_means_no_admin_routes(admin_client, alice):
 
 
 @pytest.mark.parametrize("path", [STATUS, PAGE])
-async def test_no_credentials_gets_a_login_challenge(admin_client, path):
+@pytest.mark.parametrize("accept", ["application/json", "text/html"])
+async def test_no_credentials_gets_a_login_challenge(admin_client, path, accept):
     async with admin_client(admin_users="alice") as client:
-        r = await client.get(path)
+        r = await client.get(path, headers={"Accept": accept})
 
     assert r.status_code == 401
     assert r.headers["www-authenticate"] == 'Basic realm="Quire Server", charset="UTF-8"'
@@ -263,7 +264,7 @@ async def test_page_renders_the_status_for_an_admin(admin_client, alice):
     assert r.headers["content-security-policy"].startswith("default-src 'none'")
     assert r.headers["cache-control"] == "no-store"
     assert "Build <code>dev</code>" in r.text
-    assert 'action="/quinio-admin/probe"' in r.text
+    assert 'action="/quinio-admin/probe#ai-provider"' in r.text
     assert "sk-test-secret" not in r.text
 
 
@@ -274,7 +275,8 @@ async def test_page_still_answers_on_the_path_it_had_as_quire(admin_client, alic
         status = await client.get("/quire-admin/v1/status", headers=alice)
 
     assert r.status_code == 200
-    assert 'action="/quire-admin/probe"' in r.text
+    assert 'action="/quire-admin/probe#ai-provider"' in r.text
+    assert 'action="/quire-admin/settings#ai-settings"' in r.text
     assert "/quinio-admin" not in r.text
     assert "Path=/quire-admin" in r.headers["set-cookie"]
     assert status.status_code == 200
@@ -289,3 +291,12 @@ async def test_page_button_shows_the_probe_result(admin_client, app, alice):
     assert r.status_code == 200
     assert "The AI provider does not know the configured model." in r.text
     assert "ollama pull test-model" in r.text
+
+
+@pytest.mark.parametrize("base", ["/quinio-admin", "/quire-admin"])
+@pytest.mark.parametrize("form", ["probe", "settings"])
+async def test_reopening_a_form_answer_leads_back_to_the_page(admin_client, base, form):
+    async with admin_client(admin_users="alice") as client:
+        r = await client.get(f"{base}/{form}")
+    assert r.status_code == 303
+    assert r.headers["location"] == base

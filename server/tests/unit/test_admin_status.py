@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from base64 import b64encode
+from datetime import UTC, datetime, timedelta
 from importlib.resources import files
 
 import pytest
@@ -236,7 +237,8 @@ def test_render_page_says_when_the_provider_was_never_checked():
     page = render_page(_status())
 
     assert "Not checked since the server started." in page
-    assert 'action="/quinio-admin/probe"' in page
+    # The answer opens at the section that holds the result.
+    assert 'action="/quinio-admin/probe#ai-provider"' in page and 'id="ai-provider"' in page
     assert "llama3.2" in page
     assert "waits up to 120 seconds" in page
 
@@ -293,3 +295,64 @@ def test_render_page_says_where_the_catalog_key_comes_from(source, expected):
     assert "Catalogs saved, all accounts together: 3" in page
     if source == "file":
         assert "<code>/var/lib/quire/catalog.key</code>" in page
+
+
+@pytest.mark.parametrize(
+    ("result", "title", "role"),
+    [
+        ({"settings_notice": {"ok": True, "changed": ["X"]}}, "Saved, ", "status"),
+        ({"settings_notice": {"ok": True, "changed": []}}, "Nothing changed, ", "status"),
+        ({"settings_notice": {"ok": False, "errors": ["No."]}}, "Not saved, ", "alert"),
+        (
+            {"probe": {"ok": True, "model": "m", "elapsed_ms": 1, "error": None}},
+            "AI connection works, ",
+            "status",
+        ),
+        ({}, "", None),
+    ],
+)
+def test_the_outcome_comes_first_for_a_screen_reader(result, title, role):
+    page = render_page(_status(editable=[]), **result)
+
+    assert f"<title>{title}Quinio Server status</title>" in page
+    assert re.findall(r'role="(\w+)"', page) == ([role] if role else [])
+    assert re.findall(r"<th\b[^>]*>", page) == ['<th scope="col">'] * 3
+    assert "></th>" not in page
+
+
+def test_storage_is_shown_in_words():
+    swept = (datetime.now(UTC) - timedelta(seconds=130)).isoformat()
+    convert = {
+        "enabled": True,
+        "degraded": True,
+        "last_successful_sweep": swept,
+        "sweep_error": None,
+        "disk_free_bytes": 53687091200,
+        "pending_jobs": 1,
+        "oldest_pending_age_s": 200.4,
+        "worker_present": False,
+    }
+    books = convert | {
+        "degraded": False,
+        "last_successful_sweep": None,
+        "sweep_error": "OSError",
+        "pending_jobs": 0,
+        "oldest_pending_age_s": None,
+    }
+    del books["worker_present"]
+
+    page = render_page(_status(storage={"convert": convert, "books": books}))
+    section = page[page.index("File storage") :]
+    rows = re.findall(r"<dt>([^<]*)</dt><dd>([^<]*)</dd>", section)
+
+    assert rows == [
+        ("Free space", "50.0 GB"),
+        ("Waiting", "1"),
+        ("Oldest waiting", "3 min"),
+        ("Last cleanup", "2 min ago"),
+        ("Conversion worker", "not seen"),
+        ("Free space", "50.0 GB"),
+        ("Waiting", "0"),
+        ("Last cleanup", "none since the server started"),
+        ("Cleanup error", "OSError"),
+    ]

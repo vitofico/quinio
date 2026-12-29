@@ -46,7 +46,8 @@ already assigned to another account cannot be moved by this command.
 
 Choose **Continue with identity provider** in the reader and verify the same
 account ID and library. Unlinked identities get a new account. Existing
-password login and separate Calibre-Web catalog credentials still work.
+password login and separate Calibre-Web catalog credentials still work. A
+cancelled, late or failed provider sign-in returns to the reader, which says why.
 
 ### Moving an existing Calibre reader to native login
 
@@ -619,8 +620,8 @@ QUINIO_SERVER_ADMIN_USERS=alice
 ```
 
 Restart the server and open `https://<your-host>/quinio-admin`. Any other
-account gets a 403; with the variable empty, every `/quinio-admin` path is a
-404. The same data is available as JSON for scripts (`-u` makes curl ask for
+account gets a 403 that names it; with the variable empty, every
+`/quinio-admin` path is a 404. The same data is available as JSON for scripts (`-u` makes curl ask for
 the password):
 
 ```sh
@@ -641,8 +642,9 @@ Worth knowing:
   insight model call, so a local model that is still loading is not reported
   as broken. Its outcome also updates `GET /ai/v1/health`.
 - Calibre Basic admin accounts work in `calibreweb` and `transition` mode.
-  To grant a native account admin access, list its canonical `native:<id>`
-  and use its bearer session for the JSON endpoints.
+  To grant a native account admin access, list its canonical `native:<id>`.
+  Sign in to Quinio Web to open the page, or use a bearer session for the
+  JSON endpoints.
 - The reference Caddyfile routes `/quinio-admin` to quinio-server. Behind any
   other reverse proxy, forward `/quinio-admin` and `/quinio-admin/*` to
   quinio-server like `/ai/*`; otherwise the request lands on calibre-web.

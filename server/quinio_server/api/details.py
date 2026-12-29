@@ -272,16 +272,16 @@ async def get_cover(
     }
     if request.headers.get("If-None-Match") == etag:
         return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
-    limiter: RateLimit = request.app.state.details_cover_limit
-    wait = limiter.retry_after(principal.subject, get_settings().details_cover_rate_per_min)
-    if wait is not None:
-        raise _rate_limited("cover_rate_limited", wait)
     is_painted = current == painted
     title = row.record.get("title") or ""
     authors = row.record.get("authors") or []
     cache: CoverCache = request.app.state.details_covers
     picture = cache.get(current)
     if picture is None:
+        limiter: RateLimit = request.app.state.details_cover_limit
+        wait = limiter.retry_after(principal.subject, get_settings().details_cover_rate_per_min)
+        if wait is not None:
+            raise _rate_limited("cover_rate_limited", wait)
         async with cache.gate:
             picture = cache.get(current)
             if picture is None and is_painted:

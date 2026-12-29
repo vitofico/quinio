@@ -177,7 +177,11 @@ async def test_oidc_callback_issuer_subject_mapping_and_replay(
         monkeypatch,
         oidc_issuer=issuer,
         oidc_client_id="quinio",
-        **({"oidc_client_secret": "fixture"} if prelinked else {}),
+        **(
+            {"oidc_client_secret": "fixture"}  # pragma: allowlist secret
+            if prelinked
+            else {}
+        ),
     )
     private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     public = jwt.algorithms.RSAAlgorithm.to_jwk(private.public_key(), as_dict=True)
@@ -609,6 +613,17 @@ async def test_export_close_purge_isolation_and_shared_cache(
             path + "/identity", headers={"Authorization": "Bearer " + SERVICE}
         )
         assert identity_response.json() == {"account_id": account, "identities": []}
+        await session.execute(
+            text(
+                "INSERT INTO external_identities(issuer,subject,user_id,email,email_verified) "
+                "VALUES ('https://identity.example.test','subject-1',:id,'me@example.test',true)"
+            ),
+            {"id": number},
+        )
+        await session.commit()
+        linked = text(
+            "SELECT subject, email, email_verified FROM external_identities WHERE user_id=:id"
+        )
         assert (await client.post(path + "/close")).status_code == 403
         service = {"Authorization": "Bearer " + SERVICE}
         assert (await client.post(path + "/purge", headers=service)).status_code == 409
@@ -619,6 +634,8 @@ async def test_export_close_purge_isolation_and_shared_cache(
         assert (await client.get("/auth/v1/me", headers=auth)).status_code == 401
         assert (await client.post(path + "/purge", headers=service)).status_code == 200
         assert forgotten == [account]
+        # The closed marker stays, without the address the provider sent.
+        assert (await session.execute(linked, {"id": number})).one() == ("subject-1", None, False)
         assert (await client.post(path + "/purge", headers=service)).status_code == 200
         assert (
             await session.execute(select(LibraryItem).where(LibraryItem.user_id == f"native:{bob}"))
@@ -714,6 +731,12 @@ async def test_deletion_proof_requires_password_and_same_live_session_once(
         assert (
             await client.post(endpoint, headers=csrf, json={"password": WRONG_PASSWORD})
         ).status_code == 401
+        for path, refusal in [
+            (endpoint, (400, "invalid_reauthentication")),
+            (endpoint + "/consume", (401, "reauthentication_required")),
+        ]:
+            empty = await client.post(path, headers=csrf)
+            assert (empty.status_code, empty.json()["detail"]) == refusal
         result = await client.post(endpoint, headers=csrf, json={"password": PASSWORD})
         proof = result.json()["proof"]
         device, _ = await app.state.auth_backend.login(
@@ -769,3 +792,109 @@ async def test_native_admin_forms_require_same_origin_csrf(
             endpoint, headers={"Origin": ORIGIN}, data={"csrf_token": fields[0]}
         )
         assert accepted.status_code == 200, accepted.text
+
+
+async def test_me_checks_the_deletion_proof_only_when_the_browser_holds_one(
+    client_factory, app, session, monkeypatch
+):
+    from sqlalchemy import event
+
+    configure(monkeypatch)
+    async with client_factory(
+        auth_backend="native", ai_enabled=False, skip_auth_overrides=True
+    ) as client:
+        _, csrf = await signin(client, app)
+        statements = []
+        engine = app.state.identity_factory.kw["bind"].sync_engine
+        event.listen(engine, "before_cursor_execute", lambda *args: statements.append(args[2]))
+        me = (await client.get("/auth/v1/me")).json()
+        assert me["capabilities"]["deletion_authorized"] is False
+        assert not any("account_delete_authorizations" in sql for sql in statements)
+        proof = (
+            await client.post(
+                "/auth/v1/account/delete-authorization", headers=csrf, json={"password": PASSWORD}
+            )
+        ).json()["proof"]
+        client.cookies.set("__Host-quire-session-delete", proof)
+        me = (await client.get("/auth/v1/me")).json()
+        assert me["capabilities"]["deletion_authorized"] is True
+
+
+async def test_a_failed_provider_sign_in_goes_back_to_the_reader(
+    client_factory, app, session, monkeypatch
+):
+    issuer = "https://identity.example.test/application/o/quinio/"
+    configure(monkeypatch, oidc_issuer=issuer, oidc_client_id="quinio")
+    up = [True]
+
+    def provider(request):
+        if not up[0] or not request.url.path.endswith("openid-configuration"):
+            return httpx.Response(503)
+        return httpx.Response(
+            200,
+            json={
+                "issuer": issuer,
+                "authorization_endpoint": "https://identity.example.test/authorize",
+                "token_endpoint": "https://identity.example.test/token",
+                "jwks_uri": "https://identity.example.test/jwks",
+            },
+        )
+
+    page = {"Accept": "text/html,application/xhtml+xml"}
+    reader, account = "/auth/v1/oidc/start?destination=quire", "/auth/v1/oidc/start"
+    async with (
+        client_factory(auth_backend="native", ai_enabled=False, skip_auth_overrides=True) as client,
+        httpx.AsyncClient(transport=httpx.MockTransport(provider)) as provider_client,
+    ):
+        client.base_url = httpx.URL(ORIGIN)
+        app.state.oidc_client._http = provider_client
+
+        async def fail(start, answer, headers):
+            response = await client.get(start, headers=headers)
+            state = parse_qs(urlsplit(response.headers["location"]).query)["state"][0]
+            return await client.get(
+                f"/auth/v1/oidc/callback?state={state}{answer}", headers=headers
+            )
+
+        cancelled = await fail(reader, "&error=access_denied", page)
+        assert cancelled.status_code == 303
+        assert cancelled.headers["location"] == ORIGIN + "/quire/?signin=cancelled"
+        assert cancelled.headers["cache-control"] == "no-store"
+        broken = await fail(reader, "&code=synthetic", page)
+        assert broken.headers["location"] == ORIGIN + "/quire/?signin=unavailable"
+        late = await client.get("/auth/v1/oidc/callback?code=synthetic&state=gone", headers=page)
+        assert late.headers["location"] == ORIGIN + "/quire/?signin=expired"
+        # The account page's sign-in and callers that want JSON keep the JSON.
+        for start, headers in ((account, page), (reader, {"Accept": "application/json"})):
+            refused = await fail(start, "&error=access_denied", headers)
+            assert (refused.status_code, refused.json()["detail"]) == (401, "invalid_oidc_login")
+        up[0] = False
+        down = await client.get(reader, headers=page)
+        assert down.headers["location"] == ORIGIN + "/quire/?signin=unavailable"
+        assert (await client.get(account, headers=page)).status_code == 503
+
+
+async def test_the_status_page_tells_a_native_account_what_to_do(
+    client_factory, app, session, monkeypatch
+):
+    configure(monkeypatch)
+    page = {"Accept": "text/html"}
+    async with client_factory(
+        auth_backend="native", ai_enabled=False, admin_users="native:0", skip_auth_overrides=True
+    ) as client:
+        client.base_url = httpx.URL(ORIGIN)
+        signed_out = await client.get("/quinio-admin", headers=page)
+        script = await client.get("/quinio-admin")
+        client.cookies.set("__Host-quire-session", "an-old-session")
+        old_session = await client.get("/quinio-admin", headers=page)
+        client.cookies.clear()
+        me, _ = await signin(client, app)
+        refused = await client.get("/quinio-admin", headers=page)
+    for answer in (signed_out, old_session):
+        assert answer.status_code == 401
+        assert '<a href="/quire/">Sign in to Quinio</a>' in answer.text
+        assert answer.headers["content-security-policy"].startswith("default-src 'none'")
+    assert script.status_code == 401 and set(script.json()) == {"detail"}
+    assert refused.status_code == 403
+    assert f"<code>{me['user']['id']}</code>" in refused.text
+    assert "QUINIO_SERVER_ADMIN_USERS" in refused.text

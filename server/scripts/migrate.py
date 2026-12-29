@@ -32,6 +32,7 @@ from alembic.script import ScriptDirectory
 from pydantic import ValidationError
 
 from quinio_server.config import get_settings
+from quinio_server.db.migration_state import backbone_head, existing_branch_labels
 
 logging.basicConfig(level=logging.INFO, format="[migrate] %(message)s")
 logger = logging.getLogger("migrate")
@@ -52,43 +53,6 @@ def read_modes() -> tuple[bool, bool]:
     return settings.progress_enabled, settings.ai_enabled
 
 
-def _declared_labels(rev) -> tuple[str, ...]:
-    """Return labels DECLARED on this revision (not inherited from descendants).
-
-    Alembic's public `rev.branch_labels` property propagates labels backward to
-    every ancestor of a labeled revision, which makes it useless for the question
-    "where is the branch label declared?". The canonical declared-labels storage
-    is `_orig_branch_labels`, which has been stable across Alembic 1.x.
-    """
-    return tuple(getattr(rev, "_orig_branch_labels", ()) or ())
-
-
-def _existing_branch_labels(script: ScriptDirectory) -> set[str]:
-    """Return all branch labels declared anywhere in the script directory."""
-    labels: set[str] = set()
-    for rev in script.walk_revisions():
-        labels.update(_declared_labels(rev))
-    return labels
-
-
-def _backbone_head(script: ScriptDirectory) -> str:
-    """Return the last revision on the unlabeled linear backbone.
-
-    Walks oldest→newest until the first revision that DECLARES a branch_label;
-    returns the prior revision (the backbone tip). We do NOT take a
-    `get_heads()` shortcut because it would return a branch head (e.g.
-    'ai_001') once any branch exists, which is not the backbone tip.
-    """
-    backbone_tip: str | None = None
-    for rev in reversed(list(script.walk_revisions())):
-        if _declared_labels(rev):
-            break
-        backbone_tip = rev.revision
-    if backbone_tip is None:
-        raise RuntimeError("no unlabeled backbone found in script directory")
-    return backbone_tip
-
-
 def _upgrade_branch(cfg: Config, branch: str) -> None:
     logger.info("upgrading %s@head", branch)
     command.upgrade(cfg, f"{branch}@head")
@@ -97,10 +61,10 @@ def _upgrade_branch(cfg: Config, branch: str) -> None:
 def run_migrations(cfg: Config, *, progress_enabled: bool, ai_enabled: bool) -> None:
     """Run the migrate procedure with explicit args (used by tests + main)."""
     script = ScriptDirectory.from_config(cfg)
-    labels = _existing_branch_labels(script)
+    labels = existing_branch_labels(script)
 
     # Step 1: always ensure the backbone is applied.
-    backbone = _backbone_head(script)
+    backbone = backbone_head(script)
     logger.info("upgrading backbone to %s", backbone)
     command.upgrade(cfg, backbone)
 

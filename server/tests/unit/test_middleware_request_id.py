@@ -9,7 +9,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from quinio_server.api.middleware.request_id import RequestIDMiddleware
-from quinio_server.core.logging_ctx import request_id_var
+from quinio_server.core.logging_ctx import RequestIdLogFilter, request_id_var
 
 
 def _make_app(capture: dict) -> Starlette:
@@ -59,3 +59,20 @@ async def test_resets_contextvar_after_response():
         # Second request without header generates a new one independent of first.
         r = await c.get("/")
     assert r.headers["X-Request-ID"] != "first-id"
+
+
+@pytest.mark.asyncio
+async def test_an_unhandled_error_answers_json_and_is_logged_once_with_its_id(caplog):
+    async def broken(request):
+        raise RuntimeError("boom")
+
+    app = Starlette(routes=[Route("/", broken)])
+    app.add_middleware(RequestIDMiddleware)
+    caplog.handler.addFilter(RequestIdLogFilter())
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as client:
+        response = await client.get("/", headers={"X-Request-ID": "trace-500"})
+    assert response.status_code == 500
+    assert response.json() == {"detail": "internal_error"}
+    assert response.headers["X-Request-ID"] == "trace-500"
+    failures = [record for record in caplog.records if record.exc_info]
+    assert [record.request_id for record in failures] == ["trace-500"]

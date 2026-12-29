@@ -12,6 +12,7 @@ GET /readyz   readiness — checks DB connectivity AND that all required
 from __future__ import annotations
 
 import logging
+from functools import cache
 from pathlib import Path
 
 from fastapi import APIRouter, Request, status
@@ -19,6 +20,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from quinio_server.config import Settings, get_settings
+from quinio_server.db.migration_state import backbone_head, existing_branch_labels
 from quinio_server.db.session import session_scope
 
 router = APIRouter(tags=["health"])
@@ -42,42 +44,14 @@ def _alembic_ini_path() -> Path:
     return Path("alembic.ini")
 
 
-def _declared_labels(rev) -> tuple[str, ...]:
-    """Labels DECLARED on this revision (not propagated from descendants).
+@cache
+def _script_directory(ini: Path):
+    """The migration scripts, read once per process: they cannot change under a
+    running server, and loading them runs every migration module."""
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
 
-    `rev.branch_labels` (public) propagates labels backward to every ancestor,
-    which makes it useless for "where is the label declared?". `_orig_branch_labels`
-    is the canonical declared-labels storage and has been stable across
-    Alembic 1.x.
-    """
-    return tuple(getattr(rev, "_orig_branch_labels", ()) or ())
-
-
-def _existing_branch_labels(script) -> set[str]:
-    """Set of all branch labels declared anywhere in the script directory."""
-    labels: set[str] = set()
-    for rev in script.walk_revisions():
-        labels.update(_declared_labels(rev))
-    return labels
-
-
-def _backbone_head(script) -> str:
-    """Return the last revision on the unlabeled linear backbone.
-
-    Walks oldest→newest until the first revision that DECLARES a branch_label;
-    returns the prior revision. We do NOT take a `get_heads()` shortcut
-    because it would return a branch head (e.g. 'ai_001') once any branch
-    exists, which is not the backbone tip.
-    """
-    backbone_tip: str | None = None
-    # walk_revisions() is newest-to-oldest; reverse for oldest-to-newest.
-    for rev in reversed(list(script.walk_revisions())):
-        if _declared_labels(rev):
-            break
-        backbone_tip = rev.revision
-    if backbone_tip is None:
-        raise RuntimeError("no unlabeled backbone found in script directory")
-    return backbone_tip
+    return ScriptDirectory.from_config(Config(str(ini)))
 
 
 def _required_heads(script, progress_enabled: bool, ai_enabled: bool) -> set[str]:
@@ -87,7 +61,7 @@ def _required_heads(script, progress_enabled: bool, ai_enabled: bool) -> set[str
     materialized ends up in the set, fall back to requiring the backbone
     tip (so a DB stamped below the backbone still fails readiness).
     """
-    labels = _existing_branch_labels(script)
+    labels = existing_branch_labels(script)
     required: set[str] = set()
 
     # Phase 0, task S-1: ``auth`` is foundational (NativeAuth tables exist
@@ -111,7 +85,7 @@ def _required_heads(script, progress_enabled: bool, ai_enabled: bool) -> set[str
             required.add(rev.revision)
 
     if not required:
-        required.add(_backbone_head(script))
+        required.add(backbone_head(script))
 
     return required
 
@@ -179,10 +153,7 @@ async def migration_state(settings: Settings) -> dict[str, list[str]]:
     database or the migration scripts cannot be read; callers decide what
     that looks like on the wire.
     """
-    from alembic.config import Config
-    from alembic.script import ScriptDirectory
-
-    script = ScriptDirectory.from_config(Config(str(_alembic_ini_path())))
+    script = _script_directory(_alembic_ini_path().resolve())
     required = _required_heads(script, settings.progress_enabled, settings.ai_enabled)
     current = await _db_alembic_heads()
     return {

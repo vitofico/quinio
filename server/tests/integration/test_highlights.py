@@ -242,12 +242,30 @@ async def test_concurrent_same_uuid_writes_have_one_deterministic_winner(client)
         {"updated_at": 1},
         {"deleted_at": 2**63 - 1},
         {"document": {"content_hash": " "}},
+        {"document": {"content_hash": "a\x00b"}},
+        {"locator": "a\x00b"},
     ],
 )
 async def test_invalid_highlight_rejects_entire_batch(client, change):
     response = await client.post(PATH, headers=headers(), json={"items": [item(), item(**change)]})
     assert response.status_code == 422
     assert (await pull(client))["items"] == []
+
+
+async def test_a_character_the_database_refuses_is_dropped_from_the_text_of_a_highlight(client):
+    clean = item(id=str(uuid4()))
+    broken = item(
+        id=str(uuid4()), text="A\x00 passage", book_title="T\x00itle", book_author="\x00Me"
+    )
+    results = await push(client, [clean, broken])
+    assert [r["status"] for r in results] == ["accepted", "accepted"]
+    stored = {row["id"]: row for row in (await pull(client))["items"]}
+    assert stored[clean["id"]] == clean
+    assert stored[broken["id"]] == broken | {
+        "text": "A passage",
+        "book_title": "Title",
+        "book_author": "Me",
+    }
 
 
 @pytest.mark.parametrize(

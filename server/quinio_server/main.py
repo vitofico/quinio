@@ -438,10 +438,16 @@ def create_app() -> FastAPI:
     # admins. No names, no routes, the same 404 as a disabled mode.
     admin_users = admin_user_ids(settings)
     if admin_users:
-        from quinio_server.api.admin import ADMIN_PATH, LEGACY_ADMIN_PATH
+        from quinio_server.api.admin import (
+            ADMIN_PATH,
+            LEGACY_ADMIN_PATH,
+            AdminRefused,
+            answer_refusal,
+        )
         from quinio_server.api.admin import router as admin_router
 
         app.state.admin_users = admin_users
+        app.add_exception_handler(AdminRefused, answer_refusal)
         app.include_router(admin_router, prefix=ADMIN_PATH)
         app.include_router(admin_router, prefix=LEGACY_ADMIN_PATH, include_in_schema=False)
 
@@ -574,10 +580,16 @@ def create_app() -> FastAPI:
                 headers = exc.headers
                 if (
                     settings.auth_backend == "transition"
-                    and request.url.path.startswith("/quinio-admin")
+                    and request.url.path.startswith(("/quinio-admin", "/quire-admin"))
                     and exc.status_code == 401
                 ):
                     headers = {"WWW-Authenticate": 'Basic realm="Quire Server", charset="UTF-8"'}
+                if admin_users and exc.status_code == 401:
+                    from quinio_server.api.admin import refusal_page
+
+                    page = refusal_page(request, exc.status_code, headers)
+                    if page is not None:
+                        return page
                 response = JSONResponse(
                     {"detail": exc.detail}, status_code=exc.status_code, headers=headers
                 )

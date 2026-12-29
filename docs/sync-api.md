@@ -226,6 +226,12 @@ and may be learned later for the same hash. A shared metadata ID does
 not authorize attaching a position to a different edition. Check the
 local content hash and hash version before applying a saved position.
 
+Limits on these writes: a content hash has 1 to 1,024 characters, a metadata
+ID at most 1,024, and `identity_hash_version` is at most 2147483647. Anything
+else gets a `422`. The database cannot hold U+0000: the server drops it from
+titles, authors, highlight quotations and other book text, and refuses a
+content hash or a locator that contains it with a `422`.
+
 ## Progress
 
 ### `POST /sync/v1/progress`
@@ -2282,7 +2288,7 @@ rather than a real cover.
 | 401 | Not authenticated. |
 | 404 | `{"detail": "cover_not_found"}`: no record has this key, or `?v=` names a cover since redrawn (look the book up again for the new address). Also when the feature or AI is off. |
 | 409 | `{"detail": "ai_not_opted_in"}`: the reader has not opted in to AI. |
-| 429 | `{"detail": "cover_rate_limited"}` with `Retry-After`: the reader fetched more than `QUINIO_SERVER_DETAILS_COVER_RATE_PER_MIN` covers in the last minute (counted per server process; a `304` does not count). |
+| 429 | `{"detail": "cover_rate_limited"}` with `Retry-After`: the server had to draw more than `QUINIO_SERVER_DETAILS_COVER_RATE_PER_MIN` covers for the reader in the last minute (counted per server process; a `304` or a cover still in memory does not count). |
 
 ### Painted cover artwork
 

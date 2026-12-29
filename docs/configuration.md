@@ -406,8 +406,8 @@ budget. Very small models sometimes cannot produce the card's structure
 
 Set this to `true` when the default model is an alias on a router such as
 Svincolo. Quinio reads the alias's current `upstream_model` from the router's
-`/models` catalog and shows it beside **Server default**. Requests use the
-alias configured in `QUINIO_SERVER_AI_MODEL`.
+`/models` catalog, at most once a minute, and shows it beside
+**Server default**. Requests use the alias configured in `QUINIO_SERVER_AI_MODEL`.
 
 #### `QUINIO_SERVER_AI_TEMPERATURE`
 
@@ -686,10 +686,11 @@ calls on book details.
 - Default: `30`
 - Example: `QUINIO_SERVER_DETAILS_COVER_RATE_PER_MIN=120`
 
-How many drawn covers each reader may fetch per minute. Drawing one takes
-the server a fraction of a second, and the apps keep every cover they get,
-so a reader only reaches this when a whole library without covers loads at
-once. Over it, the server answers 429 with a `Retry-After` header.
+How many covers the server draws for each reader per minute. Drawing one
+takes a fraction of a second, a cover still in memory does not count, and the
+apps keep every cover they get, so a reader only reaches this when a whole
+library without covers loads at once. Over it, the server answers 429 with a
+`Retry-After` header.
 
 When to change it: raise it if the apps show missing covers on a first
 sync of a large library.
@@ -1109,9 +1110,10 @@ three subfolders the worker writes to (`running`, `done`, `workers`) are
 open to every user and sticky, so the worker can run as any user id and
 nobody removes another's entries; the uploads and finished books
 (`incoming`, `store`) are readable by the server's user only. The server
-image runs as root, so it can always clear what the worker leaves. If you
-run the server as another user, give it and the worker the same group (the
-worker makes its files group-writable). Mount the folder into these two
+image runs as root, so it can always clear what the worker leaves; if you
+drop its capabilities, keep `DAC_OVERRIDE` and `FOWNER`, as the compose
+files do. If you run the server as another user, give it and the worker the
+same group (the worker makes its files group-writable). Mount the folder into these two
 containers only, and prefer a volume with a size limit, so a worker that
 fills `done/` cannot fill the server's disk.
 

@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from quinio_server.api.edition_identity import check_bindings, lock_editions, reject_edition
+from quinio_server.api.text_fields import CleanText, ExactText
 from quinio_server.core.auth import current_user_id
 from quinio_server.db.models import Document, LibraryItem, Progress
 from quinio_server.db.session import get_session
@@ -27,9 +28,19 @@ class DocumentIdentity(BaseModel):
     identity_hash_version: int = Field(default=1, ge=1)
 
 
+class PushedDocument(DocumentIdentity):
+    """The identity a client sends. Limits stay off the shared model, so a row
+    stored before them can still be read back."""
+
+    metadata_id: CleanText | None = Field(default=None, max_length=1024)
+    content_hash: ExactText = Field(min_length=1, max_length=1024)
+    identity_hash_version: int = Field(default=1, ge=1, le=2**31 - 1)
+
+
 class ProgressItem(BaseModel):
-    document: DocumentIdentity
-    locator: str
+    document: PushedDocument
+    # JSON escapes U+0000, so a raw one means a broken position, not text to clean.
+    locator: ExactText
     percent: float
     client_updated_at: datetime
     finished_at: datetime | None = None
