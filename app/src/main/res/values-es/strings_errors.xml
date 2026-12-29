@@ -6,4 +6,5 @@
     <string name="error_catalog_login">El catálogo rechazó tu usuario y contraseña (%1$s). Compruébalos en Ajustes.</string>
     <string name="error_catalog_not_found">El catálogo ya no tiene esta página.</string>
     <string name="error_open_link">No se pudo abrir este enlace. Comprueba que haya un navegador instalado.</string>
+    <string name="error_catalog_too_large">Esta dirección contiene más de lo que cabe en una página de catálogo. Puede que lleve a un archivo.</string>
 </resources>

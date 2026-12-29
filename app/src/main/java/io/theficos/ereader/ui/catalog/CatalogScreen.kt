@@ -71,6 +71,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -547,7 +548,15 @@ internal fun CatalogPage(
                 }
             }
         }
-        if (publications.isEmpty() && state.feed.navigation.isEmpty()) {
+        if (state.feed.withoutEpub > 0) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Text(
+                    pluralStringResource(R.plurals.catalog_without_epub, state.feed.withoutEpub, state.feed.withoutEpub),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else if (publications.isEmpty() && state.feed.navigation.isEmpty()) {
             val filtered = languageFilter?.selected != null || state.feed.facets.any { it.active }
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Text(

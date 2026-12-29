@@ -1,19 +1,16 @@
 package io.theficos.ereader.data.library.convert
 
+import io.theficos.ereader.data.library.await
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import okhttp3.Call
-import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -142,17 +139,3 @@ class ConvertHttpException(val code: Int, val detail: String?, val retryAfterSec
     RuntimeException("convert request failed: $code $detail")
 
 private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
-
-private suspend fun Call.await(): Response =
-    suspendCancellableCoroutine { cont ->
-        cont.invokeOnCancellation { cancel() }
-        enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) {
-                if (!cont.isCancelled) cont.resumeWithException(e)
-            }
-
-            override fun onResponse(call: Call, response: Response) {
-                cont.resume(response) { _, undelivered, _ -> undelivered.close() }
-            }
-        })
-    }

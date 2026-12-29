@@ -1,5 +1,6 @@
 package io.theficos.ereader.ui.hosted
 
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
@@ -11,6 +12,7 @@ import com.google.common.truth.Truth.assertThat
 import io.theficos.ereader.data.library.hosted.HostedBooksClient
 import io.theficos.ereader.data.library.hosted.HostedBooksRepository
 import java.io.File
+import kotlinx.coroutines.test.StandardTestDispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
@@ -24,7 +26,9 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = android.app.Application::class, qualifiers = "en")
 class HostedBooksScreenComposeTest {
-    @get:Rule val compose = createComposeRule()
+    // The default dispatcher would let an answer change the page from its network thread.
+    @OptIn(ExperimentalTestApi::class)
+    @get:Rule val compose = createComposeRule(StandardTestDispatcher())
 
     private val hash = "a".repeat(32)
     private var downloads = 0

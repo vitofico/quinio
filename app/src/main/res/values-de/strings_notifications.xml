@@ -32,4 +32,6 @@
         <item quantity="other">"%1$s und %2$d weitere"</item>
     </plurals>
     <string name="notify_channel_blocked">In den Android-Einstellungen blockiert, daher erscheint nichts.</string>
+    <string name="library_sync_channel">Bibliothekssynchronisierung</string>
+    <string name="library_sync_notification">Deine Bibliothek wird synchronisiert</string>
 </resources>

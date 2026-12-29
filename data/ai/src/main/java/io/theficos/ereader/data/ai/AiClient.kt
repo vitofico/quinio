@@ -94,7 +94,7 @@ class AiClient(
     ): BookInsightResponse =
         post(
             "/ai/v1/insights/lookup",
-            InsightLookupBody(identity, bundle),
+            InsightLookupBody(identity, bundle.withinServerLimits()),
             client = longCallHttp(generationTimeoutS),
         )
 

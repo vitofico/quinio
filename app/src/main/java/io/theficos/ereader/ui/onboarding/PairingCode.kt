@@ -1,13 +1,8 @@
 package io.theficos.ereader.ui.onboarding
 
 import android.Manifest
-import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.net.Uri
-import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -38,7 +33,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.google.zxing.BarcodeFormat
@@ -48,6 +42,8 @@ import io.theficos.ereader.core.model.parseServerTime
 import io.theficos.ereader.data.opds.ServerProbe
 import io.theficos.ereader.ui.components.StatusText
 import io.theficos.ereader.ui.scan.BarcodeCameraPreview
+import io.theficos.ereader.ui.scan.cameraAllowed
+import io.theficos.ereader.ui.scan.openAppSettings
 import io.theficos.quire.R
 import java.net.URI
 import java.net.URLDecoder
@@ -156,9 +152,6 @@ fun ScanPairingCodeButton(enabled: Boolean, onPairing: (String, String) -> Unit)
     }
 }
 
-private fun cameraAllowed(context: Context) =
-    ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-
 /** What the scan dialog shows. [camera] gets what to do with a decoded text and a key that re-arms it. */
 @Composable
 internal fun PairingScanner(
@@ -192,11 +185,7 @@ internal fun PairingScanner(
             }
             denied -> {
                 StatusText(stringResource(R.string.quire_pairing_camera_denied), color = LocalContentColor.current)
-                OutlinedButton(onClick = {
-                    context.startActivity(
-                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
-                    )
-                }) { Text(stringResource(R.string.notify_open_settings)) }
+                OutlinedButton(onClick = { openAppSettings(context) }) { Text(stringResource(R.string.notify_open_settings)) }
             }
             else -> CircularProgressIndicator()
         }

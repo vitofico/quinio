@@ -3,6 +3,7 @@ package io.theficos.ereader.data.opds
 import java.io.File
 import java.io.IOException
 import java.io.Reader
+import java.lang.ref.SoftReference
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.text.Normalizer
@@ -38,12 +39,17 @@ private fun HttpUrl.isGutenberg(): Boolean =
 class GutenbergFallback(
     private val cacheFile: File,
     private val http: OkHttpClient = OkHttpClient.Builder()
-        .callTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
         .followRedirects(false)
         .build(),
+    /** For the whole list, over all mirrors: a slow line that keeps moving may take this long. */
+    private val refreshLimitMillis: Long = TimeUnit.SECONDS.toMillis(90),
 ) {
-    private var snapshot: List<GutenbergBook>? = null
-    private var checkAfter = 0L
+    /** Tens of thousands of books, given back when memory is short: [cacheFile] holds them too. */
+    internal var snapshot = SoftReference<List<GutenbergBook>>(null)
+        private set
+    private var retryAfter = 0L
 
     internal fun feed(address: HttpUrl): OpdsFeed? {
         val request = GutenbergSearch.parse(address) ?: return null
@@ -65,31 +71,32 @@ class GutenbergFallback(
     @Synchronized
     private fun books(): List<GutenbergBook> {
         val now = System.currentTimeMillis()
-        if (now >= checkAfter) {
-            if (snapshot == null && cacheFile.isFile) {
-                try {
-                    snapshot = cacheFile.bufferedReader().use(::readGutenbergCsv)
-                    checkAfter = cacheFile.lastModified() + TimeUnit.DAYS.toMillis(1)
-                } catch (_: IOException) {
-                    // A missing or unreadable cache is replaced by a validated snapshot.
-                }
-            }
-            if (now >= checkAfter) {
-                val fresh = refresh()
-                if (fresh != null) snapshot = fresh
-                checkAfter = now + if (fresh == null) TimeUnit.MINUTES.toMillis(15) else TimeUnit.DAYS.toMillis(1)
-            }
+        var books = snapshot.get() ?: try {
+            if (cacheFile.isFile) cacheFile.bufferedReader().use(::readGutenbergCsv) else null
+        } catch (_: IOException) {
+            null // An unreadable cache is replaced by a validated snapshot.
         }
-        return snapshot ?: throw IOException("No Gutenberg catalog snapshot available")
+        val stale = books == null || now >= cacheFile.lastModified() + TimeUnit.DAYS.toMillis(1)
+        if (stale && now >= retryAfter) {
+            val fresh = refresh()
+            if (fresh != null) books = fresh else retryAfter = now + TimeUnit.MINUTES.toMillis(15)
+        }
+        if (books !== snapshot.get()) snapshot = SoftReference(books)
+        return books ?: throw IOException("No Gutenberg catalog snapshot available")
     }
 
     private fun refresh(): List<GutenbergBook>? {
         val parent = cacheFile.parentFile ?: return null
         parent.mkdirs()
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(refreshLimitMillis)
         for (mirror in listOf(SECONDARY_MIRROR, "$GUTENBERG/cache/epub/", PRIMARY_MIRROR)) {
+            val left = deadline - System.nanoTime()
+            if (left <= 0) break
             var pending: File? = null
             try {
-                http.newCall(Request.Builder().url(mirror + "feeds/pg_catalog.csv").build()).execute().use { response ->
+                val call = http.newCall(Request.Builder().url(mirror + "feeds/pg_catalog.csv").build())
+                call.timeout().timeout(left, TimeUnit.NANOSECONDS)
+                call.execute().use { response ->
                     val body = response.body
                     if (!response.isSuccessful || body == null || body.contentLength() > MAX_BYTES) return@use
                     val temporary = File.createTempFile("gutenberg", ".csv", parent)

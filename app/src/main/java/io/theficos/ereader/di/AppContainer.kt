@@ -422,7 +422,7 @@ class AppContainer internal constructor(context: Context, private val db: EReade
             val session = snapshot?.let { io.theficos.ereader.auth.CatalogSession(it.catalogs, requestedCatalog ?: it.active, it.account) }
             if (!doc.downloadUrl.startsWith("http")) return@withContext false
             val http = opdsHttp.catalogHttpFor(session)
-            val file = BookDownloader(http, booksDir).download(doc.downloadUrl, "${java.util.UUID.randomUUID()}.epub") { _, _ -> }
+            val file = BookDownloader(http, booksDir).downloadOnce(doc.downloadUrl)
             try {
                 check(credentialStore.getAccount() == account) { "Account changed during download" }
                 check(extractIdentity(file).contentHash == doc.contentHash) { "The catalog now serves another edition" }
@@ -742,8 +742,7 @@ class AppContainer internal constructor(context: Context, private val db: EReade
             // even if the use case is invoked directly from a view model.
             withContext(Dispatchers.IO) {
                 check(isCurrent()) { "Account changed during restore" }
-                val fileName = "${java.util.UUID.randomUUID()}.epub"
-                val file = bookDownloader.download(c.opdsHref, fileName) { _, _ -> }
+                val file = bookDownloader.downloadOnce(c.opdsHref)
                 val coverFile: java.io.File? = null
                 // If identity extraction / OPF read / insert throws after the bytes
                 // landed, delete the temp file before rethrowing so a re-run (this
@@ -850,7 +849,11 @@ class AppContainer internal constructor(context: Context, private val db: EReade
         // Phase 0 / A-4: wire the library-mirror push worker's DI before
         // any WorkManager run can fire. Same pattern as SyncDependencies
         // above. Both worker and foreground uploads share the same account-bound synchronizer.
-        LibraryMirrorPushDependencies.holder = LibraryMirrorPushDependencies.Holder(libraryMirror::runOnce)
+        LibraryMirrorPushDependencies.holder = LibraryMirrorPushDependencies.Holder(
+            channelName = { appContext.getString(R.string.library_sync_channel) },
+            notificationTitle = { appContext.getString(R.string.library_sync_notification) },
+            run = libraryMirror::runOnce,
+        )
         ConversionDependencies.holder = ConversionDependencies.Holder(conversionRepository) {
             appContext.getString(R.string.convert_notification)
         }

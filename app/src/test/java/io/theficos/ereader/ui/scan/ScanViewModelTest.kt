@@ -8,6 +8,7 @@ import io.theficos.ereader.data.library.AffinityResponse
 import io.theficos.ereader.data.library.LibraryHttpException
 import io.theficos.ereader.ui.uiText
 import io.theficos.quire.R
+import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -312,5 +313,40 @@ class ScanViewModelTest {
             vm.onResultShown()
             assertThat(vm.state.value).isEqualTo(ScanUiState.Idle)
         }
+    }
+
+    @Test fun `each refused barcode re-arms the camera, even when the answer is the same`() {
+        val vm = ScanViewModel(lookup = { null }, runAffinity = { affinity }, onReauth = {})
+        val keys = List(2) {
+            vm.onIsbnSubmitted("4006381333931")
+            vm.attempts.value to vm.state.value
+        }
+        assertThat(keys.map { it.second }).containsExactly(ScanUiState.InvalidIsbn, ScanUiState.InvalidIsbn)
+        assertThat(keys[0]).isNotEqualTo(keys[1])
+    }
+
+    @Test fun `an unreachable Open Library is not taken for an unknown book`() = runTest {
+        val vm = ScanViewModel(
+            lookup = { throw IOException("offline") },
+            runAffinity = { error("affinity should not be called") },
+            onReauth = { error("onReauth should not be called") },
+        )
+        vm.onIsbnSubmitted(isbn13)
+        assertThat(vm.state.first { it != ScanUiState.Working })
+            .isEqualTo(ScanUiState.Failed(uiText(R.string.scan_open_library_unreachable)))
+    }
+
+    @Test fun `a barcode held in view is let through once`() {
+        var now = 0L
+        val gate = DecodeGate { now }
+        // Every miss opens the gate again while the camera still sees the book.
+        fun seen(code: String) = gate.accepts(code).also { gate.open(); now += 500 }
+        assertThat(List(10) { seen("book") }.count { it }).isEqualTo(1)
+        assertThat(seen("other")).isTrue()
+        now += DecodeGate.REPEAT_AFTER_MS
+        assertThat(seen("other")).isTrue()
+
+        gate.accepts("third")
+        assertThat(gate.accepts("fourth")).isFalse()
     }
 }

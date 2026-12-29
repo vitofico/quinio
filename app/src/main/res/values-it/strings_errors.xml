@@ -6,4 +6,5 @@
     <string name="error_catalog_login">Il catalogo ha rifiutato nome utente e password (%1$s). Controllali nelle Impostazioni.</string>
     <string name="error_catalog_not_found">Il catalogo non ha più questa pagina.</string>
     <string name="error_open_link">Impossibile aprire questo link. Controlla che sia installato un browser.</string>
+    <string name="error_catalog_too_large">Questo indirizzo contiene più di una pagina di catalogo. Forse porta a un file.</string>
 </resources>

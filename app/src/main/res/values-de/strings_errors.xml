@@ -6,4 +6,5 @@
     <string name="error_catalog_login">Der Katalog hat Benutzername und Passwort abgelehnt (%1$s). Prüfe sie in den Einstellungen.</string>
     <string name="error_catalog_not_found">Der Katalog hat diese Seite nicht mehr.</string>
     <string name="error_open_link">Dieser Link konnte nicht geöffnet werden. Prüfe, ob ein Browser installiert ist.</string>
+    <string name="error_catalog_too_large">Diese Adresse enthält mehr als eine Katalogseite. Vielleicht führt sie zu einer Datei.</string>
 </resources>

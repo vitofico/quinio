@@ -1,22 +1,18 @@
 package io.theficos.ereader.data.library.hosted
 
+import io.theficos.ereader.data.library.await
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
-import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import okhttp3.Call
-import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.Response
 
 @Serializable
 data class HostedBook(
@@ -92,15 +88,3 @@ class HostedBooksClient(private val baseUrl: String, private val http: OkHttpCli
 }
 
 class HostedBooksException(val status: Int) : IOException("Hosted books request failed: $status")
-
-private suspend fun Call.await(): Response = suspendCancellableCoroutine { continuation ->
-    continuation.invokeOnCancellation { cancel() }
-    enqueue(object : Callback {
-        override fun onFailure(call: Call, e: IOException) {
-            if (!continuation.isCancelled) continuation.resumeWithException(e)
-        }
-        override fun onResponse(call: Call, response: Response) {
-            continuation.resume(response) { _, undelivered, _ -> undelivered.close() }
-        }
-    })
-}

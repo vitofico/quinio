@@ -16,6 +16,8 @@ data class OpdsFeed(
     val facets: List<OpdsFacet> = emptyList(),
     val nextHref: String? = null,
     val previousHref: String? = null,
+    /** Books this page lists without an EPUB download, such as PDFs or loans. They are not in [publications]. */
+    val withoutEpub: Int = 0,
 )
 
 data class OpdsFacet(

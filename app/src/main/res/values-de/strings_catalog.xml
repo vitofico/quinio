@@ -7,4 +7,8 @@
     <string name="catalog_no_matching_books">Keine Bücher entsprechen diesen Filtern.</string>
     <string name="catalog_nothing_found">Nichts gefunden.</string>
     <string name="catalog_nothing_found_for">Nichts gefunden für „%1$s“.</string>
+    <plurals name="catalog_without_epub">
+        <item quantity="one">%1$d Eintrag hier hat kein EPUB.</item>
+        <item quantity="other">%1$d Einträge hier haben kein EPUB.</item>
+    </plurals>
 </resources>

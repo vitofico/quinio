@@ -67,29 +67,12 @@ class LibraryDtosTest {
     // ---------- Phase-0 / F-2: identity_hash_version ----------
 
     @Test
-    fun `LibraryItemRequest carries identity_hash_version on the wire`() {
-        // Round-trip with encodeDefaults=true so we can see what would
-        // travel over the wire if an AI-style client were used (the real
-        // LibraryClient uses default encodeDefaults=false, so the field
-        // is omitted on encode there — that's fine, the server applies
-        // its own DEFAULT 1).
-        val encJson = Json { encodeDefaults = true }
-        val req = LibraryItemRequest(
-            contentHash = "abc",
-            title = "T",
-            identityHashVersion = 2,
-        )
-        val encoded = encJson.encodeToString(LibraryItemRequest.serializer(), req)
-        assertThat(encoded).contains("\"identity_hash_version\":2")
-    }
-
-    @Test
     fun `catalog_id is sent when known and left out otherwise, even when defaults are encoded`() {
         val encJson = Json { encodeDefaults = true }
-        val known = LibraryItemRequest(contentHash = "abc", title = "T", catalogId = "c1")
-        val unknown = LibraryItemRequest(contentHash = "abc", title = "T")
-        assertThat(encJson.encodeToString(LibraryItemRequest.serializer(), known)).contains("\"catalog_id\":\"c1\"")
-        assertThat(encJson.encodeToString(LibraryItemRequest.serializer(), unknown)).doesNotContain("catalog_id")
+        val known = LibrarySyncEntry(identityHash = "abc", title = "T", catalogId = "c1")
+        val unknown = LibrarySyncEntry(identityHash = "abc", title = "T")
+        assertThat(encJson.encodeToString(LibrarySyncEntry.serializer(), known)).contains("\"catalog_id\":\"c1\"")
+        assertThat(encJson.encodeToString(LibrarySyncEntry.serializer(), unknown)).doesNotContain("catalog_id")
         val body = """
             {"content_hash":"h1","title":"T","catalog_id":"c2","created_at":"2026-01-01T00:00:00+00:00","updated_at":"2026-01-01T00:00:00+00:00"}
         """.trimIndent()

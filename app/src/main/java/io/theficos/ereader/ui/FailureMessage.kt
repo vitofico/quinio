@@ -4,6 +4,7 @@ import android.util.Log
 import io.theficos.ereader.data.ai.AiHttpException
 import io.theficos.ereader.data.library.LibraryHttpException
 import io.theficos.ereader.data.opds.OpdsHttpException
+import io.theficos.ereader.data.opds.OpdsTooLargeException
 import io.theficos.ereader.data.opds.cleartextBlockedMessage
 import io.theficos.quire.R
 import java.io.IOException
@@ -29,6 +30,7 @@ fun failureMessage(error: Throwable): UiText {
         else -> null
     }
     return when {
+        error is OpdsTooLargeException -> uiText(R.string.error_catalog_too_large)
         code == 401 -> uiText(R.string.quire_account_expired)
         code in 500..599 -> uiText(R.string.onboarding_server_error_try_again_later, code!!)
         code != null -> uiText(R.string.error_server_answer, code)

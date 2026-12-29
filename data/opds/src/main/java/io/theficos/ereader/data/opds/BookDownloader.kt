@@ -3,7 +3,6 @@ package io.theficos.ereader.data.opds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -12,6 +11,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.UUID
 
 class BookDownloadException(val statusCode: Int) : IOException("Book download failed (HTTP $statusCode)")
 
@@ -21,38 +21,15 @@ class BookDownloader(
 ) {
     init { booksDir.mkdirs() }
 
-    suspend fun download(
-        url: String,
-        destFileName: String,
-        onProgress: (bytesSent: Long, total: Long) -> Unit,
-    ): File = withContext(Dispatchers.IO) {
-        val response = openDownload(url)
-        response.use {
-            check(it.isSuccessful) { "Download failed ${it.code} for ${redactUrl(url)}" }
-            val total = it.body!!.contentLength()
-            val out = File(booksDir, destFileName)
-            val tmp = File(booksDir, "$destFileName.part")
-            try {
-                it.body!!.byteStream().use { input ->
-                    tmp.outputStream().use { sink ->
-                        val buffer = ByteArray(64 * 1024)
-                        var sent = 0L
-                        while (true) {
-                            val n = input.read(buffer)
-                            if (n <= 0) break
-                            sink.write(buffer, 0, n)
-                            sent += n
-                            onProgress(sent, total)
-                        }
-                    }
-                }
-                if (out.exists()) out.delete()
-                check(tmp.renameTo(out)) { "Failed to rename ${tmp.path} -> ${out.path}" }
-                out
-            } catch (t: Throwable) {
-                tmp.delete()
-                throw t
-            }
+    /** A download nobody resumes: one that fails or is cancelled leaves no file behind. */
+    suspend fun downloadOnce(url: String): File {
+        val name = "${UUID.randomUUID()}.epub"
+        try {
+            return downloadResumable(url, name) { _, _ -> }
+        } catch (failure: Throwable) {
+            discardPartial(name)
+            File(booksDir, name).delete()
+            throw failure
         }
     }
 
@@ -92,44 +69,21 @@ class BookDownloader(
         files: DownloadFiles,
         partial: ResumePoint?,
         onProgress: (Long, Long) -> Unit,
-    ): File? = suspendCancellableCoroutine { continuation ->
+    ): File? {
         val request = Request.Builder().url(url).header("Accept-Encoding", "identity")
         if (partial != null) {
             request.header("Range", "bytes=${partial.offset}-").header("If-Range", partial.validator)
         }
-        val call = okHttp.newCall(request.build())
-        // Abort blocked reads too, including a stop while waiting for the first byte.
-        continuation.invokeOnCancellation { call.cancel() }
-        continuation.resumeWith(runCatching {
-            call.execute().use { response ->
-                continuation.context.ensureActive()
-                when (response.code) {
-                    200 -> files.receive(url, response, null, onProgress, continuation.context)
-                    206 -> {
-                        val range = partial?.verify(response) ?: return@use null
-                        files.receive(url, response, range, onProgress, continuation.context)
-                    }
-                    412, 416 -> if (partial != null) null else throw BookDownloadException(response.code)
-                    else -> throw BookDownloadException(response.code)
-                }
-            }
-        })
-    }
-
-    private fun openDownload(url: String): Response {
-        val alternatives = gutenbergMirrorAlternatives(url)
-        if (alternatives.isEmpty()) return okHttp.newCall(Request.Builder().url(url).build()).execute()
-        var lastFailure: IOException? = null
-        for (candidate in listOf(url) + alternatives) {
-            try {
-                val response = okHttp.newCall(Request.Builder().url(candidate).build()).execute()
-                if (response.isSuccessful || candidate == alternatives.last()) return response
-                response.close()
-            } catch (error: IOException) {
-                lastFailure = error
+        val context = currentCoroutineContext()
+        return okHttp.newCall(request.build()).await { response ->
+            context.ensureActive()
+            when (response.code) {
+                200 -> files.receive(url, response, null, onProgress, context)
+                206 -> partial?.verify(response)?.let { range -> files.receive(url, response, range, onProgress, context) }
+                412, 416 -> if (partial != null) null else throw BookDownloadException(response.code)
+                else -> throw BookDownloadException(response.code)
             }
         }
-        throw lastFailure ?: IOException("Gutenberg EPUB mirrors unavailable")
     }
 
     /**

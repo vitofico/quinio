@@ -6,4 +6,5 @@
     <string name="error_catalog_login">The catalog refused your username and password (%1$s). Check them in Settings.</string>
     <string name="error_catalog_not_found">The catalog no longer has this page.</string>
     <string name="error_open_link">Couldn’t open this link. Check that a browser is installed.</string>
+    <string name="error_catalog_too_large">This address holds more than a catalog page can. It may lead to a file.</string>
 </resources>

@@ -14,11 +14,12 @@ import java.io.IOException
 /** WorkManager provides retry/backoff; all shelf reconciliation lives in the shared synchronizer. */
 class LibraryMirrorPushWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
     override suspend fun getForegroundInfo(): ForegroundInfo {
+        val holder = LibraryMirrorPushDependencies.holder
         val manager = applicationContext.getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Library sync", NotificationManager.IMPORTANCE_LOW)
-            .apply { setShowBadge(false) })
+        manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, holder?.channelName?.invoke() ?: CHANNEL_ID,
+            NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
-            .setContentTitle("Syncing your library").setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setContentTitle(holder?.notificationTitle?.invoke()).setSmallIcon(android.R.drawable.stat_notify_sync)
             .setOngoing(true).setPriority(NotificationCompat.PRIORITY_LOW).build()
         return ForegroundInfo(4202, notification)
     }
@@ -40,5 +41,9 @@ class LibraryMirrorPushWorker(appContext: Context, params: WorkerParameters) : C
 
 object LibraryMirrorPushDependencies {
     @Volatile var holder: Holder? = null
-    data class Holder(val run: suspend () -> UploadResult)
+    class Holder(
+        val channelName: () -> String,
+        val notificationTitle: () -> String,
+        val run: suspend () -> UploadResult,
+    )
 }

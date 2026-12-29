@@ -104,4 +104,15 @@ class CatalogPageComposeTest {
         page = page("filtered", 0, facets = listOf(OpdsFacet("Italian", "https://books.example/it", "Language", true)))
         compose.onNodeWithText("No books match these filters.").assertExists()
     }
+
+    @Test fun `a page counts the entries it cannot offer`() {
+        fun without(name: String, books: Int, count: Int) = page(name, books).let { it.copy(feed = it.feed.copy(withoutEpub = count)) }
+        show(without("comics", 0, 12))
+        compose.onNodeWithText("12 items here have no EPUB.").assertExists()
+        compose.onNodeWithText("Nothing found.").assertDoesNotExist()
+        page = without("mixed", 1, 1)
+        // The title, the search field, the books' heading and the book come first.
+        grid.performScrollToIndex(4)
+        compose.onNodeWithText("1 item here has no EPUB.").assertExists()
+    }
 }

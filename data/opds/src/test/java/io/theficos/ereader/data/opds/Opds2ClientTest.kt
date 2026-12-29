@@ -3,6 +3,7 @@ package io.theficos.ereader.data.opds
 import com.google.common.truth.Truth.assertThat
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.test.runTest
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -133,5 +134,16 @@ class Opds2ClientTest {
                     .isEqualTo("One Book")
             }
         }
+    }
+
+    @Test fun `JSON books are recognised whatever the case of their type, and the others are counted`() {
+        fun book(name: String, type: String) = """
+            {"metadata":{"title":"$name","description":"<p>Tom &amp; Jerry &#8212; 1 < 2</p>"},
+             "links":[{"rel":"http://opds-spec.org/acquisition","type":"$type","href":"$name"}]}"""
+        val books = listOf(book("one", "Application/EPUB+ZIP; version=3"), book("two", "application/pdf"), book("three", "application/pdf"))
+        val answer = parseOpds2(feed(books.joinToString()).encodeToByteArray(), "https://books.example/".toHttpUrl())
+        assertThat(answer.publications.single().title).isEqualTo("one")
+        assertThat(answer.publications.single().description).isEqualTo("Tom & Jerry \u2014 1 < 2")
+        assertThat(answer.withoutEpub).isEqualTo(2)
     }
 }

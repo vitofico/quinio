@@ -6,4 +6,5 @@
     <string name="error_catalog_login">Le catalogue a refusé votre identifiant et votre mot de passe (%1$s). Vérifiez-les dans les réglages.</string>
     <string name="error_catalog_not_found">Le catalogue ne contient plus cette page.</string>
     <string name="error_open_link">Impossible d’ouvrir ce lien. Vérifiez qu’un navigateur est installé.</string>
+    <string name="error_catalog_too_large">Cette adresse contient plus qu’une page de catalogue. Elle mène peut-être à un fichier.</string>
 </resources>
