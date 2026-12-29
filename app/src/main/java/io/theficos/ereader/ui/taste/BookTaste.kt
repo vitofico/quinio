@@ -97,7 +97,8 @@ internal fun BookTaste(bookKey: String, compact: Boolean = false) {
     val estimates by container.taste.estimates.collectAsState()
     key(bookKey) {
         val vote = votes[bookKey]
-        val estimate = estimates[bookKey]
+        val loading = estimates == null
+        val estimate = estimates?.get(bookKey)
         val rate: (Int?) -> Unit = { container.ratings.rate(bookKey, it) }
         if (compact) {
             var expanded by rememberSaveable { mutableStateOf(false) }
@@ -110,21 +111,26 @@ internal fun BookTaste(bookKey: String, compact: Boolean = false) {
                     else -> stringResource(R.string.taste_your_rating)
                 })
             }
-            if (expanded) BookTasteContent(vote, estimate, rate)
+            if (expanded) BookTasteContent(vote, estimate, loading, rate)
         } else {
-            QuireCard(Modifier.fillMaxWidth().padding(top = 16.dp)) { BookTasteContent(vote, estimate, rate) }
+            QuireCard(Modifier.fillMaxWidth().padding(top = 16.dp)) { BookTasteContent(vote, estimate, loading, rate) }
         }
     }
 }
 
 @Composable
-internal fun BookTasteContent(vote: Int?, estimate: TasteEstimate?, rate: (Int?) -> Unit) {
+internal fun BookTasteContent(vote: Int?, estimate: TasteEstimate?, loading: Boolean = false, rate: (Int?) -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(stringResource(R.string.taste_your_rating), style = MaterialTheme.typography.titleMedium)
         Stars(vote) { rate(it) }
         if (vote != null) {
             Text(stringResource(R.string.taste_override), style = MaterialTheme.typography.bodySmall)
             TextButton(onClick = { rate(null) }) { Text(stringResource(R.string.taste_remove)) }
+        }
+        if (loading) {
+            Text(stringResource(R.string.taste_estimating), style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            return@Column
         }
         if (estimate == null || estimate.engagement == null && estimate.appreciation == null) {
             Text(stringResource(R.string.taste_insufficient), style = MaterialTheme.typography.bodyMedium)

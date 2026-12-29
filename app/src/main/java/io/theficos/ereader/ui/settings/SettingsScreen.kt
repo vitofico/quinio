@@ -80,6 +80,7 @@ import io.theficos.ereader.ui.components.ArtworkBackground
 import io.theficos.ereader.ui.components.QuireCard
 import io.theficos.ereader.ui.components.RadioOptionRow
 import io.theficos.ereader.ui.components.SectionLabel
+import io.theficos.ereader.ui.components.StatusText
 import io.theficos.ereader.ui.stats.ClearStatisticsDialog
 import io.theficos.ereader.ui.stats.ClearStatisticsError
 import io.theficos.ereader.ui.stats.ActivitySyncSettings
@@ -582,7 +583,7 @@ private fun AiPage(viewModel: SettingsViewModel) {
                             }
                         }
                         if (aiState.providerChangeFailed) {
-                            Text(stringResource(R.string.settings_ai_provider_change_failed), color = MaterialTheme.colorScheme.error)
+                            StatusText(stringResource(R.string.settings_ai_provider_change_failed))
                         }
                     }
                 }
@@ -1247,7 +1248,7 @@ private fun GuestImportSettings(viewModel: SettingsViewModel) {
             TextButton(onClick = viewModel::previewGuestImport, enabled = !state.busy) {
                 Text(stringResource(R.string.guest_import_preview))
             }
-            if (state.failed && state.preview == null) Text(stringResource(R.string.guest_import_failed), color = MaterialTheme.colorScheme.error)
+            if (state.failed && state.preview == null) StatusText(stringResource(R.string.guest_import_failed))
         }
     }
     val preview = state.preview ?: return
@@ -1271,7 +1272,7 @@ private fun GuestImportSettings(viewModel: SettingsViewModel) {
                     onCheckedChange = { history = it }, description = stringResource(R.string.guest_import_history_hint))
                 if (preview.progressDocumentIds.isEmpty() && preview.highlightIds.isEmpty() && preview.sessionIds.isEmpty())
                     Text(stringResource(R.string.guest_import_empty))
-                if (state.failed) Text(stringResource(R.string.guest_import_failed), color = MaterialTheme.colorScheme.error)
+                if (state.failed) StatusText(stringResource(R.string.guest_import_failed))
             }
         },
         confirmButton = {

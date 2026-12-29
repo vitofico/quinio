@@ -14,6 +14,7 @@
     <string name="taste_score">%1$d/100</string>
     <string name="taste_why">Wie entsteht die Schätzung?</string>
     <string name="taste_confidence_hint">Die Aussagekraft hängt von der Datenmenge ab. Sie misst keine Genauigkeit.</string>
+    <string name="taste_estimating">Schätzung wird berechnet…</string>
     <string name="taste_insufficient">Für eine Schätzung fehlen noch Lesedaten.</string>
     <string name="taste_profile">Dein Leseprofil</string>
     <string name="taste_profile_hint">Die Leseintensität beschreibt dein Leseverhalten. Das Lesevergnügen schätzt, wie gut dir ein Buch gefallen hat. Beides wird auf diesem Gerät berechnet.</string>

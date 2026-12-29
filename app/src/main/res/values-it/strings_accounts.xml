@@ -36,5 +36,8 @@
     <string name="quire_pairing_failed">Impossibile creare un codice di abbinamento. Controlla la connessione e riprova.</string>
     <string name="quire_pairing_scan">Scansiona codice di abbinamento</string>
     <string name="quire_pairing_scan_help">Su un dispositivo già connesso a Quinio apri Impostazioni → Account Quinio → Aggiungi un altro dispositivo, poi inquadra il codice con questa fotocamera.</string>
+    <string name="quire_pairing_misread">Non è un codice di abbinamento di Quinio. Inquadra quello mostrato sull’altro dispositivo.</string>
     <string name="quire_pairing_camera_denied">Quinio ha bisogno della fotocamera per leggere il codice di abbinamento. Consentila nelle impostazioni di sistema, oppure accedi con email e password.</string>
+    <string name="onboarding_show_password">Mostra password</string>
+    <string name="onboarding_hide_password">Nascondi password</string>
 </resources>

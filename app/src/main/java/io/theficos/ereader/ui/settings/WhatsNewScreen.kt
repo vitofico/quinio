@@ -41,7 +41,7 @@ import io.theficos.ereader.ui.components.SectionLabel
 import io.theficos.quire.R
 
 // Change this when a new entry becomes the lead story. Editing copy keeps its ID.
-internal const val WHATS_NEW_LATEST_ENTRY_ID = "notebook-discussion"
+internal const val WHATS_NEW_LATEST_ENTRY_ID = "winter-fixes"
 
 @Composable
 internal fun WhatsNewSettingsRow(unread: Boolean, onOpen: () -> Unit) {
@@ -107,12 +107,17 @@ internal fun WhatsNewScreen(onBack: () -> Unit) {
             ) {
                 UpdateEntry(
                     group = stringResource(R.string.whats_new_latest),
-                    title = stringResource(R.string.whats_new_notebook_title),
-                    description = stringResource(R.string.whats_new_notebook_description),
+                    title = stringResource(R.string.whats_new_fixes_title),
+                    description = stringResource(R.string.whats_new_fixes_description),
                 )
                 HorizontalDivider()
                 UpdateEntry(
                     group = stringResource(R.string.whats_new_earlier),
+                    title = stringResource(R.string.whats_new_notebook_title),
+                    description = stringResource(R.string.whats_new_notebook_description),
+                )
+                UpdateEntry(
+                    group = null,
                     title = stringResource(R.string.whats_new_profile_title),
                     description = stringResource(R.string.whats_new_profile_description),
                 )
@@ -264,7 +269,7 @@ internal fun WhatsNewScreen(onBack: () -> Unit) {
 @Composable
 private fun UpdateEntry(group: String?, title: String, description: String) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (group != null) SectionLabel(group, modifier = Modifier.semantics { heading() })
+        if (group != null) SectionLabel(group)
         Text(title, style = MaterialTheme.typography.titleMedium)
         Text(description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

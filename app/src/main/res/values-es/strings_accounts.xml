@@ -36,5 +36,8 @@
     <string name="quire_pairing_failed">No se pudo crear el código de vinculación. Comprueba la conexión e inténtalo de nuevo.</string>
     <string name="quire_pairing_scan">Escanear código de vinculación</string>
     <string name="quire_pairing_scan_help">En un dispositivo con sesión iniciada en Quinio, abre Ajustes → Cuenta de Quinio → Añadir otro dispositivo y apunta esta cámara al código.</string>
+    <string name="quire_pairing_misread">Ese no es un código de vinculación de Quinio. Apunta al que muestra el otro dispositivo.</string>
     <string name="quire_pairing_camera_denied">Quinio necesita la cámara para leer el código de vinculación. Permítela en los ajustes del sistema o inicia sesión con tu correo y contraseña.</string>
+    <string name="onboarding_show_password">Mostrar contraseña</string>
+    <string name="onboarding_hide_password">Ocultar contraseña</string>
 </resources>

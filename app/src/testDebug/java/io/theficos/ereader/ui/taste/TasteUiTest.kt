@@ -3,6 +3,9 @@ package io.theficos.ereader.ui.taste
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -48,6 +51,16 @@ class TasteUiTest {
         compose.onNodeWithText("Notes and highlights", substring = true).assertExists()
         compose.onNodeWithText("Remove rating").performScrollTo().performClick()
         compose.runOnIdle { assertThat(vote).isNull() }
+    }
+
+    @Test fun bookSaysItIsEstimatingUntilTheEstimatesAreKnown() {
+        var loading by mutableStateOf(true)
+        compose.setContent { BookTasteContent(null, null, loading) {} }
+        compose.onNodeWithText("More reading is needed for an estimate.").assertDoesNotExist()
+        compose.onNodeWithText("Working out an estimate…").assertExists()
+        loading = false
+        compose.onNodeWithText("More reading is needed for an estimate.").assertExists()
+        compose.onNodeWithText("Working out an estimate…").assertDoesNotExist()
     }
 
     @Test fun syncRequiresOptIn() {

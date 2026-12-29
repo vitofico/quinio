@@ -14,6 +14,7 @@
     <string name="taste_score">%1$d/100</string>
     <string name="taste_why">Comment l’estimation est-elle calculée ?</string>
     <string name="taste_confidence_hint">La confiance dépend des données disponibles. Elle ne mesure pas la précision.</string>
+    <string name="taste_estimating">Estimation en cours…</string>
     <string name="taste_insufficient">Il faut davantage de données de lecture.</string>
     <string name="taste_profile">Votre profil de lecture</string>
     <string name="taste_profile_hint">L’engagement décrit votre façon de lire. L’appréciation estime à quel point le livre vous a plu. Les deux sont calculés sur cet appareil.</string>

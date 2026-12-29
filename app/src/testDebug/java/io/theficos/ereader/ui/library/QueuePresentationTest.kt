@@ -40,7 +40,7 @@ class QueuePresentationTest {
             CoverImage(null, "Quer pasticciaccio brutto de via Merulana", "Carlo Emilio Gadda",
                 Modifier.size(48.dp, 72.dp))
         }
-        compose.onNodeWithText("CG").performSemanticsAction(SemanticsActions.GetTextLayoutResult) { action ->
+        compose.onNodeWithText("CG", useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { action ->
             val results = mutableListOf<TextLayoutResult>()
             assertThat(action(results)).isTrue()
             assertThat(results.single().lineCount).isEqualTo(1)

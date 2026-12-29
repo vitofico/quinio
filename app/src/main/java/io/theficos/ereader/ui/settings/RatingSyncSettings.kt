@@ -1,11 +1,11 @@
 package io.theficos.ereader.ui.settings
 
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import io.theficos.ereader.taste.RatingSyncStatus
+import io.theficos.ereader.ui.components.StatusText
 import io.theficos.quire.R
 
 @Composable
@@ -23,7 +23,7 @@ internal fun RatingSyncControls(enabled: Boolean, status: RatingSyncStatus, togg
         RatingSyncStatus.SYNCING -> Text(stringResource(R.string.common_syncing))
         RatingSyncStatus.SYNCED -> Text(stringResource(R.string.taste_synced))
         RatingSyncStatus.FAILED -> {
-            Text(stringResource(R.string.common_sync_failed), color = MaterialTheme.colorScheme.error)
+            StatusText(stringResource(R.string.common_sync_failed))
             TextButton(onClick = retry) { Text(stringResource(R.string.common_retry)) }
         }
         else -> Unit

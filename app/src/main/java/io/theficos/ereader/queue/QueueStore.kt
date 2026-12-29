@@ -89,6 +89,7 @@ internal class QueueStore(
     // Serialize the read/modify/write, then call scheduling and cleanup outside our lock.
     private fun change(
         schedule: Boolean = true,
+        save: Boolean = true,
         importedPlan: ReadingPlan? = null,
         edit: (QueueState) -> QueueState,
     ): Boolean {
@@ -97,8 +98,10 @@ internal class QueueStore(
             val next = edit(old)
             val portable = importedPlan?.let { currentPlan.value.merge(it) } ?: currentPlan.value
             if (next == old && portable == currentPlan.value) return false
-            work.edit().putString(owner, json.encodeToString(next)).apply()
-            savePlan(portable.copy(queue = next.items.mapNotNull { it.hash }))
+            if (save || next.items.size != old.items.size) {
+                work.edit().putString(owner, json.encodeToString(next)).apply()
+                savePlan(portable.copy(queue = next.items.mapNotNull { it.hash }))
+            }
             current.value = next
             // Manual EPUB imports also retire any partial transfer for the same row.
             if (old.items.size == next.items.size && old.items.count { it.hash != null } ==
@@ -200,7 +203,9 @@ internal class QueueStore(
     /** Stale worker results must not resurrect removed rows or overwrite an explicit choice. */
     fun update(expected: QueueItem, next: QueueItem): Boolean {
         require(expected.id == next.id)
-        return change(schedule = false) { old ->
+        // A download reports every percent: show it, and save it with the next change of state.
+        val progressOnly = expected.copy(progress = next.progress) == next
+        return change(schedule = false, save = !progressOnly) { old ->
             if (expected !in old.items) old else old.replace(expected, next)
         }
     }

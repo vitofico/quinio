@@ -2,7 +2,11 @@ package io.theficos.ereader.data.ai
 
 import io.theficos.ereader.testing.awaitRequest
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -59,6 +63,26 @@ class AiRepositoryRefreshTest {
         repo.refreshProfile()
 
         assertThat(order).containsExactly("sync", "library", "POST /ai/v1/profile/refresh").inOrder()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun `a server that fails at sign-in is asked again while online`() = runTest {
+        var asked = 0
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when {
+                // At once, on finding the network, and after the first wait.
+                request.path == "/ai/v1/config" && ++asked < 3 -> MockResponse().setResponseCode(503)
+                request.path == "/ai/v1/config" -> MockResponse().setBody("""{"configured":true}""")
+                else -> MockResponse().setBody("""{"ai_enabled":true}""")
+            }
+        }
+        val repo = AiRepository(client = client, insightDao = insightDao, appLanguage = { "en" })
+
+        repo.load(flowOf(true))
+
+        assertThat(repo.config.value).isNotNull()
+        assertThat(asked).isEqualTo(3)
+        assertThat(currentTime).isEqualTo(30_000)
     }
 
     @Test fun `refreshProfile fires network even when preflight throws`() = runBlocking {

@@ -272,7 +272,7 @@ private fun StatsContent(
 
 @Composable
 private fun Heading(text: String) {
-    SectionLabel(text, modifier = Modifier.semantics { heading() })
+    SectionLabel(text)
 }
 
 @Composable

@@ -20,6 +20,7 @@ class EpubReadingTest {
                 entry("book.opf", """
                     <package><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
                       <dc:title>The Tempest</dc:title><dc:identifier>isbn:9780306406157</dc:identifier>
+                      <dc:description>A storm at sea.</dc:description>
                       <meta property="belongs-to-collection" id="a">Publisher Set</meta>
                       <meta property="collection-type" refines="#a">set</meta>
                       <meta property="belongs-to-collection" id="b">Series</meta>
@@ -46,6 +47,10 @@ class EpubReadingTest {
             assertThat(book.isbn).isEqualTo("9780306406157")
             assertThat(book.seriesName).isEqualTo("Series")
             assertThat(book.seriesPosition).isEqualTo(2)
+            // The book page extracts from the raw document, with its own title as the fallback.
+            val page = OpfMetadataExtractor.extract(checkNotNull(readOpfBytes(file)), "Fallback")
+            assertThat(page).isEqualTo(book)
+            assertThat(page.description).isEqualTo("A storm at sea.")
         }
     }
 

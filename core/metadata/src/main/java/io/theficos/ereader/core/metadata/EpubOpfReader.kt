@@ -12,16 +12,17 @@ import java.util.zip.ZipFile
  * Best-effort: any IO/zip/parse failure produces a [MetadataBundle] built from
  * [fallbackTitle] alone, matching [OpfMetadataExtractor.extract]'s tolerance.
  */
-fun readOpfBundle(epub: File, fallbackTitle: String): MetadataBundle {
-    val opfBytes = try {
-        ZipFile(epub).use { zip -> zip.readOpf()?.second }
-    } catch (_: ZipException) { null
-    } catch (_: IOException) { null
-    } catch (_: SecurityException) { null }
-    return opfBytes
+fun readOpfBundle(epub: File, fallbackTitle: String): MetadataBundle =
+    readOpfBytes(epub)
         ?.let { OpfMetadataExtractor.extract(it, fallbackTitle) }
         ?: MetadataBundle(title = fallbackTitle)
-}
+
+/** The OPF document inside an EPUB file, or null when the file cannot be read or declares none. */
+fun readOpfBytes(epub: File): ByteArray? = try {
+    ZipFile(epub).use { zip -> zip.readOpf()?.second }
+} catch (_: ZipException) { null
+} catch (_: IOException) { null
+} catch (_: SecurityException) { null }
 
 /**
  * The zip entry holding this EPUB's cover image, or null when the OPF declares no image cover

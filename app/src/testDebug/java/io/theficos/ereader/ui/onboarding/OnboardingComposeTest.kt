@@ -1,9 +1,13 @@
 package io.theficos.ereader.ui.onboarding
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Density
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -54,5 +58,17 @@ class OnboardingComposeTest {
         }
         composeRule.onNodeWithText("Quinio Cloud is coming soon").assertIsDisplayed()
         composeRule.onNodeWithText("Back").assertIsDisplayed()
+    }
+
+    @Config(qualifiers = "w320dp-h360dp")
+    @Test fun cloud_coming_soon_scrolls_to_back_with_large_text() {
+        var left = false
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
+                CloudComingSoonScreen(onBack = { left = true })
+            }
+        }
+        composeRule.onNodeWithText("Back").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.runOnIdle { assert(left) { "Back could not be reached" } }
     }
 }

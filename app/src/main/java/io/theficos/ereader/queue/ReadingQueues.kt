@@ -20,7 +20,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -59,6 +61,14 @@ internal class ReadingQueues(private val container: AppContainer) {
                 refresh(starting = true)
             }
         }
+        // WorkManager wakes a queue held for Wi-Fi on an unmetered network only. A metered Wi-Fi
+        // counts too, and can be noticed while the app is alive.
+        container.appScope.launch {
+            container.network.map { it?.second?.meteredWifi() == true }.distinctUntilChanged().filter { it }.collect {
+                // Wait for a running drain: replacing its work would stop a download.
+                lock.withLock { if (store(owner).state.value.wifiOnly) schedule(wifiReturned = true) }
+            }
+        }
     }
 
     // A recommendation can already be on this device even if it came without an identity.
@@ -89,7 +99,7 @@ internal class ReadingQueues(private val container: AppContainer) {
     // One serial drain for immediate requests, one independent timer for the earliest retry.
     // Adding a book must never wait behind tomorrow's availability check.
     @Synchronized
-    fun schedule(starting: Boolean = false, afterRun: Boolean = false) {
+    fun schedule(starting: Boolean = false, afterRun: Boolean = false, wifiReturned: Boolean = false) {
         val active = store(owner)
         val state = active.state.value
         val policy = active.owner to state.wifiOnly
@@ -106,12 +116,13 @@ internal class ReadingQueues(private val container: AppContainer) {
             work.enqueueUniqueWork(ALARM, ExistingWorkPolicy.REPLACE,
                 OneTimeWorkRequestBuilder<QueueWakeWorker>().setInitialDelay(delay, TimeUnit.MILLISECONDS).build())
         } else {
+            val network = if (state.wifiOnly && !wifi()) NetworkType.UNMETERED else NetworkType.CONNECTED
             val request = OneTimeWorkRequestBuilder<ReadingQueueWorker>()
-                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(network).build())
                 .build()
-            // A retry held for Wi-Fi must not hold subsequent work after the policy changes.
+            // Work held for Wi-Fi must not hold subsequent work after the policy changes.
             val mode = when {
-                changed -> ExistingWorkPolicy.REPLACE
+                changed || wifiReturned -> ExistingWorkPolicy.REPLACE
                 starting -> ExistingWorkPolicy.KEEP
                 else -> ExistingWorkPolicy.APPEND_OR_REPLACE
             }
@@ -121,10 +132,12 @@ internal class ReadingQueues(private val container: AppContainer) {
 
     private fun wifi(): Boolean {
         val manager = context.getSystemService(ConnectivityManager::class.java)
-        return manager.getNetworkCapabilities(manager.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        return manager.getNetworkCapabilities(manager.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true ||
+            !manager.isActiveNetworkMetered
     }
 
-    suspend fun drain(): Boolean = lock.withLock {
+    /** Works through what is due, then schedules the rest: the next retry, or the return of Wi-Fi. */
+    suspend fun drain() = lock.withLock {
         val store = store(owner)
         resolveLocal(store)
         val account = container.credentialStore.getAccount()
@@ -144,23 +157,24 @@ internal class ReadingQueues(private val container: AppContainer) {
         while (current() && !store.state.value.paused) {
             val now = System.currentTimeMillis()
             val item = store.state.value.items.firstOrNull { it.automatic && it.nextAttemptAt <= now } ?: break
-            if (!allowed()) return@withLock false
+            if (!allowed()) break
             try {
                 processor.process(item)
             } catch (cancelled: CancellationException) {
                 currentCoroutineContext().ensureActive()
-                if (!allowed()) return@withLock false
             }
         }
         schedule(afterRun = true)
-        true
     }
 }
 
+private fun NetworkCapabilities.meteredWifi() =
+    hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && !hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+
 class ReadingQueueWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
-        val queues = (applicationContext as EReaderApp).container.queues
-        if (queues.drain()) Result.success() else Result.retry()
+        (applicationContext as EReaderApp).container.queues.drain()
+        Result.success()
     }
 }
 

@@ -13,6 +13,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -29,6 +30,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.theficos.ereader.ui.components.QuireCard
+import io.theficos.ereader.ui.components.StatusText
 import io.theficos.quire.R
 
 @Composable
@@ -46,7 +48,7 @@ internal fun StorageBudgetSettings(viewModel: SettingsViewModel) {
             Text(stringResource(R.string.storage_budget_title), style = MaterialTheme.typography.titleMedium)
             Text(stringResource(R.string.storage_budget_hint), style = MaterialTheme.typography.bodyMedium)
             TextButton(onClick = viewModel::previewStorage, enabled = !state.busy) { Text(stringResource(R.string.storage_budget_review)) }
-            if (state.failed && state.preview == null) Text(stringResource(R.string.storage_budget_failed), color = MaterialTheme.colorScheme.error)
+            if (state.failed && state.preview == null) StatusText(stringResource(R.string.storage_budget_failed))
         }
     }
     val preview = state.preview ?: return
@@ -66,8 +68,11 @@ internal fun StorageBudgetSettings(viewModel: SettingsViewModel) {
                 }
                 Text(stringResource(R.string.storage_budget_selected, Formatter.formatShortFileSize(context,
                     preview.books.filter { it.id in selected }.sumOf { it.bytes })))
-                state.reclaimed?.let { Text(stringResource(R.string.storage_budget_reclaimed, Formatter.formatShortFileSize(context, it.bytes), it.books)) }
-                if (state.failed) Text(stringResource(R.string.storage_budget_failed), color = MaterialTheme.colorScheme.error)
+                state.reclaimed?.let {
+                    StatusText(stringResource(R.string.storage_budget_reclaimed, Formatter.formatShortFileSize(context, it.bytes), it.books),
+                        color = LocalContentColor.current)
+                }
+                if (state.failed) StatusText(stringResource(R.string.storage_budget_failed))
                 if (state.busy) CircularProgressIndicator()
                 for (book in preview.books.sortedBy { it.lastUsedAt }) {
                     HorizontalDivider()

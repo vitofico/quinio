@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="whats_new_fixes_title">Tanti piccoli miglioramenti</string>
+    <string name="whats_new_fixes_description">Accedi con il tuo gestore di password o mostra la password che scrivi. I download in attesa del Wi-Fi ripartono quando torna. Gli screen reader nominano ogni copertina una volta e leggono gli errori.</string>
     <string name="whats_new_notebook_title">Confronta passaggi di più libri</string>
     <string name="whats_new_notebook_description">Il Taccuino ricorda i libri aperti. Con l’IA attiva, tocca Approfondisci e seleziona i passaggi. Attiva Includi le mie note per condividerle con l’IA.</string>
     <string name="whats_new_explore_title">Esplora il libro senza perdere il segno</string>

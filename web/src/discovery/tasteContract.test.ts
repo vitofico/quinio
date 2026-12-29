@@ -1,7 +1,12 @@
 // @vitest-environment node
 import {expect, test} from 'vitest'
 import cases from '../../../contracts/taste.v1.json'
-import {estimateTaste} from './taste'
+import {bookGenre, estimateTaste} from './taste'
+
+test('classifies subjects like Android', () => {
+  for (const [subject, genre] of Object.entries(cases.genres)) expect([subject, bookGenre([subject])]).toEqual([subject, genre])
+  expect(bookGenre(['Roman law', 'Roman policier'])).toBe('FICTION')
+})
 
 test('matches Android across learning thresholds', () => {
   const books = Array.from({length: 74}, (_, i) => ({

@@ -168,7 +168,7 @@ class CatalogViewModelTest {
     private fun worker(uploader: LibraryUploader? = null, stash: CatalogInsightStash? = null) =
         QueueDownload(
             credentialStore, OpdsHttpClient(credentialStore), booksDir, docs,
-            db.documentDao(), db.syncStateDao(), { enqueueCount++ }, uploader, stash,
+            db.documentDao(), { enqueueCount++ }, uploader, stash,
         )
 
     private suspend fun queuedPublication(vm: CatalogViewModel = newViewModel()): QueueItem {
@@ -187,20 +187,18 @@ class CatalogViewModelTest {
         assertThat(request.diskCachePolicy).isEqualTo(CachePolicy.DISABLED)
     }
 
-    @Test fun `successful download clears progress sync cursor and enqueues sync`() = runTest {
+    @Test fun `successful download enqueues sync and keeps the cursors`() = runTest {
         // Only a Quinio login has a server to sync with.
         credentialStore.saveBearerAccount("https://quire.example", "a@b.c", "tok")
-        // Prime the cursor; it must be wiped after the download completes.
-        db.syncStateDao().set(SyncStateEntity(tableName = "progress", lastPulledAt = 12345L))
-        assertThat(db.syncStateDao().lastPulled("progress")).isEqualTo(12345L)
+        db.syncStateDao().set(SyncStateEntity(tableName = "highlights", lastPulledAt = 12345L))
 
         serveCatalogAndLibrary()
         credentialStore.useCatalog(AccountCredentials.OpdsOnly(server.url("/opds").toString()))
         val item = queuedPublication()
         assertThat(worker().fetch(item) { _, _ -> }.title).isEqualTo(item.title)
 
-        // Phase 7 invariants: cursor wiped and sync enqueued exactly once.
-        assertThat(db.syncStateDao().lastPulled("progress")).isNull()
+        // The sync itself pulls progress from the start for a new book. Highlights need no second download.
+        assertThat(db.syncStateDao().lastPulled("highlights")).isEqualTo(12345L)
         assertThat(enqueueCount).isEqualTo(1)
     }
 

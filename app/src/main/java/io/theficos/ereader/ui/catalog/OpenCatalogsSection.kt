@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import io.theficos.ereader.data.opds.CatalogSyncStatus
 import io.theficos.ereader.ui.settings.CatalogsViewModel
+import io.theficos.ereader.ui.components.StatusText
 import io.theficos.quire.R
 import java.util.Locale
 
@@ -91,7 +92,7 @@ fun OpenCatalogsSection(viewModel: CatalogsViewModel, modifier: Modifier = Modif
                         modifier = Modifier.clickable(role = Role.Button) { uriHandler.openUri(open.home) },
                     )
                     state?.error?.let {
-                        Text(it.asString(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        StatusText(it.asString(), style = MaterialTheme.typography.bodySmall)
                     }
                     if (state?.tested != null && !state.busy) {
                         TextButton(onClick = viewModel::keepOpenOnDevice) {

@@ -36,5 +36,8 @@
     <string name="quire_pairing_failed">Der Kopplungscode konnte nicht erstellt werden. Prüfe die Verbindung und versuche es erneut.</string>
     <string name="quire_pairing_scan">Kopplungscode scannen</string>
     <string name="quire_pairing_scan_help">Öffne auf einem bereits bei Quinio angemeldeten Gerät Einstellungen → Quinio-Konto → Weiteres Gerät hinzufügen und richte diese Kamera auf den Code.</string>
+    <string name="quire_pairing_misread">Das ist kein Quinio-Kopplungscode. Richte die Kamera auf den Code des anderen Geräts.</string>
     <string name="quire_pairing_camera_denied">Quinio braucht die Kamera, um einen Kopplungscode zu lesen. Erlaube sie in den Systemeinstellungen oder melde dich mit E-Mail und Passwort an.</string>
+    <string name="onboarding_show_password">Passwort anzeigen</string>
+    <string name="onboarding_hide_password">Passwort ausblenden</string>
 </resources>

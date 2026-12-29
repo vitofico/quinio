@@ -64,13 +64,12 @@ class SideloadImporter(
     private val nowMillis: () -> Long = System::currentTimeMillis,
     /**
      * Best-effort hook fired ONLY after a successful (non-duplicate) import,
-     * to mirror the catalog download path's
-     * `syncStateDao.clearAll() + SyncEnqueuer.enqueue(...)` parity step.
-     * A returning user may have server-side progress for the newly
-     * sideloaded book's identity that an earlier pull silently dropped (no
-     * local doc to attach to); clearing the cursor + re-enqueuing lets the
-     * next pull re-fetch from epoch 0 and attach. AppContainer wires this
-     * up; tests can leave it as the default no-op.
+     * to mirror the catalog download path's `SyncEnqueuer.enqueue(...)`
+     * parity step. A returning user may have server-side progress for the
+     * newly sideloaded book's identity that an earlier pull silently dropped
+     * (no local doc to attach to); a sync after a new document pulls progress
+     * from the start and attaches it. AppContainer wires this up; tests can
+     * leave it as the default no-op.
      */
     private val onSuccessfulImport: suspend () -> Unit = {},
 ) {

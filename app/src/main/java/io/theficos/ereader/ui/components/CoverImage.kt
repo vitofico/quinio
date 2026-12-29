@@ -11,7 +11,10 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -20,11 +23,16 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
+import coil.compose.AsyncImagePainter
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 
@@ -57,25 +65,37 @@ fun CoverImage(
         modifier = modifier.clip(shape),
         contentAlignment = Alignment.Center,
     ) {
+        // Beneath the image rather than in its slots: subcomposing every cover slows the grids.
+        var loaded by remember(source) { mutableStateOf(false) }
+        if (!loaded) {
+            Fallback(
+                initials,
+                palette,
+                // The initials are a drawing. With a source, the image below carries the description.
+                Modifier.clearAndSetSemantics {
+                    if (source == null) {
+                        this.contentDescription = contentDescription
+                        role = Role.Image
+                    }
+                },
+            )
+        }
         if (source != null) {
-            SubcomposeAsyncImage(
+            AsyncImage(
                 model = source,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
-                loading = { Fallback(initials, palette) },
-                error = { Fallback(initials, palette) },
+                onState = { loaded = it is AsyncImagePainter.State.Success },
             )
-        } else {
-            Fallback(initials, palette)
         }
     }
 }
 
 @Composable
-private fun Fallback(initials: String, palette: Pair<Color, Color>) {
+private fun Fallback(initials: String, palette: Pair<Color, Color>, modifier: Modifier = Modifier) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .background(
                 Brush.linearGradient(
