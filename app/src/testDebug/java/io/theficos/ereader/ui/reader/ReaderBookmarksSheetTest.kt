@@ -4,7 +4,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -47,7 +51,7 @@ class ReaderBookmarksSheetTest {
             ReaderBookmarksSheet(places, false, failed, "reader", current,
                 onSave = { name, existing -> saves += name to existing },
                 onRemove = { id -> places = places.filterNot { it.id == id } },
-                onRestore = { restored += it }, onJump = {}, onDismiss = {})
+                onRestore = { restored += it }, onJump = { false }, onDismiss = {})
         }
     }
     private fun tap(label: String) = compose.onNodeWithText(label).performSemanticsAction(SemanticsActions.OnClick)
@@ -94,5 +98,14 @@ class ReaderBookmarksSheetTest {
         compose.onNodeWithText("Bookmark removed").assertExists()
         tap("Undo")
         compose.runOnIdle { assertThat(restored).containsExactly(kept) }
+    }
+
+    @Test fun `a bookmark that cannot be opened says so and the sheet stays`() {
+        places = listOf(ReaderPlace("broken", "Broken", "not a position"))
+        show(null)
+        tap("Read here")
+        compose.onNodeWithText("Could not open this passage. Try again.")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        compose.onNodeWithText("Broken").assertExists()
     }
 }

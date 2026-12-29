@@ -73,4 +73,15 @@ class SeekHelpersTest {
         assertThat(locatorAtPercent(two, 0.5)).isEqualTo(two[1])
         assertThat(locatorAtPercent(two, 1.0)).isEqualTo(two[1])
     }
+
+    @Test fun `the place shown while dragging is the one the slider opens`() {
+        for (total in listOf(2, 10, 1000)) {
+            val list = List(total) { locatorAt("/$it", it.toDouble() / total) }
+            for (step in 0..100) {
+                val shown = positionIndexAtPercent(total, step / 100.0)!!
+                assertThat(locatorAtPercent(list, step / 100.0)).isEqualTo(list[shown])
+            }
+        }
+        assertThat(positionIndexAtPercent(0, 0.5)).isNull()
+    }
 }

@@ -61,4 +61,11 @@
     <string name="reader_place_removed">Segnalibro rimosso</string>
     <string name="reader_highlight_removed">Evidenziazione rimossa</string>
     <string name="reader_position_in_book">Posizione nel libro</string>
+    <string name="reader_seek_moved">Ora sei in un altro punto del libro.</string>
+    <string name="reader_jump_failed">Impossibile aprire questo brano. Riprova.</string>
+    <string name="reader_search_range">Brani da %1$d a %2$d</string>
+    <string name="reader_link_title">Link in questo libro</string>
+    <string name="reader_link_failed">Nessuna app su questo dispositivo è riuscita ad aprire questo link.</string>
+    <string name="reader_text_send_failed">Impossibile inviare questo testo a un’altra app. Riprova.</string>
+    <string name="reader_file_missing">Il file di questo libro non è più su questo dispositivo. Rimuovi il libro e scaricalo o importalo di nuovo.</string>
 </resources>

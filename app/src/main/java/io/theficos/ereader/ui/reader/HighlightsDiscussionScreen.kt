@@ -1,10 +1,7 @@
 package io.theficos.ereader.ui.reader
 
 import android.content.ActivityNotFoundException
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
-import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -90,6 +87,7 @@ import io.theficos.ereader.data.ai.discussDraft
 import io.theficos.ereader.data.ai.clipCodePoints
 import io.theficos.ereader.data.ai.excerpt
 import io.theficos.ereader.ui.UiText
+import io.theficos.ereader.ui.copyText
 import io.theficos.ereader.ui.uiText
 import io.theficos.quire.R
 import kotlinx.coroutines.launch
@@ -151,12 +149,7 @@ internal fun HighlightsDiscussionScreen(viewModel: HighlightsDiscussionViewModel
         },
         onCopy = {
             val note = viewModel.shareNote(heading, all, uncited) ?: return@HighlightsDiscussionContent
-            val clipboard = context.getSystemService(ClipboardManager::class.java)
-            notice = if (clipboard == null) uiText(R.string.discuss_share_failed) else {
-                clipboard.setPrimaryClip(ClipData.newPlainText(title, note))
-                // Android 13 and later confirm a copy themselves.
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) uiText(R.string.discuss_copied) else null
-            }
+            notice = if (context.copyText(title, note)) uiText(R.string.discuss_copied) else null
         },
     )
 }

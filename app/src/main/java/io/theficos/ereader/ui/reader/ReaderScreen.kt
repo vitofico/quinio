@@ -10,9 +10,11 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
@@ -23,6 +25,8 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -49,6 +53,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -70,8 +75,10 @@ import io.theficos.ereader.reader.ReaderHighlightNavigator
 import io.theficos.ereader.reader.ReaderHighlightSession
 import io.theficos.ereader.reader.ReaderPreferences
 import io.theficos.ereader.reader.declareReaderFonts
+import io.theficos.ereader.reader.positionIndexAtPercent
 import io.theficos.ereader.reader.toEpubPreferences
 import io.theficos.ereader.ui.components.QuireLoading
+import io.theficos.ereader.ui.components.StatusText
 import io.theficos.ereader.ui.components.rememberSaveEpubAs
 import io.theficos.ereader.ui.theme.AppTheme
 import io.theficos.ereader.ui.uiText
@@ -83,8 +90,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.readium.r2.navigator.epub.EpubNavigatorFactory
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
+import org.readium.r2.navigator.HyperlinkNavigator
+import org.readium.r2.shared.publication.Link
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Publication
+import org.readium.r2.shared.util.AbsoluteUrl
 
 /**
  * [detailsSheet] is the book-details sheet, supplied by the caller so the reader doesn't build
@@ -166,6 +176,7 @@ private fun ReaderScreenContent(
     val exploring by viewModel.exploring.collectAsState()
     val navigationBusy by viewModel.navigationBusy.collectAsState()
     val navigationError by viewModel.navigationError.collectAsState()
+    var bookLink by rememberSaveable { mutableStateOf<String?>(null) }
     var showFontSheet by remember { mutableStateOf(false) }
     var showDetails by remember { mutableStateOf(false) }
     var showReadingPause by rememberSaveable { mutableStateOf(false) }
@@ -196,6 +207,16 @@ private fun ReaderScreenContent(
         )
         if (result == SnackbarResult.ActionPerformed) viewModel.highlighting.undoRemove()
         else viewModel.highlighting.forgetRemoved(removed)
+    }
+    val seekOrigin by viewModel.seekOrigin.collectAsState()
+    LaunchedEffect(seekOrigin) {
+        if (seekOrigin == null) return@LaunchedEffect
+        val result = snackbar.showSnackbar(
+            context.getString(R.string.reader_seek_moved),
+            context.getString(R.string.reader_return_position),
+            duration = SnackbarDuration.Long,
+        )
+        if (result == SnackbarResult.ActionPerformed) viewModel.undoSeek() else viewModel.forgetSeek()
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -284,8 +305,8 @@ private fun ReaderScreenContent(
 
     Box(Modifier.fillMaxSize()) {
         when (val s = state) {
-            ReaderUiState.Loading -> QuireLoading(Modifier.align(Alignment.Center))
-            is ReaderUiState.Error -> Text(s.message.asString(), Modifier.align(Alignment.Center))
+            ReaderUiState.Loading -> ReaderNotOpen(null, viewModel::load, leaveReader)
+            is ReaderUiState.Error -> ReaderNotOpen(s, viewModel::load, leaveReader)
             is ReaderUiState.Open -> {
                 val finishedHere by viewModel.finishedHere.collectAsState()
                 if (finishedHere) {
@@ -373,6 +394,8 @@ private fun ReaderScreenContent(
                                 if (it == null) selectionActive = false
                             },
                             onMessage = { viewModel.highlighting.notify(uiText(it)) },
+                            followsLink = viewModel::followsLink,
+                            onBookLink = { bookLink = it },
                             bookTitle = s.document.title,
                             bookAuthor = s.document.author,
                         )
@@ -410,11 +433,14 @@ private fun ReaderScreenContent(
                     val positionsList = positions
                     val locationTotal = positionsList?.size?.takeIf { it > 0 }
                     val locationIndex = dragPercent?.let { p ->
-                        locationTotal?.let { total ->
-                            (p.coerceIn(0.0, 1.0) * (total - 1)).toInt().coerceIn(0, total - 1) + 1
-                        }
+                        locationTotal?.let { positionIndexAtPercent(it, p) }?.plus(1)
                     }
-                    Column(Modifier.align(Alignment.BottomCenter)) {
+                    ReaderBottomArea(
+                        snackbar,
+                        // What else rests on the bottom edge keeps clear of the system's bar itself.
+                        clearNavigationBar = immersive && !chromeVisible && !exploring,
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    ) {
                         if (exploring) {
                             androidx.compose.material3.Surface(modifier = Modifier.fillMaxWidth().then(if (immersive && !chromeVisible) Modifier.navigationBarsPadding() else Modifier), tonalElevation = 6.dp) {
                                 Column(Modifier.padding(12.dp)) {
@@ -491,10 +517,10 @@ private fun ReaderScreenContent(
                     if (showBookmarks) {
                         ReaderBookmarksSheet(places, placesBusy, placesError, memoryScope, liveLocator,
                             onSave = viewModel::savePlace, onRemove = viewModel::removePlace, onRestore = viewModel::restorePlace,
-                            onJump = { viewModel.explorePlace(it); showBookmarks = false }, onDismiss = { showBookmarks = false })
+                            onJump = { place -> viewModel.explorePlace(place).also { if (it) showBookmarks = false } }, onDismiss = { showBookmarks = false })
                     }
                     if (showNavigation) {
-                        ReaderNavigationSheet(viewModel.chapters(), liveLocator, bookSearch,
+                        ReaderNavigationSheet(remember(s.publication) { viewModel.chapters() }, liveLocator, bookSearch,
                             map = ReaderMap(
                                 s.document.localPath,
                                 remember(s.publication) { s.publication.readingOrder.mapNotNull { s.publication.locatorFromLink(it) } },
@@ -510,12 +536,12 @@ private fun ReaderScreenContent(
                                 viewModel.exploreReference(reference).also { if (it) showNavigation = false }
                             },
                             onSearch = viewModel::searchBook, onCancelSearch = viewModel.bookSearch::cancel,
-                            onJump = { if (viewModel.explore(it)) showNavigation = false },
+                            onJump = { target -> viewModel.explore(target).also { if (it) showNavigation = false } },
                             onDismiss = { viewModel.bookSearch.cancel(); showNavigation = false })
                     }
                     if (showReadingPause) {
                         LaunchedEffect(Unit) { viewModel.retryPauseSharing() }
-                        val stop = stoppingPoint(s.publication, liveLocator, positions)
+                        val stop = remember(s.publication, liveLocator, positions) { stoppingPoint(s.publication, liveLocator, positions) }
                         LaunchedEffect(stop, memoryScope, liveLocator?.href) { viewModel.estimateStoppingTime(stop) }
                         ReadingPauseSheet(
                             sharing = pauseSharing,
@@ -596,7 +622,9 @@ private fun ReaderScreenContent(
                 }
             }
         }
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp))
+    }
+    bookLink?.let { url ->
+        BookLinkDialog(url, onDismiss = { bookLink = null }, onMessage = { viewModel.highlighting.notify(uiText(it)) })
     }
     if (anchorRecovery) {
         AlertDialog(
@@ -612,6 +640,40 @@ private fun ReaderScreenContent(
         )
     }
 
+}
+
+/** Until the book is open there are no bars, so the wait and the [error] carry their own way back. */
+@Composable
+internal fun ReaderNotOpen(error: ReaderUiState.Error?, onRetry: () -> Unit, onBack: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        if (error == null) QuireLoading()
+        else {
+            StatusText(error.message.asString(), style = LocalTextStyle.current.copy(textAlign = TextAlign.Center))
+            if (error.canRetry) Button(onClick = onRetry) { Text(stringResource(R.string.common_retry)) }
+        }
+        TextButton(onClick = onBack) { Text(stringResource(R.string.common_back)) }
+    }
+}
+
+/** What rests on the bottom edge of the page, with messages above it instead of over the slider. */
+@Composable
+internal fun ReaderBottomArea(
+    snackbar: SnackbarHostState,
+    clearNavigationBar: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        SnackbarHost(
+            snackbar,
+            Modifier.then(if (clearNavigationBar) Modifier.navigationBarsPadding() else Modifier).padding(horizontal = 16.dp),
+        )
+        content()
+    }
 }
 
 /**
@@ -679,6 +741,8 @@ private fun ReaderContent(
     onSelectionChanged: (Boolean) -> Unit,
     onControllerReady: (ReaderSelectionController?) -> Unit,
     onMessage: (Int) -> Unit,
+    followsLink: (Link) -> Boolean,
+    onBookLink: (String) -> Unit,
     bookTitle: String,
     bookAuthor: String?,
 ) {
@@ -756,9 +820,16 @@ private fun ReaderContent(
             }
             override fun onPageLoaded() {}
         }
+        // Without a listener Readium follows every link inside the book as if the reader had
+        // turned to it, and drops the ones that lead out of it.
+        val links = object : EpubNavigatorFragment.Listener {
+            override fun shouldFollowInternalLink(link: Link, context: HyperlinkNavigator.LinkContext?) = followsLink(link)
+            override fun onExternalLinkActivated(url: AbsoluteUrl) = onBookLink(url.toString())
+        }
         fm.fragmentFactory = factory.createFragmentFactory(
             initialLocator = initialLocator,
             initialPreferences = preferences.toEpubPreferences(),
+            listener = links,
             paginationListener = paginationListener,
             configuration = EpubNavigatorFragment.Configuration(
                 selectionActionModeCallback = controller,
@@ -808,12 +879,14 @@ private fun ReaderContent(
         fm.beginTransaction()
             .replace(containerId, nav, tag)
             .commitNow()
+        tapDispatcher.rightToLeft = {
+            nav.settings.value.readingProgression == org.readium.r2.navigator.preferences.ReadingProgression.RTL
+        }
         val input = object : org.readium.r2.navigator.input.InputListener {
             override fun onTap(event: org.readium.r2.navigator.input.TapEvent): Boolean =
-                tapDispatcher.unhandledTap(
-                    event.point.x,
-                    nav.settings.value.readingProgression == org.readium.r2.navigator.preferences.ReadingProgression.RTL,
-                )
+                tapDispatcher.unhandledTap(event.point.x, tapDispatcher.rightToLeft())
+
+            override fun onKey(event: org.readium.r2.navigator.input.KeyEvent): Boolean = tapDispatcher.pageKey(event)
         }
         nav.addInputListener(input)
         onNavigatorReady(nav)

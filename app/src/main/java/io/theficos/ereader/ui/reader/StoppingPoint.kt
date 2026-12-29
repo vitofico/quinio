@@ -35,30 +35,35 @@ internal fun estimateStoppingPoint(
     val numbered = positions.mapNotNull { it.locations.position }
     if (numbered.size != positions.size || numbered.first() < 1 ||
         numbered.zipWithNext().any { (a, b) -> b <= a }) return null
+    // Contents entries and positions both run into the thousands: read each address once.
+    val resources = positions.map { resource(it.href.toString()) }
+    val firstOfFragment = buildMap {
+        positions.forEachIndexed { index, at ->
+            if (resources[index] != currentResource) return@forEachIndexed
+            for (id in at.locations.fragments + at.href.toString().substringAfter('#', "")) putIfAbsent(id, index)
+        }
+    }
+    val firstOfCurrent = resources.indexOf(currentResource)
+    val firstOfNext = if (nextResource == null) -1 else resources.indexOf(nextResource)
     val boundaries = mutableListOf<Pair<Int, StopBoundary>>()
     fun visit(links: List<Link>) {
         links.forEach { link ->
             val href = link.href.toString()
-            val targetResource = resource(href)
             val fragment = href.substringAfter('#', "")
-            val index = positions.indexOfFirst {
-                resource(it.href.toString()) == resource(href) &&
-                    (fragment.isEmpty() || it.href.toString().substringAfter('#', "") == fragment ||
-                        fragment in it.locations.fragments)
-            }
             // Fragment-bearing TOC entries only count when a position actually resolves them.
-            if (index > currentIndex && (targetResource == currentResource ||
-                    (targetResource == nextResource && fragment.isEmpty()))) {
+            val index = when (resource(href)) {
+                currentResource -> if (fragment.isEmpty()) firstOfCurrent else firstOfFragment[fragment] ?: -1
+                nextResource -> if (fragment.isEmpty()) firstOfNext else -1
+                else -> -1
+            }
+            if (index > currentIndex) {
                 boundaries += index to if (fragment.isNotEmpty()) StopBoundary.SECTION else StopBoundary.RESOURCE
             }
             visit(link.children)
         }
     }
     visit(toc)
-    readingOrder.getOrNull(spineIndex + 1)?.let { href ->
-        val index = positions.indexOfFirst { resource(it.href.toString()) == resource(href) }
-        if (index > currentIndex) boundaries += index to StopBoundary.RESOURCE
-    }
+    if (firstOfNext > currentIndex) boundaries += firstOfNext to StopBoundary.RESOURCE
     fun result(index: Int, boundary: StopBoundary): StoppingPoint {
         val distance = (index - currentIndex).coerceAtLeast(0)
         return StoppingPoint(distance, boundary, distance.toDouble() / positions.size)

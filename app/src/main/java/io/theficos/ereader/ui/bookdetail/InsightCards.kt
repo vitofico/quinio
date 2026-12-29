@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -27,6 +28,7 @@ import io.theficos.ereader.data.ai.ComparativeAnchor
 import io.theficos.ereader.data.ai.SeriesInsight
 import io.theficos.ereader.ui.appendWebLink
 import io.theficos.ereader.ui.components.QuireCard
+import io.theficos.ereader.ui.components.StatusText
 import io.theficos.ereader.ui.isWebLink
 import io.theficos.ereader.ui.rememberWebLinkOpener
 import io.theficos.ereader.ui.themeLabel
@@ -88,7 +90,7 @@ internal fun InsightSection(state: InsightUiState, onRetry: () -> Unit, origin: 
 private fun LoadingCard() {
     QuireCard(modifier = Modifier.fillMaxWidth()) {
         Column {
-            Text(stringResource(R.string.common_generating_insights), style = MaterialTheme.typography.titleSmall)
+            StatusText(stringResource(R.string.common_generating_insights), style = MaterialTheme.typography.titleSmall, color = LocalContentColor.current)
             Spacer(Modifier.height(8.dp))
             CircularProgressIndicator()
         }
@@ -99,7 +101,7 @@ private fun LoadingCard() {
 private fun ErrorCard(message: String, onRetry: () -> Unit) {
     QuireCard(modifier = Modifier.fillMaxWidth()) {
         Column {
-            Text(message, style = MaterialTheme.typography.bodyMedium)
+            StatusText(message, style = MaterialTheme.typography.bodyMedium, color = LocalContentColor.current)
             Spacer(Modifier.height(8.dp))
             TextButton(onClick = onRetry) { Text(stringResource(R.string.common_retry)) }
         }

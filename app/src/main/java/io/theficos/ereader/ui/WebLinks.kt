@@ -20,7 +20,15 @@ internal fun isWebLink(url: String): Boolean =
     url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)
 
 /** Opens [url] in a browser. False when it is no web address, or no app may open it. */
-internal fun UriHandler.openWebLink(url: String): Boolean = isWebLink(url) && try {
+internal fun UriHandler.openWebLink(url: String): Boolean = isWebLink(url) && tryOpen(url)
+
+/** An address a book may hand to another app: the web and mail, never a script or a file. */
+internal fun isBookLink(url: String): Boolean = isWebLink(url) || url.startsWith("mailto:", ignoreCase = true)
+
+/** [openWebLink] for the links books hold. */
+internal fun UriHandler.openBookLink(url: String): Boolean = isBookLink(url) && tryOpen(url)
+
+private fun UriHandler.tryOpen(url: String): Boolean = try {
     openUri(url)
     true
 } catch (_: ActivityNotFoundException) {

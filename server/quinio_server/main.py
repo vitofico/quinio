@@ -19,9 +19,11 @@ import logging
 import os
 import re
 import warnings
+from collections.abc import Callable, Coroutine
 from contextlib import AsyncExitStack
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 import httpx
 from fastapi import Depends, FastAPI
@@ -217,6 +219,22 @@ def _build_ai_authenticator(settings: Settings, validator, auth_backend, session
 CONVERT_UPLOAD = re.compile(r"/convert/v1/jobs/[0-9a-fA-F-]{32,36}/source")
 
 
+def _run_while_serving(app: FastAPI, work: Callable[[], Coroutine[Any, Any, None]]) -> None:
+    """Run a background loop from startup to shutdown, which waits until it has ended."""
+    tasks: list[asyncio.Task] = []
+
+    async def start() -> None:
+        tasks.append(asyncio.create_task(work()))
+
+    async def stop() -> None:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    app.router.add_event_handler("startup", start)
+    app.router.add_event_handler("shutdown", stop)
+
+
 def _install_convert(app: FastAPI, settings, session_factory) -> None:
     """Mount ``/convert/v1`` and its sweep, unless the job folder cannot be used."""
     from quinio_server.core import convert
@@ -237,17 +255,7 @@ def _install_convert(app: FastAPI, settings, session_factory) -> None:
     app.state.convert_folder = folder
     app.state.hosting_capabilities["pdf_conversion"] = True
     app.include_router(convert_router, prefix="/convert/v1")
-    tasks: list[asyncio.Task] = []
-
-    async def start() -> None:
-        tasks.append(asyncio.create_task(convert.run_sweeps(session_factory, folder, settings)))
-
-    async def stop() -> None:
-        for task in tasks:
-            task.cancel()
-
-    app.router.add_event_handler("startup", start)
-    app.router.add_event_handler("shutdown", stop)
+    _run_while_serving(app, lambda: convert.run_sweeps(session_factory, folder, settings))
 
 
 BOOK_UPLOAD = re.compile(r"/books/v1/books/[0-9a-fA-F-]{32,36}/content")
@@ -284,17 +292,7 @@ def _install_books(app: FastAPI, settings, session_factory) -> None:
     app.state.books_folder = folder
     app.state.hosting_capabilities["book_hosting"] = True
     app.include_router(books_router, prefix="/books/v1")
-    tasks: list[asyncio.Task] = []
-
-    async def start() -> None:
-        tasks.append(asyncio.create_task(books.run_sweeps(session_factory, folder)))
-
-    async def stop() -> None:
-        for task in tasks:
-            task.cancel()
-
-    app.router.add_event_handler("startup", start)
-    app.router.add_event_handler("shutdown", stop)
+    _run_while_serving(app, lambda: books.run_sweeps(session_factory, folder))
 
 
 def create_app() -> FastAPI:
@@ -428,7 +426,6 @@ def create_app() -> FastAPI:
     if hosted_policy:
         resources.push_async_callback(hosted_policy.client.aclose)
     app.state.close_resources = resources.aclose
-    app.router.add_event_handler("shutdown", app.state.close_resources)
 
     # Always-on root endpoints (no prefix). Mounted before mode gates so they
     # remain available even when both flags are false.
@@ -816,6 +813,8 @@ def create_app() -> FastAPI:
         message = "Hosted books are off: they need QUINIO_SERVER_PROGRESS_ENABLED=true"
         logger.error(message)
         app.state.config_warnings.append(message)
+    # Shutdown handlers run in this order: the sweeps still need the database.
+    app.router.add_event_handler("shutdown", app.state.close_resources)
 
     # Middleware: registered LAST is OUTERMOST in ASGI execution order.
     # We want RequestID outermost so it can attach X-Request-ID to ANY

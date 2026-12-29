@@ -61,4 +61,11 @@
     <string name="reader_place_removed">Lesezeichen entfernt</string>
     <string name="reader_highlight_removed">Markierung entfernt</string>
     <string name="reader_position_in_book">Position im Buch</string>
+    <string name="reader_seek_moved">An eine andere Stelle im Buch gesprungen.</string>
+    <string name="reader_jump_failed">Diese Stelle konnte nicht geöffnet werden. Versuche es erneut.</string>
+    <string name="reader_search_range">Textstellen %1$d bis %2$d</string>
+    <string name="reader_link_title">Link in diesem Buch</string>
+    <string name="reader_link_failed">Keine App auf diesem Gerät konnte diesen Link öffnen.</string>
+    <string name="reader_text_send_failed">Der Text konnte nicht an eine andere App gesendet werden. Versuche es erneut.</string>
+    <string name="reader_file_missing">Die Datei dieses Buchs ist nicht mehr auf diesem Gerät. Entferne das Buch und lade oder importiere es erneut.</string>
 </resources>

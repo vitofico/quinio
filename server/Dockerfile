@@ -49,7 +49,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Match the supported PostgreSQL 16 server; newer dump output may not restore
 # to an older major (for example transaction_timeout emitted by version 17).
-COPY --from=postgres_tools /usr/lib/postgresql/16/bin/ /usr/local/pg16/bin/
+COPY --from=postgres_tools \
+    /usr/lib/postgresql/16/bin/psql \
+    /usr/lib/postgresql/16/bin/pg_dump \
+    /usr/lib/postgresql/16/bin/pg_restore \
+    /usr/local/pg16/bin/
 ENV PATH="/usr/local/pg16/bin:${PATH}"
 
 COPY --from=dependencies /opt/venv /opt/venv
@@ -83,4 +87,6 @@ LABEL org.opencontainers.image.title="quinio-server" \
 EXPOSE 8000
 # Entrypoint: run the migrate wrapper (per-branch, mode-aware) then start the app.
 # The wrapper reads QUINIO_SERVER_PROGRESS_ENABLED / QUINIO_SERVER_AI_ENABLED.
-CMD ["sh", "-c", "python /app/scripts/migrate.py && exec uvicorn quinio_server.main:app --host 0.0.0.0 --port 8000 --no-access-log"]
+# A stop waits at most 20 s for open requests, inside the usual 30 s before a kill,
+# so the shutdown handlers get to run.
+CMD ["sh", "-c", "python /app/scripts/migrate.py && exec uvicorn quinio_server.main:app --host 0.0.0.0 --port 8000 --no-access-log --timeout-graceful-shutdown 20"]

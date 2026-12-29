@@ -40,6 +40,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -78,6 +79,8 @@ import com.google.zxing.LuminanceSource
 import com.google.zxing.MultiFormatReader
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
+import io.theficos.ereader.ui.components.StatusText
+import io.theficos.ereader.ui.components.loadingLabel
 import io.theficos.quire.R
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -292,20 +295,21 @@ private fun StatusArea(state: ScanUiState) {
             modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.Center,
         ) {
-            CircularProgressIndicator()
+            CircularProgressIndicator(Modifier.loadingLabel())
         }
-        ScanUiState.NotFound -> Text(
+        ScanUiState.NotFound -> StatusText(
             stringResource(R.string.scan_no_book_found_for_that_isbn_try),
             style = MaterialTheme.typography.bodyMedium,
+            color = LocalContentColor.current,
         )
-        ScanUiState.ReauthRequired -> Text(
+        ScanUiState.ReauthRequired -> StatusText(
             stringResource(R.string.scan_your_session_expired_sign_in_again_then),
             style = MaterialTheme.typography.bodyMedium,
+            color = LocalContentColor.current,
         )
-        is ScanUiState.Failed -> Text(
+        is ScanUiState.Failed -> StatusText(
             state.message.asString(),
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.error,
         )
     }
 }

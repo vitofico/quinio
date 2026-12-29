@@ -135,4 +135,19 @@ class ReaderBookSearchTest {
     @Test fun `the page lookup quotes ids from the book`() {
         assertThat(reachedFragmentScript(listOf("a\"];alert(1)//"))).contains("""["a\"];alert(1)\/\/"]""")
     }
+
+    @Test fun `a search that reaches the end of the book returns what it found`() = runTest {
+        val file = java.io.File.createTempFile("book", ".epub").apply {
+            deleteOnExit()
+            writeBytes(ReaderBookSearchTest::class.java.getResourceAsStream("/reader-pause.epub")!!.readBytes())
+        }
+        val book = io.theficos.ereader.reader.ReadiumFactory(androidx.test.core.app.ApplicationProvider.getApplicationContext())
+            .open(io.theficos.ereader.reader.EpubAsset(1, file, "Book"))
+        try {
+            val found = findBookMatches(book, "Marker 1-01")
+            assertThat(found.map { it.text.highlight }).containsExactly("Marker 1-01")
+            assertThat(findBookMatches(book, "Marker 1-01", chapter = found.single().href.toString())).hasSize(1)
+            assertThat(findBookMatches(book, "nowhere in this book")).isEmpty()
+        } finally { book.close() }
+    }
 }

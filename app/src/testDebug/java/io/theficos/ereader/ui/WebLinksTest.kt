@@ -2,16 +2,21 @@ package io.theficos.ereader.ui
 
 import android.content.ActivityNotFoundException
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performFirstLinkClick
 import com.google.common.truth.Truth.assertThat
 import io.theficos.ereader.data.ai.BookInsightPayload
 import io.theficos.ereader.data.ai.Citation
 import io.theficos.ereader.ui.bookdetail.InsightSection
 import io.theficos.ereader.ui.bookdetail.InsightUiState
+import io.theficos.ereader.ui.reader.BookLinkDialog
 import io.theficos.quire.R
 import org.junit.Rule
 import org.junit.Test
@@ -69,5 +74,36 @@ class WebLinksTest {
         compose.runOnIdle {
             assertThat(ShadowToast.getTextOfLatestToast()).isEqualTo(englishContext().getString(R.string.error_open_link))
         }
+    }
+
+    @Test fun `a link in a book opens web and mail addresses only`() {
+        assertThat(browser.openBookLink("https://books.example/1")).isTrue()
+        assertThat(browser.openBookLink("mailto:author@books.example")).isTrue()
+        for (url in listOf("javascript:alert(1)", "file:///sdcard/a.html", "content://books.example/1", "intent://x#Intent;end")) {
+            assertThat(isBookLink(url)).isFalse()
+            assertThat(browser.openBookLink(url)).isFalse()
+        }
+        assertThat(opened).containsExactly("https://books.example/1", "mailto:author@books.example")
+    }
+
+    @Test fun `a link out of a book shows its address before it opens`() {
+        val messages = mutableListOf<Int>()
+        var url by mutableStateOf<String?>("https://books.example/notes")
+        compose.setContent {
+            CompositionLocalProvider(LocalUriHandler provides browser) {
+                url?.let { BookLinkDialog(it, onDismiss = { url = null }, onMessage = messages::add) }
+            }
+        }
+        compose.onNodeWithText("https://books.example/notes").assertExists()
+        assertThat(opened).isEmpty()
+        compose.onNodeWithText("Open").performClick()
+        compose.runOnIdle {
+            assertThat(opened).containsExactly("https://books.example/notes")
+            assertThat(url).isNull()
+            failure = ActivityNotFoundException()
+            url = "mailto:author@books.example"
+        }
+        compose.onNodeWithText("Open").performClick()
+        compose.runOnIdle { assertThat(messages).containsExactly(R.string.reader_link_failed) }
     }
 }

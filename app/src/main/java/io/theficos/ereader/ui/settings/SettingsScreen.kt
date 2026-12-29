@@ -1,11 +1,9 @@
 package io.theficos.ereader.ui.settings
 
 import io.theficos.ereader.core.model.parseServerTime
+import io.theficos.ereader.ui.copyText
 import io.theficos.ereader.ui.showRestoreResult
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.res.Resources
-import android.os.Build
 import android.text.format.DateUtils
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -550,10 +548,7 @@ internal fun AboutPage(onNavigateToLicenses: () -> Unit) {
                 val versionText = stringResource(R.string.settings_version, version)
                 val copied = stringResource(R.string.discuss_copied)
                 AboutRow(versionText, onClickLabel = stringResource(R.string.discuss_copy)) {
-                    context.getSystemService(ClipboardManager::class.java)
-                        .setPrimaryClip(ClipData.newPlainText(versionText, versionText))
-                    // Newer Android versions show the copied text themselves.
-                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                    if (context.copyText(versionText, versionText)) {
                         Toast.makeText(context, copied, Toast.LENGTH_SHORT).show()
                     }
                 }

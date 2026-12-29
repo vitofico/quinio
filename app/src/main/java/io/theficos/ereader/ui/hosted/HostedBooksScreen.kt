@@ -31,6 +31,7 @@ import io.theficos.ereader.data.library.hosted.HostedBooksCapabilities
 import io.theficos.ereader.data.library.hosted.HostedBooksException
 import io.theficos.ereader.data.library.hosted.HostedBooksRepository
 import io.theficos.ereader.ui.components.StatusText
+import io.theficos.ereader.ui.components.loadingLabel
 import io.theficos.quire.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -84,8 +85,8 @@ fun HostedBooksScreen(
                     Text(stringResource(R.string.hosted_quota, Formatter.formatShortFileSize(context, it.usedBytes),
                         Formatter.formatShortFileSize(context, it.allowanceBytes)))
                 }
-                problem?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
-                if (loading) CircularProgressIndicator()
+                problem?.let { StatusText(stringResource(it)) }
+                if (loading) CircularProgressIndicator(Modifier.loadingLabel())
                 OutlinedButton(enabled = !loading && downloading == null,
                     onClick = { scope.launch { load(false) } }) { Text(stringResource(R.string.hosted_refresh)) }
             }

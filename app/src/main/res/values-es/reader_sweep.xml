@@ -61,4 +61,11 @@
     <string name="reader_place_removed">Marcador eliminado</string>
     <string name="reader_highlight_removed">Resaltado eliminado</string>
     <string name="reader_position_in_book">Posición en el libro</string>
+    <string name="reader_seek_moved">Has pasado a otro punto del libro.</string>
+    <string name="reader_jump_failed">No se pudo abrir este pasaje. Inténtalo de nuevo.</string>
+    <string name="reader_search_range">Pasajes %1$d a %2$d</string>
+    <string name="reader_link_title">Enlace de este libro</string>
+    <string name="reader_link_failed">Ninguna aplicación de este dispositivo pudo abrir este enlace.</string>
+    <string name="reader_text_send_failed">No se pudo enviar este texto a otra aplicación. Inténtalo de nuevo.</string>
+    <string name="reader_file_missing">El archivo de este libro ya no está en este dispositivo. Elimina el libro y vuelve a descargarlo o importarlo.</string>
 </resources>

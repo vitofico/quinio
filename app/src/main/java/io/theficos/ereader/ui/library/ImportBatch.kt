@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -18,6 +19,7 @@ import io.theficos.ereader.sideload.SideloadFailure
 import io.theficos.ereader.sideload.SideloadImporter
 import io.theficos.ereader.sideload.SideloadResult
 import io.theficos.ereader.sideload.messageRes
+import io.theficos.ereader.ui.components.StatusText
 import io.theficos.ereader.ui.convert.isPdf
 import io.theficos.quire.R
 import kotlinx.coroutines.CancellationException
@@ -95,7 +97,7 @@ internal fun ImportBatch(
         title = { Text(stringResource(R.string.batch_import)) },
         text = {
             Column {
-                Text(stringResource(R.string.batch_progress, rows.size, files.size))
+                StatusText(stringResource(R.string.batch_progress, rows.size, files.size), color = LocalContentColor.current)
                 if (rows.values.any { it.result == null }) Text(stringResource(R.string.batch_pdf))
                 LazyColumn(Modifier.heightIn(max = 360.dp), state = list) {
                     items(shown, key = { it.uri.toString() }) { row ->

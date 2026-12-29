@@ -31,6 +31,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.theficos.ereader.reader.ProgressTracker
 import io.theficos.ereader.reader.ReaderPlace
+import io.theficos.ereader.ui.components.StatusText
 import io.theficos.quire.R
 import org.readium.r2.shared.publication.Locator
 
@@ -54,8 +55,9 @@ private fun placeLabel(at: Locator?): String {
 internal fun ReaderBookmarksSheet(
     places: List<ReaderPlace>, busy: Boolean, failed: Boolean, scope: String, current: Locator?,
     onSave: (String, ReaderPlace?) -> Unit, onRemove: (String) -> Unit, onRestore: (ReaderPlace) -> Unit,
-    onJump: (ReaderPlace) -> Unit, onDismiss: () -> Unit,
+    onJump: (ReaderPlace) -> Boolean, onDismiss: () -> Unit,
 ) {
+    var jumpFailed by remember(scope) { mutableStateOf(false) }
     var name by rememberSaveable(scope) { mutableStateOf("") }
     var editing by rememberSaveable(scope) { mutableStateOf<String?>(null) }
     val selected = places.firstOrNull { it.id == editing }
@@ -102,7 +104,8 @@ internal fun ReaderBookmarksSheet(
                 Text(stringResource(if (editing == null) R.string.reader_place_add else R.string.common_save))
             }
             if (editing != null) TextButton(onClick = { editing = null; name = "" }) { Text(stringResource(R.string.common_cancel)) }
-            if (failed) Text(stringResource(R.string.reader_place_failed), color = MaterialTheme.colorScheme.error)
+            if (failed) StatusText(stringResource(R.string.reader_place_failed))
+            if (jumpFailed) StatusText(stringResource(R.string.reader_jump_failed))
             if (places.isEmpty()) Text(stringResource(R.string.reader_places_empty))
             LazyColumn(Modifier.weight(1f, fill = false)) {
                 items(rows, key = { it.place.id }) { row ->
@@ -113,7 +116,7 @@ internal fun ReaderBookmarksSheet(
                             Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Row {
-                            TextButton(onClick = { onJump(place) }, enabled = !busy) { Text(stringResource(R.string.reader_read_here)) }
+                            TextButton(onClick = { jumpFailed = !onJump(place) }, enabled = !busy) { Text(stringResource(R.string.reader_read_here)) }
                             TextButton(onClick = { editing = place.id; name = place.name }, enabled = !busy) { Text(stringResource(R.string.reader_memory_edit)) }
                             TextButton(onClick = { removing = place; onRemove(place.id) }, enabled = !busy) { Text(stringResource(R.string.common_delete)) }
                         }

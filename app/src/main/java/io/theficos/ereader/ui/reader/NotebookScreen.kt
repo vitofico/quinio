@@ -2,6 +2,7 @@ package io.theficos.ereader.ui.reader
 
 import android.content.Context
 import androidx.compose.material3.Button
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.rememberUpdatedState
@@ -46,6 +47,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import io.theficos.ereader.core.model.Highlight
 import io.theficos.ereader.ui.components.LabeledCheckbox
+import io.theficos.ereader.ui.components.StatusText
 import io.theficos.quire.R
 import java.text.Normalizer
 import kotlinx.coroutines.CancellationException
@@ -222,7 +224,7 @@ fun NotebookScreen(
                         }
                     }
                 } else if (found.isEmpty()) Text(stringResource(R.string.reader_notebook_empty))
-                status?.let { Text(stringResource(it)) }
+                status?.let { StatusText(stringResource(it), color = LocalContentColor.current) }
             }
             if (books.size > 1) item {
                 FlowRow {

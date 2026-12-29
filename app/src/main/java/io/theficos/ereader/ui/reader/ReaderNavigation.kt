@@ -14,6 +14,7 @@ import org.readium.r2.shared.publication.Link
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Publication
 import org.readium.r2.shared.publication.services.search.search
+import org.readium.r2.shared.util.getOrElse
 
 /** Bound the Find field without breaking a supplementary-plane character at the edge. */
 internal fun String.limitBookQuery(): String =
@@ -131,8 +132,8 @@ internal suspend fun findBookMatches(
     val iterator = publication.search(query) ?: error("Search unavailable")
     try {
         return collectMatches(offset, chapter) {
-            val page = iterator.next() ?: return@collectMatches null
-            page.getOrNull()?.locators ?: error("Search failed")
+            // The end of the book is a page without anything in it, not a failure.
+            iterator.next().getOrElse { error("Search failed") }?.locators
         }
     } finally { iterator.close() }
 }

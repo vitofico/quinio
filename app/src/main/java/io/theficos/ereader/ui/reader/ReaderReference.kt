@@ -1,6 +1,7 @@
 package io.theficos.ereader.ui.reader
 
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -12,9 +13,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
+import io.theficos.ereader.ui.components.StatusText
+import io.theficos.ereader.ui.copyText
 import io.theficos.quire.R
 
 /** Matches web/src/reader/Reference.tsx. Both numbers are one-based in the copied text. */
@@ -67,7 +69,8 @@ internal fun referenceScript(block: Int? = null): String = """
 internal fun ReferenceControls(
     edition: String, position: org.readium.r2.shared.publication.Locator?, currentReference: suspend () -> String?, open: (ReaderReference) -> Boolean,
 ) {
-    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val label = stringResource(R.string.reader_reference)
     var current by remember(edition, position) { mutableStateOf<String?>(null) }
     var input by remember(edition) { mutableStateOf("") }
     var notice by remember(edition) { mutableStateOf<Int?>(null) }
@@ -75,13 +78,12 @@ internal fun ReferenceControls(
     current?.let { code ->
         Text(code, style = MaterialTheme.typography.titleMedium)
         TextButton(onClick = {
-            clipboard.setText(AnnotatedString(code))
-            notice = R.string.reader_reference_copied
+            notice = if (context.copyText(label, code)) R.string.reader_reference_copied else null
         }) { Text(stringResource(R.string.reader_reference_copy)) }
     }
     OutlinedTextField(
         value = input, onValueChange = { input = it.take(60); notice = null },
-        label = { Text(stringResource(R.string.reader_reference)) }, placeholder = { Text("Q1-…-1-1") },
+        label = { Text(label) }, placeholder = { Text("Q1-…-1-1") },
         singleLine = true, modifier = Modifier.fillMaxWidth(),
     )
     TextButton(onClick = {
@@ -93,5 +95,5 @@ internal fun ReferenceControls(
             else -> null
         }
     }, enabled = input.isNotBlank()) { Text(stringResource(R.string.reader_reference_open)) }
-    notice?.let { Text(stringResource(it)) }
+    notice?.let { StatusText(stringResource(it), color = LocalContentColor.current) }
 }

@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
@@ -51,6 +52,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.theficos.ereader.ui.components.StatusText
 import io.theficos.quire.R
 import java.util.Locale
 import kotlinx.coroutines.launch
@@ -130,21 +132,21 @@ private fun ReadAloudAccountSheet(
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.reader_read_aloud), style = MaterialTheme.typography.titleLarge)
                 Text(stringResource(R.string.reader_read_aloud_detail))
-                if (!state.ready && !state.unavailable) Text(stringResource(R.string.common_loading))
+                if (!state.ready && !state.unavailable) StatusText(stringResource(R.string.common_loading), color = LocalContentColor.current)
                 state.problem?.let { problem ->
-                    Text(stringResource(when (problem) {
+                    StatusText(stringResource(when (problem) {
                         SpeechProblem.EMPTY -> R.string.reader_speech_empty
                         SpeechProblem.READ_FAILED -> R.string.reader_speech_read_failed
                         SpeechProblem.ENGINE -> R.string.reader_speech_engine_failed
                         SpeechProblem.NO_VOICE -> R.string.reader_speech_no_voice
-                    }), color = MaterialTheme.colorScheme.error)
+                    }))
                     TextButton(onClick = {
                         if (problem == SpeechProblem.ENGINE || problem == SpeechProblem.NO_VOICE) controller.retryEngine()
                         else retry++
                     }, enabled = !moving) { Text(stringResource(R.string.common_retry)) }
                 }
                 if (state.sentence.isNotBlank()) SpokenSentence(state.sentence, state.speaking)
-                if (state.interrupted) Text(stringResource(R.string.reader_speech_interrupted))
+                if (state.interrupted) StatusText(stringResource(R.string.reader_speech_interrupted), color = LocalContentColor.current)
                 var voicesExpanded by remember(accountScope, chapterKey) { mutableStateOf(false) }
                 val uiLocale = LocalConfiguration.current.locales[0]
                 Text(stringResource(R.string.reader_speech_offline_voice), style = MaterialTheme.typography.labelLarge)
@@ -165,7 +167,7 @@ private fun ReadAloudAccountSheet(
                         }
                     }
                 }
-                if (moveFailed) Text(stringResource(R.string.reader_speech_navigation_failed), color = MaterialTheme.colorScheme.error)
+                if (moveFailed) StatusText(stringResource(R.string.reader_speech_navigation_failed))
                 TextButton(onClick = { scope.launch {
                     controller.pause(); moving = true; moveFailed = false
                     try { if (openSentence(state.sentence)) onDismiss() else moveFailed = true }

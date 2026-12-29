@@ -47,7 +47,9 @@ services:
       - quinio_books:/var/lib/quinio-books
     command: >
       sh -c "python /app/scripts/migrate.py &&
-             uvicorn quinio_server.main:app --host 0.0.0.0 --port 8000"
+             exec uvicorn quinio_server.main:app --host 0.0.0.0 --port 8000 --timeout-graceful-shutdown 20"
+    # Longer than the 20 s the server gives open requests before it stops.
+    stop_grace_period: 30s
 
   # PDF to EPUB conversion (docs/configuration.md, "PDF conversion"). Off
   # unless started with `--profile convert` and QUINIO_SERVER_CONVERT_ENABLED=true

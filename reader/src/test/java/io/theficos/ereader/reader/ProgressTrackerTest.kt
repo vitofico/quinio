@@ -220,4 +220,22 @@ class ProgressTrackerTest {
         runCurrent()
         assertThat(log).containsExactly("save 0.5", "save 0.25", "sync").inOrder()
     }
+
+    @Test fun `arriving at the end by a jump is saved but only reading on there finishes the book`() = runTest(UnconfinedTestDispatcher()) {
+        val saved = mutableListOf<Progress>()
+        val tracker = newTracker(saved, backgroundScope) { testScheduler.currentTime }
+        tracker.attach(documentId = 1L, lastSpineHref = null, initialFinishedAt = null)
+        val end = locatorAt("/ch9", 0.99)
+
+        tracker.record(end, jump = true)
+        advanceTimeBy(1_001)
+        assertThat(saved.single().percent).isWithin(0.001).of(0.99)
+        assertThat(saved.single().finishedAt).isNull()
+        assertThat(tracker.wouldFinish(end)).isTrue()
+
+        tracker.record(end)
+        advanceTimeBy(1_001)
+        assertThat(saved.last().finishedAt).isNotNull()
+        assertThat(tracker.wouldFinish(end)).isFalse()
+    }
 }

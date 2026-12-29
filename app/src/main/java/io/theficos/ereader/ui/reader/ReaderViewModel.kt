@@ -28,10 +28,14 @@ import io.theficos.ereader.ui.stats.statsKey
 import io.theficos.ereader.ui.uiText
 import io.theficos.quire.R
 import java.io.File
+import java.util.concurrent.ConcurrentLinkedQueue
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -43,6 +47,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
+import org.readium.r2.shared.publication.Link
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Publication
 import org.readium.r2.shared.publication.services.positions
@@ -206,6 +211,7 @@ class ReaderViewModel(
         val driver = highlightNavigator ?: return
         val nav = navigator
         explicitNavigationJob?.cancel()
+        _seekOrigin.value = null
         val generation = ++highlightJumpGeneration
         _jumpingHighlight.value = id
         _highlightJumpError.value = null
@@ -236,7 +242,7 @@ class ReaderViewModel(
                         if (pendingRotationAnchor == null) {
                             invalidateDomAnchor()
                             session.onJump()
-                            driver.currentLocator?.let(::publishLocator)
+                            driver.currentLocator?.let { publishLocator(it, jump = true) }
                         }
                         _highlightPositionUncertain.value = false
                         if (closingHighlights) _highlightsVisible.value = false
@@ -316,9 +322,26 @@ class ReaderViewModel(
     private fun explore(locator: Locator, referenceBlock: Int?): Boolean {
         if (_navigationBusy.value || suppressLocatorPublishing || highlightProgressBlocked || loadedAccount != accountKey() || navigator == null) return false
         val live = recreationLocator() ?: return false
-        exploration.begin(live)
-        _exploring.value = true
+        beginExploration(live)
         navigateExploration(locator, returning = false, referenceBlock = referenceBlock)
+        return true
+    }
+
+    private fun beginExploration(at: Locator) {
+        exploration.begin(at)
+        _exploring.value = true
+        _seekOrigin.value = null
+    }
+
+    /**
+     * A tapped link inside the book, a note number for one, is a look elsewhere like a contents
+     * entry. True leaves the link to Readium: its target then becomes reading progress only once
+     * the reader reads on from there.
+     */
+    internal fun followsLink(link: Link): Boolean {
+        val target = (_state.value as? ReaderUiState.Open)?.publication?.locatorFromLink(link)
+        if (target != null && explore(target)) return false
+        readingGesture = false
         return true
     }
 
@@ -328,7 +351,8 @@ class ReaderViewModel(
         if (_navigationBusy.value || _navigationError.value || suppressLocatorPublishing || highlightProgressBlocked) return
         exploration.finish()
         _exploring.value = false
-        _currentLocator.value?.let(::publishLocator)
+        readingGesture = false
+        _currentLocator.value?.let { publishLocator(it, jump = true) }
     }
 
     private fun navigateExploration(target: Locator, returning: Boolean, referenceBlock: Int? = null) {
@@ -429,8 +453,7 @@ class ReaderViewModel(
         val link = publication.readingOrder.getOrNull(index + offset) ?: return false
         val target = publication.locatorFromLink(link) ?: return false
         val origin = recreationLocator() ?: return false
-        exploration.begin(origin)
-        _exploring.value = true
+        beginExploration(origin)
         _navigationBusy.value = true
         _navigationError.value = false
         try {
@@ -637,11 +660,12 @@ class ReaderViewModel(
                 if (loadedAccount != null && loadedAccount != owner) {
                     session.end()
                     inForeground = false
-                    _state.value = ReaderUiState.Error(uiText(R.string.reader_account_changed))
+                    _state.value = accountChanged
                     loadedAccount = null
                     explorationJob?.cancel()
                     bookSearch.cancel()
                     exploration.finish()
+                    _seekOrigin.value = null
                     pauseSharing = null
                     _pauseSharingState.value = PauseSharingState()
                     _exploring.value = false
@@ -695,9 +719,9 @@ class ReaderViewModel(
         }
     }
 
-    fun explorePlace(place: io.theficos.ereader.reader.ReaderPlace) {
-        ProgressTracker.parseOrNull(place.locator)?.let(::explore)
-    }
+    /** False when the jump did not start, because of the bookmark or of what the page is doing. */
+    fun explorePlace(place: io.theficos.ereader.reader.ReaderPlace): Boolean =
+        ProgressTracker.parseOrNull(place.locator)?.let(::explore) == true
 
     private var pauseSharing: PauseNoteSharing? = null
     private val _pauseSharingState = MutableStateFlow(PauseSharingState())
@@ -853,7 +877,24 @@ class ReaderViewModel(
         // Readium owns swipes and continuous scrolling. A genuine movement
         // gesture escapes the reflow pin even within the same long paragraph.
         reflowProgressAnchor = null
+        _seekOrigin.value = null
         session.onGesture()
+        finishFromLastPage()
+    }
+
+    private var lastPageJob: Job? = null
+
+    /**
+     * On the last page a page turn moves nothing, so Readium reports nothing. After a jump there,
+     * which does not finish a book, that gesture is what says the reader has read it.
+     */
+    private fun finishFromLastPage() {
+        val page = _currentLocator.value ?: return
+        if (lastPageJob?.isActive == true || !tracker.wouldFinish(page)) return
+        lastPageJob = viewModelScope.launch {
+            delay(PAGE_TURN_SETTLE_MS)
+            if (_currentLocator.value == page) emitReadingProgress(page)
+        }
     }
 
     fun pageForward() {
@@ -869,7 +910,8 @@ class ReaderViewModel(
     fun goTo(locator: Locator) = navigateTo(locator)
 
     /** A highlight transaction must finish its rollback before another deliberate jump lands. */
-    private fun navigateTo(target: Locator) {
+    private fun navigateTo(target: Locator, onArrived: () -> Unit = {}) {
+        _seekOrigin.value = null
         val rollback = highlightJumpJob
         cancelHighlightJump()
         clearPendingResize()
@@ -882,11 +924,13 @@ class ReaderViewModel(
             readingGesture = false
             if (navigateExplicit(navigator, target) && accountKey() == readerOwner) {
                 _currentLocator.value = target
-                emitReadingProgress(target)
+                emitReadingProgress(target, jump = true)
+                onArrived()
             }
         }
     }
 
+    // Reading on does not answer the question, so only the reader's choice takes it away.
     private val _previousPosition = MutableStateFlow<Progress?>(null)
     val previousPosition = _previousPosition.asStateFlow()
 
@@ -896,7 +940,7 @@ class ReaderViewModel(
         if (restore) {
             val target = ProgressTracker.parseOrNull(previous.locator) ?: return
             if (navigator == null || !positionGate.mayPublish) return
-            goTo(target)
+            navigateTo(target) { _previousPosition.value = null }
         } else {
             _previousPosition.value = null
             viewModelScope.launch { progress.dismissSuperseded(documentId) }
@@ -904,9 +948,14 @@ class ReaderViewModel(
     }
 
     private var loadJob: Job? = null
+    private val accountChanged = ReaderUiState.Error(uiText(R.string.reader_account_changed), canRetry = false)
+
+    /** Each holds its file open until it is closed. */
+    private val openBooks = ConcurrentLinkedQueue<Publication>()
 
     fun load() {
         if (_state.value is ReaderUiState.Open || loadJob?.isActive == true) return
+        _state.value = ReaderUiState.Loading
         loadJob = viewModelScope.launch {
             val doc = docs.findById(documentId) ?: run {
                 _state.value = ReaderUiState.Error(uiText(R.string.common_document_not_found))
@@ -914,14 +963,20 @@ class ReaderViewModel(
             }
             editionKey.value = doc.identity.contentHash
             val publication = runCatching {
-                openPublication(doc)
-            }.getOrElse {
-                _state.value = ReaderUiState.Error(it.message?.let(UiText::Dynamic) ?: uiText(R.string.common_failed_to_open_book))
+                // Leaving meanwhile must not lose a book that has just been opened.
+                withContext(NonCancellable) { openPublication(doc).also { openBooks += it } }
+            }.getOrElse { failure ->
+                val missing = withContext(Dispatchers.IO) { !File(doc.localPath).exists() }
+                android.util.Log.w("Reader", "Could not open the book: ${failure.javaClass.simpleName}, file missing: $missing")
+                _state.value = ReaderUiState.Error(
+                    uiText(if (missing) R.string.reader_file_missing else R.string.common_failed_to_open_book))
                 return@launch
             }
+            ensureActive()
             val owner = readerOwner
             if (owner != accountKey()) {
-                _state.value = ReaderUiState.Error(uiText(R.string.reader_account_changed))
+                _state.value = accountChanged
+                closeBooks()
                 return@launch
             }
             loadedAccount = owner
@@ -942,13 +997,16 @@ class ReaderViewModel(
             val savedProgress = progress.get(doc.id)
             val previous = progress.superseded(doc.id)
             if (loadedAccount != owner || accountKey() != owner) {
-                _state.value = ReaderUiState.Error(uiText(R.string.reader_account_changed))
+                _state.value = accountChanged
+                closeBooks()
                 return@launch
             }
             _previousPosition.value = previous?.takeIf { point ->
                 val href = ProgressTracker.parseOrNull(point.locator)?.href?.toString()?.substringBefore('#')
                 href != null && publication.readingOrder.any { it.href.toString().substringBefore('#') == href }
             }
+            // The question shows with the controls, so they stay until the reader hides them.
+            if (_previousPosition.value != null) keepChrome()
             val initialLocator = savedProgress?.locator?.let { ProgressTracker.parseOrNull(it) }
             val lastSpineHref = publication.readingOrder.lastOrNull()?.url()
             _currentLocator.value = initialLocator
@@ -981,10 +1039,9 @@ class ReaderViewModel(
         }
     }
 
-    private fun emitReadingProgress(locator: Locator) {
+    private fun emitReadingProgress(locator: Locator, jump: Boolean = false) {
         if (!positionGate.mayPublish || readerOwner != accountKey()) return
-        _previousPosition.value = null
-        tracker.record(locator)
+        tracker.record(locator, jump)
         _locatorUpdates.tryEmit(locator)
     }
 
@@ -1004,7 +1061,7 @@ class ReaderViewModel(
         publishLocator(locator)
     }
 
-    fun publishLocator(locator: Locator) {
+    fun publishLocator(locator: Locator, jump: Boolean = false) {
         if (suppressLocatorPublishing || highlightProgressBlocked) return
         _currentLocator.value = locator
         locator.locations.totalProgression?.let(session::onPosition)
@@ -1024,12 +1081,12 @@ class ReaderViewModel(
                     reflowProgressAnchor === anchor && generation == anchorGeneration &&
                     navigator === nav && _currentLocator.value == locator) {
                     reflowProgressAnchor = null
-                    emitReadingProgress(locator)
+                    emitReadingProgress(locator, jump)
                 }
             }
         } else {
             reflowProgressAnchor = null
-            emitReadingProgress(locator)
+            emitReadingProgress(locator, jump)
         }
         refreshDomAnchor()
     }
@@ -1263,10 +1320,28 @@ class ReaderViewModel(
         return locatorAtPercent(list, percent)
     }
 
+    /** Where the slider was moved from, until the reader reads on or goes elsewhere. */
+    private val _seekOrigin = MutableStateFlow<Locator?>(null)
+    val seekOrigin = _seekOrigin.asStateFlow()
+
     fun seek(percent: Double) {
         val target = previewLocator(percent) ?: return
         if (navigator == null) return
-        navigateTo(target)
+        // A second drag corrects the first, so the page to return to stays the one being read.
+        val origin = _seekOrigin.value ?: recreationLocator()
+        navigateTo(target) { _seekOrigin.value = origin }
+    }
+
+    fun undoSeek() { _seekOrigin.value?.let(::goTo) }
+
+    fun forgetSeek() { _seekOrigin.value = null }
+
+    /** Closes the files once [readers] have ended, which can be after this view model is gone. */
+    private fun closeBooks(readers: Job? = null) {
+        CoroutineScope(Dispatchers.IO).launch {
+            readers?.join()
+            generateSequence(openBooks::poll).forEach { runCatching { it.close() } }
+        }
     }
 
     override fun onCleared() {
@@ -1283,6 +1358,7 @@ class ReaderViewModel(
         session.end()
         tracker.flushForSync()
         tracker.detach()
+        closeBooks(readers = viewModelScope.coroutineContext[Job])
         super.onCleared()
     }
 }
@@ -1293,11 +1369,14 @@ class ReaderViewModel(
  * practice), short enough that a page the reader turns to just after a rotation still registers.
  */
 private const val ANCHOR_PIN_MS = 1_500L
+
+/** Long enough for Readium to report the page a gesture turned to. */
+private const val PAGE_TURN_SETTLE_MS = 1_000L
 private const val ANCHOR_OBSERVATION_TIMEOUT_MS = 1_500L
 
 sealed interface ReaderUiState {
     data object Loading : ReaderUiState
-    data class Error(val message: UiText) : ReaderUiState
+    data class Error(val message: UiText, val canRetry: Boolean = true) : ReaderUiState
     data class Open(
         val document: Document,
         val publication: Publication,

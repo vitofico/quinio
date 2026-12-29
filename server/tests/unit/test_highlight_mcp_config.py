@@ -1,5 +1,6 @@
 """MCP security defaults, independent mode gates, and host lifecycle composition."""
 
+import asyncio
 import os
 import subprocess
 import sys
@@ -59,6 +60,46 @@ async def test_mode_gate_and_shutdown_hooks(monkeypatch, progress, ai):
             assert (await client.post("/mcp", json={})).status_code == (401 if progress else 404)
             assert (await client.get("/health")).status_code == 200
     assert app.state.httpx_client.is_closed
+    get_settings.cache_clear()
+
+
+async def test_shutdown_ends_the_sweeps_before_it_closes_the_database(monkeypatch, tmp_path):
+    monkeypatch.setenv("QUINIO_SERVER_PROGRESS_ENABLED", "true")
+    monkeypatch.setenv("QUINIO_SERVER_AI_ENABLED", "false")
+    monkeypatch.setenv("QUINIO_SERVER_AUTH_BACKEND", "calibreweb")
+    monkeypatch.setenv("QUINIO_SERVER_CONVERT_ENABLED", "true")
+    monkeypatch.setenv("QUINIO_SERVER_CONVERT_DIR", str(tmp_path / "convert"))
+    monkeypatch.setenv("QUINIO_SERVER_BOOKS_DIR", str(tmp_path / "books"))
+    get_settings.cache_clear()
+    from sqlalchemy.ext.asyncio import AsyncEngine
+
+    from quinio_server.core import books, convert
+    from quinio_server.main import create_app
+
+    ended = []
+
+    def sweeps(name):
+        async def run(*_args):
+            try:
+                await asyncio.Event().wait()
+            finally:
+                # Rolling a transaction back takes another turn of the loop.
+                await asyncio.sleep(0.01)
+                ended.append(name)
+
+        return run
+
+    async def dispose(_engine):
+        ended.append("database")
+
+    monkeypatch.setattr(convert, "run_sweeps", sweeps("conversions"))
+    monkeypatch.setattr(books, "run_sweeps", sweeps("books"))
+    monkeypatch.setattr(AsyncEngine, "dispose", dispose)
+    app = create_app()
+    async with app.router.lifespan_context(app):
+        await asyncio.sleep(0)
+        assert ended == []
+    assert ended == ["conversions", "books", "database"]
     get_settings.cache_clear()
 
 

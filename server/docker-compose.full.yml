@@ -93,7 +93,9 @@ services:
       - quinio_books:/var/lib/quinio-books
     command: >
       sh -c "python /app/scripts/migrate.py &&
-             uvicorn quinio_server.main:app --host 0.0.0.0 --port 8000"
+             exec uvicorn quinio_server.main:app --host 0.0.0.0 --port 8000 --timeout-graceful-shutdown 20"
+    # Longer than the 20 s the server gives open requests before it stops.
+    stop_grace_period: 30s
     # No `ports:` mapping - quinio-server is reached through Caddy.
     # Add `ports: ["127.0.0.1:8000:8000"]` temporarily for direct debugging;
     # anything that can reach this port can forge a client address.
