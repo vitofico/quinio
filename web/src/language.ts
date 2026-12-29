@@ -491,6 +491,48 @@ const labels: Record<string, [string, string, string, string]> = {
     'Le catalogue a mis trop de temps à répondre.',
     'Der Katalog hat zu lange für eine Antwort gebraucht.',
   ],
+  'This address did not answer with a catalog Quinio can read. Check the address.': [
+    'Esta dirección no ha devuelto un catálogo que Quinio pueda leer. Comprueba la dirección.',
+    'Questo indirizzo non ha restituito un catalogo leggibile da Quinio. Controlla l’indirizzo.',
+    'Cette adresse n’a pas renvoyé de catalogue lisible par Quinio. Vérifiez l’adresse.',
+    'Diese Adresse hat keinen Katalog geliefert, den Quinio lesen kann. Prüfe die Adresse.',
+  ],
+  'The catalog has nothing at this address.': [
+    'El catálogo no tiene nada en esta dirección.',
+    'Il catalogo non ha nulla a questo indirizzo.',
+    'Le catalogue n’a rien à cette adresse.',
+    'Der Katalog hat unter dieser Adresse nichts.',
+  ],
+  'The catalog answered with an error. Try again later.': [
+    'El catálogo ha respondido con un error. Inténtalo más tarde.',
+    'Il catalogo ha risposto con un errore. Riprova più tardi.',
+    'Le catalogue a répondu par une erreur. Réessayez plus tard.',
+    'Der Katalog hat mit einem Fehler geantwortet. Versuche es später erneut.',
+  ],
+  'The catalog sent more than Quinio can open.': [
+    'El catálogo ha enviado más de lo que Quinio puede abrir.',
+    'Il catalogo ha inviato più di quanto Quinio possa aprire.',
+    'Le catalogue a envoyé plus que ce que Quinio peut ouvrir.',
+    'Der Katalog hat mehr gesendet, als Quinio öffnen kann.',
+  ],
+  'The catalog returned an empty response': [
+    'El catálogo ha enviado una respuesta vacía.',
+    'Il catalogo ha inviato una risposta vuota.',
+    'Le catalogue a envoyé une réponse vide.',
+    'Der Katalog hat eine leere Antwort gesendet.',
+  ],
+  'Invalid catalog link': [
+    'Enlace del catálogo no válido.',
+    'Collegamento del catalogo non valido.',
+    'Lien du catalogue non valide.',
+    'Ungültiger Link des Katalogs.',
+  ],
+  'This EPUB is damaged and cannot be opened.': [
+    'Este EPUB está dañado y no se puede abrir.',
+    'Questo EPUB è danneggiato e non si può aprire.',
+    'Cet EPUB est endommagé et ne peut pas être ouvert.',
+    'Dieses EPUB ist beschädigt und lässt sich nicht öffnen.',
+  ],
   'The catalog stopped sending before the end. Try again.': [
     'El catálogo dejó de enviar antes del final. Inténtalo de nuevo.',
     'Il catalogo ha smesso di inviare prima della fine. Riprova.',

@@ -9,6 +9,7 @@ export const footers = ['Percentage', 'Chapter', 'Page in chapter', 'Time remain
 export const zones = ['Standard', 'Left-handed', 'Right-handed', 'Disabled'] as const
 export interface ReadingTools {
   autoHide: boolean
+  awake: boolean
   footer: typeof footers[number]
   taps: typeof zones[number]
   pace: number
@@ -17,6 +18,7 @@ export interface ReadingTools {
 export function readTools(value?: Partial<ReadingTools>): ReadingTools {
   return {
     autoHide: value?.autoHide === true,
+    awake: value?.awake === true,
     footer: footers.find(x => x === value?.footer) ?? 'Percentage',
     taps: zones.find(x => x === value?.taps) ?? 'Standard',
     pace: Number.isInteger(value?.pace) && value!.pace! >= 50 && value!.pace! <= 600 ? value!.pace! : 220,

@@ -142,11 +142,13 @@ test('two tabs merge named bookmarks by ID and reload the surviving edit', async
   await expect(marks(page)).toHaveCount(2)
   await expect(marks(other)).toHaveCount(2)
   await page.getByRole('textbox',{name:/^Bookmark name .*Left/}).fill('Renamed')
-  // A concurrent removal can move the other tab's button between pointer down and up.
-  // Activate by keyboard so this exercises two submitted edits even during reflow.
+  await other.getByRole('button',{name:/^Remove bookmark .*Right/}).click()
+  const confirm = other.locator('dialog.ask').getByRole('button',{name:'Remove bookmark',exact:true})
+  await expect(confirm).toBeVisible()
+  // Enter submits both edits, however the other tab's change moves the buttons.
   await Promise.all([
-    page.getByRole('button',{name:/^Save name .*Left/}).press('Enter'),
-    other.getByRole('button',{name:/^Remove bookmark .*Right/}).press('Enter'),
+    page.getByRole('textbox',{name:/^Bookmark name .*Left/}).press('Enter'),
+    confirm.press('Enter'),
   ])
   await expect(marks(page)).toHaveCount(1)
   await expect(marks(other)).toHaveAccessibleName(/Renamed/)
@@ -155,4 +157,38 @@ test('two tabs merge named bookmarks by ID and reload the surviving edit', async
   await button(page, 'Pause & return').click()
   await expect(marks(page)).toHaveCount(1)
   await expect(marks(page)).toHaveAccessibleName(/Renamed/)
+})
+
+test('the page count in the footer follows the width of the window', async ({page}) => {
+  await page.setViewportSize({width:1200,height:700})
+  await open(page, [chapter('<p>Alpha</p>' + '<p>A line of the story that goes on for a while.</p>'.repeat(400))])
+  await button(page, 'Appearance').click()
+  await page.getByText('Reading controls', {exact:true}).click()
+  await page.getByLabel('Reading progress').selectOption('Page in chapter')
+  await button(page, 'Close panel').click()
+  const pages = async () => Number(/\d+ \/ (\d+)/.exec(await page.locator('.qr-footer').innerText())?.[1])
+  await expect.poll(pages).toBeGreaterThan(1)
+  const wide = await pages()
+  await page.setViewportSize({width:420,height:700})
+  await expect.poll(pages).toBeGreaterThan(wide)
+})
+
+test('a long table of contents opens at the current chapter with its heading in reach', async ({page}) => {
+  const files = unzipSync(original)
+  const list = Array.from({length:80}, (_, i) => `<li><a href="part${i === 60 ? 2 : 3}.xhtml">Entry ${i}</a></li>`).join('')
+  const nav = Object.keys(files).find(name => /nav[^/]*\.xhtml$/.test(name))!
+  files[nav] = strToU8('<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>' + list + '</ol></nav></body></html>')
+  await page.goto('/quire/#/library')
+  await expect(page.getByRole('button', {name:'Import EPUB', exact:true}).first()).toBeEnabled()
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'contents.epub', mimeType: 'application/epub+zip', buffer: Buffer.from(zipSync(files)),
+  })
+  await button(page, 'Read').click()
+  await button(page, 'Contents').click()
+  await page.getByRole('button', {name:'Entry 60', exact:true}).click()
+  await expect(page.frameLocator('.qr-frame').locator('body')).not.toBeEmpty()
+  await waitForSavedChapter(page, 'EPUB/part2.xhtml')
+  await button(page, 'Contents').click()
+  await expect(page.locator('.qr-toc [aria-current]')).toBeInViewport()
+  await expect(button(page, 'Close panel')).toBeInViewport()
 })

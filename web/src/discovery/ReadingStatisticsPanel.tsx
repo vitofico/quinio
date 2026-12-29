@@ -4,19 +4,10 @@ import { ReadingHistoryRemoval } from './ReadingHistoryRemoval'
 import { useEffect, useId, useMemo, useState } from 'react'
 import type { ReadingRecording, ReadingSession, Replica } from '../data'
 import { ask } from '../ask'
+import { formatDuration } from '../duration'
 import { readingStatistics, type ReadingPeriod } from './readingStatistics'
 import { interpolate, type Translate } from './translation'
 import { mergeReadingActivity, type ReadingActivitySync } from './useReadingActivitySync'
-
-function formatDuration(seconds: number, locale: string) {
-  const unit = (value: number, name: string) => new Intl.NumberFormat(locale, {
-    style: 'unit', unit: name,
-  }).format(value)
-  const hours = Math.floor(seconds / 3600)
-  const minutes = Math.floor(seconds / 60) % 60
-  if (hours) return [unit(hours, 'hour'), minutes ? unit(minutes, 'minute') : ''].filter(Boolean).join(' ')
-  return minutes ? unit(minutes, 'minute') : unit(seconds, 'second')
-}
 
 type Bucket = {label: string; seconds: number}
 

@@ -1,4 +1,4 @@
-import { CatalogProblem, type CatalogRequest } from './opds'
+import { CatalogProblem, refusal, type CatalogRequest } from './opds'
 
 type ApiRequest = (path: string, init?: RequestInit) => Promise<Response>
 
@@ -128,14 +128,17 @@ const problems: Record<string, string> = {
 // while a catalog page asks for every cover together: the rest wait here.
 const MAX_IN_FLIGHT = 3
 let inFlight = 0
+// What the reader asked for goes ahead of the covers.
 const waiting: Array<() => void> = []
+const waitingCovers: Array<() => void> = []
 
-function slot(signal?: AbortSignal): Promise<void> {
+function slot(cover: boolean, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) return Promise.reject(signal.reason)
   if (inFlight < MAX_IN_FLIGHT) {
     inFlight++
     return Promise.resolve()
   }
+  const queue = cover ? waitingCovers : waiting
   return new Promise((resolve, reject) => {
     const start = () => {
       signal?.removeEventListener('abort', stop)
@@ -143,17 +146,18 @@ function slot(signal?: AbortSignal): Promise<void> {
       resolve()
     }
     const stop = () => {
-      waiting.splice(waiting.indexOf(start), 1)
+      queue.splice(queue.indexOf(start), 1)
       reject(signal?.reason)
     }
-    waiting.push(start)
+    queue.push(start)
     signal?.addEventListener('abort', stop, { once: true })
   })
 }
 
 function done() {
   inFlight--
-  waiting.shift()?.()
+  const next = waiting.shift() ?? waitingCovers.shift()
+  next?.()
 }
 
 /** A `request` for `makeCatalogClient` that has the Quinio server fetch the catalog, with its saved login. */
@@ -163,7 +167,7 @@ export function savedCatalogRequest(request: ApiRequest, catalog: SavedCatalog):
   return async (url, init) => {
     // Only what the catalog needs to answer; the account request adds the rest.
     const accept = new Headers(init?.headers).get('Accept')
-    await slot(init?.signal ?? undefined)
+    await slot(!!accept?.startsWith('image/'), init?.signal ?? undefined)
     let response: Response
     try {
       response = await request(url === home ? endpoint : endpoint + '?url=' + encodeURIComponent(url), {
@@ -182,8 +186,8 @@ export function savedCatalogRequest(request: ApiRequest, catalog: SavedCatalog):
     const body = await response.json().catch(() => null) as { detail?: unknown; status?: unknown } | null
     const detail = typeof body?.detail === 'string' ? body.detail : ''
     if (detail === 'catalog_error' && typeof body?.status === 'number') {
-      throw new CatalogProblem(`Catalog returned HTTP ${body.status}`)
+      throw new CatalogProblem(refusal(body.status), { cause: `HTTP ${body.status}` })
     }
-    throw new CatalogProblem(problems[detail] ?? `Catalog returned HTTP ${response.status}`)
+    throw new CatalogProblem(problems[detail] ?? refusal(response.status), { cause: `HTTP ${response.status}` })
   }
 }

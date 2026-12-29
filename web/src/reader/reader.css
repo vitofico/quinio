@@ -44,7 +44,9 @@
 }
 .qr-reader .qr-page-edge:focus-visible { outline-offset: -4px; }
 .qr-panel { box-sizing: border-box; width: min(23rem, 40%); overflow: auto; overscroll-behavior: contain; padding: .8rem; background: var(--qr-panel); border-inline-start: 1px solid var(--qr-border); }
-.qr-panel > header { justify-content: space-between; margin-bottom: .65rem; }
+/* The contents open at the current chapter: the title and Close stay in reach above it. */
+.qr-panel { scroll-padding-top: 4rem; }
+.qr-panel > header { justify-content: space-between; margin: -.8rem -.8rem .65rem; padding: .8rem .8rem .4rem; position: sticky; top: -.8rem; z-index: 1; background: var(--qr-panel); }
 .qr-panel > header h2 { margin: 0; font-size: 1.1rem; }
 .qr-toc { list-style: none; margin: 0; padding: 0; }
 .qr-toc .qr-toc { padding-inline-start: 1rem; }
@@ -249,6 +251,7 @@
 }
 .qr-seek-preview small { display: block; white-space: normal; overflow-wrap: anywhere; }
 .qr-shortcuts > div { display: flex; justify-content: space-between; gap: .75rem; padding: .6rem 0; border-bottom: 1px solid var(--qr-border); }
+.qr-shortcuts dt { display: flex; flex-wrap: wrap; gap: .35rem; }
 .qr-shortcuts dd { margin: 0; }
 .qr-shortcuts kbd { padding: .15rem .4rem; border: 1px solid var(--qr-border); border-radius: .25rem; }
 .qr-reader .qr-toc button[aria-current] { background: color-mix(in srgb, var(--accent) 12%, transparent); border-inline-start: .25rem solid var(--accent); }

@@ -83,6 +83,20 @@ describe('the server copy', () => {
     await expect(downloadHosted(async () => new Response('x', { headers: { 'Content-Length': String(129 * 1024 * 1024) } }), 'b1'))
       .rejects.toThrow(message)
     await expect(downloadHosted(async () => { throw new TypeError('offline') }, 'b1')).rejects.toThrow(message)
+    const unannounced = new Response('x')
+    vi.spyOn(unannounced, 'blob').mockResolvedValue({ size: 129 * 1024 * 1024 } as Blob)
+    await expect(downloadHosted(async () => unannounced, 'b1')).rejects.toThrow(message)
+  })
+
+  it('says so in words when the connection breaks halfway through the file', async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array([80, 75]))
+        controller.error(new TypeError('network error'))
+      },
+    })
+    await expect(downloadHosted(async () => new Response(body), 'b1'))
+      .rejects.toThrow('Quinio could not download this book from your library. Try again later.')
   })
 
   it('removes it, and takes one already gone as removed', async () => {

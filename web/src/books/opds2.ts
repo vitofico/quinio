@@ -1,4 +1,8 @@
 import type { OpdsFeed, OpdsLink, OpdsPublication } from './opds'
+import { plainText } from './plainText'
+
+/** Shown when an answer is no feed; what exactly was wrong with it is the error's cause. */
+export const notAFeed = 'This address did not answer with a catalog Quinio can read. Check the address.'
 
 type ObjectValue = Record<string, unknown>
 const object = (value: unknown): ObjectValue => value && typeof value === 'object' && !Array.isArray(value) ? value as ObjectValue : {}
@@ -18,9 +22,10 @@ const relations = (link: ObjectValue) => Array.isArray(link.rel) ? link.rel : [l
 /** OPDS 2 plain EPUB acquisition, mapped to the same reader model as Atom catalogs. */
 export function parseOpds2Feed(source: string, url: string, resolve: (href: string) => string | null, locale = 'en'): OpdsFeed {
   const text = (value: unknown) => localizedText(value, locale)
-  const root = object(JSON.parse(source))
+  let root: ObjectValue
+  try { root = object(JSON.parse(source)) } catch (cause) { throw new Error(notAFeed, { cause }) }
   if (!root.metadata || (!Array.isArray(root.publications) && !Array.isArray(root.navigation) &&
-      !Array.isArray(root.groups) && !Array.isArray(root.links))) throw new Error('Expected an OPDS JSON feed')
+      !Array.isArray(root.groups) && !Array.isArray(root.links))) throw new Error(notAFeed, { cause: 'Expected an OPDS JSON feed' })
   const links = objects(root.links)
   const linkWith = (rel: string) => links.find(link => relations(link).includes(rel))
   const href = (link: ObjectValue | undefined) => typeof link?.href === 'string' ? resolve(link.href) : null
@@ -57,7 +62,7 @@ export function parseOpds2Feed(source: string, url: string, resolve: (href: stri
     const subjects = (Array.isArray(subject) ? subject : [subject]).flatMap(value =>
       (typeof value === 'string' ? value : text(object(value).name)) || [])
     publications.push({...(group ? {group} : {}), id: text(metadata.identifier) || epubHref, title: text(metadata.title) || 'Untitled', authors,
-      description: text(metadata.description).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() || null,
+      description: plainText(text(metadata.description)).replace(/\s+/g, ' ').trim() || null,
       epubHref, coverHref: href(image), detailHref: href(entryLinks.find(link => relations(link).includes('alternate'))),
       year: Number(text(metadata.published).match(/^\d{4}/)?.[0]) || undefined,
       subjects,

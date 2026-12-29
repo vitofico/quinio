@@ -185,7 +185,11 @@ const strings: Record<string, string[]> = {
   "Could not load pause sharing": ["Pausenfreigabe konnte nicht geladen werden", "No se pudo cargar la sincronización de pausa", "Impossible de charger le partage de pause", "Impossibile caricare la condivisione pausa"],
   "Could not save pause sharing": ["Pausenfreigabe konnte nicht gespeichert werden", "No se pudo guardar la sincronización de pausa", "Impossible d’enregistrer le partage de pause", "Impossibile salvare la condivisione pausa"],
   "Could not sync pause note. Your local note is safe.": ["Pausennotiz konnte nicht synchronisiert werden. Die lokale Notiz bleibt erhalten.", "No se pudo sincronizar la nota de pausa. Tu nota local está a salvo.", "Impossible de synchroniser la note de pause. Votre note locale est conservée.", "Impossibile sincronizzare la nota di pausa. La nota locale è al sicuro."],
-
+  "Space": ["Leertaste", "Espacio", "Espace", "Spazio"],
+  "Keep screen awake": ["Bildschirm eingeschaltet lassen", "Mantener la pantalla encendida", "Garder l’écran allumé", "Mantieni lo schermo acceso"],
+  "Could not load bookmarks": ["Lesezeichen konnten nicht geladen werden", "No se pudieron cargar los marcadores", "Impossible de charger les marque-pages", "Impossibile caricare i segnalibri"],
+  "Remove this bookmark?": ["Dieses Lesezeichen entfernen?", "¿Quitar este marcador?", "Supprimer ce marque-page ?", "Rimuovere questo segnalibro?"],
+  "Remove this bookmark and its note?": ["Dieses Lesezeichen mit seiner Notiz entfernen?", "¿Quitar este marcador y su nota?", "Supprimer ce marque-page et sa note ?", "Rimuovere questo segnalibro e la sua nota?"],
 }
 
 export function readerStrings(locale: string) {

@@ -2,6 +2,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Epub } from '../books/epub'
 import type { Replica } from '../data'
+import { ask } from '../ask'
+vi.mock('../ask', () => ({ask: vi.fn()}))
 const recordTurn = vi.hoisted(() => vi.fn())
 vi.mock('./useReadingSession', async original => ({
   ...await original<typeof import('./useReadingSession')>(), useReadingSession: () => recordTurn,
@@ -29,6 +31,7 @@ const epub = {
   mediaType: () => undefined, bytes: () => undefined,
 } as unknown as Epub
 const storage = () => ({getPreference: vi.fn(async () => undefined), getBookmark: vi.fn(async () => undefined),
+  subscribe: () => () => {}, updateBookmark: vi.fn(async (_key: string, edit: (rows?: unknown) => unknown) => edit([])),
   setBookmark: vi.fn(async () => {}), readReadingRecording: vi.fn(async () => ({enabled: false})),
 }) as unknown as Replica
 afterEach(() => { cleanup(); page = 0 })
@@ -90,6 +93,35 @@ it('only commits a seek at release, leaving a cancelled preview untouched', asyn
   expect(onProgress).toHaveBeenLastCalledWith(expect.any(String), .5, false)
 })
 
+it('opens where the reader stops after moving the position with the keyboard, not every step on the way', async () => {
+  const spine = Array.from({length:20}, (_,i) => ({...epub.spine[0],href:i+'.xhtml'}))
+  const toc = [{href:'5.xhtml', title:'The river', children:[]}]
+  const {onProgress} = await open({...epub,spine,toc})
+  const seek = screen.getByRole('slider',{name:'Book position'})
+  vi.useFakeTimers()
+  try {
+    for (const value of ['25','26','27']) {
+      fireEvent.change(seek,{target:{value}})
+      act(() => vi.advanceTimersByTime(300))
+    }
+    expect(seek.getAttribute('aria-valuetext')).toBe('The river · 27%')
+    expect(onProgress).not.toHaveBeenCalled()
+    act(() => vi.advanceTimersByTime(300))
+    expect(onProgress).toHaveBeenCalledTimes(1)
+    expect(onProgress).toHaveBeenLastCalledWith(expect.any(String), .27, false)
+    fireEvent.change(seek,{target:{value:'60'}})
+    fireEvent.keyDown(seek,{key:'Escape'})
+    act(() => vi.advanceTimersByTime(600))
+    expect(onProgress).toHaveBeenCalledTimes(1)
+    fireEvent.change(seek,{target:{value:'60'}})
+    fireEvent.keyDown(seek,{key:'Enter'})
+    expect(onProgress).toHaveBeenLastCalledWith(expect.any(String), .6, false)
+    fireEvent.change(seek,{target:{value:'80'}})
+    fireEvent.blur(seek)
+    expect(onProgress).toHaveBeenLastCalledWith(expect.any(String), .8, false)
+  } finally { vi.useRealTimers() }
+})
+
 it('previews five nested sections without a progress write until Jump', async () => {
   const spine = Array.from({length:100}, (_,i) => ({...epub.spine[0],href:i+'.xhtml'}))
   const section = (i:number) => ({href:spine[i].href,title:'Section '+i,children:[]})
@@ -139,6 +171,8 @@ it('opens keyboard help and searches nested contents without seeking until a sec
   const reader = screen.getByRole('region',{name:'Reader'})
   fireEvent.keyDown(reader,{key:'?', shiftKey:true})
   expect(screen.getByRole('heading', {name:'Keyboard shortcuts'})).toBeDefined()
+  expect(screen.getByText('Space').closest('div')!.textContent).toBe('→↓PageDownSpaceNext page')
+  expect(screen.getByText('←').closest('div')!.textContent).toContain('Previous page')
   fireEvent.keyDown(reader,{key:'Escape'})
   fireEvent.keyDown(reader,{key:'c'})
   const input = screen.getByLabelText('Search contents')
@@ -146,6 +180,11 @@ it('opens keyboard help and searches nested contents without seeking until a sec
   expect(screen.queryByText('Conclusion')).toBeNull()
   expect(screen.getByText('Opening').getAttribute('aria-current')).toBe('location')
   expect(onProgress).not.toHaveBeenCalled()
+  fireEvent.change(input,{target:{value:'open'}})
+  expect(screen.getByText('Opening')).toBeDefined()
+  expect(screen.queryByText(/Subsections/)).toBeNull()
+  fireEvent.change(input,{target:{value:'jour'}})
+  expect(screen.getByText('Subsections · 1')).toBeDefined()
   fireEvent.click(screen.getByText('Journey'))
   await waitFor(() => expect(onProgress).toHaveBeenLastCalledWith(expect.any(String), .5, false))
   fireEvent.click(screen.getByRole('button',{name:'Back to previous position'}))
@@ -231,4 +270,85 @@ it('marks a second section after jumping within the same resource', async () => 
   contents()
   expect(screen.getByText('two').getAttribute('aria-current')).toBe('location')
   expect(screen.getByText('one').getAttribute('aria-current')).toBeNull()
+})
+
+it('opens the contents at the current chapter and follows the current search result', async () => {
+  const shown: string[] = []
+  Element.prototype.scrollIntoView = function (options) {
+    shown.push(this.textContent + ' ' + (options as ScrollIntoViewOptions).block)
+  }
+  try {
+    const spine = Array.from({length:50}, (_,i) => ({...epub.spine[0],href:i+'.xhtml'}))
+    const toc = spine.map((item,i) => ({href:item.href, title:'Part '+i, children:[]}))
+    const {default: Reader} = await import('./Reader')
+    render(<Reader epub={{...epub,spine,toc}} readerStorage={storage()} bookId="edition" title="Test" locator={'{"href":"40.xhtml"}'}
+      onProgress={vi.fn()} onCreateHighlight={vi.fn()} onBack={vi.fn()} />)
+    fireEvent.load(screen.getByTitle('Test'))
+    fireEvent.click(screen.getByRole('button',{name:'Contents'}))
+    expect(shown).toEqual(['Part 40 center'])
+    fireEvent.click(screen.getByRole('button',{name:'Find'}))
+    fireEvent.change(screen.getByLabelText('Find in book'),{target:{value:'Bonjour'}})
+    await waitFor(() => expect(screen.getByText('Matches · 50')).toBeDefined(), {timeout: 4000})
+    fireEvent.submit(screen.getByLabelText('Find in book'))
+    expect(shown.at(-1)).toBe('Bonjour nearest')
+  } finally { Reflect.deleteProperty(Element.prototype, 'scrollIntoView') }
+}, 10000)
+
+it('names a bookmark with Enter and asks before removing one', async () => {
+  const store = storage()
+  vi.mocked(store.getBookmark).mockImplementation(async key =>
+    key === 'positions:edition' ? [{id:'a',name:'Ferry',locator:'{}'}] as never : undefined)
+  await open(epub, store)
+  fireEvent.click(screen.getByRole('button',{name:'Pause & return'}))
+  const remove = await screen.findByRole('button',{name:/^Remove bookmark/})
+  vi.mocked(ask).mockResolvedValueOnce(false)
+  fireEvent.click(remove)
+  await act(async () => {})
+  expect(store.updateBookmark).not.toHaveBeenCalled()
+  const name = screen.getByRole('textbox',{name:'Bookmark name'})
+  fireEvent.change(name,{target:{value:'Harbour'}})
+  fireEvent.submit(name)
+  await waitFor(() => expect(store.updateBookmark).toHaveBeenCalledTimes(1))
+  await screen.findByRole('button',{name:/Go to bookmark 1 · Harbour/})
+  vi.mocked(ask).mockResolvedValueOnce(true)
+  fireEvent.click(screen.getByRole('button',{name:/^Remove bookmark/}))
+  await waitFor(() => expect(store.updateBookmark).toHaveBeenCalledTimes(2))
+})
+
+it('asks before a pause bookmark goes with its note, and only then', async () => {
+  const store = storage()
+  let note = 'Ask about the letter'
+  vi.mocked(store.getBookmark).mockImplementation(async key => key === 'edition' ? {locator:'{}',passage:'',note} as never : undefined)
+  vi.mocked(ask).mockReset().mockResolvedValue(false)
+  await open(epub, store)
+  fireEvent.click(screen.getByRole('button',{name:'Pause & return'}))
+  fireEvent.click(screen.getByRole('button',{name:'Remove bookmark'}))
+  await act(async () => {})
+  expect(ask).toHaveBeenCalledTimes(1)
+  expect(store.setBookmark).not.toHaveBeenCalled()
+  cleanup()
+  note = ''
+  await open(epub, store)
+  fireEvent.click(screen.getByRole('button',{name:'Pause & return'}))
+  fireEvent.click(screen.getByRole('button',{name:'Remove bookmark'}))
+  await waitFor(() => expect(store.setBookmark).toHaveBeenCalledWith('edition', null))
+  expect(ask).toHaveBeenCalledTimes(1)
+})
+
+it('tells bookmarks that did not load from one that was not saved, and loads them again on request', async () => {
+  const store = storage()
+  let broken = true
+  vi.mocked(store.getBookmark).mockImplementation(async key => {
+    if (key !== 'positions:edition') return undefined
+    if (broken) throw new Error('unavailable')
+    return [{id:'a',name:'Ferry',locator:'{}'}] as never
+  })
+  await open(epub, store)
+  fireEvent.click(screen.getByRole('button',{name:'Pause & return'}))
+  await screen.findByText('Could not load bookmarks')
+  expect(screen.queryByText('Could not save bookmark')).toBeNull()
+  broken = false
+  fireEvent.click(screen.getByRole('button',{name:'Retry'}))
+  await screen.findByRole('button',{name:/Go to bookmark 1 · Ferry/})
+  expect(screen.queryByText('Could not load bookmarks')).toBeNull()
 })

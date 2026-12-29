@@ -514,3 +514,40 @@ it('commits relink undo only together with the passage change', async () => {
   expect(await store.getBookmark('relinks:edition')).toEqual({passage:'first'})
   expect((await store.snapshot()).highlights[0].locator).toBe('second')
 })
+
+it('removes a book’s cover images and typography with it, and on opening those of books already gone', async () => {
+  const namespace = crypto.randomUUID()
+  const store = await open(undefined, namespace, false)
+  const other = {...book, key: 'other', content_hash: 'other'}
+  const image = new Blob(['image'])
+  for (const kept of [book, other]) {
+    await store.putBook(kept)
+    await store.setCatalogCover(kept.key, image)
+    await store.getSharedCover(kept.key, '/cover', async () => image)
+    await store.setPreference('reader-edition:' + kept.key, {size: 20})
+  }
+  const db = await result(indexedDB.open('quire-web:' + namespace))
+  const about = async (key: string) => (await transaction(db, ['settings'], 'readonly', store => result(store('settings').getAllKeys())))
+    .filter(id => String(id).endsWith(':' + key)).sort()
+  const all = (key: string) => ['cover-revision:' + key, 'cover:' + key, 'preference:reader-edition:' + key, 'sharedCoverImage:' + key]
+  expect(await about('edition')).toEqual(all('edition'))
+  await store.removeBook('edition')
+  expect(await about('edition')).toEqual([])
+  expect(await about('other')).toEqual(all('other'))
+
+  await transaction(db, ['library'], 'readwrite', async store => {
+    const row = {metadata_id: null, title: 'Synced', updated_at: point.client_updated_at}
+    await result(store('library').put({...row, content_hash: 'synced', deleted_at: null}, 'synced'))
+    await result(store('library').put({...row, content_hash: 'deleted', deleted_at: point.client_updated_at}, 'deleted'))
+  })
+  for (const key of ['synced', 'deleted', 'unknown']) {
+    await store.setCatalogCover(key, image)
+    await store.getSharedCover(key, '/cover', async () => image)
+  }
+  await open(undefined, namespace, false)
+  expect(await about('synced')).toEqual(['cover-revision:synced', 'cover:synced', 'sharedCoverImage:synced'])
+  expect(await about('deleted')).toEqual([])
+  expect(await about('unknown')).toEqual([])
+  expect(await about('other')).toEqual(all('other'))
+  db.close()
+})

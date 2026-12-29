@@ -1,4 +1,5 @@
-import { parseOpds2Feed } from './opds2'
+import { notAFeed, parseOpds2Feed } from './opds2'
+import { plainText } from './plainText'
 import openCatalogList from '../../../catalogs/open-catalogs.json'
 
 const ATOM = 'http://www.w3.org/2005/Atom'
@@ -72,6 +73,10 @@ interface CatalogOptions {
 /** A failure a `request` already explained; shown as it is. */
 export class CatalogProblem extends Error {}
 
+/** What an HTTP error of the catalog means to the reader; the status itself goes in the error's cause. */
+export const refusal = (status: number) => status === 404 || status === 410
+  ? 'The catalog has nothing at this address.' : 'The catalog answered with an error. Try again later.'
+
 /** Plain http is fine on Quinio's own origin, or on an origin a `request` reaches for the browser. */
 function safeUrl(href: string, base: string, relayed?: string): URL | null {
   if (!href.trim()) return null
@@ -88,9 +93,9 @@ function safeUrl(href: string, base: string, relayed?: string): URL | null {
 }
 
 function xmlDocument(source: string): Document {
-  if (/<!DOCTYPE|<!ENTITY/i.test(source)) throw new Error('Unsupported catalog XML declarations')
+  if (/<!DOCTYPE|<!ENTITY/i.test(source)) throw new Error(notAFeed, { cause: 'Unsupported catalog XML declarations' })
   const document = new DOMParser().parseFromString(source, 'application/xml')
-  if (document.getElementsByTagNameNS('*', 'parsererror').length) throw new Error('Invalid catalog XML')
+  if (document.getElementsByTagNameNS('*', 'parsererror').length) throw new Error(notAFeed, { cause: 'Invalid catalog XML' })
   return document
 }
 
@@ -134,7 +139,7 @@ export function parseOpdsFeed(source: string, url: string, relayed?: string, loc
   if (source.trimStart().startsWith('{')) return parseOpds2Feed(source, url, href => safeUrl(href, url, relayed)?.href ?? null, locale)
   const root = xmlDocument(source).documentElement
   if (!['feed', 'entry'].includes(root.localName) || (root.namespaceURI && root.namespaceURI !== ATOM)) {
-    throw new Error('Expected an OPDS Atom feed')
+    throw new Error(notAFeed, { cause: 'Expected an OPDS Atom feed' })
   }
   const links = children(root, 'link')
   const searchLink = links.find(link => rel(link) === 'search' &&
@@ -195,7 +200,7 @@ export function parseOpdsFeed(source: string, url: string, relayed?: string, loc
       ['application/atom+xml', 'text/html'].includes(mediaType(link)))
     const summary = children(entry, 'summary')[0] ?? children(entry, 'content')[0]
     const raw = summary?.textContent ?? ''
-    const description = ['html', 'text/html'].includes(mediaType(summary ?? entry)) ? raw.replace(/<[^>]+>/g, ' ') : raw
+    const description = ['html', 'text/html'].includes(mediaType(summary ?? entry)) ? plainText(raw) : raw
     byDownload.delete(epubHref)
     byDownload.set(epubHref, {
       title,
@@ -210,7 +215,10 @@ export function parseOpdsFeed(source: string, url: string, relayed?: string, loc
       language: [DC_TERMS, DC].flatMap(namespace => Array.from(entry.getElementsByTagNameNS(namespace, 'language')))
         .map(value => value.textContent?.trim()).find(Boolean),
       subjects: children(entry, 'category').flatMap(category => category.getAttribute('label') || category.getAttribute('term') || []),
-      year: Number(field(entry, 'published')?.match(/^\d{4}/)?.[0]) || undefined,
+      // In OPDS `published` is when the entry was added; catalogs such as Calibre-Web put the book's date there.
+      year: [...[[DC_TERMS, 'issued'], [DC, 'date'], [DC, 'issued']]
+        .flatMap(([namespace, name]) => Array.from(entry.getElementsByTagNameNS(namespace, name), value => value.textContent)),
+        field(entry, 'published')].map(value => Number(value?.trim().match(/^\d{4}/)?.[0])).find(Boolean),
       calibreBookId: new URL(epubHref).pathname.match(/\/opds\/download\/(\d+)\/[^/]+\/?$/)?.[1] ?? null,
     })
   }
@@ -225,7 +233,7 @@ async function limitedBody(response: Response, limit: number, onProgress?: Downl
   const total = Number(response.headers.get('content-length')) || undefined
   if (total && total > limit) {
     await response.body?.cancel()
-    throw new Error('Catalog response is too large')
+    throw new Error('The catalog sent more than Quinio can open.')
   }
   const reader = response.body?.getReader()
   if (!reader) throw new Error('The catalog returned an empty response')
@@ -241,7 +249,7 @@ async function limitedBody(response: Response, limit: number, onProgress?: Downl
       size += value.byteLength
       if (size > limit) {
         await reader.cancel()
-        throw new Error('Catalog response is too large')
+        throw new Error('The catalog sent more than Quinio can open.')
       }
       pieces.push(value.slice())
       onProgress?.(size, total)
@@ -306,7 +314,7 @@ export function makeCatalogClient(options: CatalogOptions) {
     }
     if (!response.ok) {
       await response.body?.cancel()
-      throw new Error(`Catalog returned HTTP ${response.status}`)
+      throw new Error(refusal(response.status), { cause: `HTTP ${response.status}` })
     }
     return response
   }
@@ -324,7 +332,7 @@ export function makeCatalogClient(options: CatalogOptions) {
     const urls = Array.from(document.getElementsByTagNameNS('*', 'Url'))
     const template = urls.find(node => mediaType(node) === 'application/atom+xml' &&
       node.getAttribute('template')?.includes('{searchTerms'))?.getAttribute('template')
-    if (!template) throw new Error('This catalog does not provide an Atom search template')
+    if (!template) throw new Error('This catalog does not advertise search', { cause: 'No Atom search template' })
     return { href: template, base: response.url || href }
   }
 

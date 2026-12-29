@@ -1,7 +1,10 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { Epub } from '../books/epub'
 import { Appearance } from './Appearance'
+import { formatDuration } from '../duration'
+import { Reference } from './Reference'
+import { useStayAwake } from './stayAwake'
 import { defaults } from './preferences'
 import { pageTap, PastTerms, readingTime, readTools, SelectionLookup, units } from './ReadingTools'
 
@@ -68,4 +71,58 @@ it('offers live preview, named presets and fine-grained paragraph controls', asy
   fireEvent.click(screen.getByText('Paragraphs'))
   fireEvent.change(screen.getByLabelText('Paragraph spacing'), {target:{value:'1.25'}})
   await waitFor(() => expect(change).toHaveBeenCalledWith({paragraphSpacing:1.25}))
+})
+
+it('saves a preset and opens a reference with Enter', () => {
+  const update = vi.fn()
+  render(<Appearance tools={readTools()} update={update} apply={vi.fn()} change={vi.fn()} lang="en" edition={false}
+    setEdition={vi.fn()} zoom={1} setZoom={vi.fn()} preferences={defaults} />)
+  const name = screen.getByLabelText('Preset name')
+  fireEvent.change(name, {target:{value:'Winter'}})
+  fireEvent.submit(name)
+  expect(update).toHaveBeenCalledWith({saved:[{name:'Winter', settings:defaults}]})
+  cleanup()
+  render(<Reference epub={{identity:{content_hash:'a'.repeat(32)}} as unknown as Epub} current={() => ''} jump={vi.fn()} t={x => x} />)
+  const reference = screen.getByLabelText('Reading reference')
+  fireEvent.change(reference, {target:{value:'Q1-bbbbbbbbbbbb-1-1'}})
+  fireEvent.submit(reference)
+  expect(screen.getByRole('status').textContent).toBe('This reference belongs to a different edition.')
+})
+
+it('writes long times in hours and minutes in the reader’s language', () => {
+  expect(formatDuration(640 * 60, 'en')).toBe('10 hr 40 min')
+  expect(formatDuration(640 * 60, 'de')).toContain('10 Std.')
+  expect(formatDuration(12 * 60, 'en')).toBe('12 min')
+})
+
+it('keeps the screen awake only while asked to and visible', async () => {
+  const locks: {released: boolean; release: () => Promise<void>}[] = []
+  const request = vi.fn(async () => {
+    const lock = {released: false, release: async () => { lock.released = true }}
+    locks.push(lock)
+    return lock
+  })
+  Object.defineProperty(navigator, 'wakeLock', {value: {request}, configurable: true})
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+  try {
+    const view = renderHook(({on}) => useStayAwake(on), {initialProps: {on: false}})
+    expect(request).not.toHaveBeenCalled()
+    view.rerender({on: true})
+    await waitFor(() => expect(locks).toHaveLength(1))
+    // The browser lets go of the lock when the page is hidden.
+    locks[0].released = true
+    visibility.mockReturnValue('hidden')
+    fireEvent(document, new Event('visibilitychange'))
+    expect(request).toHaveBeenCalledTimes(1)
+    visibility.mockReturnValue('visible')
+    fireEvent(document, new Event('visibilitychange'))
+    await waitFor(() => expect(locks).toHaveLength(2))
+    fireEvent(document, new Event('visibilitychange'))
+    expect(request).toHaveBeenCalledTimes(2)
+    view.unmount()
+    expect(locks[1].released).toBe(true)
+  } finally {
+    visibility.mockRestore()
+    Reflect.deleteProperty(navigator, 'wakeLock')
+  }
 })

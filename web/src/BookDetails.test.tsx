@@ -120,3 +120,9 @@ it('remembers the no-spoiler setting and reveals a single description on request
     expect(screen.getByText('Second story')).toBeTruthy()
   } finally { localStorage.removeItem('quire-ui:hide-descriptions') }
 })
+
+it('shows the description of a book imported with raw HTML as prose', () => {
+  render(<BookDetails book={{key: 'b', title: 'Dune', description: '<p class="description">Sand &amp; spice.</p>',
+    hasDownload: true, synced: false, localOnly: true}} t={key => key} actions={null} back={null} />)
+  expect(document.querySelector('.description')?.textContent?.trim()).toBe('Sand & spice.')
+})

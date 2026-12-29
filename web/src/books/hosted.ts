@@ -89,7 +89,10 @@ export async function keepOnServer(request: DiscoveryRequest, epub: Blob, identi
 export async function downloadHosted(request: DiscoveryRequest, id: string): Promise<Blob> {
   const response = await request(`/books/v1/books/${encodeURIComponent(id)}/content`).catch(fail(downloadFailed))
   if (!response.ok || Number(response.headers.get('Content-Length')) > MAX_FILE) fail(downloadFailed)(undefined)
-  return response.blob()
+  const epub = await response.blob().catch(fail(downloadFailed))
+  // A server that sends no length says how large the file is only by sending it.
+  if (epub.size > MAX_FILE) fail(downloadFailed)(undefined)
+  return epub
 }
 
 export async function removeFromServer(request: DiscoveryRequest, id: string): Promise<void> {

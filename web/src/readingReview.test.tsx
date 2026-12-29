@@ -100,10 +100,10 @@ it('estimates stopping places from rendered paragraphs and linear chapters only'
   expect(readingTime([100,3000,3000,100],0,1,100,nav.isLinear)?.total).toBe(1)
   const history = Array.from({length:15}, (_,startedAt)=>({startedAt,bookId:'b',seconds:60,words:100}))
   const replica = {readingStatistics:async()=>[{enabled:true},history]} as unknown as Replica
-  render(<ReadingBreak epub={epub} replica={replica} locator={{href:'a',locations:{progression:0}}} bookId="b" t={s=>s}/>)
+  render(<ReadingBreak epub={epub} replica={replica} locator={{href:'a',locations:{progression:0}}} bookId="b" lang="en" t={s=>s}/>)
   fireEvent.click(screen.getByText('Stopping places'))
   fireEvent.click(screen.getByText('Estimate locally'))
-  expect((await screen.findAllByRole('listitem')).map(x=>x.textContent)).toEqual(['End of chapter 1 · 1–1 min','End of chapter 4 · 2–2 min'])
+  expect((await screen.findAllByRole('listitem')).map(x=>x.textContent)).toEqual(['End of chapter 1 · 1 min','End of chapter 4 · 2 min'])
 })
 
 it('marks only the active fragment in the book map', async () => {

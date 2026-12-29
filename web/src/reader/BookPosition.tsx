@@ -32,26 +32,44 @@ export function BookPosition({epub, label, progress, navigationIndex, rtl, t, on
     return () => clearTimeout(timer)
   }, [epub, previewIndex])
   const distance = percent - Math.round(progress * 100)
+  const where = (navigationIndex.sections.get(index)?.[0]?.title || t('Chapter') + ' ' + (index + 1)) + ' · ' + percent + '%'
+  // Set while a move made with the keyboard waits for the reader to pause.
+  const settle = useRef<number | undefined>(undefined)
+  const latest = useRef(commit)
+  latest.current = commit
+  useEffect(() => () => clearTimeout(settle.current), [])
   function commit(value: number) {
-    pointer.current = null
-    setPreview(null)
+    cancel()
     const target = chapter(value)
     onSeek(chapterAt(target), value * count / 100 - target)
   }
   function cancel() {
+    clearTimeout(settle.current)
+    settle.current = undefined
     pointer.current = null
     setPreview(null)
   }
+  /** Leaving the slider, or Enter, takes a keyboard move at once. */
+  function finish() {
+    if (settle.current !== undefined && preview !== null) commit(preview)
+    else cancel()
+  }
   return <>
     <input type="range" aria-label={t('Book position')} dir={rtl ? 'rtl' : 'ltr'}
-      min="0" max="100" step="1" value={percent} title={percent + '%'}
+      min="0" max="100" step="1" value={percent} title={percent + '%'} aria-valuetext={where}
       onPointerDown={event => {
+        clearTimeout(settle.current)
+        settle.current = undefined
         pointer.current = event.pointerId
         event.currentTarget.setPointerCapture?.(event.pointerId)
       }}
       onChange={event => {
-        if (pointer.current === null) commit(+event.target.value)
-        else setPreview(+event.target.value)
+        const value = +event.target.value
+        setPreview(value)
+        if (pointer.current !== null) return
+        // Each key moves one percent, often within the same page: only where the reader stops is worth opening.
+        clearTimeout(settle.current)
+        settle.current = window.setTimeout(() => latest.current(value), 500)
       }}
       onPointerUp={event => {
         if (pointer.current === event.pointerId) {
@@ -59,11 +77,14 @@ export function BookPosition({epub, label, progress, navigationIndex, rtl, t, on
           else commit(preview)
         }
       }}
-      onPointerCancel={cancel} onLostPointerCapture={cancel} onBlur={cancel}
-      onKeyDown={event => { if (event.key === 'Escape') cancel() }} />
+      onPointerCancel={cancel} onLostPointerCapture={cancel} onBlur={finish}
+      onKeyDown={event => {
+        if (event.key === 'Escape') cancel()
+        else if (event.key === 'Enter') finish()
+      }} />
     {label !== '' && <span className="qr-progress-text" title={label}>{label ?? percent + '%'}</span>}
-    {preview !== null && <output className="qr-seek-preview">
-      {navigationIndex.sections.get(index)?.[0]?.title || t('Chapter') + ' ' + (index + 1)} · {percent}% ({distance > 0 ? '+' : ''}{distance}%)
+    {preview !== null && <output className="qr-seek-preview" aria-live="off">
+      {where} ({distance > 0 ? '+' : ''}{distance}%)
       {excerpt && <small>{excerpt}</small>}
     </output>}
   </>

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { translator } from '../language'
 import { makeCatalogClient, parseOpdsFeed } from './opds'
 
 const base = 'https://catalog.example/books/opds'
@@ -148,7 +149,7 @@ describe('OPDS catalogs', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('<html>Authentication required</html>')))
     const client = makeCatalogClient({ url: base })
     await expect(client.acquire(base)).rejects.toThrow('did not return an EPUB')
-    expect(() => parseOpdsFeed('<!DOCTYPE feed SYSTEM "https://other.example/external">' + source, base)).toThrow('XML')
+    expect(() => parseOpdsFeed('<!DOCTYPE feed SYSTEM "https://other.example/external">' + source, base)).toThrow('Quinio can read')
   })
 
   it('reports a download cut off mid-body instead of a bare network error', async () => {
@@ -240,4 +241,42 @@ it('resolves usable acquisitions and localized metadata across both feeds', () =
 it('accepts a cover media type with parameters', async () => {
   const client = makeCatalogClient({url:base, request: async () => new Response('png', {headers:{'Content-Type':'image/png; name=cover.png'}})})
   expect((await client.cover('/cover.png')).size).toBe(3)
+})
+
+it('reads descriptions written in HTML as prose in both kinds of feed', () => {
+  const link = {rel: 'http://opds-spec.org/acquisition', href: 'book.epub', type: 'application/epub+zip'}
+  const atom = (type: string, summary: string) => parseOpdsFeed(`<feed><entry><summary type="${type}">${summary}</summary>
+    <link rel="${link.rel}" href="${link.href}" type="${link.type}"/></entry></feed>`, base).publications[0].description
+  const json = (description: string) =>
+    parseOpdsFeed(JSON.stringify({metadata: {}, publications: [{metadata: {description}, links: [link]}]}), base).publications[0].description
+  expect(atom('html', '&lt;p&gt;Tom &amp;amp; Jerry&lt;/p&gt;&lt;p&gt;Again&lt;/p&gt;')).toBe('Tom & Jerry Again')
+  expect(atom('text', 'Write &lt;p&gt; &amp;amp; go')).toBe('Write <p> &amp; go')
+  expect(json('<p>The reader&#8217;s<br>book</p>')).toBe('The reader’s book')
+  expect(json('1 < 2 & 3 > 2')).toBe('1 < 2 & 3 > 2')
+})
+
+it('dates a book by its own date before the day it entered the catalog', () => {
+  const year = (dates: string) => parseOpdsFeed(`<feed xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/">
+    <entry>${dates}<link rel="http://opds-spec.org/acquisition" href="book.epub" type="application/epub+zip"/></entry></feed>`, base).publications[0].year
+  const added = '<published>2024-05-01T00:00:00Z</published>'
+  expect(year(added + '<dcterms:issued>1925</dcterms:issued>')).toBe(1925)
+  expect(year(added + '<dc:date>1925-04-10</dc:date>')).toBe(1925)
+  expect(year(added + '<dcterms:issued>unknown</dcterms:issued>')).toBe(2024)
+  expect(year(added)).toBe(2024)
+  expect(year('')).toBeUndefined()
+})
+
+it('explains every failure of a catalog in the reader’s language and keeps the detail as its cause', async () => {
+  const answering = (response: () => Response) => makeCatalogClient({url: base, request: async () => response()})
+  const failure = (work: () => Promise<unknown>) => work().then(() => { throw new Error('should fail') }, (error: Error) => error)
+  const failures = await Promise.all([
+    ...['<html', '<html/>', '<!DOCTYPE feed><feed/>', '{', '{"title":"An API"}'].map(body => answering(() => new Response(body))),
+    answering(() => new Response('', {status: 404})), answering(() => new Response('', {status: 503})),
+    answering(() => new Response(null)), answering(() => new Response('x', {headers: {'Content-Length': '9999999999'}})),
+  ].map(client => failure(() => client.feed())))
+  failures.push(await failure(() => answering(() => new Response('')).feed('http://elsewhere.example/')))
+  failures.push(await failure(() => answering(() => new Response('<OpenSearchDescription/>')).search({href: 'search.xml', base}, 'x')))
+  for (const {message} of failures) expect(translator('it')(message), message).not.toBe(message)
+  expect(failures.slice(0, 7).every(error => error.cause)).toBe(true)
+  expect(failures[6].cause).toBe('HTTP 503')
 })

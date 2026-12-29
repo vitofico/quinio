@@ -1304,7 +1304,7 @@ function Workspace({
     const searchAll = <MultiCatalogSearch key={active.namespace + ':' + catalogQuery} initialQuery={catalogQuery}
       locale={lang} data={snapshot} onDetails={details} replica={replica ?? undefined} onPrepare={prepare} onChoose={choose} canPrepare={canPrepare}
       conversions={route.id !== 'queue' ? conversionList : undefined} hosting={!!hosting} sources={searchSources} t={t} onRead={readFromCatalog}
-      onAcquire={(blob, publication, source) => imported(blob, {acquisition: publication.epubHref, catalogId: source.id || null})} />
+      onAcquire={(blob, publication, source, cover) => imported(blob, {acquisition: publication.epubHref, catalogCover: cover, catalogId: source.id || null})} />
     const otherSource = (!active.catalogUrl || open) && (
       <details className="catalog-source">
         <summary>{t('Use a different catalog')}</summary>

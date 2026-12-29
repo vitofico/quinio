@@ -13,16 +13,26 @@ import { catalogPick, enqueuePublication } from './catalogQueue'
 import { progressText, useTransfers } from './transfers'
 import { usePlanStorage } from '../ReadingLists'
 import { queueLabels } from '../queueLabels'
-import { CATALOG_TIMEOUT_MS, makeCatalogClient, type OpdsPublication } from './opds'
+import { CATALOG_TIMEOUT_MS, makeCatalogClient, type OpdsPublication, type OpdsSearch } from './opds'
 
 export type SearchCatalog = {id: string; name: string; url?: string; client: ReturnType<typeof makeCatalogClient>}
 type Result = {source: SearchCatalog; books?: OpdsPublication[]; next?: string | null; seen?: string[]; error?: string; busy?: boolean}
 
-export async function searchCatalog(source: SearchCatalog, query: string, signal: AbortSignal) {
+/** `known` keeps where each catalog searches: its home page is loaded again only when that stops working. */
+export async function searchCatalog(source: SearchCatalog, query: string, signal: AbortSignal, known: Map<string, OpdsSearch>) {
+  const key = sourceKey(source), kept = known.get(key)
+  if (kept) {
+    try { return await source.client.search(kept, query, signal) } catch {
+      signal.throwIfAborted()
+      known.delete(key)
+    }
+  }
   const home = await source.client.feed(undefined, signal)
   signal.throwIfAborted()
   if (!home.search) throw new Error('This catalog does not advertise search')
-  return source.client.search(home.search, query, signal)
+  const page = await source.client.search(home.search, query, signal)
+  known.set(key, home.search)
+  return page
 }
 
 const sourceKey = (source: SearchCatalog) => JSON.stringify([source.id, source.url ?? source.name])
@@ -37,7 +47,7 @@ export function MultiCatalogSearch({sources, onAcquire, onRead, t, locale = 'en'
   locale?: string; data?: ReplicaSnapshot; onDetails?: (key: string) => void; replica?: Replica;
   canPrepare?: (book: ShelfBook) => boolean; onChoose?: (key: string) => void;
   hosting?: boolean; onPrepare?: (book: ShelfBook) => Promise<void>; conversions?: ReactNode; initialQuery?: string;
-  sources: SearchCatalog[]; onAcquire: (blob: Blob, publication: OpdsPublication, source: SearchCatalog) => Promise<string>;
+  sources: SearchCatalog[]; onAcquire: (blob: Blob, publication: OpdsPublication, source: SearchCatalog, cover?: Blob) => Promise<string>;
   onRead: (key: string) => void; t: (key: string) => string;
 }) {
   const queue = queueLabels(locale)
@@ -63,6 +73,7 @@ export function MultiCatalogSearch({sources, onAcquire, onRead, t, locale = 'en'
   const {items: imports, run, dismiss, cancel} = useTransfers(replica)
   const {stored, save, failed} = usePlanStorage(replica)
   const plan = stored && stored.owner === replica ? stored.value : undefined
+  const searches = useRef(new Map<string, OpdsSearch>()).current
   const operations = useRef(new Map<string, AbortController>()).current
   useEffect(() => () => { operations.forEach(controller => controller.abort()); operations.clear() }, [operations])
   async function search(source: SearchCatalog, terms: string, previous?: Result) {
@@ -73,7 +84,7 @@ export function MultiCatalogSearch({sources, onAcquire, onRead, t, locale = 'en'
     const timeout = window.setTimeout(() => controller.abort(), CATALOG_TIMEOUT_MS)
     try {
       const page = previous?.next ? await source.client.feed(previous.next, controller.signal) :
-        await searchCatalog(source, terms, controller.signal)
+        await searchCatalog(source, terms, controller.signal, searches)
       const seen = [...(previous?.seen ?? []), page.url]
       if (previous?.next) seen.push(previous.next)
       const next = page.next && !seen.includes(page.next) ? page.next : null
@@ -99,8 +110,13 @@ export function MultiCatalogSearch({sources, onAcquire, onRead, t, locale = 'en'
         const {book, source} = remote
         progress(0)
         const blob = await source.client.acquire(book.epubHref, signal, progress)
+        // The catalog's cover stands in for books that carry none inside the EPUB.
+        const cover = book.coverHref
+          ? await source.client.cover(book.coverHref, signal).catch(() => undefined)
+          : undefined
+        signal.throwIfAborted()
         progress()
-        const key = await onAcquire(blob, book, source)
+        const key = await onAcquire(blob, book, source, cover)
         if (replica && source.url) {
           const pick = catalogPick(source.id, source.url, book)
           await save(old => old.catalog?.some(item => item.id === pick.id) ? enqueuePublication(old, pick, key) : old)

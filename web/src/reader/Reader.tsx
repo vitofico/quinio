@@ -24,9 +24,11 @@ import { profileLabels } from '../discovery/profileLabels'
 import { FormattedNote } from '../FormattedNote'
 import { pageTap, PastTerms, readingTime, readTools, SelectionLookup, useChapterLengths, type ReadingTools } from './ReadingTools'
 import { scrollsInside, wheelGesture, wheelPixels } from './wheelGesture'
+import { useStayAwake } from './stayAwake'
 import { useReadingSession, wordsInView } from './useReadingSession'
 import { Icon, type IconName } from '../icons'
 import { ask } from '../ask'
+import { formatDuration } from '../duration'
 import './reader.css'
 
 const colours = ['YELLOW', 'PINK', 'GREEN'] as const
@@ -178,6 +180,7 @@ export default function Reader({
   const [toolsSettings, setToolsSettings] = useState(() => readTools())
   const taps = useRef(toolsSettings.taps)
   taps.current = toolsSettings.taps
+  useStayAwake(toolsSettings.awake)
   const [finished, setFinished] = useState(false)
   const [tocSearch, setTocSearch] = useState('')
   const [mapOpen, setMapOpen] = useState(false)
@@ -207,6 +210,12 @@ export default function Reader({
   useEffect(() => {
     if (panel) (panel === 'find' ? findInput.current : panelHeading.current)?.focus()
   }, [panel])
+  useEffect(() => {
+    if (panel === 'contents' && !mapOpen) reader.current?.querySelector('.qr-toc [aria-current]')?.scrollIntoView?.({block: 'center'})
+  }, [panel, mapOpen])
+  useEffect(() => {
+    if (result >= 0) reader.current?.querySelector('.qr-search-results [aria-current]')?.scrollIntoView?.({block: 'nearest'})
+  }, [result])
   const style = useRef<HTMLStyleElement | null>(null)
   const readerFonts = useRef('')
   const warm = useRef<Range | undefined>(undefined)
@@ -220,6 +229,8 @@ export default function Reader({
   const [loaded, setLoaded] = useState(false)
   const [active, setActive] = useState<ChapterDoc | null>(null)
   const [mountFailure, setMountFailure] = useState(false)
+  // Counts the times the pages were laid out anew, for the page number and the time left in the footer.
+  const [, setLayout] = useState(0)
   const [retry, setRetry] = useState(0)
   const [destination, setDestination] = useState<Destination>(() => {
     const saved = parseLocator(locator)
@@ -745,6 +756,7 @@ export default function Reader({
       resizeFrame = requestAnimationFrame(() => {
         const range = warm.current
         if (!pendingNavigation.current && range && doc.body.contains(range.startContainer)) displayRange(doc, range)
+        setLayout(count => count + 1)
       })
     }
     const resize = () => {
@@ -1159,11 +1171,12 @@ export default function Reader({
   const toc = (items: Epub['toc']): React.ReactNode => <ol className="qr-toc">
     {items.filter(matchesToc).map((item, position) => {
       const target = resource(item.href)
+      const nested = item.children.filter(matchesToc)
       return <li key={position}>
         <button type="button" aria-current={item === chapterSection ? 'location' : undefined} disabled={target < 0}
           onClick={() => { explore({index: target, fragment: item.href.split('#')[1]}); closePanel() }}>{item.title}</button>
-        {item.children.length ? <details key={searchTerm} open>
-          <summary>{t('Subsections')} · {item.children.length}</summary>{toc(item.children)}
+        {nested.length ? <details key={searchTerm} open>
+          <summary>{t('Subsections')} · {nested.length}</summary>{toc(nested)}
         </details> : null}
       </li>
     })}
@@ -1180,8 +1193,8 @@ export default function Reader({
     ? readingTime(lengths, index, finished ? 1 : active ? currentPage(active.doc) / pageCount(active.doc) : 0, toolsSettings.pace, navigationIndex.isLinear) : undefined
   const footerText = toolsSettings.footer === 'Chapter' ? chapterTitle
     : toolsSettings.footer === 'Page in chapter' && active ? (Math.floor(currentPage(active.doc)) + 1) + ' / ' + pageCount(active.doc)
-    : toolsSettings.footer === 'None' ? '' : time ? t('Chapter') + ' ≈' + time.chapter + ' min' +
-      (time.total != null ? ' · ' + t('Book') + ' ≈' + time.total + ' min' : '') : undefined
+    : toolsSettings.footer === 'None' ? '' : time ? t('Chapter') + ' ≈' + formatDuration(time.chapter * 60, lang) +
+      (time.total != null ? ' · ' + t('Book') + ' ≈' + formatDuration(time.total * 60, lang) : '') : undefined
   const panelName = panel === 'help' ? 'More actions' : panel === 'contents' ? 'Contents' : panel === 'find' ? 'Find' : panel === 'type' ? 'Appearance'
     : panel === 'pause' ? 'Pause & return' : 'Passages'
   const fixed = active?.doc.documentElement.hasAttribute('data-quire-fixed')
@@ -1251,10 +1264,10 @@ export default function Reader({
           </div>
           <h3>{t('Keyboard shortcuts')}</h3>
           <dl className="qr-shortcuts">
-          {[['← →', 'Book position'], ['PageUp', 'Previous page'], ['PageDown', 'Next page'], ['C','Contents'], ['/','Find'],
-            ['A','Appearance'], ['B','Pause & return'], ['F','Hide controls'], ...(document.fullscreenEnabled ? [['Shift + F','Fullscreen']] : []),
-            ['?', 'Keyboard shortcuts'], ['Esc','Close panel']].map(([key,label]) =>
-              <div key={key}><dt><kbd>{key}</kbd></dt><dd>{t(label)}</dd></div>)}
+          {[['Previous page', rtl ? '→' : '←', '↑', 'PageUp', 'Shift + ' + t('Space')], ['Next page', rtl ? '←' : '→', '↓', 'PageDown', t('Space')],
+            ['Contents','C'], ['Find','/'], ['Appearance','A'], ['Pause & return','B'], ['Hide controls','F'],
+            ...(document.fullscreenEnabled ? [['Fullscreen','Shift + F']] : []), ['Keyboard shortcuts','?'], ['Close panel','Esc']].map(([label, ...keys]) =>
+              <div key={label}><dt>{keys.map(key => <kbd key={key}>{key}</kbd>)}</dt><dd>{t(label)}</dd></div>)}
         </dl></>}
         {panel === 'contents' && <>
           <Reference epub={epub} t={t}
@@ -1336,12 +1349,15 @@ export default function Reader({
             {pause && <>
               <button type="button" onClick={returnToPause}>{t('Return to saved passage')}</button>
               <button type="button" disabled={busy} onClick={() => void updatePause('note')}>{t('Save note')}</button>
-              <button type="button" disabled={busy} onClick={() => void updatePause('remove')}>{t('Remove bookmark')}</button>
+              <button type="button" disabled={busy} onClick={async () => {
+                if (!(pause.note || note.trim()) || await ask(t('Remove this bookmark and its note?'),
+                  {confirm: t('Remove bookmark'), cancel: t('Cancel'), destructive: true})) void updatePause('remove')
+              }}>{t('Remove bookmark')}</button>
             </>}
           </div>
           <PauseSync storage={readerStorage} bookId={bookId} local={pause ?? null} request={pauseRequest} t={t}
             apply={async mark => { await readerStorage.setBookmark(bookId, mark); setPause(mark ?? undefined); setNote(current => current === (pause?.note ?? '') ? mark?.note ?? '' : current) }} />
-          <ReadingBreak key={index} epub={epub} replica={readerStorage} bookId={bookId} locator={active ? baseLocator(active.doc) : undefined} t={t} />
+          <ReadingBreak key={index} lang={lang} epub={epub} replica={readerStorage} bookId={bookId} locator={active ? baseLocator(active.doc) : undefined} t={t} />
           <NamedBookmarks storage={readerStorage} bookId={bookId} t={t} capture={active ? bookmarkPosition : undefined}
             jump={raw => { const target = parseLocator(raw); if (target) explore({index: resource(target.href), locator: target}); closePanel() }} />
         </div>}

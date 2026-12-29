@@ -23,6 +23,18 @@ it('requires a choice for competing notes and leaves the local note intact', asy
  expect(request).toHaveBeenCalledTimes(1)
  expect(screen.getByText('Other device')).toBeTruthy()
 })
+it('tells two pauses without a note apart by their place and passage', async()=>{
+ const at=(totalProgression:number,passage:string)=>({locator:JSON.stringify({href:'chapter',locations:{totalProgression}}),note:'',passage})
+ const request=vi.fn(async()=>Response.json({revision:2,bookmark:at(.42,'It was a cold day')}))
+ render(<PauseSync storage={storage()} bookId="edition" local={at(.1,'')} request={request} apply={vi.fn()} t={key=>key} />)
+ await waitFor(()=>expect((screen.getByRole('checkbox') as HTMLInputElement).disabled).toBe(false))
+ fireEvent.click(screen.getByRole('checkbox'))
+ await screen.findByText('Pause notes differ. Choose which version to use.')
+ expect(screen.getAllByText('No pause note')).toHaveLength(2)
+ expect(screen.getByText('Book position · 10%')).toBeTruthy()
+ expect(screen.getByText('Book position · 42%')).toBeTruthy()
+ expect(screen.getByText('It was a cold day')).toBeTruthy()
+})
 it('reconciles independent edits against a common baseline and preserves deletion conflicts',()=>{
  expect(pauseDecision(null,local,null)).toBe('upload')
  expect(pauseDecision(null,null,local)).toBe('download')

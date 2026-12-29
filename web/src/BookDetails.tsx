@@ -2,6 +2,7 @@ import { useState, type ReactNode, type SyntheticEvent } from 'react'
 import type { DetailsFields, ShelfBook, Progress, ReplicaSnapshot, ReadingSession, Replica, Highlight } from './data'
 import { Cover, type LoadCover, authors } from './Shelf'
 import { foundCover, originLabel, withDetails } from './details'
+import { plainText } from './books/plainText'
 import { remainingMinutes, useLocalSessions } from './bookActivity'
 import { mergeReadingActivity } from './discovery/useReadingActivitySync'
 import { BookConnections } from './BookConnections'
@@ -131,7 +132,8 @@ export function BookDetails({
         : null,
     ],
   ]
-  const description = book.description?.trim()
+  // Books imported before descriptions were cleaned still hold the publisher's HTML.
+  const description = book.description && plainText(book.description).trim()
   const long = description && description.length > 420
   const facts = rows.filter((row) => row[1])
   return (
