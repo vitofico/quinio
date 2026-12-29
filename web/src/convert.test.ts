@@ -560,6 +560,22 @@ describe('an unreachable server', () => {
     expect(server.request).toHaveBeenCalledOnce()
   })
 
+  it('keeps the wait the server asked for when the network comes back', async () => {
+    const server = fakeServer()
+    let online: () => void = () => undefined
+    const { queue } = await started(server, pdf(), memoryStore(), { onOnline: (listener) => { online = listener; return () => undefined } })
+    server.request.mockImplementationOnce(async () => { throw new TypeError('Failed to fetch') })
+    server.reply('GET /{id}', { status: 429, detail: 'too_many_active_jobs', headers: { 'Retry-After': '600' } })
+    await later(pollInterval)
+    await until(() => queue.items[0].problem === 'network')
+    await later(pollInterval)
+    await until(() => stage(queue) === 'waiting')
+    server.request.mockClear()
+    online()
+    await later(pollInterval)
+    expect(server.request).not.toHaveBeenCalled()
+  })
+
   it('is not asked at all while the device is offline', async () => {
     const server = fakeServer()
     let offline = false, online: () => void = () => undefined

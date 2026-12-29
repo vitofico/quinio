@@ -723,6 +723,8 @@ export class Conversions {
       // Offline or a passing fault: the same step is tried on the next poll.
       return this.update(id, { problem: 'network', retryAt: this.nextPoll(id) })
     }
+    // The server answered: a wait it asks for is its own, not one for the network.
+    this.misses.delete(id)
     if (error.status === 429 || error.status === 503) {
       return this.update(id, { stage: 'waiting', problem: detail || 'too_many_active_jobs',
         retryAt: Date.now() + (error.retryAfter ?? 60) * 1000 })

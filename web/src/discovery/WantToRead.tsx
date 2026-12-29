@@ -58,7 +58,7 @@ export function WantToRead({storage, metadata, books, onOpenBook, t}: {
   if (removed?.storage === storage && !items.some(item => normalizeIsbn(item.isbn) === normalizeIsbn(removed.item.isbn))) {
     const {item, index} = removed
     // The button that removed the wish is gone: carry on from here.
-    rows.splice(index, 0, <li key="removed"><button autoFocus disabled={busy} onClick={() => void save(items =>
+    rows.splice(index, 0, <li key={'removed:' + item.isbn}><button autoFocus disabled={busy} onClick={() => void save(items =>
       items.some(wish => normalizeIsbn(wish.isbn) === normalizeIsbn(item.isbn)) ? items : insert(items, index, item))}>
       {t('home.undo')} · {item.title}</button></li>)
   }

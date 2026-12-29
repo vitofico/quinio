@@ -139,6 +139,20 @@ it('puts a removed edition back with its place, date and note', async () => {
   await waitFor(() => expect(screen.queryByRole('button', { name: /^Undo/ })).toBeNull())
 })
 
+it('moves the keyboard to the newest undo when books are removed one after another', async () => {
+  const props = await setup()
+  await props.replica.updatePreference('reading-lists-v1', () => ({ queue: books.map(b => b.key), collections: [], searches: [] }))
+  render(<ReadingQueue {...props} />)
+  await screen.findByText('(3)')
+  for (const title of ['Letters', 'Poems']) {
+    const remove = screen.getAllByText('Remove')[0]
+    remove.focus()
+    fireEvent.click(remove)
+    const undo = await screen.findByRole('button', { name: 'Undo · ' + title })
+    expect(document.activeElement).toBe(undo)
+  }
+})
+
 it('puts a removed catalog pick back in its place', async () => {
   const props = await setup()
   const catalog = ['one', 'two'].map(id => ({ id, catalogId: 'c', title: 'Pick ' + id, author: 'Ada' }))

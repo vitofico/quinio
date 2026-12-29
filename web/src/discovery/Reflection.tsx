@@ -47,10 +47,13 @@ export function JournalArchive({books, storage, shared = [], lang}: Props & {
   }, [storage])
   const rows = entries?.store === storage ? entries.rows : undefined
   const titles = new Map(books.map(b => ['book:' + b.id, b.title]))
-  for (const session of [...shared, ...entries?.sessions ?? []]) {
-    titles.set('session:' + session.id, session.title + ' · ' + formatRecorded(session, lang, 'medium'))
+  const sessions = new Map([...shared, ...entries?.sessions ?? []].map(session => ['session:' + session.id, session]))
+  function title(id: string) {
+    const session = sessions.get(id)
+    if (session) return session.title + ' · ' + formatRecorded(session, lang, 'medium')
+    // Deleted, or recorded on another device whose sessions this browser does not have now.
+    return titles.get(id) ?? (id.startsWith('session:') ? copy('missingSession') : '')
   }
-  const title = (id: string) => titles.get(id) ?? (id.startsWith('session:') ? copy('deletedSession') : '')
   return <>
     <p className="hint">{copy('local')} {copy('keep')}</p>
     {error && <p role="alert">{tasteLabels(lang)('storageError')}</p>}

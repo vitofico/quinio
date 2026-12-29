@@ -431,11 +431,17 @@ function ReviewCards({storage, passages, t}: {storage: Replica; passages: Highli
       }
     } catch { setFailed(true) } finally { setBusy(false) }
   }
+  // Closed while it is still on the page, so that focus goes back to the button that opened it.
+  function leave() {
+    dialog.current?.close()
+    setIds(undefined)
+  }
   return <section>
-    <button disabled={busy} onClick={() => void review()}>{t('Review up to five passages')}</button>
+    {/* It stays focusable while the cards load: disabled, it would lose the focus the dialog gives back. */}
+    <button aria-disabled={busy} onClick={() => { if (!busy) void review() }}>{t('Review up to five passages')}</button>
     {!ids && failed && <p role="alert">{t('shelf.unavailable')}</p>}
     {ids && <dialog ref={dialog} className="ask" aria-label={t('Review up to five passages')}
-      onCancel={event => {event.preventDefault(); if (!busy) setIds(undefined)}}>
+      onCancel={event => {event.preventDefault(); if (!busy) leave()}}>
       {card ? <>
         <blockquote aria-live="polite">{card.text}</blockquote>
         {reveal && <p>{[card.book_title || t('Untitled book'), card.comment].filter(Boolean).join(' · ')}</p>}
@@ -443,7 +449,7 @@ function ReviewCards({storage, passages, t}: {storage: Replica; passages: Highli
         <button disabled={busy} onClick={() => void review(600_000)}>{t('Again in 10 minutes')}</button>
         <button disabled={busy} onClick={() => void review(86_400_000)}>{t('Tomorrow')}</button>
       </> : <p>{t('No more cards due')}</p>}
-      <button disabled={busy} onClick={() => setIds(undefined)}>{t('Close')}</button>
+      <button disabled={busy} onClick={leave}>{t('Close')}</button>
       {failed && <p role="alert">{t('shelf.unavailable')}</p>}
     </dialog>}
   </section>

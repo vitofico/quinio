@@ -146,7 +146,7 @@ export function ReadingQueue({
   const { sessions: local, estimate } = usePace(replica, cutoff)
   const sessions = useMemo(() => mergeReadingActivity(local, remote ?? [], cutoff ?? 0), [local, remote, cutoff])
   // The last book taken off the queue, where it stood and how to put it back.
-  const [removed, setRemoved] = useState<{ title: string; at: number; restore: (lists: Lists) => Lists }>()
+  const [removed, setRemoved] = useState<{ id: string; title: string; at: number; restore: (lists: Lists) => Lists }>()
   const [planner, setPlanner] = useState<'pick' | 'calendar' | 'lists'>()
   const dragged = useRef<string | undefined>(undefined)
   const [query, setQuery] = useState('')
@@ -212,7 +212,7 @@ export function ReadingQueue({
           : { ...now, catalog: insert(now.catalog ?? [], index, pick) }
       return { ...old, catalog: old.catalog?.filter((item) => item.id !== pick.id) }
     })
-    if (restore) setRemoved({ title: pick.title, at, restore })
+    if (restore) setRemoved({ id: 'catalog:' + pick.id, title: pick.title, at, restore })
   }
   const removeEdition = async (key: string, title: string, at: number) => {
     let restore: ((lists: Lists) => Lists) | undefined
@@ -230,7 +230,7 @@ export function ReadingQueue({
             }
       return { ...old, queue: old.queue.filter((k) => k !== key), ...(old.dates ? { dates } : {}) }
     })
-    if (restore) setRemoved({ title, at, restore })
+    if (restore) setRemoved({ id: key, title, at, restore })
   }
   const candidate = (book: ShelfBook) => (
     <li key={book.key}>
@@ -401,7 +401,7 @@ export function ReadingQueue({
     entries.splice(
       Math.max(0, removed.at - start),
       0,
-      <li key="removed">
+      <li key={'removed:' + removed.id}>
         <button
           // The button that removed the book is gone: carry on from here.
           autoFocus

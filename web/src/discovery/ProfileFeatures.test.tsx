@@ -174,7 +174,7 @@ it('names the session each reflection in the archive was written about', async (
   expect([...document.querySelectorAll('.journal-entry summary')].map(s => s.textContent!.replace(/\s/g, ' '))).toEqual([
     'Reading journal · Read here · Feb 1, 2026, 12:00 PM “One”',
     'Reading journal · Read on the phone · Feb 2, 2026, 12:00 PM “Two”',
-    'Reading journal · Deleted session “Three”',
+    'Reading journal · Session not found “Three”',
   ])
 })
 

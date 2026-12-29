@@ -42,3 +42,18 @@ it('puts a removed wish back where it was, keeping wishes saved since', async ()
   await waitFor(() => expect(screen.queryByRole('button', {name: /home.undo/})).toBeNull())
   expect(current).toEqual([a, b, c])
 })
+
+it('moves the keyboard to the newest undo when wishes are removed one after another', async () => {
+  const wish = (title: string, isbn: string) => ({title, isbn, source: 'https://example.test', savedAt: '2026-01-01', bookId: title})
+  let current = [wish('A', '9780141036144'), wish('B', '9780140449136')]
+  const storage = {getPreference: async () => current, updatePreference: async (_: string, edit: (items: typeof current) => typeof current) =>
+    (current = edit(current))} as unknown as Replica
+  render(<WantToRead storage={storage} books={[]} t={s => s} />)
+  for (const title of ['A', 'B']) {
+    const [remove] = await screen.findAllByRole('button', {name: 'Remove'})
+    remove.focus()
+    fireEvent.click(remove)
+    const undo = await screen.findByRole('button', {name: 'home.undo · ' + title})
+    expect(document.activeElement).toBe(undo)
+  }
+})

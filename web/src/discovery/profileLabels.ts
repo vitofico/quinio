@@ -20,7 +20,7 @@ const labels = {
   erased: ['(The entry was erased.)', '(La entrada se borró.)', '(La voce è stata eliminata.)', '(L’entrée a été effacée.)', '(Der Eintrag wurde gelöscht.)'],
   mine: ['Keep mine', 'Conservar la mía', 'Tieni la mia', 'Garder la mienne', 'Meine behalten'],
   theirs: ['Use the other one', 'Usar la otra', 'Usa l’altra', 'Utiliser l’autre', 'Die andere verwenden'],
-  deletedSession: ['Deleted session', 'Sesión eliminada', 'Sessione eliminata', 'Session supprimée', 'Gelöschte Sitzung'],
+  missingSession: ['Session not found', 'Sesión no encontrada', 'Sessione non trovata', 'Session introuvable', 'Sitzung nicht gefunden'],
   previous: ['Previous month','Mes anterior','Mese precedente','Mois précédent','Vorheriger Monat'],
   next: ['Next month','Mes siguiente','Mese successivo','Mois suivant','Nächster Monat'],
   highlights: ['Passages from this year','Pasajes de este año','Passaggi di questo anno','Passages de cette année','Passagen aus diesem Jahr'],

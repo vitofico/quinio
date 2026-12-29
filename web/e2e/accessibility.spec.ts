@@ -113,6 +113,19 @@ test('keyboard import, frame and panel focus, annotation controls, RTL and offli
   await expect(page.getByRole('main')).toBeFocused()
   await page.goto('/quire/#/highlights')
   await expect(page.getByText('Keyboard note')).toBeVisible()
+  const review = page.getByRole('button', { name: 'Review up to five passages' })
+  const cards = page.getByRole('dialog', { name: 'Review up to five passages' })
+  for (const leave of [
+    () => page.keyboard.press('Escape'),
+    () => cards.getByRole('button', { name: 'Close', exact: true }).click(),
+  ]) {
+    await review.focus()
+    await page.keyboard.press('Enter')
+    await expect(cards).toBeVisible()
+    await leave()
+    await expect(cards).toHaveCount(0)
+    await expect(review).toBeFocused()
+  }
   await context.clearCookies({ name: 'quire-test-offline' })
 })
 
