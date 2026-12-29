@@ -1086,10 +1086,23 @@ writable `/tmp` (a 512 MB tmpfs is enough). It needs no network at all:
 `network_mode: none` in compose. It converts one book and exits; give it
 2 CPUs and 3 GB of memory (the compose files do), more for very long books.
 For more throughput, run more worker containers on the same folder: each
-job is claimed by exactly one of them. Docker waits a little longer before
+job is claimed by exactly one of them. When a book kills the worker (out of
+memory, say), the container restarts and the worker fails that job at once
+with `worker_error`, which the reader can retry; if the container does not
+come back with the same host name, the server notices after the time limit
+instead. Docker waits a little longer before
 each restart when containers stop within ten seconds of starting, so a run
 of quick failures (encrypted PDFs, say) is picked up seconds to a minute
 apart.
+
+**What the worker logs.** One `event=convert.published` line per book has the
+page count (`pages`), the slowest stage and its seconds (`slowest`) and the
+largest process in megabytes (`peak_mb`): choose the memory and
+`QUINIO_SERVER_CONVERT_TIME_LIMIT_S` from your own books. A failed book also
+has `event=convert.failed` with the stage and the reason, or
+`event=convert.child_failed` with the signal or exit code (`exit=SIGKILL`
+usually means the container ran out of memory). No line holds a title or text
+of a book.
 
 **Folder ownership and size.** The server creates the layout on start. The
 three subfolders the worker writes to (`running`, `done`, `workers`) are

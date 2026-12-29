@@ -42,7 +42,9 @@ def build_parser() -> _Parser:
 
     inspect = sub.add_parser("inspect", help="describe a PDF without converting it")
     inspect.add_argument("pdf", type=Path)
-    inspect.add_argument("--json", action="store_true", help="print the summary as JSON")
+    inspect.add_argument(
+        "--json", action="store_true", help="print the summary as JSON; its page numbers start at 0"
+    )
 
     convert = sub.add_parser("convert", help="convert a PDF into an EPUB and a report")
     convert.add_argument("pdf", type=Path)
@@ -52,7 +54,9 @@ def build_parser() -> _Parser:
     convert.add_argument("--variant", choices=["baseline", "rules"], default="rules")
     convert.add_argument("--job-root", type=Path, default=None)
     convert.add_argument("--metadata", type=Path, help="catalog metadata JSON (highest trust)")
-    convert.add_argument("--diagnostics", action="store_true", help="keep book text locally")
+    convert.add_argument(
+        "--diagnostics", action="store_true", help="keep book text and scratch files locally"
+    )
     convert.add_argument(
         "--html-report",
         type=Path,
@@ -214,7 +218,7 @@ def format_inspect(summary: dict[str, Any]) -> str:
         return ", ".join(f"{k} {v}" for k, v in d.items()) or "none"
 
     runs = [
-        f"{r['style']} {r['first']}-{r['last']} (pages {r['start']}-{r['end']})"
+        f"{r['style']} {r['first']}-{r['last']} (pages {r['start'] + 1}-{r['end'] + 1})"
         for r in summary["page_label_runs"]
     ]
     lines = [

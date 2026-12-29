@@ -94,6 +94,7 @@ def stages(monkeypatch):
 
     def calibre(pdf, out_epub, workdir, toolchain, *, timeout, debug_dir=None):
         state.calls.append("calibre")
+        (workdir / "calibre.log").write_text("calibre says why")
         if state.calibre_error:
             raise state.calibre_error
         out_epub.write_bytes(b"calibre")
@@ -212,6 +213,17 @@ def test_stage_error_fails_with_stage_and_retryability(stages, pdf, tmp_path):
     assert "epub" not in result.job.read_manifest()["artifacts"]
 
 
+def test_scratch_space_goes_once_the_attempt_is_published(stages, pdf, tmp_path):
+    done = _convert(pdf, tmp_path).attempt
+    assert sorted(p.name for p in done.dir.iterdir()) == ["book.epub", "diagnostics", "report.json"]
+    kept = _convert(pdf, tmp_path, diagnostics=True).attempt
+    assert (kept.work / "calibre.epub").is_file()
+    stages.calibre_error = StageError("calibre", "ebook-convert exited with 1; see calibre.log")
+    failed = _convert(pdf, tmp_path).attempt
+    assert not failed.work.exists()
+    assert failed.path("calibre.log").read_text() == "calibre says why"
+
+
 def test_crash_names_the_running_stage_without_its_message(stages, pdf, tmp_path):
     def broken(ctx):
         raise ValueError(SECRET)
@@ -233,8 +245,17 @@ def test_missing_stage_module_fails_that_stage(stages, pdf, tmp_path, monkeypatc
 def test_invalid_epub_fails_validate_and_rerun_hides_older_epub(stages, pdf, tmp_path):
     first = _convert(pdf, tmp_path)
     assert first.outcome is Outcome.READY
-    stages.check = SimpleNamespace(ok=False, fatal=[], errors=[{"id": "RSC-005"}], warnings=[])
+    stages.check = SimpleNamespace(ok=False, fatal=[], errors=[], warnings=[])
+    stages.check.errors = [{"ID": "RSC-005"}, {"ID": "RSC-005"}]
+    stages.check.warnings = [{"ID": "OPF-018"}]
     second = _convert(pdf, tmp_path)
+    report = json.loads(second.attempt.path("report.json").read_text())
+    assert report["reason"] == "epubcheck reported 0 fatal and 2 errors: RSC-005 x2"
+    assert report["epubcheck"] == {
+        "fatal": {},
+        "errors": {"RSC-005": 2},
+        "warnings": {"OPF-018": 1},
+    }
     assert second.job.dir == first.job.dir and second.attempt.number == 2
     assert second.outcome is Outcome.FAILED
     assert second.report.failure["stage"] == "validate"

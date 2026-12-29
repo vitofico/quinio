@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import shutil
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -233,6 +234,8 @@ def _inventory_pages(
                 renders.get(index),
             )
         )
+    # Uncompressed, about 240 KB a page, and nothing after this reads them.
+    shutil.rmtree(out / "lowres", ignore_errors=True)
     return pages
 
 

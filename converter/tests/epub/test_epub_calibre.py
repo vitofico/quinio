@@ -69,6 +69,7 @@ def test_calibre_failure_and_timeout(tmp_path):
     with pytest.raises(StageError) as err:
         run_calibre(pdf, tmp_path / "a.epub", tmp_path / "w1", failing)
     assert err.value.stage == "calibre" and not err.value.retryable
+    assert err.value.reason == "ebook-convert exited with 3; see calibre.log"
     slow = Toolchain(_script(tmp_path / "slow", "sleep 30"))
     with pytest.raises(StageError) as err:
         run_calibre(pdf, tmp_path / "b.epub", tmp_path / "w2", slow, timeout=0.5)

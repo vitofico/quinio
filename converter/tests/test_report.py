@@ -57,6 +57,12 @@ def test_failed_when_epubcheck_reports_errors(check):
     assert "epubcheck" in reason
 
 
+def test_an_epubcheck_failure_names_the_broken_rules():
+    check = _check(ok=False, fatal=[{"ID": "PKG-008"}], errors=[{"ID": "RSC-005"}] * 2)
+    _, reason = decide_outcome([], check, [], [])
+    assert reason == "epubcheck reported 1 fatal and 2 errors: RSC-005 x2, PKG-008"
+
+
 def test_epubcheck_counts_may_be_ints():
     check = SimpleNamespace(ok=False, fatal=0, errors=3, warnings=0)
     assert decide_outcome([], check, [], [])[0] is Outcome.FAILED

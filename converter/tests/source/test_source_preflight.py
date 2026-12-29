@@ -12,6 +12,7 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen.canvas import Canvas
 
 from quire_convert.models import Box, StageError
+from quire_convert.source import poppler
 from quire_convert.source.preflight import Limits, inspect_pdf
 from quire_convert.source.render import render_region
 
@@ -196,7 +197,7 @@ def test_rotated_landscape_page_normalizes_to_displayed_orientation(tmp_path):
     assert "vertical_text" not in page.flags
 
 
-def test_rotation_and_crop_follow_the_render(tmp_path):
+def test_rotation_and_crop_follow_the_render(tmp_path, monkeypatch):
     def marker(c: Canvas) -> None:
         c.setFont("Helvetica", 20)
         c.drawString(80, H - 120, "Mark")
@@ -213,6 +214,12 @@ def test_rotation_and_crop_follow_the_render(tmp_path):
         with Image.open(out) as im:
             dark = sum(1 for v in im.convert("L").tobytes() if v < 128)
         assert dark > 20, f"no ink under the word box on rotation {page.rotation}"
+        # The inventory's size spares a pdfinfo run and gives the very same picture.
+        with monkeypatch.context() as patch:
+            patch.setattr(poppler, "page_boxes", lambda *a, **k: pytest.fail("ran pdfinfo"))
+            size = (page.width_pt, page.height_pt)
+            known = render_region(pdf, page.index, word, 72, tmp_path / "known.png", page_size=size)
+        assert known.read_bytes() == out.read_bytes()
     w0 = inv.pages[0].blocks[0].lines[0].words[0].box
     assert w0.x0 == pytest.approx((80 - 40) / 260, abs=0.005)
 
@@ -237,6 +244,11 @@ def test_fonts_and_folios(tmp_path):
     assert words["Chapter"].font_size == pytest.approx(18, abs=0.4)
     assert words["slanted"].italic and not words["plain"].italic
     assert page.folio_candidates == ["xiv"]
+    # The page images are large and only the preflight reads them.
+    assert sorted(p.name for p in (tmp_path / "work-styled/preflight").iterdir()) == [
+        "html",
+        "words.xhtml",
+    ]
     folio = [b for b in page.blocks if b.text == "xiv"][0]
     assert folio.role == "folio"
     assert {b.role for b in page.blocks if b is not folio} == {"unknown"}

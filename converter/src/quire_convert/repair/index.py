@@ -1,14 +1,14 @@
 """Link a back-of-book index to the printed pages it cites.
 
-Index pages are found in the source: a page whose heading reads "Index" (or an Italian
-equivalent) and whose lines mostly read ``term, 3, 12-14; see also X``, plus the pages
+Index pages are found in the source: a page whose heading reads "Index" (or its equivalent
+in another app language) and whose lines mostly read ``term, 3, 12-14; see also X``, plus the pages
 that continue in that shape. Lines are parsed on source words, so the entry grammar
 survives Calibre merging a page's lines into one paragraph. A page reference is linked
 when its printed label belongs to exactly one verified physical page carrying a
 ``qc-page-N`` anchor; the link wraps the number already in the text and adds none. A
 range is linked at both ends or not at all. An ambiguous or unresolved number stays plain
-text and is reported. A "see"/"see also" target is linked only when exactly one entry
-carries that term. A page link promises page-level accuracy only.
+text and is reported, once per page and reason. A "see"/"see also" target is linked only
+when exactly one entry carries that term. A page link promises page-level accuracy only.
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ from ..epub import inline
 from ..epub.package import XHTML_NS, local_name, relative_href
 from ..models import PAGE_ANCHOR_PREFIX, Severity, Word
 from . import pages
+from .vocabulary import INDEX_TITLES
 
 if TYPE_CHECKING:
     from ..context import ConvertContext
@@ -33,9 +34,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 FAMILY = "index"
-HEADINGS = frozenset(
-    {"index", "general index", "subject index", "indice", "indice analitico", "indice dei nomi"}
-)
+MAX_LABELS = 5  # page numbers named in an issue about several references
 MIN_SHARE = 0.5  # share of a page's lines that must read as index entries
 _NUM = r"\d+|[ivxlcdm]+"
 _REF = re.compile(
@@ -87,9 +86,21 @@ def apply(ctx: ConvertContext) -> None:
         )
         return
     linker = _Linker(ctx, anchors)
-    for entry in entries:
-        for ref in entry.refs:
-            linker.link_ref(entry, ref)
+    if pages.labels(ctx).by_label:
+        for entry in entries:
+            for ref in entry.refs:
+                linker.link_ref(entry, ref)
+        linker.report_unlinked()
+    elif count := sum(2 if ref.end else 1 for entry in entries for ref in entry.refs):
+        ctx.issue(
+            "index.no_page_labels",
+            Severity.MAJOR,
+            "index references left unlinked: no printed page number in the book is verified",
+            page=entries[0].page,
+            evidence=f"{entries[0].block} entries={len(entries)} count={count}",
+            action="left_unlinked",
+            uncertainty="the references stay visible as plain text",
+        )
     linker.link_cross_references(entries)
     log.info("index: %d entries, %d links", len(entries), linker.links)
 
@@ -104,7 +115,7 @@ def _parse_index(ctx: ConvertContext) -> list[_Entry]:
     for page in ctx.source.pages:
         blocks = [b for b in reading_order(page) if b.id not in furniture and b.text.strip()]
         if not started:
-            if not blocks or _norm(blocks[0].text) not in HEADINGS:
+            if not blocks or _norm(blocks[0].text) not in INDEX_TITLES:
                 continue
             blocks = blocks[1:]
         found = _parse_page(page.index, blocks)
@@ -233,6 +244,8 @@ class _Linker:
         self._by_pos, self._words = by_pos, words
         self._ids = {ident for doc in ctx.book.docs for ident in doc.tree.xpath("//@id")}
         self._dest_ids: dict[int, str] = {}
+        # (code, page, reason) -> the references it kept from being linked
+        self._unlinked: dict[tuple[str, int, str], list[tuple[_Entry, str, str]]] = {}
 
     # ---- page references
 
@@ -277,16 +290,32 @@ class _Linker:
         return self.anchors[found[0]]
 
     def _issue(self, code: str, entry: _Entry, label: str, why: str, extra: str = "") -> None:
-        self.ctx.issue(
-            code,
-            Severity.MAJOR,
-            f"index reference left unlinked: {why}",
-            page=entry.page,
-            page_label=pages.printed_label(self.ctx, entry.page),
-            evidence=f"{entry.block} page={entry.page} {extra}".strip(),
-            action="left_unlinked",
-            uncertainty=f"reference to printed page {label!r} stays visible as plain text",
-        )
+        self._unlinked.setdefault((code, entry.page, why), []).append((entry, label, extra))
+
+    def report_unlinked(self) -> None:
+        """One issue per index page and reason, however many references it left out."""
+        for (code, page, why), refs in self._unlinked.items():
+            entry, label, extra = refs[0]
+            message = f"index reference left unlinked: {why}"
+            uncertainty = f"reference to printed page {label!r} stays visible as plain text"
+            if (count := len(refs)) > 1:
+                labels = list(dict.fromkeys(label for _, label, _ in refs))
+                named = ", ".join(map(repr, labels[:MAX_LABELS]))
+                if len(labels) > MAX_LABELS:
+                    named += f" and {len(labels) - MAX_LABELS} others"
+                message = f"{count} index references left unlinked: {why}"
+                uncertainty = f"references to printed pages {named} stay visible as plain text"
+                extra = f"count={count}"
+            self.ctx.issue(
+                code,
+                Severity.MAJOR,
+                message,
+                page=page,
+                page_label=pages.printed_label(self.ctx, page),
+                evidence=f"{entry.block} page={page} {extra}".strip(),
+                action="left_unlinked",
+                uncertainty=uncertainty,
+            )
 
     # ---- cross references
 

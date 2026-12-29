@@ -19,7 +19,7 @@ _JAVA_DIRS = (
     Path("/opt/homebrew/opt/openjdk@21/bin"),
     Path("/opt/homebrew/opt/openjdk@17/bin"),
 )
-_POPPLER = ("pdftotext", "pdftohtml", "pdftoppm", "pdfimages", "pdfinfo")
+POPPLER = ("pdftotext", "pdftohtml", "pdftoppm", "pdfimages", "pdfinfo")
 
 
 @dataclass
@@ -96,7 +96,7 @@ def find_tools() -> Toolchain:
         java=_located("QC_JAVA", _java_candidates(), check=_java_runs),
         epubcheck_jar=_located("EPUBCHECK_JAR", [_default_jar()]),
     )
-    for name in _POPPLER:
+    for name in POPPLER:
         setattr(tools, name, _which(name))
     return tools
 

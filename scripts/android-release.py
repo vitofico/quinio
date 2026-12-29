@@ -60,6 +60,12 @@ def read_version(text):
     return {"packageName": PACKAGE, "versionName": name, "versionCode": int(raw_code), "tag": f"v{name}"}
 
 
+def describe(error):
+    """The error, with the last lines a failed command wrote: they name the cause."""
+    detail = getattr(error, "stderr", None) or ""
+    return "\n".join([str(error), *detail.strip().splitlines()[-5:]])
+
+
 def git(root, *args):
     return subprocess.run(
         ["git", *args], cwd=root, check=True, capture_output=True, text=True
@@ -198,7 +204,7 @@ def main():
             current = write_records(current, commit, args.apk, fingerprint)
         print(json.dumps(current, sort_keys=True))
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
-        print(str(error), file=sys.stderr)
+        print(describe(error), file=sys.stderr)
         return 1
     return 0
 

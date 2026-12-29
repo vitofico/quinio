@@ -207,3 +207,13 @@ def test_label_runs():
         ("arabic", 5, 5, "4", "4"),
         ("none", 6, 7, None, None),
     ]
+
+
+def test_inspect_text_counts_pages_from_one():
+    runs = cli.label_runs(["i", "ii", "1"])
+    summary = dict.fromkeys(
+        ("pages", "page_types", "page_flags", "encryption", "language", "bookmarks")
+    )
+    summary |= dict(page_types={}, page_flags={}, complexity={}, resource={}, unsupported=[])
+    text = cli.format_inspect(summary | {"page_label_runs": runs})
+    assert "page labels: roman i-ii (pages 1-2); arabic 1-1 (pages 3-3)" in text

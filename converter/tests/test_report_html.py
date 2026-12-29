@@ -86,6 +86,9 @@ def test_report_pairs_lost_figure_crop_and_is_inert(ctx, tmp_path):
     assert all(s.startswith(("crops/", "assets/")) and (out / s).is_file() for s in srcs)
     assert any(s.startswith("assets/") for s in srcs)
     assert html.count('<article class="page"') == len(ctx.source.pages)
+    # Shown as a PDF viewer counts them; the ids stay 0-based.
+    assert '<article class="page" id="page-0"><h3>page 1' in html and 'alt="page 1"' in html
+    assert f'id="page-{len(ctx.source.pages) - 1}"' in html and "page 0" not in html
 
 
 def test_render_cap_is_reported(ctx, tmp_path, monkeypatch):

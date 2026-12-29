@@ -46,6 +46,8 @@ class Report:
     unsupported: list[str] = field(default_factory=list)
     # Set only for FAILED: {"stage": ..., "reason": ..., "retryable": bool}.
     failure: dict[str, Any] | None = None
+    # EPUBCheck message ids and how often each was reported, per severity.
+    epubcheck: dict[str, dict[str, int]] = field(default_factory=dict)
     affected_pages: list[dict[str, Any]] = field(default_factory=list)
     issues: list[Issue] = field(default_factory=list)
     repairs: list[Repair] = field(default_factory=list)
@@ -92,6 +94,17 @@ def _count(value: Any) -> int:
     return int(value or 0)
 
 
+def _ids(messages: Any) -> dict[str, int]:
+    if not isinstance(messages, (list, tuple)):
+        return {}
+    return dict(Counter(m["ID"] for m in messages if m.get("ID")).most_common())
+
+
+def epubcheck_ids(epubcheck: Any) -> dict[str, dict[str, int]]:
+    """Message ids with counts. They name the broken rule and hold no book text."""
+    return {name: _ids(getattr(epubcheck, name)) for name in ("fatal", "errors", "warnings")}
+
+
 def decide_outcome(
     issues: list[Issue],
     epubcheck: Any,
@@ -107,7 +120,10 @@ def decide_outcome(
         return Outcome.UNSUPPORTED, "; ".join(unsupported)
     fatal, errors = _count(epubcheck.fatal), _count(epubcheck.errors)
     if fatal or errors:
-        return Outcome.FAILED, f"epubcheck reported {fatal} fatal and {errors} errors"
+        reason = f"epubcheck reported {fatal} fatal and {errors} errors"
+        ids = Counter(_ids(epubcheck.fatal)) + Counter(_ids(epubcheck.errors))
+        named = ", ".join(i if n == 1 else f"{i} x{n}" for i, n in ids.most_common())
+        return Outcome.FAILED, f"{reason}: {named}" if named else reason
     blocking = [i for i in issues if i.blocks_ready]
     if epubcheck.ok and not blocking and not semantic_issues:
         return Outcome.READY, "all checks passed"

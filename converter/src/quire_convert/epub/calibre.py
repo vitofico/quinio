@@ -95,7 +95,7 @@ def run_calibre(
         seconds = time.monotonic() - started
         if code != 0 or not target.is_file():
             raise StageError(
-                "calibre", f"ebook-convert exited with {code}; see {log_path}", retryable=False
+                "calibre", f"ebook-convert exited with {code}; see {log_path.name}", retryable=False
             )
         out_epub.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(target, out_epub)

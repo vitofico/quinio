@@ -17,7 +17,9 @@ the attempt it is waiting for, so a worker that died, timed out or lost its job 
 never publish over a newer attempt. The queue entry is the "keep going" signal: when
 the server cancels, expires or requeues a job it deletes the entry, and the worker
 stops that conversion. The claim folder stays until the server reconciles, so the
-same attempt is never claimed twice.
+same attempt is never claimed twice. A worker killed mid-conversion leaves its claim too:
+when the container restarts under the same worker id, the attempt is published as a
+``worker_error`` at once instead of waiting for the server's lease to run out.
 
 Each conversion runs in a child process (``python -m quire_convert.worker``) with the
 job's time limit. When it ends, however it ends, the whole process tree is killed; on
@@ -47,7 +49,7 @@ from typing import Any
 
 from . import __version__
 from .job import atomic_write_bytes, sha256_file
-from .models import Outcome, StageError
+from .models import Outcome, Severity, StageError
 
 log = logging.getLogger(__name__)
 
@@ -57,6 +59,7 @@ MAX_ISSUES = 100
 HEARTBEAT_S = 30.0
 PRECHECK_TIMEOUT_S = 120.0
 DIRS = ("queue", "running", "done", "workers")
+_CRASHED = "conversion crashed with"  # the child's last line; the class name follows
 
 # A runner converts one claimed job into ``out/child.json`` (+ ``out/book.epub``) and
 # returns None, or returns the failure code when it could not: "timed_out",
@@ -115,6 +118,7 @@ class Worker:
             if not (self.root / name).is_dir():
                 log.error("job folder %s/ is missing; is the server's folder mounted?", name)
                 return 1
+        self._fail_interrupted()
         while not self.stopping:
             self.heartbeat()
             claim = self.claim()
@@ -141,6 +145,25 @@ class Worker:
         except OSError as exc:
             log.warning("heartbeat not written: %s", type(exc).__name__)
 
+    def _fail_interrupted(self) -> None:
+        """End the attempt this worker was killed in, so the reader can retry it now. It is
+        never converted again as the same attempt: a book that kills the worker would loop."""
+        for path in sorted((self.root / "running").glob("*/claim.json")):
+            name = path.parent.name
+            try:
+                owner = json.loads(path.read_text())["worker"]
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+            claim = Claim(self.root, name, {})
+            if owner != self.worker_id or not NAME.fullmatch(name) or not claim.still_wanted():
+                continue
+            if (self.root / "done" / name).exists():
+                continue
+            log.warning("event=convert.interrupted job=%s", name)
+            shutil.rmtree(claim.out, ignore_errors=True)
+            result = _failure("worker_error", _FAILURE_DETAIL["worker_error"])
+            self._publish(claim, result, time.monotonic(), {})
+
     def claim(self) -> Claim | None:
         """Claim the oldest queued attempt nobody has claimed yet."""
         queue = self.root / "queue"
@@ -163,10 +186,15 @@ class Worker:
                 # Cancelled between the listing and the claim, or not ours to read.
                 shutil.rmtree(claim_dir, ignore_errors=True)
                 continue
-            atomic_write_bytes(
-                claim_dir / "claim.json",
-                _json({"worker": self.worker_id, "claimed_at": datetime.now(UTC).isoformat()}),
-            )
+            owner = {"worker": self.worker_id, "claimed_at": datetime.now(UTC).isoformat()}
+            try:
+                atomic_write_bytes(claim_dir / "claim.json", _json(owner))
+            except OSError as exc:
+                # A full disk, say: give the attempt back and try again after the wait.
+                shutil.rmtree(claim_dir, ignore_errors=True)
+                error = type(exc).__name__
+                log.warning("event=convert.claim_failed job=%s error=%s", name, error)
+                return None
             log.info("event=convert.claimed job=%s", name)
             return Claim(self.root, name, job)
         return None
@@ -174,7 +202,7 @@ class Worker:
     def process(self, claim: Claim) -> None:
         """Convert one claimed attempt and publish its result, unless it was withdrawn."""
         started = time.monotonic()
-        result: dict[str, Any] | None = None
+        facts: dict[str, Any] = {}
         problem = _check_job(claim)
         if problem is not None:
             result = _failure("worker_error", problem)
@@ -188,9 +216,56 @@ class Worker:
                 result = _failure(code, _FAILURE_DETAIL[code])
             else:
                 result = _read_child(claim.out)
+                found = result.pop("log", None)
+                facts = found if isinstance(found, dict) else {}
         if not claim.still_wanted():
             self._abandon(claim)
             return
+        self._publish(claim, result, started, facts)
+
+    def _publish(
+        self, claim: Claim, result: dict[str, Any], started: float, facts: dict[str, Any]
+    ) -> None:
+        _clear_scratch(claim)
+        if "reason" in facts:
+            log.warning(
+                'event=convert.failed job=%s stage=%s reason="%s" retryable=%s',
+                claim.name,
+                _plain(facts.get("stage")),
+                _plain(facts["reason"]),
+                result.get("retryable"),
+            )
+        error = self._store(claim, result, started)
+        if error is not None:
+            # The server withdrew the attempt and cleared its folder meanwhile, or the
+            # volume is full: then a failure without the EPUB may still fit.
+            reported = False
+            if claim.still_wanted():
+                failure = _failure("worker_error", "the result could not be stored")
+                reported = self._store(claim, failure, started) is None
+            log.warning(
+                "event=convert.publish_failed job=%s error=%s failure_reported=%s",
+                claim.name,
+                error,
+                reported,
+            )
+            return
+        measured = "".join(
+            f" {key}={_plain(facts[key])}"
+            for key in ("pages", "slowest", "peak_mb")
+            if key in facts
+        )
+        log.info(
+            "event=convert.published job=%s outcome=%s code=%s seconds=%s%s",
+            claim.name,
+            result.get("outcome"),
+            result.get("code"),
+            result["seconds"],
+            measured,
+        )
+
+    def _store(self, claim: Claim, result: dict[str, Any], started: float) -> str | None:
+        """Write the result and rename it into ``done/``; the error's class when it failed."""
         result |= {
             "format": FORMAT,
             "job": claim.name.rsplit("-", 1)[0],
@@ -205,17 +280,8 @@ class Worker:
             _write(claim.out / "result.json", _json(result))
             os.rename(claim.out, self.root / "done" / claim.name)
         except OSError as exc:
-            # The server withdrew the attempt and cleared its folder meanwhile.
-            error = type(exc).__name__
-            log.warning("event=convert.publish_failed job=%s error=%s", claim.name, error)
-        _clear_scratch(claim)
-        log.info(
-            "event=convert.published job=%s outcome=%s code=%s seconds=%s",
-            claim.name,
-            result.get("outcome"),
-            result.get("code"),
-            result["seconds"],
-        )
+            return type(exc).__name__
+        return None
 
     def _withdrawn(self, claim: Claim) -> Callable[[], bool]:
         return lambda: self.stopping or not claim.still_wanted()
@@ -270,6 +336,12 @@ def _read_child(out: Path) -> dict[str, Any]:
         return _failure("worker_error", _FAILURE_DETAIL["worker_error"])
     (out / "child.json").unlink()
     return data
+
+
+def _plain(value: Any) -> str:
+    """A value from the child as one harmless word group in the log: a PDF that took the
+    child over chose it."""
+    return re.sub(r"[^\w .,:()+-]", "?", str(value))[:200]
 
 
 def _clear_scratch(claim: Claim) -> None:
@@ -334,10 +406,31 @@ def supervise(
                 return "cancelled"
             if time.monotonic() > deadline:
                 return "timed_out"
-        return None if code == 0 else "worker_error"
+        if code == 0:
+            return None
+        _log_dead_child(cwd, code)
+        return "worker_error"
     finally:
         # Whatever the child left running goes with it, also after a clean exit.
         kill_tree(proc)
+
+
+def _log_dead_child(cwd: Path, code: int) -> None:
+    """How the child ended: the signal that killed it (SIGKILL when memory ran out) or its
+    exit code, with the exception class it named. Nothing else of its output is logged."""
+    ended: int | str = code
+    if code < 0:
+        try:
+            ended = signal.Signals(-code).name
+        except ValueError:
+            pass
+    try:
+        last = (cwd / "child.log").read_bytes()[-300:].decode(errors="replace").splitlines()[-1:]
+    except OSError:
+        last = []
+    crash = re.fullmatch(rf"{_CRASHED} ([A-Za-z_]\w{{0,80}})", last[0], re.ASCII) if last else None
+    error = f" error={crash.group(1)}" if crash else ""
+    log.warning("event=convert.child_failed job=%s exit=%s%s", cwd.name, ended, error)
 
 
 def kill_tree(proc: subprocess.Popen) -> None:
@@ -447,6 +540,25 @@ def review_pages(report, epub: Path) -> list[dict]:
     ]
 
 
+def _facts(report, pages: int) -> dict[str, Any]:
+    """What the worker logs about a run, to size its memory and time limit by. It travels
+    in child.json and never reaches the server."""
+    facts: dict[str, Any] = {"pages": pages}
+    if report.stage_seconds:
+        stage, seconds = max(report.stage_seconds.items(), key=lambda item: item[1])
+        facts["slowest"] = f"{stage}:{seconds:.1f}s"
+    if peak := report.peak_memory.get("peak_bytes"):
+        facts["peak_mb"] = round(peak / 2**20)
+    return facts
+
+
+def _log_reason(reason: str) -> str:
+    """A failure's reason without what a tool printed about the book ("pdftotext failed: ...")
+    and without the pointer to a log that is cleared with the job."""
+    reason = re.sub(r"; see .*", "", reason, flags=re.S)
+    return re.sub(r"^(\S+ failed): .*", r"\1", reason, flags=re.S)
+
+
 def convert_one(src: Path, out: Path, max_pages: int) -> dict[str, Any]:
     """The child's work: refuse what the server does not convert, then run the pipeline
     with the CLI's default settings, so the rendition id depends on the PDF alone."""
@@ -461,7 +573,9 @@ def convert_one(src: Path, out: Path, max_pages: int) -> dict[str, Any]:
         info = poppler.pdfinfo(str(tools.pdfinfo), src, PRECHECK_TIMEOUT_S)
     except poppler.PasswordRequired:
         return _failure("encrypted", "the PDF is encrypted")
-    except StageError:
+    except StageError as exc:
+        if exc.retryable:  # too slow, which says nothing about the file
+            return _failure("worker_error", "the PDF check timed out", True)
         return _failure("unreadable_pdf", "the PDF could not be read")
     if info.encrypted:
         return _failure("encrypted", "the PDF is encrypted")
@@ -470,16 +584,26 @@ def convert_one(src: Path, out: Path, max_pages: int) -> dict[str, Any]:
 
     result = convert(src, job_root=out.parent / "work")
     report = result.report
+    facts = _facts(report, info.pages)
     if result.outcome is Outcome.UNSUPPORTED:
-        return _failure("unsupported", report.reason)
+        return _failure("unsupported", report.reason) | {"log": facts}
     if result.outcome is Outcome.FAILED:
         failure = report.failure or {}
         stage = failure.get("stage", "unknown")
-        return _failure("conversion_failed", f"failed at {stage}", bool(failure.get("retryable")))
+        facts |= {"stage": stage, "reason": _log_reason(failure.get("reason", "unknown"))}
+        retryable = bool(failure.get("retryable"))
+        return _failure("conversion_failed", f"failed at {stage}", retryable) | {"log": facts}
     epub = out / "book.epub"
     shutil.copyfile(result.epub_path, epub)
-    blocking = [i for i in report.issues if i.blocks_ready]
+    # The most serious first, because the list is cut; within a severity by page, and what
+    # concerns the whole book last.
+    order = list(Severity)
+    blocking = sorted(
+        (i for i in report.issues if i.blocks_ready),
+        key=lambda i: (order.index(i.severity), i.page is None, i.page or 0),
+    )
     return {
+        "log": facts,
         "outcome": result.outcome.value,
         "code": None,
         "detail": report.reason,
@@ -511,7 +635,7 @@ def _child_main(argv: list[str]) -> int:
     try:
         data = convert_one(src, out, max_pages)
     except Exception as exc:  # the parent turns a missing child.json into worker_error
-        print(f"conversion crashed with {type(exc).__name__}", file=sys.stderr)
+        print(f"{_CRASHED} {type(exc).__name__}", file=sys.stderr)
         return 1
     atomic_write_bytes(out / "child.json", _json(data))
     return 0
@@ -523,13 +647,13 @@ def _child_main(argv: list[str]) -> int:
 def main(jobs: Path, *, once: bool, poll_s: float) -> int:
     """``quire-convert worker``: group-writable files, so a server running as another
     user of the same group can clear what the worker leaves."""
-    from .tools import find_tools
+    from .tools import POPPLER, find_tools
 
     os.umask(0o002)
     if not become_subreaper():
         log.info("event=convert.no_subreaper")
     tools = find_tools()
-    tools.require("ebook_convert", "java", "epubcheck_jar", "pdfinfo")
+    tools.require("ebook_convert", "java", "epubcheck_jar", *POPPLER)
     worker = Worker(jobs, engine=engine_revision(tools.versions()), poll_s=poll_s)
 
     def stop(signum, frame):

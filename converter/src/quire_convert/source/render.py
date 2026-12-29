@@ -21,28 +21,23 @@ def render_region(
     out_png: Path,
     toolchain: Any = None,
     max_pixels: int | None = None,
+    page_size: tuple[float, float] | None = None,
 ) -> Path:
     """Render 0-based ``page`` (or the crop-box-normalized ``box`` on it) to ``out_png``.
 
     Coordinates follow the inventory: crop box, displayed orientation, top-left
-    origin. ``max_pixels`` defaults to ``Limits().max_decoded_pixels``.
+    origin. ``max_pixels`` defaults to ``Limits().max_decoded_pixels``. ``page_size`` is the
+    page's ``(width_pt, height_pt)`` from the inventory; without it pdfinfo is asked.
     """
     from .preflight import Limits
 
     pdf, out_png = Path(pdf), Path(out_png)
-    info_bin = poppler.tool_path(toolchain, "pdfinfo")
     if page < 0:
         raise StageError("render", f"page {page} out of range")
     n = str(page + 1)
-    try:
-        boxes = poppler.page_boxes(info_bin, pdf, page + 1, page + 1, DEFAULT_TIMEOUT_S, "render")
-    except poppler.PasswordRequired as exc:
-        raise StageError("render", "PDF requires a password") from exc
-    if not boxes[0]:
-        raise StageError("render", f"page {page} out of range")
-    geom = geometry_from_boxes(boxes)[0]
+    width_pt, height_pt = page_size or _displayed_size(pdf, page, toolchain)
     scale = dpi / 72
-    page_w, page_h = geom.width * scale, geom.height * scale
+    page_w, page_h = width_pt * scale, height_pt * scale
     cmd = [poppler.tool_path(toolchain, "pdftoppm"), "-f", n, "-l", n, "-r", str(dpi)]
     cmd += ["-cropbox", "-png", "-singlefile"]
     if box is None:
@@ -65,3 +60,17 @@ def render_region(
     if written != out_png:
         written.replace(out_png)
     return out_png
+
+
+def _displayed_size(pdf: Path, page: int, toolchain: Any) -> tuple[float, float]:
+    """Width and height in points, rounded as the inventory rounds them, so both ways of
+    knowing the size give the same pixels."""
+    info_bin = poppler.tool_path(toolchain, "pdfinfo")
+    try:
+        boxes = poppler.page_boxes(info_bin, pdf, page + 1, page + 1, DEFAULT_TIMEOUT_S, "render")
+    except poppler.PasswordRequired as exc:
+        raise StageError("render", "PDF requires a password") from exc
+    if not boxes[0]:
+        raise StageError("render", f"page {page} out of range")
+    geom = geometry_from_boxes(boxes)[0]
+    return round(geom.width, 3), round(geom.height, 3)

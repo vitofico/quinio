@@ -1,7 +1,10 @@
 import importlib.util
+import io
+import os
 import subprocess
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
 
@@ -99,6 +102,19 @@ class PublishReleaseTest(unittest.TestCase):
             with patch.object(PUBLISH, "gh") as gh, self.assertRaises(ValueError):
                 PUBLISH.publish(REPO, TAG, [path], "false")
             gh.assert_not_called()
+
+    def test_a_failed_command_shows_what_it_wrote(self):
+        with tempfile.TemporaryDirectory() as directory:
+            gh = Path(directory) / "gh"
+            gh.write_text("#!/bin/sh\necho 'HTTP 403: rate limit' >&2\nexit 1\n")
+            gh.chmod(0o755)
+            apk = Path(directory) / "app-release.apk"
+            apk.write_bytes(b"apk")
+            argv = ["publish-release.py", "--repo", REPO, "--tag", TAG, "--asset", str(apk)]
+            path = f"{directory}{os.pathsep}{os.environ['PATH']}"
+            with patch.dict(os.environ, {"PATH": path}), patch("sys.argv", argv), redirect_stderr(io.StringIO()) as shown:
+                self.assertEqual(PUBLISH.main(), 1)
+            self.assertIn("HTTP 403: rate limit", shown.getvalue())
 
 
 if __name__ == "__main__":

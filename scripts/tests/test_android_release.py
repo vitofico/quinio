@@ -191,6 +191,15 @@ class AndroidReleaseTest(unittest.TestCase):
             self.assertFalse((root / "release-identity.json").exists())
             self.assertFalse(apk.with_suffix(".apk.sha256").exists())
 
+    def test_a_failed_command_shows_what_it_wrote(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "gradle.properties").write_text(properties())
+            argv = ["android-release.py", "--root", directory, "--newest-tag"]
+            environment = {"GIT_CEILING_DIRECTORIES": str(Path(directory).parent)}
+            with patch.dict("os.environ", environment), patch("sys.argv", argv), redirect_stderr(io.StringIO()) as shown:
+                self.assertEqual(RELEASE.main(), 1)
+            self.assertIn("not a git repository", shown.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

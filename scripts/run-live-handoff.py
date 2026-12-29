@@ -12,9 +12,13 @@ ORIGIN = "http://127.0.0.1:8000"
 
 
 def command(args, *, check=True):
-    completed = subprocess.run(args, text=True, capture_output=True, check=False)
+    completed = subprocess.run(
+        args, text=True, capture_output=True, timeout=60, check=False
+    )
     if check and completed.returncode:
-        raise RuntimeError(f"Handoff command failed: {args[0]}")
+        raise RuntimeError(
+            f"Handoff command failed: {args[0]}: {completed.stderr.strip()}"
+        )
     return completed
 
 
