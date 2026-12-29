@@ -1320,6 +1320,16 @@ def _bibliography(works: list[str], docs: list[dict], asked: list[str] | None = 
         pytest.param(
             "John Smith", [{"key": "OL5A", "name": "John Williams"}], None, id="shared-first-name"
         ),
+        pytest.param(
+            "John Smith",
+            [{"key": "OL7A", "name": "Jane Smith"}, {"key": "OL8A", "name": "Smith, John"}],
+            "OL8A",
+            id="shared-family-name",
+        ),
+        pytest.param(
+            "J. K. Rowling", [{"key": "OL9A", "name": "Joanne Rowling"}], "OL9A", id="initials"
+        ),
+        pytest.param("Asimov", [{"key": "OL10A", "name": "Isaac Asimov"}], "OL10A", id="one-word"),
         pytest.param("John Smith", [{"key": "OL6A"}], None, id="nameless-hit"),
     ],
 )

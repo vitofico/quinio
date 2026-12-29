@@ -225,14 +225,36 @@ def _same_author(author: str, credited: list[str]) -> bool:
 
 def _is_same_person(author: str, names: list[str]) -> bool:
     """Whether one of a person's names is this author's: the same words in any
-    order ("Murakami Haruki"), or the same family name and another word that
-    agrees. Stricter than ``_same_author``, for which a shared first name is
-    enough: "John Smith" is not "John Williams"."""
-    words, surname = set(_name_words(author)), _surname(author.translate(_FOLD))
+    order ("Murakami Haruki"), or the same family name and a given name that
+    agrees ("J. K. Rowling", "Joanne Rowling"). Stricter than ``_same_author``,
+    for which one shared name is enough: "John Smith" is neither "John
+    Williams" nor "Jane Smith"."""
+    words, (surname, given) = set(_name_words(author)), _name_parts(author)
+    for name in names:
+        their_surname, their_given = _name_parts(name)
+        if words and words == set(_name_words(name)):
+            return True
+        if surname and surname == their_surname and _given_names_agree(given, their_given):
+            return True
+    return False
+
+
+def _name_parts(name: str) -> tuple[str | None, set[str]]:
+    """A name's family name, and its other words and initials."""
+    name = name.translate(_FOLD)
+    surname = _surname(name)
+    return surname, set(_match_form(name).split()) - _NAME_SUFFIXES - {surname}
+
+
+def _given_names_agree(mine: set[str], theirs: set[str]) -> bool:
+    """Whether one given name is in both, an initial standing for any name it
+    begins. A family name alone ("Asimov") contradicts nothing."""
+    if not mine or not theirs:
+        return True
     return any(
-        (words and words == set(_name_words(name)))
-        or (surname and surname == _surname(name.translate(_FOLD)) and _same_author(author, [name]))
-        for name in names
+        a == b or (1 in (len(a), len(b)) and a[0] == b[0]) or _one_letter_off(a, b)
+        for a in mine
+        for b in theirs
     )
 
 

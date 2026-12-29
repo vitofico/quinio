@@ -2154,9 +2154,11 @@ with an `error_class`.
 ### The log line
 
 ```text
-WARNING:quinio_server.core.ai.service:event=ai.generate.error tenant_id=local subject=alice model=llama3.2:1b prompt_version=8 latency_ms=120011 error_class=ProviderTimeout prompt_chars=3412 hint=Raise QUINIO_SERVER_AI_TIMEOUT_S for slow local models, or pick a faster model.
+2026-05-07 09:14:32,518 WARNING quinio_server.core.ai.service [6f1c2a9e] event=ai.generate.error tenant_id=local subject=alice model=llama3.2:1b prompt_version=8 latency_ms=120011 error_class=ProviderTimeout prompt_chars=3412 hint=Raise QUINIO_SERVER_AI_TIMEOUT_S for slow local models, or pick a faster model.
 ```
 
+- The line begins with the time, and the id in brackets is the request's, the
+  same as in the answer's `X-Request-ID` header.
 - `subject`: the reader, by calibre-web username. `tenant_id` is always
   `local` on a self-hosted server.
 - `latency_ms`: how long the server waited, in milliseconds.

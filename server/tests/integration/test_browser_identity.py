@@ -154,7 +154,10 @@ async def test_browser_identity_binding_and_shared_session(
         assert (await client.post("/auth/v1/logout", headers=headers)).status_code == 409
         assert (await client.get("/auth/v1/account/export", headers=headers)).status_code == 409
         assert (await client.get("/auth/v1/me")).json()["user"] == second["user"]
-        await session.execute(text("UPDATE native_sessions SET expires_at=now()"))
+        # Well in the past: the database's clock can run ahead of the server's.
+        await session.execute(
+            text("UPDATE native_sessions SET expires_at=now() - interval '1 minute'")
+        )
         await session.commit()
         assert (await client.get("/auth/v1/me")).status_code == 401
         bootstrap = await client.get("/quire/v1/bootstrap")
