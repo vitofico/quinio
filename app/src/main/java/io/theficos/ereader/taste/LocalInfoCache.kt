@@ -1,21 +1,32 @@
 package io.theficos.ereader.taste
 
-import io.theficos.ereader.core.metadata.readOpfBundle
+import io.theficos.ereader.core.metadata.OpfMetadataExtractor
+import io.theficos.ereader.core.metadata.readOpfBytes
 import java.io.File
 import java.io.IOException
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
-/** What the estimates need from an EPUB itself. [sampled] once its text was read for [difficulty]. */
+/**
+ * What the estimates need from an EPUB itself. [sampled] once its text was read for [difficulty],
+ * [failed] when the book could not be read.
+ */
 @Serializable
-internal data class LocalInfo(val subjects: List<String>, val language: String?, val difficulty: String?, val sampled: Boolean)
+internal data class LocalInfo(
+    val subjects: List<String>, val language: String?, val difficulty: String?, val sampled: Boolean,
+    @Transient val failed: Boolean = false,
+)
 
 internal fun inspect(file: File, read: Boolean): LocalInfo {
-    val metadata = runCatching { readOpfBundle(file, "") }.getOrNull()
-    val difficulty = if (read) runCatching { sample(file) }.getOrNull() else null
-    return LocalInfo(metadata?.subjects.orEmpty().take(32), metadata?.language, difficulty, read)
+    val metadata = runCatching { readOpfBytes(file)?.let { OpfMetadataExtractor.extract(it, "") } }.getOrNull()
+    val difficulty = if (read) runCatching { sample(file) } else null
+    return LocalInfo(
+        metadata?.subjects.orEmpty().take(32), metadata?.language, difficulty?.getOrNull(), read,
+        failed = metadata == null || difficulty?.exceptionOrNull() is IOException,
+    )
 }
 
 /** Raise when [inspect] starts to give other results for the same book. */
@@ -26,7 +37,8 @@ private data class StoredInfo(val version: Int, val books: Map<String, LocalInfo
 
 /**
  * [LocalInfo] by content hash, kept in [file] between app starts: a book's bytes never change under
- * its hash. Losing the file only means opening the books again. For one caller at a time.
+ * its hash. A book that could not be read is tried again after the next start. Losing the file only
+ * means opening the books again. For one caller at a time.
  */
 internal class LocalInfoCache(
     private val file: File,
@@ -61,7 +73,7 @@ internal class LocalInfoCache(
         if (!changed) return
         val part = File(file.path + ".part")
         try {
-            part.writeText(json.encodeToString(StoredInfo(version, books)))
+            part.writeText(json.encodeToString(StoredInfo(version, books.filterValues { !it.failed })))
             if (part.renameTo(file)) changed = false
         } catch (_: IOException) {
             part.delete()

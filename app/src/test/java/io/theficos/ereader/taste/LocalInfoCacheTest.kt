@@ -2,6 +2,8 @@ package io.theficos.ereader.taste
 
 import com.google.common.truth.Truth.assertThat
 import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -46,5 +48,28 @@ class LocalInfoCacheTest {
         stored.writeText("{")
         assertThat(cache().get("a", book, false)).isNotNull()
         assertThat(cache().get("b", File(tmp.root, "absent.epub"), false)).isNull()
+    }
+
+    @Test fun `a book that could not be read once is read again after the next start`() {
+        book.writeText("not readable now")
+        LocalInfoCache(stored).run {
+            assertThat(get("a", book, true)!!.subjects).isEmpty()
+            save()
+        }
+        val opf = """<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:subject>Politics</dc:subject></metadata></package>"""
+        ZipOutputStream(book.outputStream()).use { zip ->
+            for ((name, text) in listOf(
+                "META-INF/container.xml" to """<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>""",
+                "book.opf" to opf,
+            )) {
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(text.toByteArray())
+            }
+        }
+        LocalInfoCache(stored).run {
+            assertThat(get("a", book, true)!!.subjects).containsExactly("Politics")
+            save()
+        }
+        assertThat(stored.readText()).contains("Politics")
     }
 }
