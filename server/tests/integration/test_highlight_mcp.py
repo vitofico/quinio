@@ -77,6 +77,7 @@ async def test_sdk_initialize_discovery_calls_and_request_auth(app_under_test, c
             schemas = {tool.name: tool.input_schema for tool in tools}
             assert schemas["list_highlights"]["properties"]["limit"]["maximum"] == 100
             assert schemas["search_highlights"]["properties"]["q"]["maxLength"] == 512
+            assert "q" not in schemas["list_library"].get("required", [])
             assert "user_id" not in json.dumps(schemas)
             with caplog.at_level(logging.DEBUG):
                 found = await sdk.call_tool("search_highlights", {"q": alice["text"]})
@@ -425,6 +426,71 @@ async def test_books_library_batches_and_details(app_under_test, session):
                 "list_highlighted_books", {"cursor": books["next_cursor"]}
             )
             assert replayed.is_error and replayed.content[0].text.endswith("invalid_cursor")
+
+
+async def test_list_library_finds_a_book_by_title_series_or_author(app_under_test, session):
+    from quinio_server.core.agent_highlights import encode_cursor, scope
+
+    def item(name, title, **fields):
+        return {**book(name, title), **fields}
+
+    for row in (
+        item("dune", "Dune", authors=["Frank Herbert"], series_name="Arrakis"),
+        item("emma", "Emma", authors=["Jane Austen", "Zoë Ångström"]),
+        item("signs", "100%_sure \\ maybe"),
+    ):
+        await seed(app_under_test, basic(), row, "/library/v1/items", "item")
+    theirs = item("theirs", "Dune Messiah", authors=["Frank Herbert"])
+    await seed(app_under_test, basic("bob"), theirs, "/library/v1/items", "item")
+
+    async with app_under_test.router.lifespan_context(app_under_test):
+        async with sdk_client(app_under_test, basic()) as (sdk, _):
+
+            async def titles(**arguments):
+                result = await sdk.call_tool("list_library", arguments)
+                assert not result.is_error, result
+                return [entry["title"] for entry in result.structured_content["items"]]
+
+            assert await titles(q="dune") == ["Dune"]
+            assert await titles(q="  HERBERT ") == ["Dune"]
+            assert await titles(q="arrakis") == ["Dune"]
+            assert await titles(q="zoë ång") == ["Emma"]
+            assert await titles(q="dune", status="unread") == ["Dune"]
+            assert await titles(q="dune", status="finished") == []
+            assert await titles(q="absent") == []
+            # Wildcards and the escape character are text.
+            for literal in ("%", "_", "\\", "0%_s"):
+                assert await titles(q=literal) == ["100%_sure \\ maybe"]
+            assert await titles(q="D%e") == [] and await titles(q="Dun_") == []
+            assert await titles(q=" " + "x" * 200 + " ") == []
+            for refused in ("", "   ", "x" * 201):
+                assert (await sdk.call_tool("list_library", {"q": refused})).is_error
+
+            async def page(**arguments):
+                return await sdk.call_tool("list_library", {"limit": 1, **arguments})
+
+            # Two books hold an "e" in a field that is searched.
+            first = (await page(q="e")).structured_content
+            assert [b["title"] for b in first["items"]] == ["100%_sure \\ maybe"]
+            cursor = first["next_cursor"]
+            second = (await page(q=" e ", cursor=cursor)).structured_content
+            assert [b["title"] for b in second["items"]] == ["Emma"]
+            for other in ({"q": "dune"}, {}, {"q": "e", "status": "unread"}):
+                replayed = await page(cursor=cursor, **other)
+                assert replayed.is_error
+                assert replayed.content[0].text.endswith("invalid_cursor")
+
+            # A cursor from before q existed still pages the whole shelf.
+            shelf = (await page()).structured_content
+            newest = json.loads(
+                base64.urlsafe_b64decode(
+                    shelf["next_cursor"] + "=" * (-len(shelf["next_cursor"]) % 4)
+                )
+            )
+            earlier = encode_cursor(newest["after"], scope("library", "alice", None))
+            assert shelf["next_cursor"] == earlier
+            assert await titles(cursor=earlier) == ["Emma", "Dune"]
+            assert (await page(q="e", cursor=earlier)).is_error
 
 
 async def test_mcp_respects_reader_choices_after_connection(app_under_test, session):

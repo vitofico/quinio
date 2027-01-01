@@ -6,11 +6,11 @@ from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel
-from sqlalchemy import and_, func, select
+from sqlalchemy import Text, and_, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from quinio_server.api.highlights import HighlightDocument
-from quinio_server.core.agent_highlights import decode_cursor, encode_cursor, scope
+from quinio_server.core.agent_highlights import contains, decode_cursor, encode_cursor, scope
 from quinio_server.db.models import (
     BookDetails,
     BookDetailsReader,
@@ -143,9 +143,12 @@ async def list_library(
     status: Status | None,
     limit: int,
     cursor: str | None,
+    q: str | None = None,
 ) -> LibraryPage:
-    """The reader's books, most recently added first, optionally one status."""
-    bound = scope("library", user_id, status)
+    """The reader's books, most recently added first, optionally one status
+    and only those whose title, series or authors contain ``q``."""
+    # Without q the scope is the one of cursors handed out before q existed.
+    bound = scope("library", user_id, status, *([] if q is None else [q]))
     after = decode_cursor(cursor, bound, int) if cursor else None
     statement = _shelf(user_id)
     if status == "finished":
@@ -162,6 +165,10 @@ async def list_library(
         )
     elif status == "unread":
         statement = statement.where(Progress.document_pk.is_(None))
+    if q is not None:
+        statement = statement.where(
+            contains(q, LibraryItem.title, LibraryItem.series_name, cast(LibraryItem.authors, Text))
+        )
     if after is not None:
         statement = statement.where(LibraryItem.pk < after)
     rows = (await session.execute(statement.order_by(LibraryItem.pk.desc()).limit(limit + 1))).all()

@@ -15,7 +15,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.request_state import RequestStateBoundary
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp_types import ToolAnnotations
-from pydantic import Field, ValidationError
+from pydantic import Field, StringConstraints, ValidationError
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
@@ -49,6 +49,7 @@ Cursor = Annotated[str | None, Field(min_length=1, max_length=2048)]
 MetadataId = Annotated[str | None, Field(min_length=1, max_length=1024)]
 ContentHash = Annotated[str | None, Field(min_length=1, max_length=1024)]
 SearchText = Annotated[str, Field(min_length=1, max_length=512)]
+LibraryText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 HighlightIds = Annotated[list[UUID], Field(min_length=1, max_length=50)]
 
 # Every tool description ends with this: what a tool returns is the
@@ -217,17 +218,19 @@ def mount_highlight_mcp(app: FastAPI, settings: Settings, session_factory) -> No
     @tool
     async def list_library(
         ctx: Context,
+        q: LibraryText | None = None,
         status: agent_library.Status | None = None,
         limit: Limit = 50,
         cursor: Cursor = None,
     ) -> agent_library.LibraryPage:
         """List the books on the reader's shelf, most recently added first, with reading
         status (unread, reading, finished, abandoned), progress, last read time and
-        highlight count. Optionally only one status. Follow next_cursor."""
+        highlight count. To find a book, pass q: literal text in its title, series or an
+        author's name, ignoring case. Optionally only one status. Follow next_cursor."""
         return await read(
             ctx,
             lambda session, user_id, access: agent_library.list_library(
-                session, user_id, status=status, limit=limit, cursor=cursor
+                session, user_id, q=q, status=status, limit=limit, cursor=cursor
             ),
             library=True,
         )
