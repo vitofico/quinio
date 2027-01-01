@@ -206,7 +206,12 @@ async def test_affinity_strong_match(client_factory, session):
         for reason in body["reasons"]
         if reason["kind"] == "author" and reason["polarity"] == "positive"
     ]
-    assert author_reasons, body["reasons"]
+    # Additive: kind, polarity and message stay for apps that do not read the rest.
+    [reason] = author_reasons
+    assert set(reason) == {"kind", "polarity", "message", "code", "args"}
+    finished = reason["args"]["finished"]
+    assert reason["code"] == "author_finished" and type(finished) is int
+    assert reason["message"] == f"You've finished {finished} books by this author."
 
 
 # ---------------------------------------------------------------------------

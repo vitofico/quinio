@@ -135,6 +135,49 @@ def test_theme_ties_and_explanations():
     assert "robots" in result.reasons[0].message
 
 
+def test_every_reason_carries_a_code_and_its_values():
+    """Clients word these in the reader's language: codes and arg names are API."""
+
+    def reasons(scanned, library):
+        result = score_affinity(scanned=scanned, library=library)
+        return {r.code: (r.message, r.args) for r in result.reasons}
+
+    others = [_lib("O", ["Y"], [], "finished", language=None) for _ in range(3)]
+    one = reasons({"authors": ["X"]}, [_lib("A", ["X"], [], "finished"), *others])
+    assert one == {
+        "author_finished": ("You've finished 1 book by this author.", {"finished": 1}),
+    }
+    three = reasons({"authors": ["Y"]}, others)
+    assert three["author_finished"] == (
+        "You've finished 3 books by this author.",
+        {"finished": 3},
+    )
+    dropped = [_lib("A", ["X"], ["horror"], "abandoned", series="Saga") for _ in range(3)]
+    negative = reasons(
+        {"authors": ["X"], "subjects": ["horror"], "series_name": "Saga"}, [*dropped, *others]
+    )
+    assert {code: args for code, (_, args) in negative.items()} == {
+        "theme_abandoned": {"theme": "horror", "abandoned": 3, "total": 3},
+        "author_abandoned": {"abandoned": 3},
+        "series_abandoned": {},
+    }
+    liked = [_lib("A", ["X"], ["Sci-Fi"], "finished", series="Saga", language="spa")] * 3
+    positive = reasons({"subjects": ["science fiction"], "series_name": "Saga"}, liked)
+    assert {code: args for code, (_, args) in positive.items()} == {
+        "theme_finish": {"theme": "science fiction", "finished": 3, "abandoned": 0},
+        "series_continues": {},
+    }
+    unread = [*others, _lib("A", [], [], "unread", series="Saga")]
+    assert reasons({"series_name": "Saga"}, unread)["series_in_library"][1] == {}
+    assert reasons({"authors": ["Z"], "language": "es"}, liked)["language_match"][1] == {
+        "language": "es"
+    }
+    assert affinity._language_signal("de", liked).code == "language_mismatch"
+    assert affinity._language_signal("de", liked).args == {"language": "es"}
+    assert reasons({"authors": ["X"]}, [])["history_short"][1] == {"finished": 0}
+    assert reasons({}, liked)["metadata_missing"][1] == {}
+
+
 def test_suffix_and_language_equivalence():
     assert normalize_author("John Smith, Jr.") == normalize_author("John Smith Jr.")
     library = [_lib("A", [], [], "finished", language="spa")] * 3

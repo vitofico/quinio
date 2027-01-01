@@ -74,6 +74,30 @@ class AffinityClientTest {
     }
 
     @Test
+    fun `reasons parse with code and args, without them, and with args of any shape`() = runTest {
+        fun reason(extra: String) = """{"kind": "author", "polarity": "positive", "message": "m"$extra}"""
+        val reasons = listOf(
+            reason(""), // an older server
+            reason(""", "code": "author_finished", "args": {"finished": 2}"""),
+            reason(""", "code": null, "args": null"""),
+            reason(""", "code": "author_finished", "args": [1, {"finished": "two"}], "later": true"""),
+        )
+        server.enqueue(
+            MockResponse().setBody(
+                """{"affinity_version": 1, "band": "weak", "reasons": $reasons, "generated_at": "now"}"""
+            )
+        )
+
+        val out = client.affinity(sampleBody()).reasons
+
+        assertThat(out.map { it.message }.distinct()).containsExactly("m")
+        assertThat(out.map { it.code })
+            .containsExactly(null, "author_finished", null, "author_finished").inOrder()
+        assertThat(out[0].args).isNull()
+        assertThat(out[1].args.toString()).isEqualTo("""{"finished":2}""")
+    }
+
+    @Test
     fun `affinity 404 raises LibraryHttpException with code 404`() = runTest {
         server.enqueue(MockResponse().setResponseCode(404).setBody("not_found"))
         try {

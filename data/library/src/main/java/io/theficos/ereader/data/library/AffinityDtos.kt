@@ -3,6 +3,7 @@ package io.theficos.ereader.data.library
 import io.theficos.ereader.core.metadata.MetadataBundle
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
 
 @Serializable
 data class AffinityIdentity(
@@ -26,7 +27,12 @@ data class AffinityOwned(
 data class AffinityReasonDto(
     val kind: String,
     val polarity: String,
+    /** The server's English sentence, for a [code] this app does not know. */
     val message: String,
+    /** What the reason says and its values. Absent from older servers. */
+    val code: String? = null,
+    /** Any JSON, so that values this app cannot use never cost it the whole answer. */
+    val args: JsonElement? = null,
 )
 
 @Serializable

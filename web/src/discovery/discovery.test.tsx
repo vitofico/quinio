@@ -6,6 +6,7 @@ import {
   catalogInsightIdentity, type AiConfig, type DiscoveryRequest, insightBundle, insightIdentity, promotePreview, rememberPreview,
 } from "./api";
 import { translator } from "../language";
+import { affinityReason } from "./affinityText";
 import { DiscoveryPanel } from "./DiscoveryPanel";
 import { AiSettingsPanel, ReaderProfilePanel } from "./AiSettings";
 import { InsightPanel } from "./Insights";
@@ -67,6 +68,12 @@ describe("discovery", () => {
       { id: "3", title: "Third", seriesName: "example", seriesPosition: 3 },
       { id: "1", title: "First", seriesName: "Example", seriesPosition: 1 },
     ]).map(({ id }) => id)).toEqual(["3"]);
+  });
+
+  it("words the server's affinity sentence for one book and for several", () => {
+    const t = translator("es");
+    expect(affinityReason("You've finished 1 book by this author.", t)).toBe("Terminaste 1 libro(s) de este autor.");
+    expect(affinityReason("You've finished 3 books by this author.", t)).toBe("Terminaste 3 libro(s) de este autor.");
   });
 
   it("looks up ISBNs without AI or camera, checks deterministic affinity, and displays local ownership", async () => {

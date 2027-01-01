@@ -74,6 +74,21 @@ class UiTextTest {
         }
     }
 
+    @Test fun `affinity reason counts use Android plural selection in every shipped language`() {
+        val expected = mapOf(
+            "en-US" to ("You've finished 1 book by this author." to "You've finished 2 books by this author."),
+            "es" to ("Terminaste 1 libro de este autor." to "Terminaste 2 libros de este autor."),
+            "it" to ("Hai finito 1 libro di questo autore." to "Hai finito 2 libri di questo autore."),
+            "fr" to ("Vous avez terminé 1 livre de cet auteur." to "Vous avez terminé 2 livres de cet auteur."),
+            "de" to ("Du hast 1 Buch von diesem Autor gelesen." to "Du hast 2 Bücher von diesem Autor gelesen."),
+        )
+        expected.forEach { (locale, text) ->
+            val res = localeContext(locale).resources
+            assertThat(res.getQuantityString(R.plurals.scan_reason_author_finished, 1, 1)).isEqualTo(text.first)
+            assertThat(res.getQuantityString(R.plurals.scan_reason_author_finished, 2, 2)).isEqualTo(text.second)
+        }
+    }
+
     @Test fun `affinity API band codes resolve localized labels instead of leaking wire values`() {
         val expected = mapOf("strong" to "Alta", "moderate" to "Moderada", "weak" to "Baja")
         expected.forEach { (code, text) ->
