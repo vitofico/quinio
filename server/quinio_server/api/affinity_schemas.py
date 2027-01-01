@@ -21,7 +21,9 @@ class OwnedInfo(BaseModel):
 class AffinityReason(BaseModel):
     kind: str
     polarity: str
-    message: str
+    message: str  # English, for clients that do not know the code
+    code: str | None = None
+    args: dict[str, int | str] | None = None
 
 
 class AffinityResponse(BaseModel):

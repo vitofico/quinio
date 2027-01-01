@@ -2,7 +2,7 @@ import { themeLabel } from "./themes";
 import { interpolate, type Translate } from "./translation";
 
 const patterns: [RegExp, string, string[]][] = [
-  [/^You've finished (\d+) book\(s\) by this author\.$/, "You finished {count} book(s) by this author.", ["count"]],
+  [/^You've finished (\d+) books? by this author\.$/, "You finished {count} book(s) by this author.", ["count"]],
   [/^You've abandoned (\d+) books by this author\.$/, "You abandoned {count} books by this author.", ["count"]],
   [/^Matches your high-finish theme '(.*)' \((\d+) finished, (\d+) abandoned\)\.$/, "Matches a theme you often finish, “{theme}” ({finished} finished, {abandoned} abandoned).", ["theme", "finished", "abandoned"]],
   [/^You've abandoned (\d+) of (\d+) books tagged '(.*)'\.$/, "You abandoned {count} of {total} books tagged “{theme}”.", ["count", "total", "theme"]],

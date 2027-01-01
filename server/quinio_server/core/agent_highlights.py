@@ -9,7 +9,7 @@ from collections.abc import Callable
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import Row, func, or_, select
+from sqlalchemy import ColumnElement, Row, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from quinio_server.api.highlights import HighlightDocument, HighlightItem, wire
@@ -129,6 +129,14 @@ def decode_cursor[T](cursor: str, scope: str, parse: Callable[[str], T]) -> T:
         raise InvalidHighlightCursor("invalid_cursor") from None
 
 
+def contains(q: str, *fields) -> ColumnElement[bool]:
+    """Whether any of the text ``fields`` holds ``q``, ignoring case."""
+    # ILIKE supplies Unicode-aware matching according to the database
+    # locale. Escape metacharacters so user input is a literal substring.
+    literal = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return or_(*(field.ilike(f"%{literal}%", escape="\\") for field in fields))
+
+
 class AssistantHighlight(BaseModel):
     """Full read-only result; withheld categories are null, never fabricated."""
 
@@ -218,10 +226,6 @@ async def list_highlights(
     if query.content_hash is not None:
         statement = statement.where(Highlight.content_hash == query.content_hash)
     if query.q is not None:
-        # ILIKE supplies Unicode-aware matching according to the database
-        # locale. Escape metacharacters so user input is a literal substring.
-        literal = query.q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        pattern = "%" + literal + "%"
         fields = []
         if access.excerpts:
             fields.append(Highlight.text)
@@ -229,7 +233,7 @@ async def list_highlights(
             fields.append(Highlight.comment)
         if access.library:
             fields.extend((Highlight.book_title, Highlight.book_author))
-        statement = statement.where(or_(*(field.ilike(pattern, escape="\\") for field in fields)))
+        statement = statement.where(contains(query.q, *fields))
     if after is not None:
         statement = statement.where(Highlight.id > after)
     # UUID is immutable, unlike client-supplied clocks. This is a live query,

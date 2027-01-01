@@ -29,6 +29,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.theficos.ereader.data.library.AffinityResponse
 import io.theficos.ereader.ui.affinityBandLabel
+import io.theficos.ereader.ui.affinityReasonText
 import io.theficos.ereader.ui.bookdetail.InsightSection
 import io.theficos.ereader.ui.bookdetail.InsightUiState
 import io.theficos.ereader.ui.components.CoverImage
@@ -181,7 +182,7 @@ private fun OwnedBanner(readingStatus: String) {
 }
 
 @Composable
-private fun AffinityCard(affinity: AffinityResponse) {
+internal fun AffinityCard(affinity: AffinityResponse) {
     QuireCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
         Column {
             if (affinity.band == "unknown") {
@@ -210,7 +211,7 @@ private fun AffinityCard(affinity: AffinityResponse) {
                         else -> "•"
                     }
                     Text(
-                        "$marker ${reason.message}",
+                        "$marker ${affinityReasonText(reason)}",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }

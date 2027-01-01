@@ -68,7 +68,7 @@ exposes saved catalogs or their credentials, account data or conversion jobs.
 | `get_highlight` | Required `highlight_id` UUID | One complete active highlight, including full text, comment and exact locator |
 | `get_highlights` | Required `highlight_ids`, 1 to 50 UUIDs | `items`: the complete active highlights, as `get_highlight` returns them, in the order asked and each once; `not_found`: the IDs that are missing, foreign or removed |
 | `list_highlighted_books` | Optional `limit`, `cursor` | Page of books that have active highlights |
-| `list_library` | Optional `status` (`unread`, `reading`, `finished`, `abandoned`), `limit`, `cursor` | Page of books on the shelf with reading progress |
+| `list_library` | Optional `q` (1 to 200 characters), `status` (`unread`, `reading`, `finished`, `abandoned`), `limit`, `cursor` | Page of books on the shelf with reading progress |
 | `get_book` | `metadata_id` and/or `content_hash`, at least one | One book on the shelf, with progress and tidied details |
 
 For example, call `search_highlights` with `{"q":"memory","limit":10}`. Use an ID
@@ -103,6 +103,10 @@ when it has progress but neither, and `unread` when it has no progress.
 Reading progress comes from progress sync, matched to the shelf by
 `content_hash` as `/library/v1/stats` does.
 
+To find one book, pass `q` with part of its title, series or an author's name,
+for example `{"q":"dune"}`; the entry's `content_hash` is what `get_book` and
+`list_highlights` take. It can be combined with `status`.
+
 `get_book` returns the same fields for one shelf book, plus `isbn` and
 `details`. `details` is the record Quinio's book details feature tidied for
 this reader (`title`, `authors`, `series_name`, `series_index`,
@@ -134,7 +138,7 @@ locators. `get_highlight` returns the exact full saved text, comment, attributio
 and locator without preview clipping. Missing, foreign-account and removed IDs
 all produce the same not-found result.
 
-`limit` defaults to 50 and may be 1–100. Search text must be 1–512 characters; surrounding whitespace is trimmed and
+`limit` defaults to 50 and may be 1–100. Search text must be 1–512 characters (1–200 in `list_library`); surrounding whitespace is trimmed and
 blank queries are rejected. Identity filters are at most 1,024 characters. Metadata IDs use the
 same normalization as sync; a content hash is matched exactly after trimming.
 When both identity filters are present, both must match.

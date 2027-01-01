@@ -9,4 +9,30 @@
     <string name="scan_your_session_expired_sign_in_again_then">"Tu sesión ha caducado. Vuelve a iniciar sesión y a escanear."</string>
     <string name="scan_allow_camera">"Permitir cámara"</string>
     <string name="scan_open_library_unreachable">"No se pudo acceder a Open Library, donde Quinio busca los libros. Comprueba tu conexión e inténtalo de nuevo."</string>
+    <plurals name="scan_reason_author_finished">
+        <item quantity="one">"Terminaste %1$s libro de este autor."</item>
+        <item quantity="many">"Terminaste %1$s libros de este autor."</item>
+        <item quantity="other">"Terminaste %1$s libros de este autor."</item>
+    </plurals>
+    <plurals name="scan_reason_author_abandoned">
+        <item quantity="one">"Abandonaste %1$s libro de este autor."</item>
+        <item quantity="many">"Abandonaste %1$s libros de este autor."</item>
+        <item quantity="other">"Abandonaste %1$s libros de este autor."</item>
+    </plurals>
+    <string name="scan_reason_theme_finish">"Coincide con un tema que sueles terminar, «%1$s» (%2$s, %3$s)."</string>
+    <plurals name="scan_reason_abandoned">
+        <item quantity="one">"%1$s abandonado"</item>
+        <item quantity="many">"%1$s abandonados"</item>
+        <item quantity="other">"%1$s abandonados"</item>
+    </plurals>
+    <plurals name="scan_reason_theme_abandoned">
+        <item quantity="one">"Abandonaste %1$s de %2$s libro con la etiqueta «%3$s»."</item>
+        <item quantity="many">"Abandonaste %1$s de %2$s libros con la etiqueta «%3$s»."</item>
+        <item quantity="other">"Abandonaste %1$s de %2$s libros con la etiqueta «%3$s»."</item>
+    </plurals>
+    <string name="scan_reason_series_continues">"Continúa una serie que estás leyendo."</string>
+    <string name="scan_reason_series_abandoned">"Abandonaste esta serie."</string>
+    <string name="scan_reason_series_in_library">"Coincide con una serie de tu biblioteca."</string>
+    <string name="scan_reason_language_match">"Coincide con el idioma en el que más lees, %1$s."</string>
+    <string name="scan_reason_language_mismatch">"Lees principalmente en %1$s."</string>
 </resources>

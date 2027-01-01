@@ -9,4 +9,26 @@
     <string name="scan_your_session_expired_sign_in_again_then">"Your session expired. Sign in again, then re-scan."</string>
     <string name="scan_allow_camera">"Allow camera"</string>
     <string name="scan_open_library_unreachable">"Couldn\'t reach Open Library, where Quinio looks up books. Check your connection and try again."</string>
+    <plurals name="scan_reason_author_finished">
+        <item quantity="one">"You\'ve finished %1$s book by this author."</item>
+        <item quantity="other">"You\'ve finished %1$s books by this author."</item>
+    </plurals>
+    <plurals name="scan_reason_author_abandoned">
+        <item quantity="one">"You\'ve abandoned %1$s book by this author."</item>
+        <item quantity="other">"You\'ve abandoned %1$s books by this author."</item>
+    </plurals>
+    <string name="scan_reason_theme_finish">"Matches a theme you often finish, “%1$s” (%2$s, %3$s)."</string>
+    <plurals name="scan_reason_abandoned">
+        <item quantity="one">"%1$s abandoned"</item>
+        <item quantity="other">"%1$s abandoned"</item>
+    </plurals>
+    <plurals name="scan_reason_theme_abandoned">
+        <item quantity="one">"You\'ve abandoned %1$s of %2$s book tagged “%3$s”."</item>
+        <item quantity="other">"You\'ve abandoned %1$s of %2$s books tagged “%3$s”."</item>
+    </plurals>
+    <string name="scan_reason_series_continues">"Continues a series you\'re reading."</string>
+    <string name="scan_reason_series_abandoned">"You abandoned this series."</string>
+    <string name="scan_reason_series_in_library">"Matches a series in your library."</string>
+    <string name="scan_reason_language_match">"Matches the language you read most, %1$s."</string>
+    <string name="scan_reason_language_mismatch">"You mostly read in %1$s."</string>
 </resources>

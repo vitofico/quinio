@@ -9,4 +9,30 @@
     <string name="scan_your_session_expired_sign_in_again_then">"La sessione è scaduta. Accedi di nuovo e ripeti la scansione."</string>
     <string name="scan_allow_camera">"Consenti fotocamera"</string>
     <string name="scan_open_library_unreachable">"Impossibile raggiungere Open Library, dove Quinio cerca i libri. Controlla la connessione e riprova."</string>
+    <plurals name="scan_reason_author_finished">
+        <item quantity="one">"Hai finito %1$s libro di questo autore."</item>
+        <item quantity="many">"Hai finito %1$s libri di questo autore."</item>
+        <item quantity="other">"Hai finito %1$s libri di questo autore."</item>
+    </plurals>
+    <plurals name="scan_reason_author_abandoned">
+        <item quantity="one">"Hai abbandonato %1$s libro di questo autore."</item>
+        <item quantity="many">"Hai abbandonato %1$s libri di questo autore."</item>
+        <item quantity="other">"Hai abbandonato %1$s libri di questo autore."</item>
+    </plurals>
+    <string name="scan_reason_theme_finish">"Corrisponde a un tema che porti spesso a termine, «%1$s» (%2$s, %3$s)."</string>
+    <plurals name="scan_reason_abandoned">
+        <item quantity="one">"%1$s abbandonato"</item>
+        <item quantity="many">"%1$s abbandonati"</item>
+        <item quantity="other">"%1$s abbandonati"</item>
+    </plurals>
+    <plurals name="scan_reason_theme_abandoned">
+        <item quantity="one">"Hai abbandonato %1$s libro su %2$s con l’etichetta «%3$s»."</item>
+        <item quantity="many">"Hai abbandonato %1$s libri su %2$s con l’etichetta «%3$s»."</item>
+        <item quantity="other">"Hai abbandonato %1$s libri su %2$s con l’etichetta «%3$s»."</item>
+    </plurals>
+    <string name="scan_reason_series_continues">"Continua una serie che stai leggendo."</string>
+    <string name="scan_reason_series_abandoned">"Hai abbandonato questa serie."</string>
+    <string name="scan_reason_series_in_library">"Corrisponde a una serie della tua biblioteca."</string>
+    <string name="scan_reason_language_match">"Corrisponde alla lingua in cui leggi di più, %1$s."</string>
+    <string name="scan_reason_language_mismatch">"Leggi soprattutto in %1$s."</string>
 </resources>

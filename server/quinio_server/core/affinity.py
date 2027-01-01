@@ -77,7 +77,10 @@ class Reason:
     kind: str
     polarity: str
     message: str
-    points: float = 0.0
+    points: float
+    # What ``message`` says, for clients that word it in the reader's language.
+    code: str
+    args: dict[str, int | str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -110,9 +113,24 @@ def _author_signal(scanned_authors, library):
     fm, am = len(finished_titles), len(abandoned_titles)
     if fm > 0:
         pts = min(25, 8 * fm)
-        return Reason("author", "positive", f"You've finished {fm} book(s) by this author.", pts)
+        books = "book" if fm == 1 else "books"
+        return Reason(
+            "author",
+            "positive",
+            f"You've finished {fm} {books} by this author.",
+            pts,
+            "author_finished",
+            {"finished": fm},
+        )
     if am >= 2:
-        return Reason("author", "negative", f"You've abandoned {am} books by this author.", -10)
+        return Reason(
+            "author",
+            "negative",
+            f"You've abandoned {am} books by this author.",
+            -10,
+            "author_abandoned",
+            {"abandoned": am},
+        )
     return None
 
 
@@ -149,9 +167,16 @@ def _theme_signal(scanned_subjects, library):
             "positive",
             f"Matches your high-finish theme '{theme}' ({fin} finished, {tot - fin} abandoned).",
             pts,
+            "theme_finish",
+            {"theme": theme, "finished": fin, "abandoned": tot - fin},
         )
     return Reason(
-        "theme", "negative", f"You've abandoned {tot - fin} of {tot} books tagged '{theme}'.", pts
+        "theme",
+        "negative",
+        f"You've abandoned {tot - fin} of {tot} books tagged '{theme}'.",
+        pts,
+        "theme_abandoned",
+        {"theme": theme, "abandoned": tot - fin, "total": tot},
     )
 
 
@@ -162,10 +187,14 @@ def _series_signal(scanned_series, library):
     if not same:
         return None
     if any(b["status"] in ("finished", "in_progress") for b in same):
-        return Reason("series", "positive", "Continues a series you're reading.", 20)
+        return Reason(
+            "series", "positive", "Continues a series you're reading.", 20, "series_continues"
+        )
     if all(b["status"] == "abandoned" for b in same):
-        return Reason("series", "negative", "You abandoned this series.", -10)
-    return Reason("series", "positive", "Matches a series in your library.", 12)
+        return Reason("series", "negative", "You abandoned this series.", -10, "series_abandoned")
+    return Reason(
+        "series", "positive", "Matches a series in your library.", 12, "series_in_library"
+    )
 
 
 def _language(raw: str | None) -> str | None:
@@ -189,10 +218,22 @@ def _language_signal(scanned_lang, library):
     dominant, dom_n = top[0]
     if scanned_lang == dominant and dom_n >= 2:
         return Reason(
-            "language", "positive", f"Language matches most of your reading: {dominant}.", 5
+            "language",
+            "positive",
+            f"Language matches most of your reading: {dominant}.",
+            5,
+            "language_match",
+            {"language": dominant},
         )
     if scanned_lang != dominant and dom_n >= 3 and scanned_lang not in counts:
-        return Reason("language", "negative", f"You mostly read in {dominant}.", -5)
+        return Reason(
+            "language",
+            "negative",
+            f"You mostly read in {dominant}.",
+            -5,
+            "language_mismatch",
+            {"language": dominant},
+        )
     return None
 
 
@@ -217,14 +258,25 @@ def score_affinity(*, scanned: dict, library: list[dict]) -> AffinityResult:
     finished, abandoned = _status_counts(library)
     no_meta = not (scanned_authors or scanned_subjects or scanned_series)
     if (finished < 3 and (finished + abandoned) < 5) or no_meta:
-        msg = (
-            f"Not enough reading history yet (you've finished {finished})."
-            if not no_meta
-            else "Not enough metadata on this book to compare."
+        reason = (
+            Reason(
+                "coldstart",
+                "neutral",
+                "Not enough metadata on this book to compare.",
+                0,
+                "metadata_missing",
+            )
+            if no_meta
+            else Reason(
+                "coldstart",
+                "neutral",
+                f"Not enough reading history yet (you've finished {finished}).",
+                0,
+                "history_short",
+                {"finished": finished},
+            )
         )
-        return AffinityResult(
-            AFFINITY_VERSION, None, "unknown", [Reason("coldstart", "neutral", msg)]
-        )
+        return AffinityResult(AFFINITY_VERSION, None, "unknown", [reason])
 
     signals = [
         s

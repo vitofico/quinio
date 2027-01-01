@@ -12,9 +12,12 @@ import io.theficos.ereader.core.metadata.MetadataBundle
 import io.theficos.ereader.data.ai.AiClient
 import io.theficos.ereader.data.ai.AiRepository
 import io.theficos.ereader.data.ai.FakeInsightDao
+import io.theficos.ereader.data.library.AffinityReasonDto
+import io.theficos.ereader.data.library.AffinityResponse
 import io.theficos.ereader.queue.QueueStore
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
@@ -64,6 +67,60 @@ class ScanResultScreenComposeTest {
         } finally {
             viewModel.viewModelScope.cancel()
         }
+    }
+
+    private fun showReasons(vararg reasons: AffinityReasonDto) {
+        compose.setContent {
+            AffinityCard(AffinityResponse(1, score = 60, band = "moderate", reasons = reasons.toList(), generatedAt = ""))
+        }
+    }
+
+    private fun reason(code: String?, args: String? = null, message: String = "From the server") =
+        AffinityReasonDto("kind", "positive", message, code, args?.let(Json::parseToJsonElement))
+
+    @Test @Config(qualifiers = "it") fun `affinity reasons are worded in the app's language`() {
+        showReasons(
+            reason("author_finished", """{"finished":1}"""),
+            reason("author_abandoned", """{"abandoned":2}"""),
+            reason("theme_finish", """{"theme":"science fiction","finished":3,"abandoned":1}"""),
+            reason("theme_abandoned", """{"theme":"tides","abandoned":2,"total":3}"""),
+            reason("series_continues", "{}"),
+            reason("series_abandoned", "{}"),
+            reason("series_in_library"),
+            reason("language_match", """{"language":"en"}"""),
+            reason("language_mismatch", """{"language":"de"}"""),
+        )
+        listOf(
+            "Hai finito 1 libro di questo autore.",
+            "Hai abbandonato 2 libri di questo autore.",
+            "Corrisponde a un tema che porti spesso a termine, «Fantascienza» (3 completati, 1 abbandonato).",
+            "Hai abbandonato 2 libri su 3 con l’etichetta «Tides».",
+            "Continua una serie che stai leggendo.",
+            "Hai abbandonato questa serie.",
+            "Corrisponde a una serie della tua biblioteca.",
+            "Corrisponde alla lingua in cui leggi di più, inglese.",
+            "Leggi soprattutto in tedesco.",
+        ).forEach { compose.onNodeWithText("+ $it").assertExists() }
+        compose.onNodeWithText("From the server", substring = true).assertDoesNotExist()
+    }
+
+    @Test @Config(qualifiers = "it") fun `a reason the app cannot word shows the server's sentence`() {
+        val unusable = listOf(
+            reason(null), // an older server
+            reason("a_later_code", """{"finished":1}"""),
+            reason("author_finished"),
+            reason("author_finished", "null"),
+            reason("author_finished", "[1]"),
+            reason("author_finished", """{"finished":"2"}"""),
+            reason("author_finished", """{"finished":1.5}"""),
+            reason("author_abandoned", """{"abandoned":{}}"""),
+            reason("theme_finish", """{"theme":7,"finished":3,"abandoned":0}"""),
+            reason("theme_abandoned", """{"theme":"tides","abandoned":2}"""),
+            reason("language_match", """{"language":""}"""),
+            reason("language_mismatch", """{"language":"not a language"}"""),
+        ).mapIndexed { index, reason -> reason.copy(message = "Sentence $index.") }
+        showReasons(*unusable.toTypedArray())
+        unusable.forEach { compose.onNodeWithText("+ ${it.message}").assertExists() }
     }
 
     @Test fun `a missing cover is asked for as missing, not as a blank image`() {

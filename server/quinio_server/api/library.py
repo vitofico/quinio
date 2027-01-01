@@ -931,7 +931,9 @@ async def affinity(
         score=result.score,
         band=result.band,
         reasons=[
-            AffinityReason(kind=r.kind, polarity=r.polarity, message=r.message)
+            AffinityReason(
+                kind=r.kind, polarity=r.polarity, message=r.message, code=r.code, args=r.args
+            )
             for r in result.reasons
         ],
         generated_at=datetime.now(UTC).isoformat(),

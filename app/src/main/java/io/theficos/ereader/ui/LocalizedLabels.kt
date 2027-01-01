@@ -3,11 +3,18 @@ package io.theficos.ereader.ui
 import androidx.annotation.StringRes
 import androidx.compose.ui.Modifier
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import io.theficos.ereader.data.library.AffinityReasonDto
 import io.theficos.ereader.reader.ReaderFontFamily
 import io.theficos.quire.R
+import java.util.Locale
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
 
 @Composable
 fun toneLabel(code: String): String = when (code) {
@@ -21,10 +28,12 @@ fun toneLabel(code: String): String = when (code) {
 /**
  * A theme tag of a book insight in the app's language. The server keeps the tags as a fixed
  * English vocabulary so they can be counted across books; a tag outside it reads as itself.
+ * Library subjects ("science fiction", "self-help") name the same themes as the tags.
  */
 @Composable
 fun themeLabel(tag: String): String =
-    THEME_LABELS[tag]?.let { stringResource(it) } ?: tag.replace('_', ' ').replaceFirstChar { it.uppercase() }
+    THEME_LABELS[tag.trim().lowercase(Locale.ROOT).replace(Regex("[\\s-]+"), "_")]?.let { stringResource(it) }
+        ?: tag.replace('_', ' ').replaceFirstChar { it.uppercase() }
 
 /** The server's controlled vocabulary, `server/quinio_server/core/ai/themes.py`. */
 internal val THEME_LABELS: Map<String, Int> = mapOf(
@@ -113,6 +122,44 @@ fun affinityBandLabel(code: String): UiText = when (code) {
     "moderate" -> uiText(R.string.band_moderate)
     "weak" -> uiText(R.string.band_weak)
     else -> UiText.Dynamic(code.replaceFirstChar { it.uppercase() })
+}
+
+/**
+ * An affinity reason in the app's language. The server's own sentence stands in when it sends no
+ * code (older servers), one this app does not know, or values that do not fit.
+ */
+@Composable
+internal fun affinityReasonText(reason: AffinityReasonDto): String {
+    val args = reason.args as? JsonObject
+    fun number(name: String) = (args?.get(name) as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
+    fun text(name: String) = (args?.get(name) as? JsonPrimitive)?.takeIf { it.isString && it.content.isNotBlank() }?.content
+
+    val finished = number("finished")
+    val abandoned = number("abandoned")
+    val total = number("total")
+    val theme = text("theme")?.let { themeLabel(it) }
+    val locale = LocalConfiguration.current.locales[0]
+    val language = text("language")
+        ?.let { Locale.forLanguageTag(it).getDisplayLanguage(locale) }?.takeIf { it.isNotBlank() }
+
+    return when (reason.code) {
+        "author_finished" -> finished?.let { pluralStringResource(R.plurals.scan_reason_author_finished, it, it) }
+        "author_abandoned" -> abandoned?.let { pluralStringResource(R.plurals.scan_reason_author_abandoned, it, it) }
+        "theme_finish" -> if (theme == null || finished == null || abandoned == null) null else stringResource(
+            R.string.scan_reason_theme_finish,
+            theme,
+            pluralStringResource(R.plurals.common_finished, finished, finished),
+            pluralStringResource(R.plurals.scan_reason_abandoned, abandoned, abandoned),
+        )
+        "theme_abandoned" -> if (theme == null || abandoned == null || total == null) null else
+            pluralStringResource(R.plurals.scan_reason_theme_abandoned, total, abandoned, total, theme)
+        "series_continues" -> stringResource(R.string.scan_reason_series_continues)
+        "series_abandoned" -> stringResource(R.string.scan_reason_series_abandoned)
+        "series_in_library" -> stringResource(R.string.scan_reason_series_in_library)
+        "language_match" -> language?.let { stringResource(R.string.scan_reason_language_match, it) }
+        "language_mismatch" -> language?.let { stringResource(R.string.scan_reason_language_mismatch, it) }
+        else -> null
+    } ?: reason.message
 }
 
 /** Resolve before entering the semantics callback, which is not composable. */

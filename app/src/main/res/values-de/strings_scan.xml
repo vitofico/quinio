@@ -9,4 +9,26 @@
     <string name="scan_your_session_expired_sign_in_again_then">"Deine Sitzung ist abgelaufen. Melde dich erneut an und scanne noch einmal."</string>
     <string name="scan_allow_camera">"Kamera erlauben"</string>
     <string name="scan_open_library_unreachable">"Open Library, wo Quinio Bücher nachschlägt, ist nicht erreichbar. Prüfe deine Verbindung und versuche es erneut."</string>
+    <plurals name="scan_reason_author_finished">
+        <item quantity="one">"Du hast %1$s Buch von diesem Autor gelesen."</item>
+        <item quantity="other">"Du hast %1$s Bücher von diesem Autor gelesen."</item>
+    </plurals>
+    <plurals name="scan_reason_author_abandoned">
+        <item quantity="one">"Du hast %1$s Buch von diesem Autor abgebrochen."</item>
+        <item quantity="other">"Du hast %1$s Bücher von diesem Autor abgebrochen."</item>
+    </plurals>
+    <string name="scan_reason_theme_finish">"Passt zu einem Thema, das du häufig zu Ende liest, „%1$s“ (%2$s, %3$s)."</string>
+    <plurals name="scan_reason_abandoned">
+        <item quantity="one">"%1$s abgebrochen"</item>
+        <item quantity="other">"%1$s abgebrochen"</item>
+    </plurals>
+    <plurals name="scan_reason_theme_abandoned">
+        <item quantity="one">"Du hast %1$s von %2$s Buch mit dem Thema „%3$s“ abgebrochen."</item>
+        <item quantity="other">"Du hast %1$s von %2$s Büchern mit dem Thema „%3$s“ abgebrochen."</item>
+    </plurals>
+    <string name="scan_reason_series_continues">"Setzt eine Reihe fort, die du gerade liest."</string>
+    <string name="scan_reason_series_abandoned">"Du hast diese Reihe abgebrochen."</string>
+    <string name="scan_reason_series_in_library">"Passt zu einer Reihe in deiner Bibliothek."</string>
+    <string name="scan_reason_language_match">"Passt zu der Sprache, in der du am meisten liest, %1$s."</string>
+    <string name="scan_reason_language_mismatch">"Du liest überwiegend in %1$s."</string>
 </resources>
